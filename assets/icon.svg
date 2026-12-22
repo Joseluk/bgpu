@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="164 14 672 672" role="img"><title>bgpu</title><defs>
+<linearGradient id="spike" gradientUnits="userSpaceOnUse" x1="0" y1="36" x2="0" y2="568"><stop stop-color="#ff4258"/><stop offset="1" stop-color="#8d0f22"/></linearGradient>
+<linearGradient id="leg" gradientUnits="userSpaceOnUse" x1="0" y1="248" x2="0" y2="568"><stop stop-color="#ff93ae"/><stop offset="1" stop-color="#f4475f"/></linearGradient>
+<linearGradient id="core" gradientUnits="userSpaceOnUse" x1="0" y1="142" x2="0" y2="380"><stop stop-color="#b3142c"/><stop offset="1" stop-color="#5a0a18"/></linearGradient>
+</defs>
+<path fill="url(#spike)" d="M287 36 420 248 180 568Z"/>
+<path fill="url(#spike)" d="M713 36 580 248 820 568Z"/>
+<path fill="url(#leg)" d="M420 248 500 380 393 568H180Z"/>
+<path fill="url(#leg)" d="M580 248 500 380 607 568H820Z"/>
+<path fill="url(#core)" d="M500 142 580 248 500 380 420 248Z"/>
+<path fill="#dc1f3a" d="M492.2 437.0A9 9 0 0 1 507.8 437.0L569.5 545.4A80 80 0 1 1 430.5 545.4Z"/>
+</svg>

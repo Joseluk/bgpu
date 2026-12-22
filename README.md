@@ -1,51 +1,64 @@
-# bgpu
+<p align="center">
+  <img src="assets/logo.svg" width="220" alt="bgpu">
+</p>
 
-A GPU API for [Blood](https://github.com/anomalyco/blood), ported from Rust's
-[wgpu](https://github.com/gfx-rs/wgpu).
+<p align="center">
+  <b>A cross-platform, safe, pure-Blood graphics API.</b>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Joseluk/bgpu/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Joseluk/bgpu/ci.yml?branch=main&style=flat-square&label=ci"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-dc1f3a?style=flat-square"></a>
+</p>
+
+bgpu is a port of [wgpu](https://github.com/gfx-rs/wgpu) from Rust to
+[Blood](https://github.com/anomalyco/blood). It is written in Blood, with no `unsafe`, and is checked
+against the original at every step.
 
 > [!WARNING]
-> bgpu is at its very start. Today it can split WGSL into tokens. It cannot compile a shader or
-> talk to a GPU yet.
+> bgpu is at an early stage. It parses WGSL, but it cannot compile a shader or draw anything yet.
 
 ## Status
 
-| Step | wgpu crate | State |
-|---|---|---|
-| WGSL lexer | `naga` | Done: passes naga's lexer tests, and lexes all 201 shaders in naga's WGSL corpus without an error |
-| WGSL parser, IR and validation | `naga` | Next |
-| SPIR-V output | `naga` | Planned |
-| Types and API validation | `wgpu-types`, `wgpu-core` | Planned |
-| Vulkan backend: compute, then rendering | `wgpu-hal` | Planned |
-| Windows and surfaces | `wgpu-hal` | Planned |
+The shader compiler comes first, because its output can be compared with naga's file by file.
 
-The shader compiler comes first because it needs no GPU and no FFI, and its output can be compared
-with naga's file by file.
+- **Done:** the WGSL lexer and parser. naga builds identical IR from each of the 201 shaders in its
+  test suite and from bgpu's reconstruction of it.
+- **Next:** name resolution, types and validation, then SPIR-V output.
+- **After that:** a Vulkan backend, first for compute and then for rendering, and windows.
 
-## Layout
+## Getting started
 
-| Package | What it holds |
-|---|---|
-| [`pkg/bnaga`](pkg/bnaga/) | The shader compiler: pure Blood, no capabilities |
-| [`pkg/bnaga-cli`](pkg/bnaga-cli/) | `bnaga lex FILE...` |
-
-## Build and test
-
-You need Blood 0.0.19.
+You need [Blood 0.0.19](https://github.com/anomalyco/blood#get-started).
 
 ```sh
+git clone https://github.com/Joseluk/bgpu && cd bgpu
 blood test --release
-blood check && blood lint
 blood build bnaga_cli.main -o bnaga
 ```
 
-On Linux, plain `blood test` fails to link with GNU `ld`
-([blood#59](https://github.com/anomalyco/blood/issues/59)). Use `--release`, as above.
+`bnaga check` parses WGSL files and reports the first error in each:
 
-## Differences from naga
+```console
+$ ./bnaga check triangle.wgsl
+triangle.wgsl:3:23: error: expected `;`, found "}"
+  |
+3 |     return vec4f(0.0) }
+  |                       ^ expected `;`
+```
 
-- A hex float with too many significant digits is an error. Past 128 bits, naga drops the high digits
-  without reporting it: `const x: f32 = 0x1000000000000000000000000000000001p0;` compiles to `1.0`.
+## Packages
+
+- [`bnaga`](pkg/bnaga/) is the shader compiler, the counterpart of naga.
+- [`bnaga-cli`](pkg/bnaga-cli/) is its command line.
+
+## Contributing
+
+Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build,
+test and compare with naga. Please report security problems [privately](SECURITY.md).
 
 ## License
 
-[Apache 2.0](LICENSE). bgpu is derived from wgpu and naga; see [NOTICE](NOTICE).
+[MIT](LICENSE). bgpu builds on the work of the
+[gfx-rs developers](https://github.com/gfx-rs/wgpu); see the
+[third-party notices](THIRD-PARTY-NOTICES.md).

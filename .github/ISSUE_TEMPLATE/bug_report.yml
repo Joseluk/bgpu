@@ -1,0 +1,23 @@
+name: Bug report
+description: Something bgpu does wrong
+labels: [bug]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Include the smallest shader or program that shows it, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: naga
+    attributes:
+      label: What does wgpu or naga do?
+      description: If you tried the same input there, paste the result.
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      description: The bgpu commit, `blood --version`, and your operating system.
+    validations:
+      required: true
