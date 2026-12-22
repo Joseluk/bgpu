@@ -7,6 +7,9 @@
 //! `naga-oracle info ORIGINALS PACKED`: requires what bnaga found out while validating each `.wgsl`,
 //! in PACKED/NAME.info, to be what naga does.
 //!
+//! `naga-oracle specialized ORIGINALS PACKED`: requires what bnaga made of each entry point, with its
+//! overrides set as `bnaga-parity` says, to be what naga does.
+//!
 //! `naga-oracle cases WGSL_ERRORS_RS DIR`: writes each shader in naga's `wgsl_errors.rs` to a file
 //! in DIR.
 //!
@@ -16,9 +19,13 @@
 mod errors;
 mod pack;
 
+use naga::back::{
+    pipeline_constants::{process_overrides, PipelineConstantError},
+    PipelineConstants,
+};
 use naga::valid::{Capabilities, ModuleInfo, ValidationFlags, Validator};
 use serde_json::Value;
-use std::{env, fs, path::Path, process::ExitCode};
+use std::{borrow::Cow, env, fs, path::Path, process::ExitCode};
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -26,11 +33,12 @@ fn main() -> ExitCode {
         ["ir", originals, rebuilt] => ir(Path::new(originals), Path::new(rebuilt)),
         ["modules", originals, packed] => modules(Path::new(originals), Path::new(packed)),
         ["info", originals, packed] => info(Path::new(originals), Path::new(packed)),
+        ["specialized", originals, packed] => specialized(Path::new(originals), Path::new(packed)),
         ["cases", tests, dir] => errors::extract(Path::new(tests), Path::new(dir)),
         ["errors", dir, "all", report] => errors::compare(Path::new(dir), Capabilities::all(), Path::new(report)),
         ["errors", dir, "core", report] => errors::compare(Path::new(dir), Capabilities::default(), Path::new(report)),
         _ => {
-            eprintln!("usage: naga-oracle ir ORIGINALS REBUILT\n       naga-oracle modules ORIGINALS PACKED\n       naga-oracle cases WGSL_ERRORS_RS DIR\n       naga-oracle errors DIR all|core REPORT\n       naga-oracle info ORIGINALS PACKED");
+            eprintln!("usage: naga-oracle ir ORIGINALS REBUILT\n       naga-oracle modules ORIGINALS PACKED\n       naga-oracle cases WGSL_ERRORS_RS DIR\n       naga-oracle errors DIR all|core REPORT\n       naga-oracle info ORIGINALS PACKED\n       naga-oracle specialized ORIGINALS PACKED");
             ExitCode::from(2)
         }
     }
@@ -119,6 +127,66 @@ fn info(originals: &Path, packed: &Path) -> ExitCode {
     }
     println!("{same} identical, {bad} different");
     ExitCode::from(u8::from(bad > 0 || same == 0))
+}
+
+fn specialized(originals: &Path, packed: &Path) -> ExitCode {
+    let (mut same, mut bad) = (0, 0);
+    for name in shaders(originals) {
+        let Ok(module) = parse(&originals.join(&name)) else { continue };
+        let Ok(info) = Validator::new(ValidationFlags::all(), Capabilities::all()).validate(&module) else { continue };
+        for (i, entry) in module.entry_points.iter().enumerate() {
+            for all in [false, true] {
+                let base = packed.join(format!("{name}.{i}.{}", if all { "all" } else { "missing" }));
+                let made = process_overrides(&module, &info, Some((entry.stage, entry.name.as_str())), &constants(&module, all));
+                match specialization_problem(made, &base) {
+                    None => same += 1,
+                    Some(p) => {
+                        bad += 1;
+                        println!("{}: {p}", base.file_name().unwrap().to_string_lossy());
+                    }
+                }
+            }
+        }
+    }
+    println!("{same} identical, {bad} different");
+    ExitCode::from(u8::from(bad > 0 || same == 0))
+}
+
+fn constants(module: &naga::Module, all: bool) -> PipelineConstants {
+    let missing = |o: &naga::Override| o.init.is_none();
+    let key = |o: &naga::Override| o.id.map(|id| id.to_string()).or_else(|| o.name.clone());
+    module
+        .overrides
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, o))| all || missing(o))
+        .filter_map(|(i, (_, o))| Some((key(o)?, (i + 1) as f64)))
+        .collect()
+}
+
+type Specialized<'a> = Result<(Cow<'a, naga::Module>, Cow<'a, ModuleInfo>), PipelineConstantError>;
+
+fn specialization_problem(made: Specialized, base: &Path) -> Option<String> {
+    let read = |ext: &str| fs::read(format!("{}.{ext}", base.display())).ok();
+    match made {
+        Err(e) => {
+            let ours = read("err").map(|b| String::from_utf8_lossy(&b).into_owned());
+            (ours != Some(e.to_string())).then(|| format!("naga fails with `{e}`, bnaga with {ours:?}"))
+        }
+        Ok((Cow::Borrowed(_), _)) => (read("ir").is_some() || read("err").is_some()).then(|| "naga leaves it as it is".into()),
+        Ok((module, info)) => {
+            let Some(ir) = read("ir") else { return Some(format!("bnaga fails with {:?}", read("err").map(String::from_utf8))) };
+            let ours: naga::Module = match pack::unpack(&ir) {
+                Ok(m) => m,
+                Err(e) => return Some(format!("unreadable: {e}")),
+            };
+            if bytes(&module) != bytes(&ours) {
+                return Some(first_difference(&module, &ours));
+            }
+            let Ok(ours) = pack::unpack::<ModuleInfo>(&read("info")?) else { return Some("unreadable info".into()) };
+            difference("", &sorted(serde_json::to_value(&*info).unwrap()), &sorted(serde_json::to_value(&ours).unwrap()))
+        }
+    }
 }
 
 /// `v` with its sets, which naga keeps in no order, sorted.

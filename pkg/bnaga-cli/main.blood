@@ -4,16 +4,14 @@ namespace bnaga_cli
 priv const USAGE: str = """
 usage: bnaga check [--core] FILE...
        bnaga print OUT_DIR FILE...
-       bnaga ir OUT_DIR FILE...
 
 check   compiles and validates each WGSL file, and reports its first error. --core allows only
         what every implementation of WebGPU supports
 print   writes each one to OUT_DIR, as WGSL rebuilt from its syntax tree
-ir      writes the IR of each one to OUT_DIR/FILE.ir, and what validation finds to OUT_DIR/FILE.info
 """
 
 @derive(Copy)
-priv enum Command { Check { capabilities: u64 }, Print, Ir }
+priv enum Command { Check { capabilities: u64 }, Print }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let args = std.os.args()
@@ -22,7 +20,6 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         match args[0] {
             "check" => .Some(.Check { capabilities: if core { bnaga.CAP_DEFAULT } else { bnaga.CAP_ALL } })
             "print" => .Some(.Print)
-            "ir" => .Some(.Ir)
             _ => .None
         }
     }
@@ -60,18 +57,12 @@ priv fn run(c: Command, path: str, dir: str) -> bool needs { std.sys.Fs, std.sys
         let src = std.sys.Fs.read_text(path)?
         let ast = try { bnaga.wgsl.parse(src, false)? } catch { e => return report(e, src, path) }
         for w in ast.warnings { std.sys.Stdio.eprintln(w.render(src, path).trim()) }
-        let to = std.path.join(dir, file_name(path))
-        if c is .Print {
-            std.sys.write_text(to, bnaga.wgsl.print(ast))?
+        let .Check { capabilities } = c else {
+            std.sys.write_text(std.path.join(dir, file_name(path)), bnaga.wgsl.print(ast))?
             return true
         }
         let module = try { bnaga.lower(ast)? } catch { e => return report(e, src, path) }
-        if c is .Ir { std.sys.Fs.write("$to.ir", bnaga.pack_module(module))? }
-        let capabilities = if c is .Check { capabilities: k } { k } else { bnaga.CAP_ALL }
-        let info = try { bnaga.validate(module, bnaga.ValidationOptions { capabilities })? } catch {
-            e => return report(e.report(), src, path)
-        }
-        if c is .Ir { std.sys.Fs.write("$to.info", bnaga.pack_info(info))? }
+        try { let _ = bnaga.validate(module, bnaga.ValidationOptions { capabilities })? } catch { e => return report(e.report(), src, path) }
         true
     } catch {
         std.sys.IoError { .. } => {

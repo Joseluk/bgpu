@@ -2,22 +2,25 @@
 ///
 /// A set of ids is a `Vec<u32>` with a slot for each. While tracing, a slot is 1 if its id is used;
 /// then [[number]] turns it into the new id plus one. [[use_id]] works on both, so each kind of
-/// expression and statement lists its operands only once, for tracing and for rewriting alike.
+/// expression and statement lists its operands only once, for tracing and for rewriting alike. While
+/// rewriting, an empty set keeps every id.
 namespace bnaga
 
 priv struct Compactor {
     /// Tracing is over, and ids are being replaced.
     done: bool = false
-    types: Vec<u32>
-    globals: Vec<u32>
-    constants: Vec<u32>
-    overrides: Vec<u32>
-    functions: Vec<u32>
-    global_exprs: Vec<u32>
+    types: Vec<u32> = []
+    globals: Vec<u32> = []
+    constants: Vec<u32> = []
+    overrides: Vec<u32> = []
+    functions: Vec<u32> = []
+    global_exprs: Vec<u32> = []
     /// The expressions of the function at hand.
     exprs: Vec<u32> = []
     /// `exprs` holds the module-scope expressions for now, not `global_exprs`.
     swapped: bool = false
+    /// `Emit`s are mapped by their ends: ids have moved, and more than what is unused has gone.
+    by_ends: bool = false
     /// Functions whose calls are yet to be traced.
     pending: Vec<FnId> = []
 }
@@ -26,7 +29,7 @@ priv fn no_ids(n: u64) -> Vec<u32> { Vec.filled(n, 0) }
 
 @inline
 priv fn use_id(done: bool, mut set: Vec<u32>, i: u32) -> u32 {
-    if done { return set[i.to_u64()] - 1 }
+    if done { return if set.is_empty() { i } else { set[i.to_u64()] - 1 } }
     set[i.to_u64()] = 1
     i
 }
@@ -202,7 +205,7 @@ priv fn use_cooperative(mut c: Compactor, d: CooperativeData) -> CooperativeData
 priv fn use_statement(mut c: Compactor, s: Stmt) -> Stmt {
     match s {
         .Block(_) | .Break | .Continue | .Kill | .ControlBarrier(_) | .MemoryBarrier(_) | .DebugPrintf { .. } => s
-        .Emit { start, end } => if c.done { use_range(c.exprs, start, end) } else { s }
+        .Emit { start, end } => if c.done { use_range(c, start, end) } else { s }
         .If { condition, accept, reject } => .If { condition: use_expr(mut c, condition), accept, reject }
         .Switch { selector, cases } => .Switch { selector: use_expr(mut c, selector), cases }
         .Loop { body, continuing, break_if } => .Loop { body, continuing, break_if: use_opt_expr(mut c, break_if) }
@@ -316,12 +319,15 @@ priv fn use_hit_object(mut c: Compactor, fun: HitObjectFunction) -> HitObjectFun
 }
 
 /// An `Emit` cut down to the expressions that are left.
-priv fn use_range(exprs: Vec<u32>, start: u32, end: u32) -> Stmt {
+priv fn use_range(c: Compactor, start: u32, end: u32) -> Stmt {
+    if c.by_ends {
+        return if start == end { .Emit { start, end } } else { .Emit { start: c.exprs[start.to_u64()] - 1, end: c.exprs[(end - 1).to_u64()] } }
+    }
     let first: u32 = 0
     let n: u32 = 0
     for i in start.to_u64()..end.to_u64() {
-        if exprs[i] == 0 { continue }
-        if n == 0 { first = exprs[i] - 1 }
+        if c.exprs[i] == 0 { continue }
+        if n == 0 { first = c.exprs[i] - 1 }
         n += 1
     }
     .Emit { start: first, end: first + n }
@@ -478,10 +484,14 @@ priv fn compact_function(mut c: Compactor, m: Module, mut f: Function, move used
     }
     f.exprs = compact_exprs(mut c, m, f.exprs)
     for n in mut f.named { n.expr = use_expr(mut c, n.expr) }
-    for s in mut f.body.stmts {
+    rewrite_body(mut c, mut f.body)
+}
+
+priv fn rewrite_body(mut c: Compactor, mut b: Body) {
+    for s in mut b.stmts {
         s = use_statement(mut c, s)
         if argument_list(s) is .Some(run) {
-            for k in run.start.to_u64()..(run.start + run.len).to_u64() { f.body.lists[k] = c.exprs[f.body.lists[k].to_u64()] - 1 }
+            for k in run.start.to_u64()..(run.start + run.len).to_u64() { b.lists[k] = c.exprs[b.lists[k].to_u64()] - 1 }
         }
     }
 }

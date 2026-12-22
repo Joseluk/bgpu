@@ -17,17 +17,21 @@ oracle() {
 shaders=$wgpu/naga/tests/in/wgsl
 
 blood build bnaga_cli.main -o "$out/bnaga"
+blood build bnaga_parity.main -o "$out/bnaga-parity"
 
 echo "Syntax trees: naga builds the same IR from each shader and from bnaga's reconstruction of it."
 "$out/bnaga" print "$out/rebuilt" "$shaders"/*.wgsl
 oracle ir "$shaders" "$out/rebuilt"
 
 echo "IR: bnaga builds what naga does."
-"$out/bnaga" ir "$out/ir" "$shaders"/*.wgsl
+"$out/bnaga-parity" "$out/ir" "$shaders"/*.wgsl
 oracle modules "$shaders" "$out/ir"
 
 echo "Validation: bnaga finds out what naga does."
 oracle info "$shaders" "$out/ir"
+
+echo "Overrides: bnaga makes what naga does of each entry point once its overrides are set."
+oracle specialized "$shaders" "$out/ir"
 
 echo "Errors: bnaga refuses what naga does, in the same words, with every capability and with none."
 oracle cases "$wgpu/naga/tests/naga/wgsl_errors.rs" "$out/errors"

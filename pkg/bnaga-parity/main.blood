@@ -1,0 +1,62 @@
+/// `bnaga-parity OUT_DIR FILE...` writes, for each shader that is valid:
+///
+/// - `FILE.ir` and `FILE.info`, its IR and what validation finds out about it;
+/// - `FILE.N.V.ir` and `FILE.N.V.info`, the same for its entry point N alone, with its overrides set.
+///   V is `missing` when only those without a default are, and `all` otherwise. Override number I is
+///   set to I + 1. The error, if there is one, goes to `FILE.N.V.err`.
+namespace bnaga_parity
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    for i in 1..args.len() {
+        try { run(args[i], std.path.join(args[0], file_name(args[i])))? } catch {
+            std.sys.IoError { .. } => std.sys.Stdio.eprintln("${args[i]}: cannot be read or written")
+            std.Malformed { .. } => std.sys.Stdio.eprintln("${args[i]}: not UTF-8")
+        }
+    }
+    0
+}
+
+priv fn file_name(path: str) -> str {
+    let at: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '/' || path.byte(i) == '\\' { at = i + 1 } }
+    let name: view str = path[at..]
+    name.to_owned()
+}
+
+priv fn run(path: str, out: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let src = std.sys.Fs.read_text(path)?
+    let m = try { bnaga.lower(bnaga.wgsl.parse(src, false)?)? } catch { e => return std.sys.Stdio.eprintln(e.render(src, path)) }
+    std.sys.Fs.write("$out.ir", bnaga.pack_module(m))?
+    let info = try { bnaga.validate(m, bnaga.ValidationOptions { capabilities: bnaga.CAP_ALL })? } catch {
+        e => return std.sys.Stdio.eprintln(e.report().render(src, path))
+    }
+    std.sys.Fs.write("$out.info", bnaga.pack_info(info))?
+    for i in 0..m.entry_points.len() {
+        for all in [false, true] {
+            let to = "$out.$i.${if all { "all" } else { "missing" }}"
+            let entry = bnaga.EntryPointName { stage: m.entry_points[i].stage, name: m.entry_points[i].name.clone() }
+            let made = try { bnaga.specialize(m, .Some(entry), constants(m, all))? } catch {
+                e => {
+                    std.sys.write_text("$to.err", e.text())?
+                    continue
+                }
+            }
+            if made is .Some(s) {
+                std.sys.Fs.write("$to.ir", bnaga.pack_module(s.module))?
+                std.sys.Fs.write("$to.info", bnaga.pack_info(s.info))?
+            }
+        }
+    }
+}
+
+priv fn constants(m: bnaga.Module, all: bool) -> Vec<bnaga.PipelineConstant> {
+    let out: Vec<bnaga.PipelineConstant> = []
+    for i in 0..m.overrides.len() {
+        let o = m.overrides[i]
+        if o.init.is_some() && !all { continue }
+        let key: Option<str> = if o.id is .Some(id) { .Some("$id") } else { o.name.clone() }
+        if key is .Some(k) { out.push(bnaga.PipelineConstant { key: k.clone(), value: (i + 1).to_f64() }) }
+    }
+    out
+}

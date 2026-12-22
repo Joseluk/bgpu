@@ -53,6 +53,7 @@ triangle.wgsl:3:23: error: expected `;`, found "}"
 
 - [`bnaga`](pkg/bnaga/) is the shader compiler, the counterpart of naga.
 - [`bnaga-cli`](pkg/bnaga-cli/) is its command line.
+- [`bnaga-parity`](pkg/bnaga-parity/) writes what bnaga makes of a shader, to compare it with naga.
 
 ## Contributing
 

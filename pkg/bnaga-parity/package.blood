@@ -1,0 +1,8 @@
+/// `bnaga-parity`: writes what bnaga makes of each shader, for `tools/naga-oracle` to compare.
+Package {
+    name: "bnaga-parity"
+    src: "."
+    entry: "bnaga_parity.main"
+    deps: [Dep { name: "bnaga" }]
+    caps: [.Env, .Fs, .Stdio]
+}
