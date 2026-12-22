@@ -4,24 +4,36 @@ namespace bnaga_cli
 priv const USAGE: str = """
 usage: bnaga check FILE...
        bnaga print OUT_DIR FILE...
+       bnaga ir OUT_DIR FILE...
 
-check   parses each WGSL file and reports its first error
-print   also writes each one to OUT_DIR, as WGSL rebuilt from its syntax tree
+check   translates each WGSL file to IR and reports its first error
+print   writes each one to OUT_DIR, as WGSL rebuilt from its syntax tree
+ir      writes the IR of each one to OUT_DIR/FILE.ir
 """
+
+@derive(Copy)
+priv enum Command { Check, Print, Ir }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let args = std.os.args()
-    let print = args.len() > 2 && args[0] == "print"
-    if !print && !(args.len() > 1 && args[0] == "check") {
-        std.sys.Stdio.eprintln(USAGE)
-        return 2
+    let command: Option<Command> = if args.is_empty() { .None } else {
+        match args[0] {
+            "check" => .Some(.Check)
+            "print" => .Some(.Print)
+            "ir" => .Some(.Ir)
+            _ => .None
+        }
     }
-    let failed: u8 = 0
-    for i in (if print { 2u64 } else { 1u64 })..args.len() {
-        let out: Option<str> = if print { .Some(std.path.join(args[1], file_name(args[i]))) } else { .None }
-        if !run(args[i], out) { failed = 1 }
+    let first: u64 = if command is .Some(.Check) { 1 } else { 2 }
+    if command is .Some(c) && args.len() > first {
+        let failed: u8 = 0
+        for i in first..args.len() {
+            if !run(c, args[i], args[1]) { failed = 1 }
+        }
+        return failed
     }
-    failed
+    std.sys.Stdio.eprintln(USAGE)
+    2
 }
 
 /// What follows the last separator.
@@ -34,18 +46,25 @@ priv fn file_name(path: str) -> str {
     name.to_owned()
 }
 
-/// Parses `path`, writing the rebuilt source to `out` if there is one. Answers whether it worked.
-priv fn run(path: str, out: Option<str>) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+/// Prints `e` and answers `false`.
+priv fn report(e: bnaga.wgsl.Error, src: str, path: str) -> bool needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(e.render(src, path).trim())
+    false
+}
+
+/// Answers whether `path` had no error.
+priv fn run(c: Command, path: str, dir: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
     try {
         let src = std.sys.Fs.read_text(path)?
-        let ast = try { bnaga.wgsl.parse(src, false)? } catch {
-            e => {
-                std.sys.Stdio.eprintln(e.render(src, path).trim())
-                return false
-            }
-        }
+        let ast = try { bnaga.wgsl.parse(src, false)? } catch { e => return report(e, src, path) }
         for w in ast.warnings { std.sys.Stdio.eprintln(w.render(src, path).trim()) }
-        if out is .Some(to) { std.sys.write_text(to, bnaga.wgsl.print(ast))? }
+        let to = std.path.join(dir, file_name(path))
+        if c is .Print {
+            std.sys.write_text(to, bnaga.wgsl.print(ast))?
+            return true
+        }
+        let module = try { bnaga.lower(ast)? } catch { e => return report(e, src, path) }
+        if c is .Ir { std.sys.Fs.write("$to.ir", bnaga.pack_module(module))? }
         true
     } catch {
         std.sys.IoError { .. } => {

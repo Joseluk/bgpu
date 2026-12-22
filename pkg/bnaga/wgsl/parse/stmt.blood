@@ -22,7 +22,7 @@ priv fn open_brace(mut p: Parser, level: u32) -> u32 fails { Error } {
 }
 
 /// Statements up to and including the closing `}`.
-priv fn statements(mut p: Parser, level: u32) -> Run fails { Error } {
+priv fn statements(mut p: Parser, level: u32) -> bnaga.Run fails { Error } {
     let base = p.scratch.len()
     while !accept(mut p, '}') { statement_onto(mut p, level)? }
     commit(mut p, base)
@@ -34,7 +34,7 @@ priv fn statement_onto(mut p: Parser, level: u32) fails { Error } {
 }
 
 /// A `{ .. }` with its own scope.
-priv fn block(mut p: Parser, level: u32) -> Run fails { Error } {
+priv fn block(mut p: Parser, level: u32) -> bnaga.Run fails { Error } {
     if at_attribute(p) {
         let filters = diagnostic_attributes(mut p)?
         fail filters_unsupported(filters, "compound statements")
@@ -141,7 +141,7 @@ priv fn const_assert(mut p: Parser) -> ExprId fails { Error } {
 
 /// An `else if`, waiting for the rest of its chain.
 @derive(Copy)
-priv struct ElseIf { start: u32, condition: ExprId, accept: Run }
+priv struct ElseIf { start: u32, condition: ExprId, accept: bnaga.Run }
 
 priv fn if_statement(mut p: Parser, level: u32) -> StmtKind fails { Error } {
     let condition = expression(mut p)?
@@ -150,7 +150,7 @@ priv fn if_statement(mut p: Parser, level: u32) -> StmtKind fails { Error } {
     let chain: Vec<ElseIf> = []
     let reject = loop {
         let start = peek(p).start
-        if !accept_word(mut p, KW_ELSE) { break Run {} }
+        if !accept_word(mut p, KW_ELSE) { break bnaga.Run {} }
         if !accept_word(mut p, KW_IF) { break block(mut p, level)? }
         let c = expression(mut p)?
         chain.push(ElseIf { start, condition: c, accept: block(mut p, level)? })
@@ -185,7 +185,7 @@ priv fn switch_statement(mut p: Parser, level: u32) -> StmtKind fails { Error } 
                 value = if accept_word(mut p, KW_DEFAULT) { .None } else { .Some(expression(mut p)?) }
                 // The list may end in a comma before the `:` or the body.
                 if !accept(mut p, ',') || at(p, ':') || at(p, '{') || at_attribute(p) { break }
-                push_case(mut p, Case { value, body: Run {}, fall_through: true })
+                push_case(mut p, Case { value, body: bnaga.Run {}, fall_through: true })
             }
         } else if !is_word(t, KW_DEFAULT) {
             fail unexpected(p, t, "switch item (`case` or `default`) or a closing curly bracket to signify the end of the switch statement (`}`)")
@@ -201,7 +201,7 @@ priv fn loop_statement(mut p: Parser, level: u32) -> StmtKind fails { Error } {
     let inner = open_brace(mut p, level)?
     open_scope(mut p)
     let base = p.scratch.len()
-    let continuing = Run {}
+    let continuing = bnaga.Run {}
     let break_if: Option<ExprId> = .None
     let body = loop {
         if accept_word(mut p, KW_CONTINUING) {

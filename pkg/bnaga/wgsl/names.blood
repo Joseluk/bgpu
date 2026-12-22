@@ -73,7 +73,7 @@ pub fn Extension.from_name(name: str) -> Option<Extension> {
 priv struct BuiltInName { value: bnaga.BuiltIn, name: str, needs: Option<Extension> = .None }
 
 priv const BUILT_INS: [BuiltInName; 45] = [
-    BuiltInName { value: .Position, name: "position" },
+    BuiltInName { value: .Position(false), name: "position" },
     BuiltInName { value: .VertexIndex, name: "vertex_index" },
     BuiltInName { value: .InstanceIndex, name: "instance_index" },
     BuiltInName { value: .ViewIndex, name: "view_index" },
@@ -82,8 +82,8 @@ priv const BUILT_INS: [BuiltInName; 45] = [
     BuiltInName { value: .FragDepth, name: "frag_depth" },
     BuiltInName { value: .PrimitiveIndex, name: "primitive_index", needs: .Some(.PrimitiveIndex) },
     BuiltInName { value: .DrawIndex, name: "draw_index", needs: .Some(.DrawIndex) },
-    BuiltInName { value: .Barycentric, name: "barycentric" },
-    BuiltInName { value: .BarycentricNoPerspective, name: "barycentric_no_perspective" },
+    BuiltInName { value: .Barycentric(true), name: "barycentric" },
+    BuiltInName { value: .Barycentric(false), name: "barycentric_no_perspective" },
     BuiltInName { value: .SampleIndex, name: "sample_index" },
     BuiltInName { value: .SampleMask, name: "sample_mask" },
     BuiltInName { value: .GlobalInvocationId, name: "global_invocation_id" },

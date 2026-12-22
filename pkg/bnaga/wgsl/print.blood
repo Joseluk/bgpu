@@ -23,12 +23,6 @@ priv fn line(mut w: Printer, text: str) {
     w.out.push("\n")
 }
 
-/// The word `sym` stands for.
-priv fn symbol_text(a: Ast, sym: u32) -> str {
-    if is_reserved(sym) { return RESERVED[sym.to_u64()].clone() }
-    a.text(a.symbols.first[sym.to_u64()]).to_owned()
-}
-
 priv fn word(a: Ast, w: Word) -> str { a.text(w.span).to_owned() }
 
 // ---------------------------------------------------------------- diagnostics and attributes
@@ -42,8 +36,8 @@ priv fn filter_text(a: Ast, f: Filter) -> str {
     }
     let rule = match f.rule {
         .DerivativeUniformity => "derivative_uniformity"
-        .Unknown(s) => symbol_text(a, s)
-        .User { owner, rule } => "${symbol_text(a, owner)}.${symbol_text(a, rule)}"
+        .Unknown(s) => a.symbol(s)
+        .User { owner, rule } => "${a.symbol(owner)}.${a.symbol(rule)}"
     }
     "diagnostic($severity, $rule)"
 }
@@ -51,8 +45,9 @@ priv fn filter_text(a: Ast, f: Filter) -> str {
 priv fn binding_text(a: Ast, b: Option<Binding>) -> str {
     let .Some(binding) = b else { return "" }
     match binding {
-        .BuiltIn { value, invariant } => {
-            let s = if invariant { "@invariant " } else { "" }
+        .BuiltIn(.Position(invariant)) => if invariant { "@invariant @builtin(position) " } else { "@builtin(position) " }
+        .BuiltIn(value) => {
+            let s = ""
             for x in BUILT_INS {
                 if x.value == value { s.push("@builtin(${x.name}) ") }
             }
@@ -203,14 +198,14 @@ priv fn function_text(a: Ast, mut w: Printer, f: Function) {
 
 // ---------------------------------------------------------------- statements
 
-priv fn body_text(a: Ast, mut w: Printer, body: Run) {
+priv fn body_text(a: Ast, mut w: Printer, body: bnaga.Run) {
     w.indent += 1
     for i in 0..body.len { stmt(a, mut w, a.stmts[a.item(body, i).to_u64()].kind) }
     w.indent -= 1
 }
 
 /// `head {`, the body, and `tail`.
-priv fn braced(a: Ast, mut w: Printer, head: str, body: Run, tail: str) {
+priv fn braced(a: Ast, mut w: Printer, head: str, body: bnaga.Run, tail: str) {
     line(mut w, "$head{")
     body_text(a, mut w, body)
     line(mut w, tail)
@@ -300,7 +295,7 @@ priv fn simple(a: Ast, kind: StmtKind) -> str {
 // ---------------------------------------------------------------- expressions
 
 /// The expressions `run` lists, separated by commas.
-priv fn list(a: Ast, run: Run) -> str {
+priv fn list(a: Ast, run: bnaga.Run) -> str {
     let s = ""
     for i in 0..run.len {
         if i > 0 { s.push(", ") }

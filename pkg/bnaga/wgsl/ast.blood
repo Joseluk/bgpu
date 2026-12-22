@@ -7,13 +7,6 @@ namespace bnaga.wgsl
 @derive(Copy, Eq, Show) pub struct StmtId { pub ix: u32 }
 @derive(Copy, Eq, Show) pub struct LocalId { pub ix: u32 }
 
-/// A run of consecutive items in an arena.
-@derive(Copy, Eq, Show)
-pub struct Run {
-    pub start: u32 = 0
-    pub len: u32 = 0
-}
-
 /// A word where it is written.
 @derive(Copy, Eq, Show)
 pub struct Word {
@@ -29,7 +22,7 @@ pub struct Name {
     /// module is known.
     pub local: Option<LocalId>
     /// Template arguments: expression indices in [[Ast]]`.lists`.
-    pub args: Run
+    pub args: bnaga.Run
     pub args_span: bnaga.Span
 }
 
@@ -45,7 +38,7 @@ pub enum Expr {
     Deref(ExprId)
     Binary { op: bnaga.BinaryOp, left: ExprId, right: ExprId }
     /// A function call or a value constructor; only resolution can tell. `args` lie in `lists`.
-    Call { callee: NameId, args: Run }
+    Call { callee: NameId, args: bnaga.Run }
     Index { base: ExprId, index: ExprId }
     Member { base: ExprId, field: Word }
 }
@@ -66,19 +59,19 @@ pub struct Local {
 @derive(Copy)
 pub enum StmtKind {
     Local(LocalId)
-    Block(Run)
+    Block(bnaga.Run)
     /// An `else if` is a `reject` holding one `If`.
-    If { condition: ExprId, accept: Run, reject: Run }
+    If { condition: ExprId, accept: bnaga.Run, reject: bnaga.Run }
     /// `cases` holds indices into [[Ast]]`.cases`, in `lists`.
-    Switch { selector: ExprId, cases: Run }
-    Loop { body: Run, continuing: Run, break_if: Option<ExprId> }
-    While { condition: ExprId, body: Run }
-    For { init: Option<StmtId>, condition: Option<ExprId>, update: Option<StmtId>, body: Run }
+    Switch { selector: ExprId, cases: bnaga.Run }
+    Loop { body: bnaga.Run, continuing: bnaga.Run, break_if: Option<ExprId> }
+    While { condition: ExprId, body: bnaga.Run }
+    For { init: Option<StmtId>, condition: Option<ExprId>, update: Option<StmtId>, body: bnaga.Run }
     Break
     Continue
     Return(Option<ExprId>)
     Discard
-    Call { callee: NameId, args: Run }
+    Call { callee: NameId, args: bnaga.Run }
     Assign { target: ExprId, op: Option<bnaga.BinaryOp>, value: ExprId }
     Increment(ExprId)
     Decrement(ExprId)
@@ -97,7 +90,7 @@ pub struct Stmt {
 pub struct Case {
     /// `None` is `default`.
     pub value: Option<ExprId>
-    pub body: Run
+    pub body: bnaga.Run
     /// Whether the next case shares its body: `case 1, 2` is two cases.
     pub fall_through: bool
 }
@@ -105,7 +98,7 @@ pub struct Case {
 /// How a parameter, result or member meets the pipeline.
 @derive(Copy)
 pub enum Binding {
-    BuiltIn { value: bnaga.BuiltIn, invariant: bool }
+    BuiltIn(bnaga.BuiltIn)
     Location {
         location: ExprId
         interpolation: Option<bnaga.Interpolation>
@@ -147,9 +140,9 @@ pub struct EntryPoint {
 pub struct Function {
     pub name: Word
     /// In [[Ast]]`.params`.
-    pub params: Run
+    pub params: bnaga.Run
     pub result: Option<FnResult>
-    pub body: Run
+    pub body: bnaga.Run
     pub entry: Option<EntryPoint>
     /// The innermost diagnostic filter in force: an index into [[Ast]]`.filters`.
     pub filter: Option<u32>
@@ -159,7 +152,7 @@ pub struct Function {
 pub struct Global {
     pub name: Word
     /// The address space and access mode, as expression indices in `lists`.
-    pub space: Run
+    pub space: bnaga.Run
     pub group: Option<ExprId>
     pub binding: Option<ExprId>
     pub ty: Option<NameId>
@@ -190,14 +183,14 @@ pub struct Member {
     pub align: Option<ExprId>
     pub size: Option<ExprId>
     /// Doc comments, in [[Ast]]`.docs`.
-    pub docs: Run
+    pub docs: bnaga.Run
 }
 
 @derive(Copy)
 pub struct Struct {
     pub name: Word
     /// In [[Ast]]`.members`.
-    pub members: Run
+    pub members: bnaga.Run
 }
 
 @derive(Copy)
@@ -224,12 +217,9 @@ pub struct Decl {
     pub kind: DeclKind
     pub span: bnaga.Span
     /// The non-local names it uses, each once, in [[Ast]]`.deps`.
-    pub deps: Run
-    pub docs: Run
+    pub deps: bnaga.Run
+    pub docs: bnaga.Run
 }
-
-@derive(Copy, Eq, Show)
-pub enum Severity { Off, Info, Warning, Error }
 
 @derive(Copy, Eq, Show)
 pub enum FilterRule {
@@ -243,7 +233,7 @@ pub enum FilterRule {
 /// One `diagnostic(severity, rule)`, linked to the filter around it.
 @derive(Copy)
 pub struct Filter {
-    pub severity: Severity
+    pub severity: bnaga.Severity
     pub rule: FilterRule
     pub parent: Option<u32>
     pub span: bnaga.Span
@@ -279,7 +269,7 @@ pub struct Ast {
     pub filter: Option<u32> = .None
     pub docs: Vec<bnaga.Span> = []
     /// The module's own doc comments, in `docs`.
-    pub module_docs: Run = Run {}
+    pub module_docs: bnaga.Run = bnaga.Run {}
     /// Problems that do not stop the parse.
     pub warnings: Vec<Error> = []
 }
@@ -288,4 +278,10 @@ pub struct Ast {
 pub fn Ast.text(a: Ast, s: bnaga.Span) -> view str { a.src[s.start.to_u64()..s.end.to_u64()] }
 
 /// Item `i` of `run` in `lists`.
-pub fn Ast.item(a: Ast, run: Run, i: u32) -> u32 { a.lists[(run.start + i).to_u64()] }
+pub fn Ast.item(a: Ast, run: bnaga.Run, i: u32) -> u32 { a.lists[(run.start + i).to_u64()] }
+
+/// The word `sym` stands for.
+pub fn Ast.symbol(a: Ast, sym: u32) -> str {
+    if is_reserved(sym) { return RESERVED[sym.to_u64()].clone() }
+    a.text(a.symbols.first[sym.to_u64()]).to_owned()
+}

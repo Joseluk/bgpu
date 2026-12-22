@@ -45,13 +45,15 @@ priv fn chars_in(src: str, from: u64, to: u64) -> u64 {
 /// The error for a person: `path:line:col: error: message`, then each label under the source it
 /// points at, then the notes.
 pub fn Error.render(e: Error, src: str, path: str) -> str {
+    // An empty span is that of something the source does not spell out.
+    let labels = [l.clone() for l in e.labels if l.span != bnaga.Span {}]
     let out = path.clone()
-    if e.labels.len() > 0 {
-        let p = place_of(src, e.labels[0].span.start)
+    if labels.len() > 0 {
+        let p = place_of(src, labels[0].span.start)
         out.push(":${p.line}:${p.col}")
     }
     out.push(": error: ${e.message}\n")
-    for l in e.labels { out.push(snippet(src, l)) }
+    for l in labels { out.push(snippet(src, l)) }
     for n in e.notes { out.push("note: $n\n") }
     out
 }
@@ -94,6 +96,19 @@ priv fn printable(line: str) -> str {
 @cold
 priv fn error_at(span: bnaga.Span, message: str, label: str) -> Error {
     Error { message: message.clone(), labels: [Label { span, text: label.clone() }] }
+}
+
+/// Something at `at` needs `e`, which the module did not enable.
+@cold
+pub fn extension_off(e: Extension, at: bnaga.Span) -> Error {
+    let name = e.name()
+    let err = error_at(
+        at,
+        "the `$name` enable extension is not enabled",
+        "the `$name` \"Enable Extension\" is needed for this functionality, but it is not currently enabled.",
+    )
+    err.notes.push("You can enable this extension by adding `enable $name;` at the top of the shader, before any other items.")
+    err
 }
 
 /// `text` in quotes, with what a reader could not see spelled out.

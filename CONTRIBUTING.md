@@ -25,8 +25,8 @@ git -C ../wgpu checkout 33b2d00cee3e58fe2b210d24bb84b57aae3c8036
 sh tools/parity.sh ../wgpu
 ```
 
-It rebuilds every shader in naga's test suite from bgpu's syntax tree and checks that naga makes
-identical IR from both versions. If a difference from naga is intended, explain it in
+It runs both compilers over naga's test suite and checks that they build identical IR from every
+shader and report identical errors. If a difference from naga is intended, explain it in
 [`pkg/bnaga/README.md`](pkg/bnaga/README.md).
 
 ## Guidelines

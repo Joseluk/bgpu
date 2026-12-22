@@ -113,8 +113,9 @@ priv fn finish_binding(b: BindingAttrs, span: bnaga.Span) -> Option<Binding> fai
     }
     let extras = b.location.is_some() || b.interpolation.is_some() || b.sampling.is_some() || b.blend_src.is_some() || per_primitive
     if !extras {
-        if b.built_in is .Some(value) && (!invariant || value is .Position) {
-            return .Some(.BuiltIn { value, invariant })
+        if b.built_in is .Some(value) {
+            if value is .Position(_) { return .Some(.BuiltIn(.Position(invariant))) }
+            if !invariant { return .Some(.BuiltIn(value)) }
         }
         if b.built_in.is_none() && !invariant { return .None }
     }
@@ -140,7 +141,7 @@ priv fn varying_binding(mut p: Parser) -> Option<Binding> fails { Error } {
 priv fn diagnostic_control(mut p: Parser, start: u32) -> Filter fails { Error } {
     let _ = expect(mut p, '(')?
     let level = ident(mut p)?
-    let severity: Severity = match p.ast.text(level.span) {
+    let severity: bnaga.Severity = match p.ast.text(level.span) {
         "off" => .Off
         "info" => .Info
         "warning" => .Warning

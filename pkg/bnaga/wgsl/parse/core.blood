@@ -145,15 +145,7 @@ priv fn describe(c: u8) -> str {
 
 /// Fails unless the module enabled `e`.
 priv fn require(p: Parser, e: Extension, at: bnaga.Span) fails { Error } {
-    if p.ast.extensions.has(e) { return }
-    let name = e.name()
-    let err = error_at(
-        at,
-        "the `$name` enable extension is not enabled",
-        "the `$name` \"Enable Extension\" is needed for this functionality, but it is not currently enabled.",
-    )
-    err.notes.push("You can enable this extension by adding `enable $name;` at the top of the shader, before any other items.")
-    fail err
+    if !p.ast.extensions.has(e) { fail extension_off(e, at) }
 }
 
 /// Counts one more nested expression or statement, so hostile input cannot exhaust the stack.
@@ -171,22 +163,22 @@ priv fn leave(mut p: Parser) { p.depth -= 1 }
 // ---------------------------------------------------------------- lists
 
 /// Moves everything on `scratch` past `base` into `ast.lists`.
-priv fn commit(mut p: Parser, base: u64) -> Run {
-    let run = Run { start: p.ast.lists.len().to_u32(), len: (p.scratch.len() - base).to_u32() }
+priv fn commit(mut p: Parser, base: u64) -> bnaga.Run {
+    let run = bnaga.Run { start: p.ast.lists.len().to_u32(), len: (p.scratch.len() - base).to_u32() }
     for i in base..p.scratch.len() { p.ast.lists.push(p.scratch[i]) }
     p.scratch.truncate(base)
     run
 }
 
 /// Takes the doc comments right before the next token.
-priv fn take_docs(mut p: Parser) -> Run {
+priv fn take_docs(mut p: Parser) -> bnaga.Run {
     let start = p.ast.docs.len()
     while p.next_doc < p.docs.len() && p.docs[p.next_doc].before <= p.pos {
         let d = p.docs[p.next_doc]
         if d.before == p.pos && !d.module { p.ast.docs.push(d.span) }
         p.next_doc += 1
     }
-    Run { start: start.to_u32(), len: (p.ast.docs.len() - start).to_u32() }
+    bnaga.Run { start: start.to_u32(), len: (p.ast.docs.len() - start).to_u32() }
 }
 
 // ---------------------------------------------------------------- scopes

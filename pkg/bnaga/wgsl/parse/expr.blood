@@ -114,7 +114,8 @@ priv fn primary(mut p: Parser, t: Token) -> ExprId fails { Error } {
             check_number(p, t)?
             push_expr(mut p, .Number(t.aux), t.span())
         }
-        .String => push_expr(mut p, .Text(t.span()), t.span())
+        // The token leaves out the quotes.
+        .String => push_expr(mut p, .Text(t.span()), bnaga.Span { start: t.start - 1, end: t.end + 1 })
         .Word => word_expr(mut p, t)?
         _ => fail unexpected(p, t, "expression")
     }
@@ -180,8 +181,8 @@ priv fn type_name(mut p: Parser) -> NameId fails { Error } {
 }
 
 /// A template argument list, or an empty run when there is none.
-priv fn template_args(mut p: Parser) -> Run fails { Error } {
-    if !(peek(p).kind is .TemplateStart) { return Run {} }
+priv fn template_args(mut p: Parser) -> bnaga.Run fails { Error } {
+    if !(peek(p).kind is .TemplateStart) { return bnaga.Run {} }
     p.pos += 1
     let base = p.scratch.len()
     p.scratch.push(expression(mut p)?.ix)
@@ -196,7 +197,7 @@ priv fn template_args(mut p: Parser) -> Run fails { Error } {
 }
 
 /// `(` arguments `)`.
-priv fn arguments(mut p: Parser) -> Run fails { Error } {
+priv fn arguments(mut p: Parser) -> bnaga.Run fails { Error } {
     let _ = expect(mut p, '(')?
     let base = p.scratch.len()
     if !accept(mut p, ')') {
@@ -247,7 +248,7 @@ priv fn lhs_expression(mut p: Parser, t: Token, expected: str) -> ExprId fails {
     } else if t.kind is .Word {
         let w = Word { sym: t.aux, span: t.span() }
         let local = resolve(mut p, w)
-        p.ast.names.push(Name { word: w, local, args: Run {}, args_span: w.span })
+        p.ast.names.push(Name { word: w, local, args: bnaga.Run {}, args_span: w.span })
         let name = NameId { ix: (p.ast.names.len() - 1).to_u32() }
         let e = push_expr(mut p, .Name(name), w.span)
         postfix(mut p, t.start, e)?

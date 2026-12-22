@@ -8,7 +8,7 @@ priv fn module(mut p: Parser) fails { Error } {
         p.next_doc += 1
         docs += 1
     }
-    p.ast.module_docs = Run { start: 0, len: docs }
+    p.ast.module_docs = bnaga.Run { start: 0, len: docs }
     directives(mut p)?
     declaration(mut p)?
     while !(peek(p).kind is .End) { declaration(mut p)? }
@@ -243,7 +243,7 @@ priv fn declaration(mut p: Parser) fails { Error } {
         fail e
     }
     if kind is .Some(k) {
-        let run = Run { start: deps.to_u32(), len: (p.ast.deps.len() - deps).to_u32() }
+        let run = bnaga.Run { start: deps.to_u32(), len: (p.ast.deps.len() - deps).to_u32() }
         p.ast.decls.push(Decl { kind: k, span: span_from(p, t.start), deps: run, docs })
     }
 }
@@ -346,7 +346,7 @@ priv fn struct_decl(mut p: Parser) -> DeclKind fails { Error } {
         p.ast.members.push(m)
         ready = accept(mut p, ',')
     }
-    let members = Run { start: first.to_u32(), len: (p.ast.members.len() - first).to_u32() }
+    let members = bnaga.Run { start: first.to_u32(), len: (p.ast.members.len() - first).to_u32() }
     p.ast.structs.push(Struct { name, members })
     .Struct((p.ast.structs.len() - 1).to_u32())
 }
@@ -395,7 +395,7 @@ priv fn function(mut p: Parser, a: DeclAttrs) -> DeclKind fails { Error } {
         p.ast.params.push(Param { local, binding })
         ready = accept(mut p, ',')
     }
-    let params = Run { start: first.to_u32(), len: (p.ast.params.len() - first).to_u32() }
+    let params = bnaga.Run { start: first.to_u32(), len: (p.ast.params.len() - first).to_u32() }
     let result: Option<FnResult> = .None
     if peek(p).kind is .Arrow {
         p.pos += 1

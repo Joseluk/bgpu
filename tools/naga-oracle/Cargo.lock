@@ -195,6 +195,7 @@ version = "0.0.0"
 dependencies = [
  "bincode",
  "naga",
+ "serde",
 ]
 
 [[package]]
