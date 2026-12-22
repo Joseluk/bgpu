@@ -132,7 +132,7 @@ priv fn lower_local(mut l: Lower, index: u64, span: Span, in_loop: bool) fails {
     }
     // A value known in advance can initialize the variable itself, unless a loop must reset it.
     let early = if init is .Some(id) { !in_loop && !(known(l.b, id) is .Runtime) } else { false }
-    let v = push_local(mut l, .Some(word_text(l, d.name)), ty, if early { init } else { .None })
+    let v = push_local(mut l, .Some(word_text(l, d.name)), ty, if early { init } else { .None }, span)
     let id = add_apart(mut l, .LocalVariable(v), Span {})?
     finish_emit(mut l.b)
     l.locals[index] = .Some(LocalValue { place: Place { expr: id, reference: true } })
@@ -150,8 +150,8 @@ priv fn lower_local(mut l: Lower, index: u64, span: Span, in_loop: bool) fails {
     if value is .Some(e) { push_stmt(mut l.b, .Store { pointer: id, value: e }, span) }
 }
 
-priv fn push_local(mut l: Lower, move name: Option<str>, ty: TypeId, init: Option<ExprId>) -> LocalId {
-    l.b.f.locals.push(LocalVariable { name, ty, init })
+priv fn push_local(mut l: Lower, move name: Option<str>, ty: TypeId, init: Option<ExprId>, span: Span) -> LocalId {
+    l.b.f.locals.push(LocalVariable { name, ty, init, span })
     LocalId { ix: (l.b.f.locals.len() - 1).to_u32() }
 }
 

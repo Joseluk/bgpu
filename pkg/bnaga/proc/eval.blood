@@ -9,32 +9,37 @@ priv fn later(a: Known, b: Known) -> Known {
 }
 
 priv fn known_of(b: Builder, x: Expr) -> Known {
+    if in_function(b) { known_from(b.local.known, b.f.exprs.lists, x) } else { known_from(b.global.known, b.m.global_exprs.lists, x) }
+}
+
+/// When `x` is known, given when each expression of its arena is. `lists` holds the components.
+priv fn known_from(k: Vec<Known>, lists: Vec<ExprId>, x: Expr) -> Known {
     match x {
         .Literal(_) | .ZeroValue(_) | .Constant(_) => .Const
         .Override(_) => .Override
         .Compose { components, .. } => {
-            let k: Known = .Const
-            for c in parts(b, components) { k = later(k, known(b, c)) }
-            k
+            let all: Known = .Const
+            for i in components.start.to_u64()..(components.start + components.len).to_u64() { all = later(all, k[lists[i].ix.to_u64()]) }
+            all
         }
-        .Splat { value, .. } => known(b, value)
-        .AccessIndex { base, .. } => known(b, base)
-        .Access { base, index } => later(known(b, base), known(b, index))
-        .Swizzle { vector, .. } => known(b, vector)
-        .Unary { expr, .. } => known(b, expr)
-        .Binary { left, right, .. } => later(known(b, left), known(b, right))
+        .Splat { value, .. } => k[value.ix.to_u64()]
+        .AccessIndex { base, .. } => k[base.ix.to_u64()]
+        .Access { base, index } => later(k[base.ix.to_u64()], k[index.ix.to_u64()])
+        .Swizzle { vector, .. } => k[vector.ix.to_u64()]
+        .Unary { expr, .. } => k[expr.ix.to_u64()]
+        .Binary { left, right, .. } => later(k[left.ix.to_u64()], k[right.ix.to_u64()])
         .Math { arg, arg1, arg2, arg3, .. } => {
-            let k = known(b, arg)
-            if arg1 is .Some(a) { k = later(k, known(b, a)) }
-            if arg2 is .Some(a) { k = later(k, known(b, a)) }
-            if arg3 is .Some(a) { k = later(k, known(b, a)) }
-            k
+            let all = k[arg.ix.to_u64()]
+            if arg1 is .Some(a) { all = later(all, k[a.ix.to_u64()]) }
+            if arg2 is .Some(a) { all = later(all, k[a.ix.to_u64()]) }
+            if arg3 is .Some(a) { all = later(all, k[a.ix.to_u64()]) }
+            all
         }
-        .As { expr, .. } => known(b, expr)
-        .Bitcast { expr, .. } => known(b, expr)
-        .Select { condition, accept, reject } => later(known(b, condition), later(known(b, accept), known(b, reject)))
-        .Relational { argument, .. } => known(b, argument)
-        .ArrayLength(e) => known(b, e)
+        .As { expr, .. } => k[expr.ix.to_u64()]
+        .Bitcast { expr, .. } => k[expr.ix.to_u64()]
+        .Select { condition, accept, reject } => later(k[condition.ix.to_u64()], later(k[accept.ix.to_u64()], k[reject.ix.to_u64()]))
+        .Relational { argument, .. } => k[argument.ix.to_u64()]
+        .ArrayLength(e) => k[e.ix.to_u64()]
         _ => .Runtime
     }
 }

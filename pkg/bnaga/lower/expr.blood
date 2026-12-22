@@ -206,7 +206,7 @@ priv fn lower_logical(mut l: Lower, op: BinaryOp, a: ExprId, right: bnaga.wgsl.E
     let condition = if and { a } else { add(mut l, .Unary { op: .LogicalNot, expr: a }, span)? }
     let otherwise = add(mut l, .Literal(.Bool(!and)), span)?
     let ty = intern_type(mut l.b, .Scalar(BOOL), Span {})
-    let v = push_local(mut l, .None, ty, .None)
+    let v = push_local(mut l, .None, ty, .None, span)
     let pointer = add(mut l, .LocalVariable(v), span)?
     finish_emit(mut l.b)
     start_emit(mut l.b)

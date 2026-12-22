@@ -18,7 +18,7 @@ priv fn lower_decl(mut l: Lower, d: bnaga.wgsl.Decl) fails { bnaga.wgsl.Error } 
             }
             let space = var_space(l, v.space)?
             let memory: u8 = (if v.coherent { MEMORY_COHERENT } else { 0 }) | (if v.volatile { MEMORY_VOLATILE } else { 0 })
-            l.b.m.globals.push(GlobalVariable { name: .Some(word_text(l, v.name)), space, binding, ty, init, memory })
+            l.b.m.globals.push(GlobalVariable { name: .Some(word_text(l, v.name)), space, binding, ty, init, memory, span: d.span })
             l.decls[v.name.sym.to_u64()] = .Var(GlobalId { ix: (l.b.m.globals.len() - 1).to_u32() })
         }
         .Const(i) => {
@@ -26,7 +26,7 @@ priv fn lower_decl(mut l: Lower, d: bnaga.wgsl.Decl) fails { bnaga.wgsl.Error } 
             let explicit: Option<TypeId> = if c.ty is .Some(t) { .Some(lower_type(mut l, t, .None)?) } else { .None }
             let (ty, value) = type_and_init(mut l, c.name, .Some(c.init), explicit, true)?
             let .Some(init) = value else { return }
-            l.b.m.constants.push(Constant { name: .Some(word_text(l, c.name)), ty, init })
+            l.b.m.constants.push(Constant { name: .Some(word_text(l, c.name)), ty, init, span: d.span })
             l.decls[c.name.sym.to_u64()] = .Const(ConstId { ix: (l.b.m.constants.len() - 1).to_u32() })
         }
         .Override(i) => {
@@ -43,7 +43,7 @@ priv fn lower_decl(mut l: Lower, d: bnaga.wgsl.Decl) fails { bnaga.wgsl.Error } 
                 }
                 id = .Some(n.to_u16())
             }
-            l.b.m.overrides.push(Override { name: .Some(word_text(l, o.name)), id, ty, init })
+            l.b.m.overrides.push(Override { name: .Some(word_text(l, o.name)), id, ty, init, span: d.span })
             l.decls[o.name.sym.to_u64()] = .Override(OverrideId { ix: (l.b.m.overrides.len() - 1).to_u32() })
         }
         .Struct(i) => {
@@ -178,7 +178,7 @@ priv fn lower_struct(mut l: Lower, s: bnaga.wgsl.Struct, span: Span) -> TypeId f
 
 priv fn lower_function(mut l: Lower, index: u64, span: Span) fails { bnaga.wgsl.Error } {
     let f = l.a.functions[index].clone()
-    l.b.f = Function { name: .Some(word_text(l, f.name)), filter: f.filter }
+    l.b.f = Function { name: .Some(word_text(l, f.name)), filter: f.filter, span }
     l.b.local = Facts {}
     l.b.scratch.clear()
     l.named_at.clear()
@@ -317,44 +317,11 @@ priv fn global_named(l: Lower, w: bnaga.wgsl.Word) -> GlobalId fails { bnaga.wgs
     }
 }
 
-/// What a mesh shader's output variable says about the meshes it makes. Validation reports a
-/// malformed one.
+/// What a mesh shader's output variable says about the meshes it makes.
 priv fn mesh_stage(mut m: Module, g: GlobalId) -> MeshStageInfo {
-    let none = TypeId { ix: 0 }
-    let info = MeshStageInfo {
-        topology: .Triangles, max_vertices: 0, max_vertices_override: .None, max_primitives: 0, max_primitives_override: .None,
-        vertex_output_type: none, primitive_output_type: none, output_variable: g,
-    }
-    let vertices_late: Option<OverrideId> = .None
-    let primitives_late: Option<OverrideId> = .None
-    let .Struct { members, .. } = m.types.inner(m.globals[g.ix.to_u64()].ty) else { return info }
-    for i in 0..members.len {
-        let member = m.types.member(members, i)
-        let .Some(.BuiltIn(b)) = member.binding else { continue }
-        if !(b is .Vertices | .Primitives) { continue }
-        let .Array { base, size, .. } = m.types.inner(member.ty) else { continue }
-        let max: u32 = if size is .Constant(n) { n } else { 0 }
-        let late: Option<OverrideId> = if size is .Pending(o) { .Some(o) } else { .None }
-        if b is .Vertices {
-            info.max_vertices = max
-            info.vertex_output_type = base
-            vertices_late = late
-            continue
-        }
-        info.max_primitives = max
-        info.primitive_output_type = base
-        primitives_late = late
-        let .Struct { members: parts_, .. } = m.types.inner(base) else { continue }
-        for k in 0..parts_.len {
-            match m.types.member(parts_, k).binding {
-                .Some(.BuiltIn(.PointIndex)) => info.topology = .Points
-                .Some(.BuiltIn(.LineIndices)) => info.topology = .Lines
-                .Some(.BuiltIn(.TriangleIndices)) => info.topology = .Triangles
-                _ => {}
-            }
-        }
-    }
-    if vertices_late is .Some(o) { info.max_vertices_override = .Some(m.global_exprs.push(.Override(o), Span {})) }
-    if primitives_late is .Some(o) { info.max_primitives_override = .Some(m.global_exprs.push(.Override(o), Span {})) }
+    let info = mesh_stage_info(m, g)
+    let late = mesh_overrides(m, g)
+    if late[0] is .Some(o) { info.max_vertices_override = .Some(m.global_exprs.push(.Override(o), Span {})) }
+    if late[1] is .Some(o) { info.max_primitives_override = .Some(m.global_exprs.push(.Override(o), Span {})) }
     info
 }

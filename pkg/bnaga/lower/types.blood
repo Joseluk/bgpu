@@ -267,7 +267,7 @@ priv fn array_size(mut l: Lower, mut t: TemplateArgs) -> ArraySize fails { bnaga
     if !(kind is .Some(s) && s.kind is .Sint | .Uint) { fail not_a_const_integer(span) }
     let o = if l.b.m.global_exprs.get(id) is .Override(o) { o } else {
         let ty = register_type(mut l, id)?
-        l.b.m.overrides.push(Override { name: .None, id: .None, ty, init: .Some(id) })
+        l.b.m.overrides.push(Override { name: .None, id: .None, ty, init: .Some(id), span })
         OverrideId { ix: (l.b.m.overrides.len() - 1).to_u32() }
     }
     l.b.mode = old

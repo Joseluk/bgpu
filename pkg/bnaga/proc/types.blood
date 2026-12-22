@@ -2,7 +2,7 @@
 namespace bnaga
 
 /// A type an expression has: one the module stores, or one that needs no storage.
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, bind.Pack)
 pub enum Resolution {
     Stored(TypeId)
     Value(TypeInner)

@@ -1,8 +1,12 @@
 //! Compares error reports.
 
 use crate::shaders;
-use naga::front::wgsl::{parse_str, ParseError};
-use std::{collections::BTreeMap, fs, path::Path, process::ExitCode};
+use naga::{
+    front::wgsl::parse_str,
+    valid::{Capabilities, ValidationFlags, Validator},
+    Span,
+};
+use std::{collections::BTreeMap, error::Error, fs, path::Path, process::ExitCode};
 
 /// Writes every string literal in `tests` that looks like WGSL to `dir/TEST-N.wgsl`.
 pub fn extract(tests: &Path, dir: &Path) -> ExitCode {
@@ -72,12 +76,45 @@ fn cooked(src: &str) -> (String, usize) {
     (out, src.len())
 }
 
-pub fn compare(dir: &Path, report: &Path) -> ExitCode {
+/// An error of any stage.
+struct Report {
+    message: String,
+    labels: Vec<(Span, String)>,
+    notes: Vec<String>,
+}
+
+fn verdict(src: &str, capabilities: Capabilities) -> Option<Report> {
+    let module = match parse_str(src) {
+        Ok(m) => m,
+        Err(e) => {
+            return Some(Report {
+                message: e.message().into(),
+                labels: e.labels().map(|(span, text)| (span, text.into())).collect(),
+                notes: e.notes().map(str::to_string).collect(),
+            })
+        }
+    };
+    let e = Validator::new(ValidationFlags::all(), capabilities).validate(&module).err()?;
+    let mut notes = Vec::new();
+    let mut cause = e.as_inner().source();
+    while let Some(c) = cause {
+        notes.push(c.to_string());
+        cause = c.source();
+    }
+    Some(Report {
+        message: e.as_inner().to_string(),
+        // naga names its own Rust types here.
+        labels: e.spans().map(|(span, text)| (*span, text.replace("naga::ir::", ""))).collect(),
+        notes,
+    })
+}
+
+pub fn compare(dir: &Path, capabilities: Capabilities, report: &Path) -> ExitCode {
     let ours = split_report(&fs::read_to_string(report).expect("readable report"));
     let (mut same, mut bad) = (0, 0);
     for name in shaders(dir) {
         let src = fs::read_to_string(dir.join(&name)).unwrap();
-        let theirs = parse_str(&src).err().map(|e| render(&e, &src, &name));
+        let theirs = verdict(&src, capabilities).map(|e| render(&e, &src, &name));
         match (theirs, ours.get(&name)) {
             (None, None) => {}
             (Some(a), Some(b)) if a.trim_end() == b.trim_end() => same += 1,
@@ -110,14 +147,14 @@ fn split_report(text: &str) -> BTreeMap<String, String> {
 }
 
 /// `e` as bnaga prints its own errors. Like naga, it leaves out labels that point nowhere.
-fn render(e: &ParseError, src: &str, path: &str) -> String {
-    let labels: Vec<_> = e.labels().filter(|(span, _)| span.is_defined()).collect();
+fn render(e: &Report, src: &str, path: &str) -> String {
+    let labels: Vec<_> = e.labels.iter().filter(|(span, _)| span.is_defined()).collect();
     let mut out = path.to_string();
     if let Some((span, _)) = labels.first() {
         let l = span.location(src);
         out += &format!(":{}:{}", l.line_number, l.line_position);
     }
-    out += &format!(": error: {}\n", e.message());
+    out += &format!(": error: {}\n", e.message);
     for (span, text) in labels {
         let range = span.to_range().unwrap();
         let from = src[..range.start].rfind('\n').map_or(0, |i| i + 1);
@@ -129,7 +166,7 @@ fn render(e: &ParseError, src: &str, path: &str) -> String {
         let line: String = src[from..to].chars().filter(|c| *c != '\r').map(printable).collect();
         out += &format!("{gutter} |\n{number} | {line}\n{}\n", format!("{gutter} | {blank}{carets} {text}").trim_end());
     }
-    for note in e.notes() {
+    for note in &e.notes {
         out += &format!("note: {note}\n");
     }
     out

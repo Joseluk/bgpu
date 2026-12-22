@@ -26,7 +26,12 @@ echo "IR: bnaga builds what naga does."
 "$out/bnaga" ir "$out/ir" "$shaders"/*.wgsl
 oracle modules "$shaders" "$out/ir"
 
-echo "Errors: bnaga refuses what naga does, in the same words."
+echo "Validation: bnaga finds out what naga does."
+oracle info "$shaders" "$out/ir"
+
+echo "Errors: bnaga refuses what naga does, in the same words, with every capability and with none."
 oracle cases "$wgpu/naga/tests/naga/wgsl_errors.rs" "$out/errors"
-"$out/bnaga" check "$out"/errors/*.wgsl 2> "$out/errors.txt" || true
-oracle errors "$out/errors" "$out/errors.txt"
+"$out/bnaga" check "$out"/errors/*.wgsl 2> "$out/all.txt" || true
+oracle errors "$out/errors" all "$out/all.txt"
+"$out/bnaga" check --core "$out"/errors/*.wgsl 2> "$out/core.txt" || true
+oracle errors "$out/errors" core "$out/core.txt"

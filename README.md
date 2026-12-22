@@ -16,17 +16,17 @@ bgpu is a port of [wgpu](https://github.com/gfx-rs/wgpu) from Rust to
 against the original at every step.
 
 > [!WARNING]
-> bgpu is at an early stage. It translates WGSL to IR, but it cannot run a shader or draw anything
-> yet.
+> bgpu is at an early stage. It compiles and validates WGSL, but it cannot run a shader or draw
+> anything yet.
 
 ## Status
 
 The shader compiler comes first, because its output can be compared with naga's file by file.
 
-- **Done:** the WGSL front end. For each of the 201 shaders in naga's test suite it builds the same
-  IR as naga, byte for byte. It refuses the 230 invalid shaders in naga's error tests with the same
-  message, labels and notes.
-- **Next:** validation, then SPIR-V output.
+- **Done:** the WGSL front end and the validator. For each of the 201 shaders in naga's test suite
+  they build the same IR as naga, byte for byte, and find out the same about it. They refuse the
+  invalid shaders in naga's error tests with the same message, labels and notes.
+- **Next:** SPIR-V output.
 - **After that:** a Vulkan backend, first for compute and then for rendering, and windows.
 
 ## Getting started
@@ -39,7 +39,7 @@ blood test --release
 blood build bnaga_cli.main -o bnaga
 ```
 
-`bnaga check` compiles WGSL files to IR and reports the first error in each:
+`bnaga check` compiles and validates WGSL files, and reports the first error in each:
 
 ```console
 $ ./bnaga check triangle.wgsl

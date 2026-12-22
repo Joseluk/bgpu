@@ -2,29 +2,31 @@
 namespace bnaga_cli
 
 priv const USAGE: str = """
-usage: bnaga check FILE...
+usage: bnaga check [--core] FILE...
        bnaga print OUT_DIR FILE...
        bnaga ir OUT_DIR FILE...
 
-check   translates each WGSL file to IR and reports its first error
+check   compiles and validates each WGSL file, and reports its first error. --core allows only
+        what every implementation of WebGPU supports
 print   writes each one to OUT_DIR, as WGSL rebuilt from its syntax tree
-ir      writes the IR of each one to OUT_DIR/FILE.ir
+ir      writes the IR of each one to OUT_DIR/FILE.ir, and what validation finds to OUT_DIR/FILE.info
 """
 
 @derive(Copy)
-priv enum Command { Check, Print, Ir }
+priv enum Command { Check { capabilities: u64 }, Print, Ir }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let args = std.os.args()
+    let core = args.len() > 1 && args[0] == "check" && args[1] == "--core"
     let command: Option<Command> = if args.is_empty() { .None } else {
         match args[0] {
-            "check" => .Some(.Check)
+            "check" => .Some(.Check { capabilities: if core { bnaga.CAP_DEFAULT } else { bnaga.CAP_ALL } })
             "print" => .Some(.Print)
             "ir" => .Some(.Ir)
             _ => .None
         }
     }
-    let first: u64 = if command is .Some(.Check) { 1 } else { 2 }
+    let first: u64 = if command is .Some(.Check { .. }) && !core { 1 } else { 2 }
     if command is .Some(c) && args.len() > first {
         let failed: u8 = 0
         for i in first..args.len() {
@@ -65,6 +67,11 @@ priv fn run(c: Command, path: str, dir: str) -> bool needs { std.sys.Fs, std.sys
         }
         let module = try { bnaga.lower(ast)? } catch { e => return report(e, src, path) }
         if c is .Ir { std.sys.Fs.write("$to.ir", bnaga.pack_module(module))? }
+        let capabilities = if c is .Check { capabilities: k } { k } else { bnaga.CAP_ALL }
+        let info = try { bnaga.validate(module, bnaga.ValidationOptions { capabilities })? } catch {
+            e => return report(e.report(), src, path)
+        }
+        if c is .Ir { std.sys.Fs.write("$to.info", bnaga.pack_info(info))? }
         true
     } catch {
         std.sys.IoError { .. } => {

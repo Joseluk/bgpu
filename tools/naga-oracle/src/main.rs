@@ -2,17 +2,22 @@
 //! REBUILT with naga, and requires both to give the same IR, byte for byte.
 //!
 //! `naga-oracle modules ORIGINALS PACKED`: requires the IR bnaga packed for each `.wgsl`, in
-//! PACKED/NAME.ir, to be the IR naga builds. naga compacts its own, so it compacts ours first.
+//! PACKED/NAME.ir, to be the IR naga builds.
+//!
+//! `naga-oracle info ORIGINALS PACKED`: requires what bnaga found out while validating each `.wgsl`,
+//! in PACKED/NAME.info, to be what naga does.
 //!
 //! `naga-oracle cases WGSL_ERRORS_RS DIR`: writes each shader in naga's `wgsl_errors.rs` to a file
 //! in DIR.
 //!
-//! `naga-oracle errors DIR REPORT`: requires REPORT, what `bnaga check` printed for the shaders in
-//! DIR, to be naga's verdict on each, labels and notes included.
+//! `naga-oracle errors DIR all|core REPORT`: requires REPORT, what `bnaga check` printed for the
+//! shaders in DIR, to be naga's verdict on each, labels and notes included. `core` is for `--core`.
 
 mod errors;
 mod pack;
 
+use naga::valid::{Capabilities, ModuleInfo, ValidationFlags, Validator};
+use serde_json::Value;
 use std::{env, fs, path::Path, process::ExitCode};
 
 fn main() -> ExitCode {
@@ -20,10 +25,12 @@ fn main() -> ExitCode {
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["ir", originals, rebuilt] => ir(Path::new(originals), Path::new(rebuilt)),
         ["modules", originals, packed] => modules(Path::new(originals), Path::new(packed)),
+        ["info", originals, packed] => info(Path::new(originals), Path::new(packed)),
         ["cases", tests, dir] => errors::extract(Path::new(tests), Path::new(dir)),
-        ["errors", dir, report] => errors::compare(Path::new(dir), Path::new(report)),
+        ["errors", dir, "all", report] => errors::compare(Path::new(dir), Capabilities::all(), Path::new(report)),
+        ["errors", dir, "core", report] => errors::compare(Path::new(dir), Capabilities::default(), Path::new(report)),
         _ => {
-            eprintln!("usage: naga-oracle ir ORIGINALS REBUILT\n       naga-oracle modules ORIGINALS PACKED\n       naga-oracle cases WGSL_ERRORS_RS DIR\n       naga-oracle errors DIR REPORT");
+            eprintln!("usage: naga-oracle ir ORIGINALS REBUILT\n       naga-oracle modules ORIGINALS PACKED\n       naga-oracle cases WGSL_ERRORS_RS DIR\n       naga-oracle errors DIR all|core REPORT\n       naga-oracle info ORIGINALS PACKED");
             ExitCode::from(2)
         }
     }
@@ -70,10 +77,7 @@ fn modules(originals: &Path, packed: &Path) -> ExitCode {
             continue;
         };
         let problem = match (parse(&originals.join(&name)), pack::unpack::<naga::Module>(&ours)) {
-            (Ok(theirs), Ok(mut ours)) => {
-                naga::compact::compact(&mut ours, naga::compact::KeepUnused::Yes);
-                (bytes(&theirs) != bytes(&ours)).then(|| first_difference(&theirs, &ours))
-            }
+            (Ok(theirs), Ok(ours)) => (bytes(&theirs) != bytes(&ours)).then(|| first_difference(&theirs, &ours)),
             (Err(e), _) => Some(format!("naga refuses it: {e}")),
             (_, Err(e)) => Some(format!("unreadable: {e}")),
         };
@@ -87,6 +91,64 @@ fn modules(originals: &Path, packed: &Path) -> ExitCode {
     }
     println!("{same} identical, {bad} different, {missing} missing");
     ExitCode::from(u8::from(bad + missing > 0 || same == 0))
+}
+
+fn info(originals: &Path, packed: &Path) -> ExitCode {
+    let (mut same, mut bad) = (0, 0);
+    for name in shaders(originals) {
+        let Ok(module) = parse(&originals.join(&name)) else { continue };
+        let theirs = Validator::new(ValidationFlags::all(), Capabilities::all()).validate(&module);
+        let ours = fs::read(packed.join(format!("{name}.info"))).ok().map(|b| pack::unpack::<ModuleInfo>(&b));
+        let problem = match (theirs, ours) {
+            (Ok(a), Some(Ok(b))) => {
+                let (a, b) = (sorted(serde_json::to_value(&a).unwrap()), sorted(serde_json::to_value(&b).unwrap()));
+                difference("", &a, &b)
+            }
+            (Ok(_), None) => Some("bnaga refuses it".into()),
+            (Err(_), None) => None,
+            (Err(e), Some(_)) => Some(format!("only naga refuses it: {}", e.as_inner())),
+            (_, Some(Err(e))) => Some(format!("unreadable: {e}")),
+        };
+        match problem {
+            None => same += 1,
+            Some(p) => {
+                bad += 1;
+                println!("{name}: {p}");
+            }
+        }
+    }
+    println!("{same} identical, {bad} different");
+    ExitCode::from(u8::from(bad > 0 || same == 0))
+}
+
+/// `v` with its sets, which naga keeps in no order, sorted.
+fn sorted(mut v: Value) -> Value {
+    match &mut v {
+        Value::Array(items) => items.iter_mut().for_each(|x| *x = sorted(x.take())),
+        Value::Object(fields) => {
+            for (key, x) in fields.iter_mut() {
+                *x = sorted(x.take());
+                if let ("sampling" | "sampling_set", Value::Array(items)) = (key.as_str(), x) {
+                    items.sort_by_key(Value::to_string);
+                }
+            }
+        }
+        _ => {}
+    }
+    v
+}
+
+/// The first place where two values differ.
+fn difference(at: &str, a: &Value, b: &Value) -> Option<String> {
+    match (a, b) {
+        (Value::Array(x), Value::Array(y)) if x.len() == y.len() => {
+            x.iter().zip(y).enumerate().find_map(|(i, (x, y))| difference(&format!("{at}[{i}]"), x, y))
+        }
+        (Value::Object(x), Value::Object(y)) if x.keys().eq(y.keys()) => {
+            x.iter().find_map(|(k, x)| difference(&format!("{at}.{k}"), x, &y[k]))
+        }
+        _ => (a != b).then(|| format!("{at}: {a} against {b}")),
+    }
 }
 
 fn parse(path: &Path) -> Result<naga::Module, String> {

@@ -44,8 +44,14 @@ priv struct Lower {
     fault: EvalFault = .Other
 }
 
-/// The IR of a parsed module.
+/// The IR of a parsed module, without the types and expressions only its constants needed.
 pub fn lower(move a: bnaga.wgsl.Ast) -> Module fails { bnaga.wgsl.Error } {
+    let m = lower_all(move a)?
+    compact(mut m, true)
+    m
+}
+
+priv fn lower_all(move a: bnaga.wgsl.Ast) -> Module fails { bnaga.wgsl.Error } {
     let order = declaration_order(a)?
     let words = a.symbols.len()
     let names = a.locals.len()

@@ -148,11 +148,11 @@ pub struct FunctionResult {
     pub binding: Option<Binding>
 }
 
-@derive(bind.Pack)
 pub struct LocalVariable {
     pub name: Option<str>
     pub ty: TypeId
     pub init: Option<ExprId>
+    pub span: Span = Span {}
 }
 
 /// The source name of an expression's value.
@@ -172,12 +172,13 @@ pub struct Function {
     pub body: Body = Body {}
     /// An index into [[Module]]`.filters`.
     pub filter: Option<u32> = .None
+    pub span: Span = Span {}
 }
 
-@derive(Copy, bind.Pack)
+@derive(Copy, Eq, bind.Pack)
 pub enum MeshOutputTopology { Points, Lines, Triangles }
 
-@derive(Copy, bind.Pack)
+@derive(Copy, Eq, bind.Pack)
 pub struct MeshStageInfo {
     pub topology: MeshOutputTopology
     pub max_vertices: u32
@@ -207,26 +208,25 @@ pub struct EntryPoint {
     pub incoming_ray_payload: Option<GlobalId>
 }
 
-@derive(bind.Pack)
 pub struct Constant {
     pub name: Option<str>
     pub ty: TypeId
     /// In [[Module]]`.global_exprs`, as every `init` outside a function is.
     pub init: ExprId
+    pub span: Span = Span {}
 }
 
-@derive(bind.Pack)
 pub struct Override {
     pub name: Option<str>
     pub id: Option<u16>
     pub ty: TypeId
     pub init: Option<ExprId>
+    pub span: Span = Span {}
 }
 
 pub const MEMORY_COHERENT: u8 = 1
 pub const MEMORY_VOLATILE: u8 = 2
 
-@derive(bind.Pack)
 pub struct GlobalVariable {
     pub name: Option<str>
     pub space: AddressSpace
@@ -235,6 +235,7 @@ pub struct GlobalVariable {
     pub init: Option<ExprId>
     /// `MEMORY_*` bits.
     pub memory: u8
+    pub span: Span = Span {}
 }
 
 /// A struct WGSL predeclares as the result of a builtin function.
