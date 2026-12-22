@@ -7,13 +7,13 @@ namespace bnaga.wgsl
 pub fn lex(src: str, docs: bool) -> Tokens requires src.len() < 0xFFFF_FFFF {
     let b: [u8] = src
     let n = b.len()
-    let out = Tokens { toks: Vec.with_capacity<Token>(n / 4 + 1), numbers: [] }
+    let out = Tokens { toks: Vec.with_capacity<Token>(n / 4 + 1), numbers: [], symbols: new_symbols(), docs: [] }
     let tl = Templates { pending: [] }
     let at: u64 = 0
     while at < n {
         let c = b[at]
         if is_word_start_ascii(c) {
-            at = word_end(src, b, at + 1, mut out, at)
+            at = lex_word(src, b, at, at, HASH_SEED, mut out)
             tl.after_word = true
             continue
         }
@@ -152,21 +152,26 @@ priv fn is_word_start_ascii(c: u8) -> bool {
     (low >= 'a' && low <= 'z') || c == '_'
 }
 
-/// Pushes the word that began at `start` and is known up to `from`; answers its end.
-priv fn word_end(src: str, b: [u8], from: u64, mut out: Tokens, start: u64) -> u64 {
+/// Pushes the word that starts at `start`. Its bytes up to `from` are known to belong to it and
+/// hash to `h`; answers its end.
+priv fn lex_word(src: str, b: [u8], start: u64, from: u64, h: u32, mut out: Tokens) -> u64 {
     let i = from
+    let hash = h
     while i < b.len() {
         let c = b[i]
         if is_word_start_ascii(c) || is_dec(c) {
+            hash = hash_step(hash, c)
             i += 1
             continue
         }
         if c < 128 { break }
         let d = std.text.decode_char(src, i)
         if !xid_continue(d.c) { break }
+        for k in i..i + d.len { hash = hash_step(hash, b[k]) }
         i += d.len
     }
-    out.toks.push(Token { kind: .Word, start: start.to_u32(), end: i.to_u32() })
+    let sym = intern(mut out.symbols, b, start, i, hash)
+    out.toks.push(Token { kind: .Word, start: start.to_u32(), end: i.to_u32(), aux: sym })
     i
 }
 
@@ -176,7 +181,8 @@ priv fn lex_wide(src: str, b: [u8], at: u64, mut out: Tokens, mut tl: Templates)
     if is_wide_blank(d.c) { return at + d.len }
     if xid_start(d.c) {
         tl.after_word = true
-        return word_end(src, b, at + d.len, mut out, at)
+        let from = at + d.len
+        return lex_word(src, b, at, from, hash_bytes(b[at..from]), mut out)
     }
     tl.after_word = false
     out.toks.push(Token { kind: .Unknown, start: at.to_u32(), end: (at + d.len).to_u32() })
@@ -214,10 +220,9 @@ priv fn lex_comment(b: [u8], at: u64, docs: bool, mut out: Tokens) -> u64 {
     }
     if !docs { return end }
     let mark = byte_at(b, at + 2)
-    if mark == '!' {
-        out.toks.push(Token { kind: .ModuleDocComment, start: at.to_u32(), end: end.to_u32() })
-    } else if mark == b[at + 1] {
-        out.toks.push(Token { kind: .DocComment, start: at.to_u32(), end: end.to_u32() })
+    if mark == '!' || mark == b[at + 1] {
+        let span = bnaga.Span { start: at.to_u32(), end: end.to_u32() }
+        out.docs.push(Doc { span, module: mark == '!', before: out.toks.len().to_u32() })
     }
     end
 }

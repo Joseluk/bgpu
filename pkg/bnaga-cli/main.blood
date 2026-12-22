@@ -1,39 +1,60 @@
-/// `bnaga lex FILE...`: lexes each file and prints how many tokens it holds and how many are errors.
+/// The `bnaga` command line.
 namespace bnaga_cli
 
-@derive(Copy)
-priv struct Tally { tokens: u64 = 0, templates: u64 = 0, errors: u64 = 0 }
+priv const USAGE: str = """
+usage: bnaga check FILE...
+       bnaga print OUT_DIR FILE...
 
-priv fn tally(src: str) -> Tally {
-    let t = bnaga.wgsl.lex(src, false)
-    let sum = Tally { tokens: t.toks.len() - 1 }
-    for k in t.toks {
-        if k.kind is .TemplateStart { sum.templates += 1 }
-        if k.kind is .Unknown | .UnterminatedComment { sum.errors += 1 }
-    }
-    for n in t.numbers {
-        if n.kind is .Invalid | .NotRepresentable { sum.errors += 1 }
-    }
-    sum
-}
+check   parses each WGSL file and reports its first error
+print   also writes each one to OUT_DIR, as WGSL rebuilt from its syntax tree
+"""
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let args = std.os.args()
-    if args.len() < 2 || args[0] != "lex" {
-        std.sys.Stdio.eprintln("usage: bnaga lex FILE...")
+    let print = args.len() > 2 && args[0] == "print"
+    if !print && !(args.len() > 1 && args[0] == "check") {
+        std.sys.Stdio.eprintln(USAGE)
         return 2
     }
     let failed: u8 = 0
-    for i in 1..args.len() {
-        let line = try {
-            let t = tally(std.sys.Fs.read_text(args[i])?)
-            "${args[i]} tokens=${t.tokens} templates=${t.templates} errors=${t.errors}\n"
-        } catch {
-            std.sys.IoError { .. } => "${args[i]} unreadable\n"
-            std.Malformed { .. } => "${args[i]} is not UTF-8\n"
-        }
-        if line.ends_with("unreadable\n") || line.ends_with("UTF-8\n") { failed = 1 }
-        try { std.sys.Stdio.write_out(line)? } catch { std.sys.IoError { .. } => return 1 }
+    for i in (if print { 2u64 } else { 1u64 })..args.len() {
+        let out: Option<str> = if print { .Some(std.path.join(args[1], file_name(args[i]))) } else { .None }
+        if !run(args[i], out) { failed = 1 }
     }
     failed
+}
+
+/// What follows the last separator.
+priv fn file_name(path: str) -> str {
+    let at: u64 = 0
+    for i in 0..path.len() {
+        if path.byte(i) == '/' || path.byte(i) == '\\' { at = i + 1 }
+    }
+    let name: view str = path[at..]
+    name.to_owned()
+}
+
+/// Parses `path`, writing the rebuilt source to `out` if there is one. Answers whether it worked.
+priv fn run(path: str, out: Option<str>) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        let src = std.sys.Fs.read_text(path)?
+        let ast = try { bnaga.wgsl.parse(src, false)? } catch {
+            e => {
+                std.sys.Stdio.eprintln(e.render(src, path).trim())
+                return false
+            }
+        }
+        for w in ast.warnings { std.sys.Stdio.eprintln(w.render(src, path).trim()) }
+        if out is .Some(to) { std.sys.write_text(to, bnaga.wgsl.print(ast))? }
+        true
+    } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("$path: cannot be read or written")
+            false
+        }
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("$path: not UTF-8")
+            false
+        }
+    }
 }

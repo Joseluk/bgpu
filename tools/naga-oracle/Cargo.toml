@@ -1,0 +1,16 @@
+# Checks bnaga against the naga it is ported from. Not part of the Blood workspace.
+[package]
+name = "naga-oracle"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+bincode = { version = "2", features = ["serde"] }
+
+[dependencies.naga]
+git = "https://github.com/gfx-rs/wgpu"
+rev = "33b2d00cee3e58fe2b210d24bb84b57aae3c8036"
+features = ["wgsl-in", "serialize"]
+
+[workspace]

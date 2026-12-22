@@ -11,6 +11,7 @@ pub enum TokenKind {
     Attribute
     /// `aux` indexes [[Tokens]]`.numbers`.
     Number
+    /// `aux` is its symbol in [[Tokens]]`.symbols`.
     Word
     /// The span excludes the quotes.
     String
@@ -27,8 +28,6 @@ pub enum TokenKind {
     Arrow
     TemplateStart
     TemplateEnd
-    DocComment
-    ModuleDocComment
     UnterminatedComment
     /// A character no WGSL token starts with.
     Unknown
@@ -45,10 +44,24 @@ pub struct Token {
     pub aux: u32 = 0
 }
 
+pub fn Token.span(t: Token) -> bnaga.Span { bnaga.Span { start: t.start, end: t.end } }
+
+/// A doc comment, kept apart from the tokens so the parser never has to step over one.
+@derive(Copy, Eq, Show)
+pub struct Doc {
+    pub span: bnaga.Span
+    /// `//!` or `/*!`: it documents the module, not the next item.
+    pub module: bool
+    /// The token it comes before.
+    pub before: u32
+}
+
 /// A lexed module. `toks` always ends in one `End`.
 pub struct Tokens {
     pub toks: Vec<Token>
     pub numbers: Vec<Number>
+    pub symbols: Symbols
+    pub docs: Vec<Doc>
 }
 
 /// The type a numeric literal has, or why it has none.

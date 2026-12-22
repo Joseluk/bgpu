@@ -1,3 +1,4 @@
 .blood/
 target/
+tools/naga-oracle/target/
 *.exe

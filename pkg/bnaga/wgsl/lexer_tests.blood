@@ -9,8 +9,6 @@ priv fn show_token(src: str, t: Tokens, k: Token) -> str {
         .Number => show_number(t.numbers[k.aux.to_u64()])
         .TemplateStart => "<<<"
         .TemplateEnd => ">>>"
-        .DocComment => "doc($text)"
-        .ModuleDocComment => "moddoc($text)"
         .UnterminatedComment => "unclosed($text)"
         .Unknown => "unknown($text)"
         .Shift => "shift$text"
@@ -38,8 +36,12 @@ priv fn show_number(n: Number) -> str {
 priv fn tokens(src: str, docs: bool) -> str {
     let t = lex(src, docs)
     let parts: Vec<str> = []
-    for k in t.toks {
-        if !(k.kind is .End) { parts.push(show_token(src, t, k)) }
+    for i in 0..t.toks.len() {
+        for d in t.docs {
+            let text: view str = src[d.span.start.to_u64()..d.span.end.to_u64()]
+            if d.before == i { parts.push(if d.module { "moddoc($text)" } else { "doc($text)" }) }
+        }
+        if !(t.toks[i].kind is .End) { parts.push(show_token(src, t, t.toks[i])) }
     }
     std.text.join(parts, "|")
 }
@@ -161,4 +163,22 @@ test "module doc comments" {
 
 test "an unclosed block comment is one token" {
     assert plain("/** Unclosed Doc Comment") == "unclosed(/** Unclosed Doc Comment)"
+}
+
+test "a word has one symbol wherever it appears" {
+    let t = lex("foo fn Δ foo bar fn Δ return", false)
+    let syms: Vec<u32> = [k.aux for k in t.toks]
+    assert syms[0] == syms[3] && syms[2] == syms[6] && syms[1] == syms[5]
+    assert syms[1] == KW_FN && syms[7] == KW_RETURN
+    assert syms[0] != syms[4] && syms[0] != syms[2] && !is_reserved(syms[0])
+}
+
+test "symbols survive growing the table" {
+    let src = ""
+    for round in 0..2 {
+        for i in 0..2000 { src.push("w$i ") }
+    }
+    let t = lex(src, false)
+    for i in 0..2000 { assert t.toks[i].aux == t.toks[i + 2000].aux }
+    assert t.symbols.len() == RESERVED.len() + 2000
 }
