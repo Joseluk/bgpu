@@ -1,0 +1,4 @@
+/// bgpu: a GPU API in Blood, ported from wgpu.
+Workspace {
+    members: ["pkg/*"]
+}

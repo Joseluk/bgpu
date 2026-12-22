@@ -1,0 +1,12 @@
+bgpu
+Licensed under the Apache License, Version 2.0.
+
+This project is a port of wgpu and naga (https://github.com/gfx-rs/wgpu), by the gfx-rs developers,
+which are available under the MIT License or the Apache License, Version 2.0. bgpu uses them under
+the Apache License, Version 2.0.
+
+The tests in pkg/bnaga/wgsl/lexer_tests.blood are adapted from naga's.
+
+The tables in pkg/bnaga/wgsl/xid.blood are generated from the unicode-ident crate
+(https://github.com/dtolnay/unicode-ident), whose data comes from the Unicode Character Database,
+under the Unicode License v3 (https://www.unicode.org/license.txt).

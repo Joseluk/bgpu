@@ -1,0 +1,39 @@
+/// `bnaga lex FILE...`: lexes each file and prints how many tokens it holds and how many are errors.
+namespace bnaga_cli
+
+@derive(Copy)
+priv struct Tally { tokens: u64 = 0, templates: u64 = 0, errors: u64 = 0 }
+
+priv fn tally(src: str) -> Tally {
+    let t = bnaga.wgsl.lex(src, false)
+    let sum = Tally { tokens: t.toks.len() - 1 }
+    for k in t.toks {
+        if k.kind is .TemplateStart { sum.templates += 1 }
+        if k.kind is .Unknown | .UnterminatedComment { sum.errors += 1 }
+    }
+    for n in t.numbers {
+        if n.kind is .Invalid | .NotRepresentable { sum.errors += 1 }
+    }
+    sum
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() < 2 || args[0] != "lex" {
+        std.sys.Stdio.eprintln("usage: bnaga lex FILE...")
+        return 2
+    }
+    let failed: u8 = 0
+    for i in 1..args.len() {
+        let line = try {
+            let t = tally(std.sys.Fs.read_text(args[i])?)
+            "${args[i]} tokens=${t.tokens} templates=${t.templates} errors=${t.errors}\n"
+        } catch {
+            std.sys.IoError { .. } => "${args[i]} unreadable\n"
+            std.Malformed { .. } => "${args[i]} is not UTF-8\n"
+        }
+        if line.ends_with("unreadable\n") || line.ends_with("UTF-8\n") { failed = 1 }
+        try { std.sys.Stdio.write_out(line)? } catch { std.sys.IoError { .. } => return 1 }
+    }
+    failed
+}

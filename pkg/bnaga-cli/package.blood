@@ -1,0 +1,8 @@
+/// `bnaga`: the command line for the shader compiler.
+Package {
+    name: "bnaga-cli"
+    src: "."
+    entry: "bnaga_cli.main"
+    deps: [Dep { name: "bnaga" }]
+    caps: [.Env, .Fs, .Stdio]
+}
