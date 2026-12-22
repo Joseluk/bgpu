@@ -1,0 +1,226 @@
+/// Names for everything a shader declares, in back ends that write text.
+namespace bnaga.back
+
+/// The words a language gives a meaning to.
+pub struct Reserved {
+    /// In order, as `<` compares them.
+    pub words: Vec<str> = []
+    /// Words that only module scope may not use, in order.
+    pub shadowable: Vec<str> = []
+    /// Reserved however they are capitalized; here in lower case and in order.
+    pub any_case: Vec<str> = []
+    pub prefixes: Vec<str> = []
+}
+
+/// Makes names unique, and valid in the language of `reserved`.
+pub struct Namer {
+    priv reserved: Reserved
+    /// How many times each name has been asked for again.
+    priv used: Map<str, u32> = Map.new()
+    priv in_struct: bool = false
+}
+
+
+pub struct FunctionNames {
+    pub name: str
+    pub arguments: Vec<str> = []
+    pub locals: Vec<str> = []
+    /// By argument, for external textures: three planes and the parameters.
+    pub external: Map<u32, [str; 4]> = Map.new()
+}
+
+/// The names of a module's things, each list in the order of the module's.
+pub struct Names {
+    pub types: Vec<str> = []
+    /// In the order of [[bnaga.Types]]`.members`.
+    pub members: Vec<str> = []
+    pub functions: Vec<FunctionNames> = []
+    pub entry_points: Vec<FunctionNames> = []
+    pub globals: Vec<str> = []
+    /// By variable.
+    pub external_globals: Map<u32, [str; 4]> = Map.new()
+    pub constants: Vec<str> = []
+    pub overrides: Vec<str> = []
+}
+
+pub fn Names.ty(n: Names, id: bnaga.TypeId) -> view str { n.types[id.ix.to_u64()] }
+pub fn Names.global(n: Names, id: bnaga.GlobalId) -> view str { n.globals[id.ix.to_u64()] }
+pub fn Names.constant(n: Names, id: bnaga.ConstId) -> view str { n.constants[id.ix.to_u64()] }
+/// The name of member `i` of a struct, whose members are `members`.
+pub fn Names.member(n: Names, members: bnaga.Run, i: u32) -> view str { n.members[(members.start + i).to_u64()] }
+
+pub fn Names.of(n: Names, o: Owner) -> view FunctionNames {
+    match o {
+        .Function(f) => n.functions[f.ix.to_u64()]
+        .Entry(i) => n.entry_points[i.to_u64()]
+    }
+}
+
+/// Whether `list`, which is in order, has `word`.
+priv fn has_word(list: [str], word: str) -> bool {
+    let low: u64 = 0
+    let high = list.len()
+    while low < high {
+        let middle = (low + high) / 2
+        if list[middle] < word { low = middle + 1 } else { high = middle }
+    }
+    low < list.len() && list[low] == word
+}
+
+priv fn is_word_byte(c: u8) -> bool { c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' }
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+/// `u` and `n` in at least four hexadecimal digits, then an underscore.
+priv fn push_code(mut out: std.text.Builder, n: u32) {
+    out.push_byte('u')
+    let shift: u32 = if n > 0xFFFFF { 20 } else if n > 0xFFFF { 16 } else { 12 }
+    loop {
+        let d = (n >> shift & 15).to_u8()
+        out.push_byte(if d < 10 { '0' + d } else { 'a' + d - 10 })
+        if shift == 0 { break }
+        shift -= 4
+    }
+    out.push_byte('_')
+}
+
+/// `label` as an identifier that does not end in an underscore, which is how numbers are added.
+priv fn sanitize(label: str, prefixes: [str]) -> str {
+    let start: u64 = 0
+    let end = label.len()
+    while start < end && is_digit(label.byte(start)) { start += 1 }
+    while end > start && label.byte(end - 1) == '_' { end -= 1 }
+    let clean = end > start
+    for i in start..end {
+        let c = label.byte(i)
+        if !is_word_byte(c) || c == '_' && i + 1 < end && label.byte(i + 1) == '_' { clean = false }
+    }
+    let out = std.text.Builder.new()
+    if clean { out.push_str(label[start..end]) } else {
+        for c in label[start..end].chars() {
+            let n: u32 = c
+            let at_underscore = out.len() > 0 && out.byte(out.len() - 1) == '_'
+            if n == ':' || n == '<' || n == '>' || n == ',' || n == '_' {
+                if !at_underscore { out.push_byte('_') }
+            } else if n < 0x80 && is_word_byte(n.to_u8()) { out.push_byte(n.to_u8()) } else {
+                if out.len() > 0 && !at_underscore { out.push_byte('_') }
+                push_code(mut out, n)
+            }
+        }
+    }
+    let last = out.len()
+    while last > 0 && out.byte(last - 1) == '_' { last -= 1 }
+    out.truncate(last)
+    let made = if last == 0 { "unnamed" } else { out.finish() }
+    for p in prefixes { if made.starts_with(p) { return "gen_$made" } }
+    made
+}
+
+pub fn Namer.new(move reserved: Reserved) -> Namer { Namer { reserved } }
+
+/// A name like `label` that nothing else has.
+pub fn Namer.call(mut n: Namer, label: str) -> str {
+    let base = sanitize(label, n.reserved.prefixes)
+    if n.used.lookup(base) is .Some(count) {
+        let _ = n.used.insert(base.clone(), count + 1)
+        return "${base}_${count + 1}"
+    }
+    let name = if n.taken(base) { "${base}_" } else { base.clone() }
+    let _ = n.used.insert(base, 0)
+    name
+}
+
+/// Whether `name` cannot be used as it is.
+priv fn Namer.taken(n: Namer, name: str) -> bool {
+    // A number at the end could be mistaken for one of ours.
+    if is_digit(name.byte(name.len() - 1)) || has_word(n.reserved.words, name) { return true }
+    if !n.in_struct && has_word(n.reserved.shadowable, name) { return true }
+    has_word(n.reserved.any_case, std.text.ascii_lower_str(name))
+}
+
+pub fn Namer.call_or(mut n: Namer, label: Option<str>, fallback: str) -> str {
+    if label is .Some(l) { n.call(l) } else { n.call(fallback) }
+}
+
+priv fn Namer.external(mut n: Namer, base: str) -> [str; 4] {
+    let y = n.call("${base}__plane0")
+    let u = n.call("${base}__plane1")
+    let v = n.call("${base}__plane2")
+    let params = n.call("${base}__params")
+    [y, u, v, params]
+}
+
+priv fn Namer.function(mut n: Namer, m: bnaga.Module, f: bnaga.Function, move name: str, entry: bool) -> FunctionNames {
+    let out = FunctionNames { name }
+    for i in 0..f.arguments.len() {
+        let a = f.arguments[i]
+        out.arguments.push(n.call_or(a.name, "param"))
+        if !entry && m.types.inner(a.ty).is_external_image() { let _ = out.external.insert(i.to_u32(), n.external(a.name ?? "param")) }
+    }
+    for v in f.locals { out.locals.push(n.call_or(v.name, "local")) }
+    out
+}
+
+/// What the result type of an entry point is called if it has no name.
+priv fn result_label(m: bnaga.Module, ty: bnaga.TypeId) -> view str {
+    let label: view str = "type"
+    if !(m.types.inner(ty) is .Struct { .. }) { return label }
+    for e in m.entry_points {
+        if !(e.function.result is .Some(r) && r.ty == ty) { continue }
+        match e.stage {
+            .Vertex => label = "VertexOutput"
+            .Fragment => label = "FragmentOutput"
+            .Compute => label = "ComputeOutput"
+            _ => {}
+        }
+    }
+    label
+}
+
+/// Names everything in `m`.
+pub fn Namer.name_module(mut n: Namer, m: bnaga.Module) -> Names {
+    let out = Names { members: Vec.filled(m.types.members.len(), "") }
+    n.used = Map.new()
+    for i in 0..m.types.items.len() {
+        let t = m.types.items[i]
+        out.types.push(if t.name is .Some(name) { n.call(name) } else { n.call(result_label(m, bnaga.TypeId { ix: i.to_u32() })) })
+        let .Struct { members, .. } = t.inner else { continue }
+        // Members only have to differ from each other.
+        let outer = std.mem.replace(mut n.used, Map.new())
+        n.in_struct = true
+        for k in 0..members.len { out.members[(members.start + k).to_u64()] = n.call_or(m.types.member(members, k).name, "member") }
+        n.in_struct = false
+        n.used = outer
+    }
+    for e in m.entry_points {
+        let name = n.call(e.name)
+        out.entry_points.push(n.function(m, e.function, name, true))
+    }
+    for f in m.functions {
+        let name = n.call_or(f.name, "function")
+        out.functions.push(n.function(m, f, name, false))
+    }
+    for i in 0..m.globals.len() {
+        let v = m.globals[i]
+        out.globals.push(n.call_or(v.name, "global"))
+        if m.types.inner(v.ty).is_external_image() { let _ = out.external_globals.insert(i.to_u32(), n.external(v.name ?? "global")) }
+    }
+    for c in m.constants { out.constants.push(if c.name is .Some(name) { n.call(name) } else { n.call("const_${out.ty(c.ty)}") }) }
+    for o in m.overrides { out.overrides.push(if o.name is .Some(name) { n.call(name) } else { n.call("override_${out.ty(o.ty)}") }) }
+    out
+}
+
+test "names are unique and valid" {
+    let n = Namer.new(Reserved { words: ["break", "float", "while"], shadowable: ["vec2f"], any_case: ["pass"], prefixes: ["gl_"] })
+    assert n.call("x") == "x"
+    assert n.call("x") == "x_1"
+    assert n.call("x1") == "x1_"
+    assert n.call("__x") == "_x"
+    assert n.call("1___x") == "_x_1"
+    assert n.call("float") == "float_"
+    assert n.call("vec2f") == "vec2f_"
+    assert n.call("PaSs") == "PaSs_"
+    assert n.call("gl_x") == "gen_gl_x"
+    assert n.call("a::b<c, d>") == "a_b_c_u0020_d"
+    assert n.call("___") == "unnamed"
+    assert n.call("é") == "u00e9_"
+}

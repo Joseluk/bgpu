@@ -13,10 +13,14 @@
 //! `naga-oracle cases WGSL_ERRORS_RS DIR`: writes each shader in naga's `wgsl_errors.rs` to a file
 //! in DIR.
 //!
+//! `naga-oracle options SHADERS DIR`: writes the options of each of naga's tests, NAME.toml, to
+//! DIR/NAME.json, which `bnaga-parity` can read. A test without options gives `{}`.
+//!
 //! `naga-oracle errors DIR all|core REPORT`: requires REPORT, what `bnaga check` printed for the
 //! shaders in DIR, to be naga's verdict on each, labels and notes included. `core` is for `--core`.
 
 mod errors;
+mod options;
 mod pack;
 
 use naga::back::{
@@ -34,11 +38,12 @@ fn main() -> ExitCode {
         ["modules", originals, packed] => modules(Path::new(originals), Path::new(packed)),
         ["info", originals, packed] => info(Path::new(originals), Path::new(packed)),
         ["specialized", originals, packed] => specialized(Path::new(originals), Path::new(packed)),
+        ["options", shaders, dir] => options::convert(Path::new(shaders), Path::new(dir)),
         ["cases", tests, dir] => errors::extract(Path::new(tests), Path::new(dir)),
         ["errors", dir, "all", report] => errors::compare(Path::new(dir), Capabilities::all(), Path::new(report)),
         ["errors", dir, "core", report] => errors::compare(Path::new(dir), Capabilities::default(), Path::new(report)),
         _ => {
-            eprintln!("usage: naga-oracle ir ORIGINALS REBUILT\n       naga-oracle modules ORIGINALS PACKED\n       naga-oracle cases WGSL_ERRORS_RS DIR\n       naga-oracle errors DIR all|core REPORT\n       naga-oracle info ORIGINALS PACKED\n       naga-oracle specialized ORIGINALS PACKED");
+            eprintln!("usage: naga-oracle ir ORIGINALS REBUILT\n       naga-oracle modules ORIGINALS PACKED\n       naga-oracle cases WGSL_ERRORS_RS DIR\n       naga-oracle errors DIR all|core REPORT\n       naga-oracle info ORIGINALS PACKED\n       naga-oracle specialized ORIGINALS PACKED\n       naga-oracle options SHADERS DIR");
             ExitCode::from(2)
         }
     }

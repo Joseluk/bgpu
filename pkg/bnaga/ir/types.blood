@@ -1,7 +1,7 @@
 /// IR types. Each distinct type is stored once, so two types are equal when their ids are.
 namespace bnaga
 
-@derive(Copy, Eq, Show, bind.Pack)
+@derive(Copy, Eq, Hash, Show, bind.Pack)
 pub enum VectorSize { Bi, Tri, Quad }
 
 pub fn VectorSize.count(s: VectorSize) -> u32 {
@@ -12,19 +12,19 @@ pub fn VectorSize.from_count(n: u32) -> VectorSize {
     match n { 2 => .Bi, 3 => .Tri, _ => .Quad }
 }
 
-@derive(Copy, Eq, Show, bind.Pack)
+@derive(Copy, Eq, Hash, Show, bind.Pack)
 pub enum CooperativeSize { Eight, Sixteen }
 
 pub fn CooperativeSize.count(s: CooperativeSize) -> u32 { if s is .Eight { 8 } else { 16 } }
 
-@derive(Copy, Eq, Show, bind.Pack)
+@derive(Copy, Eq, Hash, Show, bind.Pack)
 pub enum CooperativeRole { A, B, C }
 
-@derive(Copy, Eq, Show, bind.Pack)
+@derive(Copy, Eq, Hash, Show, bind.Pack)
 pub enum ScalarKind { Sint, Uint, Float, Bool, AbstractInt, AbstractFloat }
 
 /// A number type; `width` is in bytes.
-@derive(Copy, Eq, Show, bind.Pack)
+@derive(Copy, Eq, Hash, Show, bind.Pack)
 pub struct Scalar {
     pub kind: ScalarKind
     pub width: u8

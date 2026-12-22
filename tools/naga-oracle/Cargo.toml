@@ -9,10 +9,18 @@ publish = false
 bincode = { version = "2", features = ["serde"] }
 serde = "1"
 serde_json = "1"
+toml = "1"
 
 [dependencies.naga]
 git = "https://github.com/gfx-rs/wgpu"
 rev = "33b2d00cee3e58fe2b210d24bb84b57aae3c8036"
-features = ["wgsl-in", "spv-out", "serialize", "deserialize"]
+features = [
+    "wgsl-in", "spv-in", "glsl-in", "wgsl-out", "spv-out", "msl-out", "hlsl-out", "glsl-out", "serialize", "deserialize",
+]
+
+# Reads the options in the `.toml` next to each of naga's tests.
+[dependencies.naga-test]
+git = "https://github.com/gfx-rs/wgpu"
+rev = "33b2d00cee3e58fe2b210d24bb84b57aae3c8036"
 
 [workspace]

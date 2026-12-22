@@ -12,7 +12,8 @@ mkdir -p "$out/rebuilt" "$out/ir" "$out/errors"
 # Uses the naga in the checkout instead of downloading it again.
 oracle() {
     cargo run --release --quiet --manifest-path tools/naga-oracle/Cargo.toml \
-        --config "patch.\"https://github.com/gfx-rs/wgpu\".naga.path=\"$wgpu/naga\"" -- "$@"
+        --config "patch.\"https://github.com/gfx-rs/wgpu\".naga.path=\"$wgpu/naga\"" \
+        --config "patch.\"https://github.com/gfx-rs/wgpu\".naga-test.path=\"$wgpu/naga-test\"" -- "$@"
 }
 shaders=$wgpu/naga/tests/in/wgsl
 

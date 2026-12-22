@@ -16,14 +16,14 @@ pub struct Run {
     pub len: u32 = 0
 }
 
-@derive(Copy, Eq, Show, bind.Pack) pub struct TypeId { pub ix: u32 }
-@derive(Copy, Eq, Show, bind.Pack) pub struct ExprId { pub ix: u32 }
-@derive(Copy, Eq, Show, bind.Pack) pub struct ConstId { pub ix: u32 }
-@derive(Copy, Eq, Show, bind.Pack) pub struct OverrideId { pub ix: u32 }
-@derive(Copy, Eq, Show, bind.Pack) pub struct GlobalId { pub ix: u32 }
-@derive(Copy, Eq, Show, bind.Pack) pub struct LocalId { pub ix: u32 }
-@derive(Copy, Eq, Show, bind.Pack) pub struct FnId { pub ix: u32 }
-@derive(Copy, Eq, Show, bind.Pack) pub struct StmtId { pub ix: u32 }
+@derive(Copy, Eq, Hash, Show, bind.Pack) pub struct TypeId { pub ix: u32 }
+@derive(Copy, Eq, Hash, Show, bind.Pack) pub struct ExprId { pub ix: u32 }
+@derive(Copy, Eq, Hash, Show, bind.Pack) pub struct ConstId { pub ix: u32 }
+@derive(Copy, Eq, Hash, Show, bind.Pack) pub struct OverrideId { pub ix: u32 }
+@derive(Copy, Eq, Hash, Show, bind.Pack) pub struct GlobalId { pub ix: u32 }
+@derive(Copy, Eq, Hash, Show, bind.Pack) pub struct LocalId { pub ix: u32 }
+@derive(Copy, Eq, Hash, Show, bind.Pack) pub struct FnId { pub ix: u32 }
+@derive(Copy, Eq, Hash, Show, bind.Pack) pub struct StmtId { pub ix: u32 }
 
 @derive(Copy, Eq, Show, bind.Pack)
 pub enum ShaderStage {
