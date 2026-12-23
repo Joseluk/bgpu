@@ -17,7 +17,7 @@ pub linear struct RenderBundleEncoder {
     priv label: str
     /// Its number for the clock of the device.
     priv number: u64
-    /// It could not be made, and that was told. Nothing is taken down.
+    /// It could not be made. Nothing is taken down.
     priv is_dead: bool
     priv target: BundleTarget
     priv error: Option<RenderBundleError> = .None
@@ -31,8 +31,10 @@ priv struct FreshBundle { number: u64, seen: u64, target: Option<BundleTarget> }
 
 pub fn Device.create_render_bundle_encoder(d: Device, desc: RenderBundleEncoderDescriptor) -> RenderBundleEncoder needs { bgpu_hal.Gpu } {
     let fresh = std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> FreshBundle { open_bundle(mut l.state.slot[0], desc) })
+    // wgpu forgets the label of one that is of no use.
+    let label = if fresh.target.is_none() { "" } else { desc.label.to_owned() }
     RenderBundleEncoder {
-        link: d.link.share(), label: desc.label.to_owned(), number: fresh.number, is_dead: fresh.target.is_none(), target: fresh.target ?? BundleTarget {}, r: RenderRecorder { seen: fresh.seen },
+        link: d.link.share(), label, number: fresh.number, is_dead: fresh.target.is_none(), target: fresh.target ?? BundleTarget {}, r: RenderRecorder { seen: fresh.seen },
     }
 }
 
@@ -86,30 +88,44 @@ priv fn close_bundle_encoder(mut s: State, mut g: Gear, number: u64) needs { bgp
     unpark(mut s, mut g)
 }
 
-@inline priv fn RenderBundleEncoder.takes(e: RenderBundleEncoder) -> bool { !e.is_dead && e.error.is_none() }
+/// Whether commands are being taken down. If the encoder could not be made that is an error each time.
+@inline
+priv fn RenderBundleEncoder.takes(e: RenderBundleEncoder, scope: PassErrorScope, fn_ident: str) -> bool {
+    if e.is_dead {
+        e.refuse(scope, fn_ident)
+        return false
+    }
+    e.error.is_none()
+}
+
+@cold
+priv fn RenderBundleEncoder.refuse(e: RenderBundleEncoder, scope: PassErrorScope, fn_ident: str) {
+    let label = e.label.clone()
+    std.sync.Shared.with_mutex(e.link.locked, |mut l: Locked| { l.state.slot[0].handle_error(.PassState(PassStateError { scope, inner: .Ended }), label, fn_ident) })
+}
 
 @inline
-pub fn RenderBundleEncoder.set_pipeline(mut e: RenderBundleEncoder, pipeline: RenderPipelineId) { if e.takes() && !e.r.is_pipeline_set(pipeline) { e.r.set_pipeline(e.link, pipeline) } }
+pub fn RenderBundleEncoder.set_pipeline(mut e: RenderBundleEncoder, pipeline: RenderPipelineId) { if e.takes(.SetPipelineRender, "RenderBundleEncoder::set_pipeline") && !e.r.is_pipeline_set(pipeline) { e.r.set_pipeline(e.link, pipeline) } }
 
 /// Without a group it takes away the one there is.
 @inline
 pub fn RenderBundleEncoder.set_bind_group(mut e: RenderBundleEncoder, index: u32, group: Option<BindGroupId>, dynamic_offsets: [u32]) {
-    if e.takes() { e.r.set_bind_group(e.link, index, group, dynamic_offsets) }
+    if e.takes(.SetBindGroup, "RenderBundleEncoder::set_bind_group") { e.r.set_bind_group(e.link, index, group, dynamic_offsets) }
 }
 
 /// Without a buffer it takes away the one there is, and without a size it takes all from `offset` on.
 @inline
 pub fn RenderBundleEncoder.set_vertex_buffer(mut e: RenderBundleEncoder, slot: u32, buffer: Option<BufferId>, offset: u64, size: Option<u64>) {
-    if e.takes() { e.r.set_vertex_buffer(e.link, slot, buffer, offset, size) }
+    if e.takes(.SetVertexBuffer, "RenderBundleEncoder::set_vertex_buffer") { e.r.set_vertex_buffer(e.link, slot, buffer, offset, size) }
 }
 
 pub fn RenderBundleEncoder.set_index_buffer(mut e: RenderBundleEncoder, buffer: BufferId, format: bgpu_types.IndexFormat, offset: u64, size: Option<u64>) {
-    if e.takes() { e.r.set_index_buffer(e.link, buffer, format, offset, size) }
+    if e.takes(.SetIndexBuffer, "RenderBundleEncoder::set_index_buffer") { e.r.set_index_buffer(e.link, buffer, format, offset, size) }
 }
 
 /// `offset` and the length of `data` are in bytes, and multiples of 4.
 pub fn RenderBundleEncoder.set_immediates(mut e: RenderBundleEncoder, offset: u32, data: [u8]) {
-    if !e.takes() { return }
+    if !e.takes(.SetImmediate, "RenderBundleEncoder::set_immediates") { return }
     if data.len() % 4 != 0 {
         e.error = .Some(RenderBundleError { scope: .SetImmediate, inner: .RenderCommand(.ImmediateData(.SizeUnaligned(data.len()))) })
         return
@@ -119,20 +135,20 @@ pub fn RenderBundleEncoder.set_immediates(mut e: RenderBundleEncoder, offset: u3
 
 @inline
 pub fn RenderBundleEncoder.draw(mut e: RenderBundleEncoder, vertices: u32, instances: u32, first_vertex: u32, first_instance: u32) {
-    if e.takes() { e.r.push(e.link, .Draw { first_vertex, vertices, first_instance, instances }) }
+    if e.takes(.Draw { kind: .Draw, family: .Draw }, "RenderBundleEncoder::draw") { e.r.push(e.link, .Draw { first_vertex, vertices, first_instance, instances }) }
 }
 
 @inline
 pub fn RenderBundleEncoder.draw_indexed(mut e: RenderBundleEncoder, indices: u32, instances: u32, first_index: u32, base_vertex: i32, first_instance: u32) {
-    if e.takes() { e.r.push(e.link, .DrawIndexed { first_index, indices, base_vertex, first_instance, instances }) }
+    if e.takes(.Draw { kind: .Draw, family: .DrawIndexed }, "RenderBundleEncoder::draw_indexed") { e.r.push(e.link, .DrawIndexed { first_index, indices, base_vertex, first_instance, instances }) }
 }
 
-pub fn RenderBundleEncoder.draw_indirect(mut e: RenderBundleEncoder, buffer: BufferId, offset: u64) { if e.takes() { e.r.draw_indirect(e.link, buffer, offset, 1, .Draw, false) } }
-pub fn RenderBundleEncoder.draw_indexed_indirect(mut e: RenderBundleEncoder, buffer: BufferId, offset: u64) { if e.takes() { e.r.draw_indirect(e.link, buffer, offset, 1, .DrawIndexed, false) } }
+pub fn RenderBundleEncoder.draw_indirect(mut e: RenderBundleEncoder, buffer: BufferId, offset: u64) { if e.takes(.Draw { kind: .DrawIndirect, family: .Draw }, "RenderBundleEncoder::draw_indirect") { e.r.draw_indirect(e.link, buffer, offset, 1, .Draw, false) } }
+pub fn RenderBundleEncoder.draw_indexed_indirect(mut e: RenderBundleEncoder, buffer: BufferId, offset: u64) { if e.takes(.Draw { kind: .DrawIndirect, family: .DrawIndexed }, "RenderBundleEncoder::draw_indexed_indirect") { e.r.draw_indirect(e.link, buffer, offset, 1, .DrawIndexed, false) } }
 
-pub fn RenderBundleEncoder.push_debug_group(mut e: RenderBundleEncoder, label: str) { if e.takes() { e.r.push_group(e.link, label) } }
-pub fn RenderBundleEncoder.pop_debug_group(mut e: RenderBundleEncoder) { if e.takes() { e.r.push(e.link, .PopGroup) } }
-pub fn RenderBundleEncoder.insert_debug_marker(mut e: RenderBundleEncoder, label: str) { if e.takes() { e.r.add_marker(e.link, label) } }
+pub fn RenderBundleEncoder.push_debug_group(mut e: RenderBundleEncoder, label: str) { if e.takes(.PushDebugGroup, "RenderBundleEncoder::push_debug_group") { e.r.push_group(e.link, label) } }
+pub fn RenderBundleEncoder.pop_debug_group(mut e: RenderBundleEncoder) { if e.takes(.PopDebugGroup, "RenderBundleEncoder::pop_debug_group") { e.r.push(e.link, .PopGroup) } }
+pub fn RenderBundleEncoder.insert_debug_marker(mut e: RenderBundleEncoder, label: str) { if e.takes(.InsertDebugMarker, "RenderBundleEncoder::insert_debug_marker") { e.r.add_marker(e.link, label) } }
 
 /// Checks everything, once for all the times it will run. `label` is that of the bundle.
 pub fn RenderBundleEncoder.finish(move e: RenderBundleEncoder, label: str) -> RenderBundleId needs { bgpu_hal.Gpu, std.Log } {
@@ -148,11 +164,12 @@ pub fn RenderBundleEncoder.finish(move e: RenderBundleEncoder, label: str) -> Re
 }
 
 priv fn add_bundle(mut s: State, g: Gear, label: str, encoder_label: str, target: BundleTarget, tape: RenderTape, error: Option<RenderBundleError>, is_dead: bool) -> u32 needs { bgpu_hal.Gpu, std.Log } {
-    if !is_dead {
-        match move try { make_bundle(mut s, g, label, target, tape, error)? } {
-            .Ok(b) => return s.bundles.insert(move b, true),
-            .Err(e) => s.handle_error(.RenderBundle(move e), encoder_label, "RenderBundleEncoder::finish"),
-        }
+    match move try {
+        if is_dead { fail RenderBundleError { scope: .Bundle, inner: .Ended } }
+        make_bundle(mut s, g, label, target, tape, error)?
+    } {
+        .Ok(b) => return s.bundles.insert(move b, true),
+        .Err(e) => s.handle_error(.RenderBundle(move e), encoder_label, "RenderBundleEncoder::finish"),
     }
     s.bundles.insert(RenderBundle { label: label.clone() }, false)
 }

@@ -237,6 +237,7 @@ pub fn RenderPass.execute_bundles(mut p: RenderPass, bundles: [RenderBundleId]) 
         let name = p.r.tape.more.name(b.at, p.link.tag)
         p.r.push(p.link, .ExecuteBundle(name))
     }
+    p.r.tape.has_indirect = true
     p.r.forget()
 }
 

@@ -64,6 +64,10 @@ priv fn encode(mut s: State, mut g: Gear, mut w: Work, t: EncoderTape) needs { b
     if !s.valid { fail CommandEncoderError.Device(.Lost) }
     let clock: u64 = 0
     let text: u64 = 0
+    // Checking indirect draws can take new buffers, which would be for nothing.
+    let is_costly = false
+    for r in t.render_passes { is_costly = is_costly || r.tape.has_indirect }
+    if is_costly { check_names_from(s, g, t, 0, 0)? }
     for k in 0..t.commands.len() {
         if t.commands[k] is .Clock(now) {
             clock = now

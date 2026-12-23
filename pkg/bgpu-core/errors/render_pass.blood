@@ -261,6 +261,8 @@ pub enum RenderBundleErrorInner {
     Draw(DrawError),
     MissingDownlevelFlags(MissingDownlevelFlags),
     Bind(BindError),
+    /// The encoder could not be made.
+    Ended,
 }
 
 /// An error of a render bundle, and where in the bundle.
@@ -277,6 +279,7 @@ fn RenderBundleError.report(e: RenderBundleError, mut r: Report) {
         .Draw(x) => x.report(mut r),
         .MissingDownlevelFlags(x) => x.report(mut r),
         .Bind(x) => x.report(mut r),
+        .Ended => r.line("Render bundle encoder has already ended"),
     }
     r.leave()
 }

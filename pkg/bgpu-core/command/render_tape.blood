@@ -47,6 +47,8 @@ namespace bgpu_core
     words: Vec<u32> = []
     counted: Vec<CountedDraws> = []
     colors: Vec<Option<NamedColor>> = []
+    /// Whether shaders may have to look at the arguments of draws.
+    has_indirect: bool = false
 }
 
 fn RenderTape.clear(mut t: RenderTape) {
@@ -56,6 +58,7 @@ fn RenderTape.clear(mut t: RenderTape) {
     t.words.clear()
     t.counted.clear()
     t.colors.clear()
+    t.has_indirect = false
 }
 
 @derive(Copy) struct NamedColor { view: Name, resolve: Option<Name>, depth_slice: Option<u32>, load: bgpu_types.LoadOp<bgpu_types.Color>, store: bgpu_types.StoreOp }
@@ -165,6 +168,7 @@ fn RenderRecorder.set_immediates(mut r: RenderRecorder, l: DeviceLink, offset: u
 
 fn RenderRecorder.draw_indirect(mut r: RenderRecorder, l: DeviceLink, buffer: BufferId, offset: u64, count: u32, family: DrawCommandFamily, is_multi: bool) {
     let name = r.tape.more.name(buffer.at, l.tag)
+    r.tape.has_indirect = true
     r.push(l, .DrawIndirect { buffer: name, offset, count, family, is_multi })
 }
 

@@ -2,6 +2,7 @@
 use std::path::Path;
 
 mod pipelines;
+mod render;
 
 pub struct Rng(u64);
 
@@ -23,6 +24,7 @@ impl Rng {
 pub fn all(what: &str, to: &Path, seed: u64, files: u64) {
     let make = match what {
         "pipelines" => pipelines::file,
+        "render" => render::file,
         _ => panic!("nothing makes {what}"),
     };
     std::fs::create_dir_all(to).unwrap();

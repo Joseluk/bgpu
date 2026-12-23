@@ -110,7 +110,7 @@ pub fn RenderCommandError.text(e: RenderCommandError) -> str {
     r.headline()
 }
 
-fn rust_extent(e: bgpu_types.Extent3d) -> str { "Extent3d { width: ${e.width}, height: ${e.height}, depth_or_array_layers: ${e.depth_or_array_layers} }" }
+fn rust_extent(e: bgpu_types.Extent3d) -> str { "(${e.width}, ${e.height}, ${e.depth_or_array_layers})" }
 
 fn RenderCommandError.report(e: RenderCommandError, mut r: Report) {
     match e {
