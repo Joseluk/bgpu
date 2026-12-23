@@ -27,15 +27,18 @@ those comparisons, and wgpu's GPU tests with every back end, on virtual or softw
   The output is the same as naga's, byte for byte, for every shader in naga's tests and thousands of
   others, and so are the errors. So is what the command line does.
 - **Types, done:** features, limits, formats and descriptors.
-- **Core, in progress:** devices, resources, pipelines, copies, compute passes, render passes, bundles and ray
+- **Core, working:** devices, resources, pipelines, copies, compute passes, render passes, bundles and ray
   tracing give the same errors as wgpu's and make the same calls on the back end. wgpu's own GPU
   tests are here, and none that passes in wgpu fails in bgpu. So are traces, in wgpu's own format.
-- **Back ends, in progress:** Vulkan and Direct3D 12 report what wgpu's do and draw the same pixels, with ray
+- **Back ends, working:** Vulkan and Direct3D 12 report what wgpu's do and draw the same pixels, with ray
   tracing and mesh shaders too. So do OpenGL, on Windows and Linux, and Metal, on macOS 11 and later. With NVIDIA's
   driver on Linux, OpenGL lacks compute shaders and windows, as in wgpu. Metal has only run on GitHub's virtual Macs,
   which have no ray tracing or mesh shaders, so those are not tested there.
-- **API, in progress:** what wgpu's users know, and windows on Windows, X11 and Wayland. wgpu's
+- **API, working:** what wgpu's users know, and windows on Windows, X11 and Wayland. wgpu's
   examples are here, those with ray tracing too, and draw the same pixels as in Rust.
+- **Missing:** `wgpu::custom`, which puts a program's own implementation behind the API, DXC linked into the program,
+  and a log of every call. We looked up each of the 10,519 public items of wgpu, wgpu-core, wgpu-hal, wgpu-types and
+  naga to know. There is nothing for the web, iOS or Android.
 
 ## Performance
 
@@ -112,13 +115,15 @@ triangle.wgsl:3:23: error: expected `;`, found "}"
 - [`bnaga`](pkg/bnaga/) is the shader compiler, the counterpart of naga, and [`bnaga-cli`](pkg/bnaga-cli/)
   its command line. It is pure Blood, so any project can [install it alone](pkg/bnaga/#install).
 - [`bgpu-player`](pkg/bgpu-player/) plays traces: all that a program asked a device for, written down by bgpu or by
-  wgpu. It is the counterpart of player.
+  wgpu. It is the counterpart of player. [`bgpu-info`](pkg/bgpu-info/) says what the GPUs of a machine can do, as wgpu-info does.
 - [`bgpu-types`](pkg/bgpu-types/) has the types that every layer shares, the counterpart of wgpu-types.
 - [`bgpu-core`](pkg/bgpu-core/) validates, tracks and keeps resources alive, the counterpart of wgpu-core.
 - [`bgpu-hal`](pkg/bgpu-hal/) is the interface to each graphics API, the counterpart of wgpu-hal.
 - [`bgpu-vk`](pkg/bgpu-vk/) has the Vulkan bindings and loader, the counterpart of ash,
-  [`bgpu-d3d12`](pkg/bgpu-d3d12/) those of Direct3D 12, and [`bgpu-gl`](pkg/bgpu-gl/) those of OpenGL.
-- [`bgpu-hal-examples`](pkg/bgpu-hal-examples/) draws with the back ends directly.
+  [`bgpu-d3d12`](pkg/bgpu-d3d12/) those of Direct3D 12, [`bgpu-metal`](pkg/bgpu-metal/) those of Metal, and
+  [`bgpu-gl`](pkg/bgpu-gl/) those of OpenGL.
+- [`bgpu-hal-examples`](pkg/bgpu-hal-examples/) draws with the back ends directly, and
+  [`bgpu-gpu-tests`](pkg/bgpu-gpu-tests/) are wgpu's tests that need a GPU.
 - [`bnaga-parity`](pkg/bnaga-parity/), [`bgpu-types-parity`](pkg/bgpu-types-parity/) and
   [`bgpu-core-parity`](pkg/bgpu-core-parity/) write what bgpu makes of each input, to compare it with
   the original.
