@@ -6,7 +6,7 @@ namespace bgpu_types
     pub size: u64
     /// `BufferUsages` bits.
     pub usage: u64
-    pub mapped_at_creation: bool
+    pub mapped_at_creation: bool = false
 }
 
 @derive(Copy) pub struct BufferTransition<T> {

@@ -80,3 +80,8 @@ pub fn Device.is_done(d: Device, index: u64) -> bool {
         index <= s.last_submission && (s.life.active.is_empty() || s.life.active[0].index > index)
     })
 }
+
+/// The nanoseconds in one unit of a timestamp query.
+pub fn Device.get_timestamp_period(d: Device) -> f32 {
+    std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> f32 { if l.state.slot[0].internals.normalizer is .Some { 1.0 } else { l.gear.queue.get_timestamp_period() } })
+}

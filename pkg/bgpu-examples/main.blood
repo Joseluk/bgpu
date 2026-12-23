@@ -1,0 +1,20 @@
+/// Runs one of the examples.
+namespace bgpu_examples
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, bgpu_window.System, std.Log.Null } {
+        try {
+            hello_window()?
+            0
+        } catch {
+            bgpu.Error { message, .. } => {
+                std.sys.Stdio.eprintln(message)
+                1
+            }
+            bgpu_window.Error { message } => {
+                std.sys.Stdio.eprintln(message)
+                1
+            }
+        }
+    } }
+}

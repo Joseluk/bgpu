@@ -1,0 +1,15 @@
+/// `bgpu`: a safe API for the GPU over Vulkan and Direct3D 12, ported from wgpu.
+Package {
+    name: "bgpu"
+    src: "."
+    deps: [
+        Dep { name: "bgpu-core", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu-hal", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu-types", caps: [.Env] }
+        Dep { name: "bgpu-vk", allow_ffi: true }
+        Dep { name: "bnaga" }
+    ]
+    // Backends and other options can come from the environment, as in wgpu.
+    caps: [.Env]
+    ffi: Ffi {}
+}

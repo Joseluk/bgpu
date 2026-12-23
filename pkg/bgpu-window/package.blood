@@ -1,0 +1,17 @@
+/// `bgpu-window`: a window to draw in, on Windows, X11 and Wayland, and as little else as can be.
+Package {
+    name: "bgpu-window"
+    src: "."
+    deps: [
+        Dep { name: "bgpu-core", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu-hal", allow_ffi: true, caps: [.Env] }
+    ]
+    caps: [.Env]
+    ffi: Ffi {
+        symbols: [
+            "GetModuleHandleA", "RegisterClassExA", "CreateWindowExA", "DestroyWindow", "DefWindowProcA", "ShowWindow", "SetWindowPos", "AdjustWindowRect", "GetClientRect", "PeekMessageA",
+            "DispatchMessageA", "LoadCursorA", "PostMessageA", "bgpu_window_*", "dlopen", "dlsym", "@indirect",
+        ]
+        windows: Link { libs: ["user32"] }
+    }
+}

@@ -1,0 +1,43 @@
+/// A triangle in a window: the shortest program that draws.
+namespace bgpu_examples
+
+priv const TRIANGLE: str = "
+@vertex fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+    return vec4(f32(i) - 1.0, f32(i % 2u) * 2.0 - 1.0, 0.0, 1.0);
+}
+@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4(1.0, 0.0, 0.0, 1.0); }"
+
+pub fn hello_window() needs { bgpu.Gpu, bgpu_window.System, std.Log, std.sys.Env } fails { bgpu.Error, bgpu_window.Error } {
+    let window = bgpu_window.Window.open(title: "Triangle", width: 800, height: 600)?
+    defer window.close()
+    let instance = bgpu.Instance.from_env()
+    defer instance.close()
+    let surface = instance.create_surface(window.handle())?
+    defer surface.close()
+    let adapter = instance.request_adapter(compatible_surface: .Some(surface))?
+    defer adapter.close()
+    let device = adapter.request_device()?
+    defer device.close()
+
+    let .Some(config) = surface.get_default_config(adapter, 800, 600) else { return }
+    surface.configure(device, config)
+    let module = device.create_shader_module(source: .Wgsl(TRIANGLE))
+    let pipeline = device.create_render_pipeline(vertex: .{ module: module }, fragment: .Some(.{ module: module, targets: [.Some(.{ format: config.format })] }))
+    while window.is_open() {
+        while window.next_event() is .Some(e) {
+            let .Resized { width, height } = e else { continue }
+            config.width = std.num.max(width, 1)
+            config.height = std.num.max(height, 1)
+            surface.configure(device, config)
+        }
+        let frame = try { surface.get_current_texture(device)? } catch { _ => continue }
+        let view_ = device.create_view(frame.texture())
+        let encoder = device.create_command_encoder()
+        let pass = encoder.begin_render_pass(color_attachments: [.Some(.{ view: view_, ops: .{ load: .Clear(.{ g: 1.0, a: 1.0 }) } })])
+        pass.set_pipeline(pipeline)
+        pass.draw(0..3)
+        pass.end(mut encoder)
+        device.submit([encoder.finish()])
+        frame.present(surface, device)
+    }
+}

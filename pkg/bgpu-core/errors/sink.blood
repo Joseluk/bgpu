@@ -117,6 +117,8 @@ struct ThreadScopes { thread: u64, stack: Vec<ErrorScope> }
 struct ErrorSink {
     threads: Vec<ThreadScopes> = []
     uncaptured: Vec<ContextError> = []
+    /// Whoever uses the device asks for them, and nobody has to stop.
+    are_kept: bool = false
 }
 
 /// The place of this thread's scopes, which it makes if there are none.
@@ -202,4 +204,16 @@ pub fn Device.pop_error_scope_checked(d: Device, index: u32) -> Option<ContextEr
 /// The errors that no scope wanted since the last time. Where nobody asks for them wgpu stops the program, so do ask.
 pub fn Device.take_uncaptured_errors(d: Device) -> Vec<ContextError> {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> Vec<ContextError> { std.mem.take(mut l.state.slot[0].errors.uncaptured) })
+}
+
+/// Says that [[Device.take_uncaptured_errors]] will be called, so that [[Device.take_fatal_error]] finds nothing.
+pub fn Device.keep_uncaptured_errors(d: Device, kept: bool) { std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| { l.state.slot[0].errors.are_kept = kept }) }
+
+/// The first error that no scope wanted, unless they are kept. Whoever calls the core should stop the program with it.
+pub fn Device.take_fatal_error(d: Device) -> Option<ContextError> {
+    std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> Option<ContextError> {
+        if l.state.slot[0].errors.are_kept || l.state.slot[0].errors.uncaptured.is_empty() { return .None }
+        let all = std.mem.take(mut l.state.slot[0].errors.uncaptured)
+        .Some(all[0].clone())
+    })
 }

@@ -1,0 +1,151 @@
+/// What a device makes. Each is a small value that names something in the device, and copies.
+namespace bgpu
+
+@derive(Copy, Eq, Hash) pub struct Buffer { priv id: bgpu_core.BufferId, priv size: u64, priv usage: u64 }
+pub fn Buffer.size(b: Buffer) -> u64 { b.size }
+/// `BufferUsages` bits.
+pub fn Buffer.usage(b: Buffer) -> u64 { b.usage }
+
+@derive(Copy, Eq, Hash) pub struct Texture {
+    priv id: bgpu_core.TextureId
+    priv size: bgpu_types.Extent3d
+    priv mip_level_count: u32
+    priv sample_count: u32
+    priv dimension: bgpu_types.TextureDimension
+    priv format: bgpu_types.TextureFormat
+    priv usage: u32
+}
+pub fn Texture.size(t: Texture) -> bgpu_types.Extent3d { t.size }
+pub fn Texture.width(t: Texture) -> u32 { t.size.width }
+pub fn Texture.height(t: Texture) -> u32 { t.size.height }
+pub fn Texture.depth_or_array_layers(t: Texture) -> u32 { t.size.depth_or_array_layers }
+pub fn Texture.mip_level_count(t: Texture) -> u32 { t.mip_level_count }
+pub fn Texture.sample_count(t: Texture) -> u32 { t.sample_count }
+pub fn Texture.dimension(t: Texture) -> bgpu_types.TextureDimension { t.dimension }
+pub fn Texture.format(t: Texture) -> bgpu_types.TextureFormat { t.format }
+/// `TextureUsages` bits.
+pub fn Texture.usage(t: Texture) -> u32 { t.usage }
+
+@derive(Copy, Eq, Hash) pub struct TextureView { priv id: bgpu_core.TextureViewId, priv texture: Texture }
+pub fn TextureView.texture(v: TextureView) -> Texture { v.texture }
+
+@derive(Copy, Eq) pub struct QuerySet { priv id: bgpu_core.QuerySetId, priv ty: bgpu_types.QueryType, priv count: u32 }
+pub fn QuerySet.ty(q: QuerySet) -> bgpu_types.QueryType { q.ty }
+pub fn QuerySet.count(q: QuerySet) -> u32 { q.count }
+
+@derive(Copy, Eq, Hash) pub struct ExternalTexture { priv id: bgpu_core.ExternalTextureId }
+@derive(Copy, Eq, Hash) pub struct Sampler { priv id: bgpu_core.SamplerId }
+@derive(Copy, Eq, Hash) pub struct ShaderModule { priv id: bgpu_core.ShaderModuleId }
+@derive(Copy, Eq, Hash) pub struct BindGroupLayout { priv id: bgpu_core.BindGroupLayoutId }
+@derive(Copy, Eq, Hash) pub struct PipelineLayout { priv id: bgpu_core.PipelineLayoutId }
+@derive(Copy, Eq, Hash) pub struct BindGroup { priv id: bgpu_core.BindGroupId }
+@derive(Copy, Eq, Hash) pub struct ComputePipeline { priv id: bgpu_core.ComputePipelineId }
+@derive(Copy, Eq, Hash) pub struct RenderPipeline { priv id: bgpu_core.RenderPipelineId }
+@derive(Copy, Eq, Hash) pub struct PipelineCache { priv id: bgpu_core.PipelineCacheId }
+@derive(Copy, Eq, Hash) pub struct RenderBundle { priv id: bgpu_core.RenderBundleId }
+/// Commands that are ready to run once: see [[Device.submit]].
+@derive(Copy, Eq, Hash) pub struct CommandBuffer { priv id: bgpu_core.CommandBufferId }
+
+/// Anything a device makes.
+@derive(Copy, Eq) pub enum AnyResource {
+    Buffer(Buffer),
+    Texture(Texture),
+    TextureView(TextureView),
+    ExternalTexture(ExternalTexture),
+    Sampler(Sampler),
+    QuerySet(QuerySet),
+    ShaderModule(ShaderModule),
+    BindGroupLayout(BindGroupLayout),
+    PipelineLayout(PipelineLayout),
+    BindGroup(BindGroup),
+    ComputePipeline(ComputePipeline),
+    RenderPipeline(RenderPipeline),
+    PipelineCache(PipelineCache),
+    RenderBundle(RenderBundle),
+    CommandBuffer(CommandBuffer),
+}
+
+/// What [[Device.drop]] and [[Scope.keep]] take.
+pub trait Resource { fn any(x: Self) -> AnyResource }
+impl Resource for Buffer { fn any(x: Buffer) -> AnyResource { .Buffer(x) } }
+impl Resource for Texture { fn any(x: Texture) -> AnyResource { .Texture(x) } }
+impl Resource for TextureView { fn any(x: TextureView) -> AnyResource { .TextureView(x) } }
+impl Resource for ExternalTexture { fn any(x: ExternalTexture) -> AnyResource { .ExternalTexture(x) } }
+impl Resource for Sampler { fn any(x: Sampler) -> AnyResource { .Sampler(x) } }
+impl Resource for QuerySet { fn any(x: QuerySet) -> AnyResource { .QuerySet(x) } }
+impl Resource for ShaderModule { fn any(x: ShaderModule) -> AnyResource { .ShaderModule(x) } }
+impl Resource for BindGroupLayout { fn any(x: BindGroupLayout) -> AnyResource { .BindGroupLayout(x) } }
+impl Resource for PipelineLayout { fn any(x: PipelineLayout) -> AnyResource { .PipelineLayout(x) } }
+impl Resource for BindGroup { fn any(x: BindGroup) -> AnyResource { .BindGroup(x) } }
+impl Resource for ComputePipeline { fn any(x: ComputePipeline) -> AnyResource { .ComputePipeline(x) } }
+impl Resource for RenderPipeline { fn any(x: RenderPipeline) -> AnyResource { .RenderPipeline(x) } }
+impl Resource for PipelineCache { fn any(x: PipelineCache) -> AnyResource { .PipelineCache(x) } }
+impl Resource for RenderBundle { fn any(x: RenderBundle) -> AnyResource { .RenderBundle(x) } }
+impl Resource for CommandBuffer { fn any(x: CommandBuffer) -> AnyResource { .CommandBuffer(x) } }
+impl Resource for AnyResource { fn any(x: AnyResource) -> AnyResource { x } }
+
+/// Lets go of something the device made. It is freed when nothing else needs it: a bind group keeps its buffers, and a
+/// submission all it uses. Using it afterwards is an error.
+pub fn Device.drop<T: Resource>(d: Device, x: T) needs { Gpu } {
+    match x.any() {
+        .Buffer(r) => d.core.drop_buffer(r.id),
+        .Texture(r) => d.core.drop_texture(r.id),
+        .TextureView(r) => d.core.drop_view(r.id),
+        .ExternalTexture(r) => d.core.drop_external_texture(r.id),
+        .Sampler(r) => d.core.drop_sampler(r.id),
+        .QuerySet(r) => d.core.drop_query_set(r.id),
+        .ShaderModule(r) => d.core.drop_shader_module(r.id),
+        .BindGroupLayout(r) => d.core.drop_bind_group_layout(r.id),
+        .PipelineLayout(r) => d.core.drop_pipeline_layout(r.id),
+        .BindGroup(r) => d.core.drop_bind_group(r.id),
+        .ComputePipeline(r) => d.core.drop_compute_pipeline(r.id),
+        .RenderPipeline(r) => d.core.drop_render_pipeline(r.id),
+        .PipelineCache(r) => d.core.drop_pipeline_cache(r.id),
+        .RenderBundle(r) => d.core.drop_render_bundle(r.id),
+        .CommandBuffer(r) => d.core.drop_command_buffer(r.id),
+    }
+    d.check()
+}
+
+/// What [[Device.destroy]] takes.
+@derive(Copy) pub enum AnyDestroyable { Buffer(Buffer), Texture(Texture), QuerySet(QuerySet), ExternalTexture(ExternalTexture) }
+pub trait Destroyable { fn any_destroyable(x: Self) -> AnyDestroyable }
+impl Destroyable for Buffer { fn any_destroyable(x: Buffer) -> AnyDestroyable { .Buffer(x) } }
+impl Destroyable for Texture { fn any_destroyable(x: Texture) -> AnyDestroyable { .Texture(x) } }
+impl Destroyable for QuerySet { fn any_destroyable(x: QuerySet) -> AnyDestroyable { .QuerySet(x) } }
+impl Destroyable for ExternalTexture { fn any_destroyable(x: ExternalTexture) -> AnyDestroyable { .ExternalTexture(x) } }
+
+/// Gives back the memory of a buffer, a texture or a query set as soon as the GPU has finished with it, whoever still
+/// needs it. To submit commands that use it is an error from now on.
+pub fn Device.destroy<T: Destroyable>(d: Device, x: T) needs { Gpu, std.Log } {
+    match x.any_destroyable() {
+        .Buffer(r) => d.core.destroy_buffer(r.id),
+        .Texture(r) => d.core.destroy_texture(r.id),
+        .QuerySet(r) => d.core.destroy_query_set(r.id),
+        .ExternalTexture(r) => d.core.destroy_external_texture(r.id),
+    }
+    d.check()
+}
+
+/// Things to let go of together, such as those of one frame.
+///
+/// ```blood
+/// let frame = bgpu.Scope.new()
+/// defer frame.close(device)
+/// let uniforms = frame.keep(device.create_buffer(size: 64, usage))
+/// ```
+pub linear struct Scope { priv held: Vec<AnyResource> = [] }
+
+pub fn Scope.new() -> Scope { Scope {} }
+
+/// Remembers `x`, and gives it back.
+pub fn Scope.keep<T: Resource + std.Copy>(mut s: Scope, x: T) -> T {
+    s.held.push(x.any())
+    x
+}
+
+/// Lets go of all it was given.
+pub fn Scope.close(move s: Scope, d: Device) needs { Gpu } {
+    let Scope { held } = move s
+    for x in held { d.drop(x) }
+}

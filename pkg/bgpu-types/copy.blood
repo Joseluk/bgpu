@@ -9,11 +9,11 @@ namespace bgpu_types
 
 pub fn TexelCopyBufferLayout.default() -> TexelCopyBufferLayout { TexelCopyBufferLayout {} }
 
-@derive(Copy) pub struct TexelCopyBufferInfo<B> { pub buffer: B, pub layout: TexelCopyBufferLayout }
+@derive(Copy) pub struct TexelCopyBufferInfo<B> { pub buffer: B, pub layout: TexelCopyBufferLayout = TexelCopyBufferLayout {} }
 
 @derive(Copy) pub struct TexelCopyTextureInfo<T> {
     pub texture: T
-    pub mip_level: u32
+    pub mip_level: u32 = 0
     pub origin: Origin3d = Origin3d { x: 0, y: 0, z: 0 }
     pub aspect: TextureAspect = .All
 }

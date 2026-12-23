@@ -1,0 +1,115 @@
+/// `bgpu_window`: a window to draw in. It opens, says its size, tells of keys and the mouse, and closes.
+///
+/// ```blood
+/// let window = bgpu_window.Window.open(title: "Triangle", width: 800, height: 600)?
+/// defer window.close()
+/// while window.is_open() {
+///     while window.next_event() is .Some(e) { if e is .Key { key, pressed } && key is .Escape && pressed { return } }
+///     // Draw.
+/// }
+/// ```
+///
+/// It is used from the thread that opened it. For more than this, any window library will do: `bgpu` only takes handles.
+namespace bgpu_window
+
+/// What windows need of the system.
+pub bundle System = { User32, Unix }
+
+@derive(Copy) pub struct WindowOptions {
+    pub title: view str
+    /// Of the part to draw in.
+    pub width: u32 = 800
+    pub height: u32 = 600
+    /// Whether the keyboard goes to it from the start.
+    pub takes_focus: bool = true
+}
+
+/// There is no window, because the system is not known or refused.
+@derive(Eq) pub struct Error { pub message: str }
+pub fn Error.text(e: Error) -> str { e.message.clone() }
+
+@derive(Copy, Eq) pub enum Event {
+    /// The person asked to close it. The window stays until [[Window.close]].
+    CloseRequested,
+    Resized { width: u32, height: u32 },
+    Key { key: Key, pressed: bool },
+    MouseMoved { x: f32, y: f32 },
+    MouseButton { button: MouseButton, pressed: bool },
+    /// Lines, up or away from the person if positive.
+    Scrolled(f32),
+}
+
+@derive(Copy, Eq) pub enum Key {
+    Escape, Enter, Space, Tab, Backspace, Left, Right, Up, Down, Shift, Control, Alt,
+    /// A digit, or a letter in capitals.
+    Char(u8),
+    /// Any other, by the number the system gives it.
+    Other(u32),
+}
+@derive(Copy, Eq, Show) pub enum MouseButton { Left, Right, Middle }
+
+/// An open window.
+pub linear struct Window {
+    priv kind: Kind
+    priv id: u64
+    priv instance: u64 = 0
+    priv display: u64 = 0
+    priv x11: X11 = X11 {}
+    priv width: u32
+    priv height: u32
+    priv asked_to_close: bool = false
+}
+priv enum Kind { Win32, X11 }
+
+pub fn Window.open(options: WindowOptions) -> Window needs { System } fails { Error } {
+    if std.os.target() is std.os.Os.Windows { return open_win32(options)? }
+    if std.os.target() is std.os.Os.Linux { return open_x11(options)? }
+    fail Error { message: "bgpu_window knows no windows on this system" }
+}
+
+pub fn Window.close(move w: Window) needs { System } {
+    let Window { kind, id, display, x11, .. } = move w
+    match kind {
+        .Win32 => close_win32(id),
+        .X11 => x11.close(display, id),
+    }
+}
+
+/// Whether nobody asked to close it.
+pub fn Window.is_open(w: Window) -> bool { !w.asked_to_close }
+
+/// The size of the part to draw in, which is zero while it is minimized.
+pub fn Window.size(w: Window) -> (u32, u32) { (w.width, w.height) }
+
+/// What happened, one thing at a time, or `.None` if nothing else did. It does not wait.
+pub fn Window.next_event(mut w: Window) -> Option<Event> needs { System } {
+    let e = match w.kind {
+        .Win32 => next_win32_event(w.id),
+        .X11 => w.x11.next_event(w.display, w.width, w.height),
+    }
+    match e {
+        .Some(.CloseRequested) => w.asked_to_close = true,
+        .Some(.Resized { width, height }) => {
+            w.width = width
+            w.height = height
+        }
+        _ => (),
+    }
+    e
+}
+
+/// Changes the size of the part to draw in.
+pub fn Window.resize(mut w: Window, width: u32, height: u32) needs { System } {
+    match w.kind {
+        .Win32 => resize_win32(w.id, width, height),
+        .X11 => w.x11.resize(w.display, w.id, width, height),
+    }
+}
+
+/// What `bgpu.Instance.create_surface` takes.
+pub fn Window.handle(w: Window) -> bgpu_core.WindowHandle {
+    match w.kind {
+        .Win32 => bgpu_core.WindowHandle { display: .Windows, window: .Win32 { hwnd: w.id, hinstance: w.instance } },
+        .X11 => bgpu_core.WindowHandle { display: .Xlib { display: w.display, screen: 0 }, window: .Xlib { window: w.id } },
+    }
+}

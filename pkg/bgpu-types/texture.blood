@@ -104,9 +104,9 @@ priv fn TextureComponentSwizzle.select(s: TextureComponentSwizzle, component: Co
 @derive(Eq) pub struct TextureDescriptor {
     pub label: str = ""
     pub size: Extent3d
-    pub mip_level_count: u32
-    pub sample_count: u32
-    pub dimension: TextureDimension
+    pub mip_level_count: u32 = 1
+    pub sample_count: u32 = 1
+    pub dimension: TextureDimension = .D2
     pub format: TextureFormat
     /// `TextureUsages` bits.
     pub usage: u32

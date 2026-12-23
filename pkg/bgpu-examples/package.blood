@@ -1,0 +1,15 @@
+/// `bgpu-examples`: wgpu's examples, with bgpu.
+Package {
+    name: "bgpu-examples"
+    src: "."
+    entry: "bgpu_examples.main"
+    deps: [
+        Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu-core", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu-types", caps: [.Env] }
+        Dep { name: "bgpu-window", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bnaga" }
+    ]
+    caps: [.Stdio, .Env, .Fs, .Clock]
+    ffi: Ffi {}
+}
