@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
-/// Name, directory, screenshot, the highest mean, and the highest value of a percentile. The last four are not tests of
+/// Name, directory, screenshot, the highest mean, and the highest value of a percentile. The last five are not tests of
 /// wgpu and have no screenshot, so they are only held against what it draws.
 type Picture = (
     &'static str,
@@ -172,6 +172,7 @@ const PICTURES: &[Picture] = &[
         0.0,
         None,
     ),
+    ("uniform-values", "uniform_values", "screenshot", 0.0, None),
 ];
 
 fn read_png(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
