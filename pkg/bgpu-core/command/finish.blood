@@ -296,7 +296,7 @@ priv fn transition(mut s: State, mut g: Gear, mut w: Work, m: Tape, buffers: Spa
     w.flush_barriers(s, mut g)
 }
 
-/// Whether the texture has all of the part. wgpu does not look at what the user says here.
+/// Whether the texture has all of the part.
 fn TextureUse.is_within(u: TextureUse) -> bool {
     u.selector.mips.start < u.selector.mips.end && u.selector.mips.end <= u.extent.mips && u.selector.layers.start < u.selector.layers.end && u.selector.layers.end <= u.extent.layers
 }

@@ -31,7 +31,7 @@ priv struct FreshBundle { number: u64, seen: u64, target: Option<BundleTarget>, 
 
 pub fn Device.create_render_bundle_encoder(d: Device, desc: RenderBundleEncoderDescriptor) -> RenderBundleEncoder needs { bgpu_hal.Gpu } {
     let fresh = std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> FreshBundle { open_bundle(mut l.state.slot[0], desc) })
-    // wgpu forgets the label of one that is of no use.
+    // One that is of no use has no label.
     let label = if fresh.target.is_none() { "" } else { desc.label.to_owned() }
     let FreshBundle { number, seen, target, tape } = move fresh
     RenderBundleEncoder { link: d.link.share(), label, number, is_dead: target.is_none(), target: target ?? BundleTarget {}, r: RenderRecorder { seen, tape: move tape } }
