@@ -1,4 +1,4 @@
-/// `bgpu-window`: a window to draw in, on Windows, X11 and Wayland, and as little else as can be.
+/// `bgpu-window`: a window to draw in, on Windows, X11, Wayland and macOS, and as little else as can be.
 Package {
     name: "bgpu_window"
     src: "."

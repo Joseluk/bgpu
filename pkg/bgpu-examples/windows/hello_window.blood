@@ -19,7 +19,8 @@ pub fn hello_window() needs { bgpu.Gpu, bgpu_window.System, std.Log, std.sys.Env
     let device = adapter.request_device()?
     defer device.close()
 
-    let .Some(config) = surface.get_default_config(adapter, 800, 600) else { return }
+    let (width, height) = window.size()
+    let .Some(config) = surface.get_default_config(adapter, width, height) else { return }
     surface.configure(device, config)
     let module = device.create_shader_module(source: .Wgsl(TRIANGLE))
     let pipeline = device.create_render_pipeline(vertex: .{ module: module }, fragment: .Some(.{ module: module, targets: [.Some(.{ format: config.format })] }))

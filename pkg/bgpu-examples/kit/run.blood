@@ -48,7 +48,8 @@ fn draw_in_window(p: Picture) needs { Draw, bgpu_window.System } fails { bgpu.Er
     let device = adapter.request_device(required_features: features, required_limits: p.limits.using_resolution(adapter.limits()), experimental_features: .enabled(), trace: trace_from_env())?
     defer device.close()
 
-    let .Some(config) = surface.get_default_config(adapter, p.width, p.height) else { return }
+    let (width, height) = window.size()
+    let .Some(config) = surface.get_default_config(adapter, width, height) else { return }
     // The surface may not take the format to draw in, but its textures can be seen as it.
     let format = if p.is_srgb { config.format.add_srgb_suffix() } else { config.format.remove_srgb_suffix() }
     config.view_formats = [format]
