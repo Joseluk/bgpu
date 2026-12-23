@@ -2,7 +2,7 @@
 namespace bnaga.hlsl
 
 priv fn compiled(src: str) -> bnaga.Specialized fails { bnaga.wgsl.Error, bnaga.ValidationError } {
-    let module = bnaga.lower(bnaga.wgsl.parse(src, false)?)?
+    let module = bnaga.lower(bnaga.wgsl.parse(src, bnaga.wgsl.Options {})?)?
     let info = bnaga.validate(module, bnaga.ValidationOptions { capabilities: bnaga.CAP_ALL })?
     bnaga.Specialized { module, info }
 }

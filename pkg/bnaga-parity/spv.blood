@@ -138,7 +138,7 @@ priv fn write_all_spv(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } 
 priv fn write_spv(path: str, out: str, options: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let src = std.sys.Fs.read_text(path)?
     let test_: TestOptions = std.json.decode(std.sys.Fs.read_text(options)?)?
-    let m = try { bnaga.lower(bnaga.wgsl.parse(src, false)?)? } catch { e => return std.sys.Stdio.eprintln(e.render(src, path)) }
+    let m = try { bnaga.lower(bnaga.wgsl.parse(src, bnaga.wgsl.Options {})?)? } catch { e => return std.sys.Stdio.eprintln(e.render(src, path)) }
     let info = try { bnaga.validate(m, bnaga.ValidationOptions { capabilities: bnaga.CAP_ALL })? } catch {
         e => return std.sys.Stdio.eprintln(e.report().render(src, path))
     }

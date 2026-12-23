@@ -148,7 +148,7 @@ priv fn write_all_msl(args: Vec<str>, variants: bool) -> u8 needs { std.sys.Fs, 
 
 /// The shader as naga's tests prepare it for a back end. `None`, and a message, if it is not valid.
 priv fn msl_ready(path: str, src: str, constants: Vec<MslConstant>) -> Option<bnaga.Specialized> needs { std.sys.Stdio } {
-    let m = try { bnaga.lower(bnaga.wgsl.parse(src, false)?)? } catch {
+    let m = try { bnaga.lower(bnaga.wgsl.parse(src, bnaga.wgsl.Options {})?)? } catch {
         e => {
             std.sys.Stdio.eprintln(e.render(src, path))
             return .None

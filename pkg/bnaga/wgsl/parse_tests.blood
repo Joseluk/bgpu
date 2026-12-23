@@ -3,7 +3,7 @@ namespace bnaga.wgsl
 
 /// `src` rebuilt from its syntax tree, on one line.
 priv fn rebuilt(src: str) -> str fails { Error } {
-    let lines: Vec<str> = [l.trim() for l in print(parse(src, false)?).lines()]
+    let lines: Vec<str> = [l.trim() for l in print(parse(src, Options {})?).lines()]
     std.text.join(lines, " ").trim()
 }
 
@@ -13,9 +13,11 @@ priv fn grouped(e: str) -> str fails { Error } {
 }
 
 /// Why `src` is refused, as `line:col: message`.
-priv fn refused(src: str) -> str {
+priv fn refused(src: str) -> str { refused_with(src, Options {}) }
+
+priv fn refused_with(src: str, o: Options) -> str {
     try {
-        let _ = parse(src, false)?
+        let _ = parse(src, o)?
         "accepted"
     } catch {
         e => {
@@ -77,12 +79,12 @@ test "printing is stable" {
         override n: u32 = 3;
         @diagnostic(warning, derivative_uniformity) fn f(p: ptr<function, i32>) -> f32 { (*p) <<= 2u; return 1.25h; }
         """
-    let once = print(parse(src, false)?)
-    assert print(parse(once, false)?) == once
+    let once = print(parse(src, Options {})?)
+    assert print(parse(once, Options {})?) == once
 }
 
 test "names resolve to the innermost local" {
-    let a = parse("fn f(x: i32) { let y = x; { let x = x + 1; y2 = x; } z = x; }", false)?
+    let a = parse("fn f(x: i32) { let y = x; { let x = x + 1; y2 = x; } z = x; }", Options {})?
     let seen: Vec<str> = []
     for n in a.names {
         if a.text(n.word.span) == "x" {
@@ -94,12 +96,12 @@ test "names resolve to the innermost local" {
 }
 
 test "a parameter's type cannot name another parameter" {
-    let a = parse("fn f(i32: i32, b: i32) {}", false)?
+    let a = parse("fn f(i32: i32, b: i32) {}", Options {})?
     for n in a.names { assert n.local is .None }
 }
 
 test "each declaration lists the names it needs once" {
-    let a = parse("const a = b + b + c; fn f(p: T) -> T { let l = p; return g(l, a); }", false)?
+    let a = parse("const a = b + b + c; fn f(p: T) -> T { let l = p; return g(l, a); }", Options {})?
     let deps: Vec<str> = []
     for d in a.decls {
         for i in d.deps.start..d.deps.start + d.deps.len { deps.push(a.text(a.deps[i.to_u64()].span).to_owned()) }
@@ -110,7 +112,7 @@ test "each declaration lists the names it needs once" {
 
 test "doc comments attach to what follows them" {
     let src = "//! Module\n/// One\n/// Two\nstruct S {\n/// Field\na: f32 }\n// plain\nfn f() {}"
-    let a = parse(src, true)?
+    let a = parse(src, Options { docs: true })?
     assert a.module_docs.len == 1 && a.decls[0].docs.len == 2 && a.members[0].docs.len == 1 && a.decls[1].docs.len == 0
     let field = a.docs[a.members[0].docs.start.to_u64()]
     assert a.text(field) == "/// Field"
@@ -170,8 +172,15 @@ test "errors show the source they point at" {
     let src = "fn f() {\n\tlet é = 1 }\n"
     let want = "a.wgsl:2:12: error: expected `;`, found \"}\"\n  |\n2 |  let é = 1 }\n  |            ^ expected `;`\n"
     let got = try {
-        let _ = parse(src, false)?
+        let _ = parse(src, Options {})?
         ""
     } catch { e => e.render(src, "a.wgsl") }
     assert got == want
+}
+
+test "an extension needs one of its capabilities" {
+    let src = "enable f16, wgpu_binding_array;"
+    let half = Options { capabilities: bnaga.CAP_SHADER_FLOAT16 }
+    assert refused_with(src, half) == "1:13: the `wgpu_binding_array` extension is not supported in the current environment"
+    assert refused_with(src, Options { capabilities: bnaga.CAP_SHADER_FLOAT16 | bnaga.CAP_STORAGE_BUFFER_BINDING_ARRAY }) == "accepted"
 }

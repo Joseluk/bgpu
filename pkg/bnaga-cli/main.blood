@@ -1,84 +1,26 @@
-/// The `bnaga` command line.
+/// The `bnaga` command line, which does what naga's does.
 namespace bnaga_cli
 
-priv const USAGE: str = """
-usage: bnaga check [--core] FILE...
-       bnaga print OUT_DIR FILE...
-       bnaga spv OUT_DIR FILE...
-       bnaga wgsl [--explicit-types] FILE
-
-check   compiles and validates each WGSL file, and reports its first error. --core allows only
-        what every implementation of WebGPU supports
-print   writes each one to OUT_DIR, as WGSL rebuilt from its syntax tree
-spv     compiles each one to OUT_DIR/FILE.spv, a SPIR-V module for Vulkan with all its entry points
-wgsl    writes the module back as WGSL on standard output. --explicit-types writes the type
-        of every `let`
-"""
-
-@derive(Copy)
-priv enum Command { Check { capabilities: u64 }, Print, Spv, Wgsl { flags: u32 } }
-
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    let args = std.os.args()
-    let core = args.len() > 1 && args[0] == "check" && args[1] == "--core"
-    let typed = args.len() > 1 && args[0] == "wgsl" && args[1] == "--explicit-types"
-    let command: Option<Command> = if args.is_empty() { .None } else {
-        match args[0] {
-            "check" => .Some(.Check { capabilities: if core { bnaga.CAP_DEFAULT } else { bnaga.CAP_ALL } })
-            "print" => .Some(.Print)
-            "spv" => .Some(.Spv)
-            "wgsl" => .Some(.Wgsl { flags: if typed { bnaga.wgsl_out.EXPLICIT_TYPES } else { 0 } })
-            _ => .None
-        }
-    }
-    if command is .Some(.Wgsl { flags }) && args.len() == (if typed { 3 } else { 2 }) {
-        return if run(.Wgsl { flags }, args[args.len() - 1], "") { 0 } else { 1 }
-    }
-    let first: u64 = if command is .Some(.Check { .. }) && !core { 1 } else { 2 }
-    if command is .Some(c) && !(c is .Wgsl { .. }) && args.len() > first {
-        let failed: u8 = 0
-        for i in first..args.len() {
-            if !run(c, args[i], args[1]) { failed = 1 }
-        }
-        return failed
-    }
-    std.sys.Stdio.eprintln(USAGE)
+    let a = try { cli.try_parse_env_as<Args>("", "")? } catch { u => return cli.report(move u) }
+    let s = try { settings(a)? } catch { e => return refuse(e.why) }
+    if a.bulk_validate { return validate_all(a, s) }
+    if a.stdin_file_path is .Some(input) { return if translate(a, s, input, a.files) { 0 } else { 1 } }
+    if a.files.is_empty() { return refuse("input file path is not specified") }
+    if translate(a, s, a.files[0], a.files.slice(1, a.files.len())) { 0 } else { 1 }
+}
+
+priv fn refuse(why: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("bnaga: $why")
     2
 }
 
-/// What follows the last separator.
-priv fn file_name(path: str) -> str {
-    let at: u64 = 0
-    for i in 0..path.len() {
-        if path.byte(i) == '/' || path.byte(i) == '\\' { at = i + 1 }
-    }
-    let name: view str = path[at..]
-    name.to_owned()
-}
-
-/// Compiles `m`, whose overrides must all have a value.
-priv fn write_spv(m: bnaga.Module, info: bnaga.ModuleInfo, path: str, out: str) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
-    let made = try { bnaga.specialize(m, .None, [])? } catch { e => return complain(path, e.text()) }
-    let words = try {
-        if made is .Some(s) { bnaga.spv.write(s.module, s.info, bnaga.spv.Options {}, .None)? } else { bnaga.spv.write(m, info, bnaga.spv.Options {}, .None)? }
-    } catch { e => return complain(path, e.text()) }
-    let bytes = Vec.with_capacity<u8>(words.len() * 4)
-    for w in words { bytes.push_u32_le(w) }
-    std.sys.Fs.write(out, bytes)?
-    true
-}
-
-priv fn print_wgsl(m: bnaga.Module, info: bnaga.ModuleInfo, flags: u32, path: str) -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
-    let problem: str = ""
-    let text = try { bnaga.wgsl_out.write(m, info, flags)? } catch {
-        e => {
-            problem = e.text()
-            ""
-        }
-    }
-    if !problem.is_empty() { return complain(path, problem) }
-    std.sys.Stdio.write_out(std.bytes.of_str(text).view_of())?
-    true
+/// Answers whether standard output took it.
+priv fn say(text: str) -> bool needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out(text)?
+        true
+    } catch { std.sys.IoError { .. } => false }
 }
 
 /// Prints `problem` and answers `false`.
@@ -87,38 +29,204 @@ priv fn complain(path: str, problem: str) -> bool needs { std.sys.Stdio } {
     false
 }
 
-/// Prints `e` and answers `false`.
-priv fn report(e: bnaga.wgsl.Error, src: str, path: str) -> bool needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln(e.render(src, path).trim())
-    false
+/// What follows the last dot of the file's name.
+priv fn extension(path: str) -> str {
+    let dot = path.len()
+    for i in 0..path.len() {
+        match path.byte(i) {
+            '.' => dot = i + 1
+            '/' | '\\' => dot = path.len()
+            _ => {}
+        }
+    }
+    let e: view str = path[dot..]
+    e.to_owned()
 }
 
-/// Answers whether `path` had no error.
-priv fn run(c: Command, path: str, dir: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+// ---------------------------------------------------------------- input
+
+priv struct Input {
+    module: bnaga.Module
+    /// Its text, if people can read it.
+    text: Option<str>
+}
+
+/// `None` once it has said why there is no module.
+priv fn read(a: Args, s: Settings, path: str) -> Option<Input> needs { std.sys.Fs, std.sys.Stdio } {
+    let bytes = try { if a.stdin_file_path.is_some() { std.bytes.Bytes.into_vec(std.sys.Stdio.read_all_bytes(std.u64.MAX)?) } else { std.sys.Fs.read(path)? } } catch {
+        e => {
+            let _ = complain(path, "cannot be read: ${e.kind}")
+            return .None
+        }
+    }
+    let ext = extension(path)
+    let kind = a.input_kind ?? if ext == "wgsl" { InputKind.Wgsl } else if ext == "spv" { InputKind.Spv } else {
+        let _ = complain(path, "this extension does not tell what it is; --input-kind can")
+        return .None
+    }
+    match kind {
+        .Spv => {
+            let options = bnaga.spv_in.Options { adjust_coordinate_space: !a.keep_coordinate_space, strict_capabilities: false }
+            try { .Some(Input { module: bnaga.spv_in.parse_bytes(bytes, options)?, text: .None }) } catch {
+                e => {
+                    let _ = complain(path, e.text())
+                    .None
+                }
+            }
+        }
+        .Wgsl => {
+            let src = try { std.bytes.to_str(bytes)? } catch {
+                std.Malformed { .. } => {
+                    let _ = complain(path, "not UTF-8")
+                    return .None
+                }
+            }
+            try {
+                let ast = bnaga.wgsl.parse(src, bnaga.wgsl.Options { capabilities: s.capabilities })?
+                for w in ast.warnings { std.sys.Stdio.eprintln(w.render(src, path).trim()) }
+                .Some(Input { module: bnaga.lower(ast)?, text: .Some(src.clone()) })
+            } catch {
+                e => {
+                    std.sys.Stdio.eprintln(e.render(src, path).trim())
+                    .None
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- validation
+
+/// `None` once it has said what is wrong.
+priv fn validated(i: Input, s: Settings, capabilities: u64, path: str) -> Option<bnaga.ModuleInfo> needs { std.sys.Stdio } {
+    let o = bnaga.ValidationOptions { flags: s.checks, capabilities, subgroup_stages: .Some(bnaga.STAGE_ALL), subgroup_operations: .Some(0xBF) }
+    try { .Some(bnaga.validate(i.module, o)?) } catch {
+        e => {
+            if i.text is .Some(src) { std.sys.Stdio.eprintln(e.report().render(src, path).trim()) } else {
+                let _ = complain(path, std.text.join(e.chain, ": "))
+            }
+            .None
+        }
+    }
+}
+
+/// Whether the entry points, or the one called `only`, stay of a reasonable size once their calls are inlined.
+priv fn sizes_fit(m: bnaga.Module, info: bnaga.ModuleInfo, only: Option<str>, path: str) -> bool needs { std.sys.Stdio } {
+    for i in 0..m.entry_points.len() {
+        let name = m.entry_points[i].name
+        if only is .Some(o) && o != name || info.entry_points[i].inlined_size <= bnaga.MAX_INLINED_FUNCTION_SIZE { continue }
+        return complain(path, "Entry point `$name`: Inlining all calls would give more than ${bnaga.MAX_INLINED_FUNCTION_SIZE} statements and expressions")
+    }
+    true
+}
+
+priv fn validate_all(a: Args, s: Settings) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let invalid: Vec<str> = []
+    for path in a.files {
+        let ok = false
+        if read(a, s, path) is .Some(i) && validated(i, s, s.capabilities, path) is .Some(info) { ok = sizes_fit(i.module, info, .None, path) }
+        if !ok { invalid.push(path.clone()) }
+    }
+    if invalid.is_empty() { return 0 }
+    std.sys.Stdio.eprintln("Validation failed for the following inputs:")
+    for path in invalid { std.sys.Stdio.eprintln("  $path") }
+    1
+}
+
+// ---------------------------------------------------------------- output
+
+priv fn translate(a: Args, s: Settings, path: str, outputs: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let i = read(a, s, path) ?? { return false }
+    let allowed = s.capabilities
+    for o in outputs {
+        allowed &= match extension(o) {
+            "wgsl" => bnaga.CAP_ALL
+            "metal" => bnaga.msl.SUPPORTED_CAPABILITIES
+            "hlsl" => bnaga.hlsl.SUPPORTED_CAPABILITIES
+            "spv" => bnaga.spv.SUPPORTED_CAPABILITIES
+            "vert" | "frag" | "comp" => bnaga.glsl_out.SUPPORTED_CAPABILITIES
+            _ => return complain(o, "not a format that can be written: .spv, .metal, .hlsl, .vert, .frag, .comp and .wgsl are")
+        }
+    }
+    let info = validated(i, s, allowed, path) ?? { return false }
+    if a.compact || a.before_compaction.is_some() {
+        if a.before_compaction is .Some(to) {
+            if !write(a, s, i, info, path, to) { return false }
+        }
+        bnaga.compact(mut i.module, false)
+        info = validated(i, s, allowed, path) ?? { return complain(path, "the compacted module is not valid") }
+    }
+    let ok = sizes_fit(i.module, info, a.entry_point, path)
+    if outputs.is_empty() { return ok && say("Validation successful\n") }
+    for o in outputs { if !write(a, s, i, info, path, o) { return false } }
+    true
+}
+
+/// Writes the module to `out`, in the format its extension asks for.
+priv fn write(a: Args, s: Settings, i: Input, info: bnaga.ModuleInfo, path: str, out: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let bytes = try { translated(a, s, i, info, path, extension(out))? } catch { e => return complain(path, e.why) }
     try {
-        let src = std.sys.Fs.read_text(path)?
-        let ast = try { bnaga.wgsl.parse(src, false)? } catch { e => return report(e, src, path) }
-        for w in ast.warnings { std.sys.Stdio.eprintln(w.render(src, path).trim()) }
-        if c is .Print {
-            std.sys.write_text(std.path.join(dir, file_name(path)), bnaga.wgsl.print(ast))?
-            return true
+        std.sys.Fs.write(out, bytes)?
+        true
+    } catch { e => complain(out, "cannot be written: ${e.kind}") }
+}
+
+priv fn translated(a: Args, s: Settings, i: Input, info: bnaga.ModuleInfo, path: str, format: str) -> Vec<u8> needs { std.sys.Stdio } fails { Refused } {
+    if format == "wgsl" {
+        return try { std.bytes.of_str(bnaga.wgsl_out.write(i.module, info, 0)?) } catch { e => fail Refused { why: e.text() } }
+    }
+    let entry: Option<bnaga.EntryPointName> = .None
+    if a.entry_point is .Some(name) {
+        for e in i.module.entry_points { if e.name == name && entry.is_none() { entry = .Some(bnaga.EntryPointName { stage: e.stage, name: name.clone() }) } }
+        if entry.is_none() { fail Refused { why: "there is no entry point `$name`" } }
+    }
+    let only: Option<bnaga.EntryPointName> = if a.compact || a.before_compaction.is_some() { entry.clone() } else { .None }
+    let made = try { bnaga.specialize(i.module, only, s.constants)? } catch { e => fail Refused { why: e.text() } }
+    if made is .Some(p) { write_as(a, s, p.module, p.info, i.text, entry, path, format)? } else { write_as(a, s, i.module, info, i.text, entry, path, format)? }
+}
+
+/// `m` has no overrides.
+priv fn write_as(
+    a: Args, s: Settings, m: bnaga.Module, info: bnaga.ModuleInfo, text: Option<str>, entry: Option<bnaga.EntryPointName>, path: str, format: str,
+) -> Vec<u8> needs { std.sys.Stdio } fails { Refused } {
+    match format {
+        "spv" => {
+            let o = bnaga.spv.Options { minor: s.spirv_minor, bounds: s.bounds, task_dispatch_limits: s.task_limits }
+            if a.keep_coordinate_space { o.flags &= ~bnaga.spv.ADJUST_COORDINATE_SPACE }
+            if a.generate_debug_symbols {
+                if text is .Some(t) {
+                    o.flags |= bnaga.spv.DEBUG
+                    o.source = .Some(bnaga.spv.Source { file_name: path.clone(), text: t.clone() })
+                } else { std.sys.Stdio.eprintln("$path: warning: there is no text to give the positions of") }
+            }
+            let words = try { bnaga.spv.write(m, info, move o, entry)? } catch { e => fail Refused { why: e.text() } }
+            let bytes = Vec.with_capacity<u8>(words.len() * 4)
+            for w in words { bytes.push_u32_le(w) }
+            bytes
         }
-        let capabilities = if c is .Check { capabilities: asked } { asked } else { bnaga.CAP_ALL }
-        let module = try { bnaga.lower(ast)? } catch { e => return report(e, src, path) }
-        let info = try { bnaga.validate(module, bnaga.ValidationOptions { capabilities })? } catch { e => return report(e.report(), src, path) }
-        match c {
-            .Spv => write_spv(module, info, path, std.path.join(dir, "${file_name(path)}.spv"))?
-            .Wgsl { flags } => print_wgsl(module, info, flags, path)?
-            .Check { .. } | .Print => true
+        "metal" => {
+            let o = bnaga.msl.Options {
+                lang_version: s.metal_version, bounds_checks: s.bounds, task_dispatch_limits: s.task_limits,
+            }
+            let made = try { bnaga.msl.write(m, info, o, bnaga.msl.PipelineOptions {})? } catch { e => fail Refused { why: e.text() } }
+            std.bytes.of_str(made.text)
         }
-    } catch {
-        std.sys.IoError { .. } => {
-            std.sys.Stdio.eprintln("$path: cannot be read or written")
-            false
+        "hlsl" => {
+            let o = bnaga.hlsl.Options { shader_model: s.shader_model, task_dispatch_limits: s.task_limits }
+            let made = try { bnaga.hlsl.write(m, info, o, bnaga.hlsl.PipelineOptions {}, .None)? } catch { e => fail Refused { why: e.text() } }
+            std.bytes.of_str(made.text)
         }
-        std.Malformed { .. } => {
-            std.sys.Stdio.eprintln("$path: not UTF-8")
-            false
+        _ => {
+            let stage: bnaga.ShaderStage = if format == "vert" { .Vertex } else if format == "frag" { .Fragment } else { .Compute }
+            let pipeline = bnaga.glsl_out.PipelineOptions { shader_stage: stage, entry_point: "main" }
+            if entry is .Some(e) {
+                if e.stage != stage { std.sys.Stdio.eprintln("$path: warning: `${e.name}` is not of the stage that .$format stands for") }
+                pipeline = bnaga.glsl_out.PipelineOptions { shader_stage: e.stage, entry_point: e.name.clone() }
+            }
+            let o = bnaga.glsl_out.Options { version: s.profile }
+            if a.keep_coordinate_space { o.writer_flags &= ~bnaga.glsl_out.ADJUST_COORDINATE_SPACE }
+            let made = try { bnaga.glsl_out.write(m, info, o, pipeline, s.bounds)? } catch { e => fail Refused { why: e.text() } }
+            std.bytes.of_str(made.text)
         }
     }
 }

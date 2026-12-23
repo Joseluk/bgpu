@@ -76,7 +76,7 @@ priv fn mutate(mut m: bnaga.Module, variant: u64) -> bool {
 priv fn write_wgsl(path: str, out: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     let src = std.sys.Fs.read_text(path)?
     for variant in 0..5 {
-        let m = try { bnaga.lower(bnaga.wgsl.parse(src, false)?)? } catch { e => return std.sys.Stdio.eprintln(e.render(src, path)) }
+        let m = try { bnaga.lower(bnaga.wgsl.parse(src, bnaga.wgsl.Options {})?)? } catch { e => return std.sys.Stdio.eprintln(e.render(src, path)) }
         let options = bnaga.ValidationOptions { capabilities: bnaga.CAP_ALL }
         let info = try { bnaga.validate(m, options)? } catch { e => return std.sys.Stdio.eprintln(e.report().render(src, path)) }
         if variant > 0 {

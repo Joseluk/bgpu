@@ -3,7 +3,7 @@ namespace bnaga
 
 /// Why `src` is not valid, from the outside in.
 priv fn faults(src: str, capabilities: u64) -> str fails { bnaga.wgsl.Error } {
-    let m = lower(bnaga.wgsl.parse(src, false)?)?
+    let m = lower(bnaga.wgsl.parse(src, bnaga.wgsl.Options {})?)?
     try {
         let _ = validate(m, ValidationOptions { capabilities })?
         "valid"
@@ -40,7 +40,7 @@ test "uses of global variables are counted through calls" {
         @group(0) @binding(1) var<storage> b: array<u32>;
         fn copy(i: u32) { a[i] = b[i]; }
         @compute @workgroup_size(1) fn main() { copy(arrayLength(&b)); }
-    """, false)?)?
+    """, bnaga.wgsl.Options {})?)?
     let info = validate(m, ValidationOptions {})?
     assert info.entry_points[0].global_uses == [USE_WRITE, USE_READ | USE_QUERY]
     assert info.functions[0].global_uses == [USE_WRITE, USE_READ]

@@ -3,7 +3,7 @@ namespace bnaga
 
 /// The module of `src`, valid.
 priv fn ready_for_glsl(src: str) -> Specialized fails { bnaga.wgsl.Error, ValidationError } {
-    let m = lower(bnaga.wgsl.parse(src, false)?)?
+    let m = lower(bnaga.wgsl.parse(src, bnaga.wgsl.Options {})?)?
     let info = validate(m, ValidationOptions { capabilities: CAP_ALL })?
     Specialized { module: m, info }
 }

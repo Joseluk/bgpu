@@ -60,7 +60,7 @@ priv fn write_glsl(path: str, base: str, variants: bool) needs { std.sys.Fs, std
     if !std.sys.Fs.exists("$base.json")? { return }
     let sets = std.json.decode<GlslSets>(std.sys.Fs.read_text("$base.json")?)?
     let src = std.sys.Fs.read_text(path)?
-    let m = try { bnaga.lower(bnaga.wgsl.parse(src, false)?)? } catch { e => return std.sys.Stdio.eprintln(e.render(src, path)) }
+    let m = try { bnaga.lower(bnaga.wgsl.parse(src, bnaga.wgsl.Options {})?)? } catch { e => return std.sys.Stdio.eprintln(e.render(src, path)) }
     let info = try {
         let _ = bnaga.validate(m, bnaga.ValidationOptions { capabilities: bnaga.CAP_ALL })?
         bnaga.compact(mut m, false)

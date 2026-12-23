@@ -1,0 +1,217 @@
+/// What can be asked for on the command line. The options are naga's.
+namespace bnaga_cli
+
+@derive(Copy, cli.Value)
+priv enum Policy {
+    /// Force indices in bounds.
+    @cli.Value(name: "Restrict", case_insensitive: true) Restrict
+    /// Reads out of bounds give zeros, and writes do nothing.
+    @cli.Value(name: "ReadZeroSkipWrite", case_insensitive: true) ReadZeroSkipWrite
+    @cli.Value(name: "Unchecked", case_insensitive: true) Unchecked
+}
+
+@derive(Copy, cli.Value)
+priv enum Model {
+    @cli.Value(name: "50") V50
+    @cli.Value(name: "51") V51
+    @cli.Value(name: "60") V60
+    @cli.Value(name: "61") V61
+    @cli.Value(name: "62") V62
+    @cli.Value(name: "63") V63
+    @cli.Value(name: "64") V64
+    @cli.Value(name: "65") V65
+    @cli.Value(name: "66") V66
+    @cli.Value(name: "67") V67
+}
+
+@derive(Copy, cli.Value)
+priv enum InputKind {
+    @cli.Value(case_insensitive: true) Wgsl
+    @cli.Value(case_insensitive: true) Spv
+}
+
+@derive(cli.Command)
+@cli.Command(name: "bnaga", about: "Translate shaders to different formats.")
+priv struct Args {
+    @cli.Command(value_name: "BITS", help: "which checks to run, as a sum of CHECK_* values. 0 validates nothing") priv validate: Option<u8>
+    @cli.Command(value_name: "POLICY", help: "what indices out of bounds do, for arrays, vectors and matrices (default: Unchecked)") priv index_bounds_check_policy: Option<Policy>
+    @cli.Command(value_name: "POLICY", help: "the same in uniform and storage buffers (default: as --index-bounds-check-policy)") priv buffer_bounds_check_policy: Option<Policy>
+    @cli.Command(value_name: "POLICY", help: "the same for texture loads (default: as --index-bounds-check-policy)") priv image_load_bounds_check_policy: Option<Policy>
+    @cli.Command(value_name: "NAME", help: "the entry point to write. With --compact, nothing it does not reach is written") priv entry_point: Option<str>
+    @cli.Command(value_name: "PROFILE", help: "the version of GLSL, such as es310 or core450 (default: es310)") priv profile: Option<str>
+    @cli.Command(help: "the shader model of HLSL (default: 51)") priv shader_model: Option<Model>
+    @cli.Command(value_name: "1.N", help: "the version of SPIR-V (default: 1.0)") priv spirv_version: Option<str>
+    @cli.Command(value_name: "N.N", help: "the version of Metal (default: 1.0)") priv metal_version: Option<str>
+    @cli.Command(help: "what the input is, if its extension does not tell") priv input_kind: Option<InputKind>
+    @cli.Command(help: "do not convert between the coordinates of WebGPU and those of the format") priv keep_coordinate_space: bool
+    @cli.Command(value_name: "PATH", help: "read standard input, as if it was this file") priv stdin_file_path: Option<str>
+    @cli.Command(short: "g", help: "write names and source positions to SPIR-V") priv generate_debug_symbols: bool
+    @cli.Command(help: "drop what no entry point uses, and validate again") priv compact: bool
+    @cli.Command(value_name: "PATH", help: "also write the module as it is before --compact, which this implies") priv before_compaction: Option<str>
+    @cli.Command(help: "validate every FILE instead of writing") priv bulk_validate: bool
+    @cli.Command(long: "override", value_name: "NAME=N,...", help: "set overrides, by name or by id") priv overrides: Vec<str>
+    @cli.Command(value_name: "NAMES", help: "what the module may use: names such as shader_float16,subgroup, a number, none or all (default: all)") priv capabilities: Option<str>
+    @cli.Command(value_name: "PER_DIM,TOTAL", help: "how many workgroups a task shader may dispatch") priv task_limits: Option<str>
+    @cli.Command(positional: true, value_name: "FILE", help: "the input, and then the outputs: .spv, .metal, .hlsl, .vert, .frag, .comp or .wgsl") priv files: Vec<str>
+}
+
+/// Something is wrong with what was asked for.
+priv struct Refused { why: str }
+
+/// What [[Args]] mean to the compiler.
+priv struct Settings {
+    checks: u8
+    capabilities: u64
+    bounds: bnaga.back.BoundsChecks
+    profile: bnaga.glsl_out.Version
+    shader_model: bnaga.hlsl.ShaderModel
+    spirv_minor: u8
+    metal_version: bnaga.msl.Version
+    constants: Vec<bnaga.PipelineConstant>
+    task_limits: Option<bnaga.back.TaskDispatchLimits>
+}
+
+priv fn settings(a: Args) -> Settings fails { Refused } {
+    let checks = a.validate ?? bnaga.CHECK_ALL
+    if checks & ~bnaga.CHECK_ALL != 0 { fail Refused { why: "--validate has bits that mean nothing" } }
+    let index = a.index_bounds_check_policy ?? Policy.Unchecked
+    let spirv = version(a.spirv_version ?? "1.0", "--spirv-version")?
+    if spirv.0 != 1 { fail Refused { why: "--spirv-version has to be 1.N" } }
+    let metal = version(a.metal_version ?? "1.0", "--metal-version")?
+    Settings {
+        checks,
+        capabilities: capabilities(a.capabilities ?? "all")?,
+        bounds: bnaga.back.BoundsChecks {
+            index: policy(index), buffer: policy(a.buffer_bounds_check_policy ?? index),
+            image_load: policy(a.image_load_bounds_check_policy ?? index),
+        },
+        profile: profile(a.profile ?? "es310")?,
+        shader_model: if a.shader_model is .Some(m) { model(m) } else { .V5_1 },
+        spirv_minor: spirv.1,
+        metal_version: bnaga.msl.Version { major: metal.0, minor: metal.1 },
+        constants: constants(a.overrides)?,
+        task_limits: if a.task_limits is .Some(text) { .Some(task_limits(text)?) } else { .None },
+    }
+}
+
+priv fn policy(p: Policy) -> bnaga.back.BoundsCheck {
+    match p {
+        .Restrict => .Restrict
+        .ReadZeroSkipWrite => .ReadZeroSkipWrite
+        .Unchecked => .Unchecked
+    }
+}
+
+priv fn model(m: Model) -> bnaga.hlsl.ShaderModel {
+    match m {
+        .V50 => .V5_0
+        .V51 => .V5_1
+        .V60 => .V6_0
+        .V61 => .V6_1
+        .V62 => .V6_2
+        .V63 => .V6_3
+        .V64 => .V6_4
+        .V65 => .V6_5
+        .V66 => .V6_6
+        .V67 => .V6_7
+    }
+}
+
+priv fn number(text: str) -> Option<u64> {
+    if text.is_empty() || text.len() > 19 { return .None }
+    let n: u64 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c < '0' || c > '9' { return .None }
+        n = n * 10 + (c - '0').to_u64()
+    }
+    .Some(n)
+}
+
+priv fn small(text: str) -> Option<u16> { if number(text) is .Some(n) && n < 65536 { .Some(n.to_u16()) } else { .None } }
+
+/// `N.N`.
+priv fn version(text: str, option: str) -> (u8, u8) fails { Refused } {
+    let parts_ = text.split(".")
+    if parts_.len() == 2 && number(parts_[0]) is .Some(major) && number(parts_[1]) is .Some(minor) && major < 256 && minor < 256 {
+        return (major.to_u8(), minor.to_u8())
+    }
+    fail Refused { why: "$option is not a version: $text" }
+}
+
+/// `coreN` or `esN`. As in naga, what follows either is ignored if it is not a number.
+priv fn profile(text: str) -> bnaga.glsl_out.Version fails { Refused } {
+    if text.starts_with("core") { return .Desktop(small(text[4..]) ?? 330) }
+    if text.starts_with("es") { return bnaga.glsl_out.Version.gles(small(text[2..]) ?? 310) }
+    fail Refused { why: "unknown profile: $text" }
+}
+
+priv fn capabilities(text: str) -> u64 fails { Refused } {
+    let upper = std.text.ascii_upper_str(text)
+    if upper == "NONE" { return 0 }
+    if upper == "ALL" { return bnaga.CAP_ALL }
+    if number(upper) is .Some(bits) {
+        if bits & ~bnaga.CAP_ALL != 0 { fail Refused { why: "--capabilities has bits that mean nothing: $bits" } }
+        return bits
+    }
+    let out: u64 = 0
+    for part in upper.split(",") {
+        let name = part.trim()
+        let bit: Option<u64> = .None
+        for i in 0..bnaga.CAPABILITY_NAMES.len() {
+            if !name.is_empty() && bnaga.CAPABILITY_NAMES[i] == name { bit = .Some(i) }
+        }
+        out |= if bit is .Some(i) { 1u64 << i } else { fail Refused { why: "unknown capability $name" } }
+    }
+    out
+}
+
+/// The last value given for a name counts.
+priv fn constants(options: Vec<str>) -> Vec<bnaga.PipelineConstant> fails { Refused } {
+    let out: Vec<bnaga.PipelineConstant> = []
+    for option in options {
+        for pair in option.split(",") {
+            let parts_ = pair.split_once("=") ?? { fail Refused { why: "value needs a `=`: $pair" } }
+            let value = try { std.num.parse_f64(parts_.after.trim())? } catch {
+                _ => fail Refused { why: "not a number: ${parts_.after}" }
+            }
+            let key = parts_.before.trim()
+            out.retain(|c| c.key != key)
+            out.push(bnaga.PipelineConstant { key, value })
+        }
+    }
+    out
+}
+
+priv fn task_limits(text: str) -> bnaga.back.TaskDispatchLimits fails { Refused } {
+    let parts_ = text.split(",")
+    if parts_.len() == 2 && number(parts_[0]) is .Some(a) && number(parts_[1]) is .Some(b) && a < 1 << 32 && b < 1 << 32 {
+        return bnaga.back.TaskDispatchLimits { max_mesh_workgroups_per_dim: a.to_u32(), max_mesh_workgroups_total: b.to_u32() }
+    }
+    fail Refused { why: "--task-limits takes two numbers: $text" }
+}
+
+test "capabilities are names, a number, none or all" {
+    assert capabilities("all")? == bnaga.CAP_ALL
+    assert capabilities("None")? == 0
+    assert capabilities("shader_float16, SUBGROUP")? == bnaga.CAP_SHADER_FLOAT16 | bnaga.CAP_SUBGROUP
+    assert capabilities("67108864")? == bnaga.CAP_SHADER_FLOAT16
+    for bad in ["268435456", "nope", "subgroup,"] {
+        assert try { capabilities(bad)? == 0 } catch { Refused { why } => !why.is_empty() }
+    }
+}
+
+test "the last value of an override counts" {
+    let all = constants(["a=1, b = 2.5", "a=-3"])?
+    assert all.len() == 2
+    assert all[0].key == "b" && all[0].value == 2.5
+    assert all[1].key == "a" && all[1].value == -3.0
+}
+
+test "profiles and versions" {
+    assert profile("core450")? is .Desktop(450)
+    assert profile("core")? is .Desktop(330)
+    assert profile("es300")? is .Embedded { version: 300, is_webgl: false }
+    assert version("2.4", "--metal-version")? == (2, 4)
+    assert try { version("2", "--metal-version")?.0 == 9 } catch { Refused { why } => why == "--metal-version is not a version: 2" }
+}

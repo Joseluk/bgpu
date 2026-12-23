@@ -7,6 +7,8 @@
 ///   V is `missing` when only those without a default are, and `all` otherwise. Override number I is
 ///   set to I + 1. The error, if there is one, goes to `FILE.N.V.err`.
 ///
+/// `bnaga-parity syntax OUT_DIR FILE...` writes each one as WGSL rebuilt from its syntax tree.
+///
 /// `bnaga-parity spv OUT_DIR OPTIONS_DIR FILE...` writes its SPIR-V: see [[write_spv]].
 ///
 /// `bnaga-parity hlsl OUT_DIR OPTIONS_DIR FILE...` writes its HLSL: see [[write_hlsl]].
@@ -26,7 +28,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let args = std.os.args()
     let command = if args.len() > 2 { args[0].clone() } else { "" }
     match command {
-        "ir" => write_all_ir(args)
+        "ir" | "syntax" => write_each(args)
         "spv" => write_all_spv(args)
         "hlsl" => write_all_hlsl(args)
         "msl" => write_all_msl(args, false)
@@ -36,7 +38,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         "spv-in" => read_cases(args)
         _ => {
             std.sys.Stdio.eprintln("""
-usage: bnaga-parity ir OUT_DIR FILE...
+usage: bnaga-parity ir|syntax OUT_DIR FILE...
        bnaga-parity spv|hlsl OUT_DIR OPTIONS_DIR FILE...
        bnaga-parity msl|msl-variants|glsl|glsl-variants DIR FILE...
        bnaga-parity wgsl OUT_DIR FILE...
@@ -47,9 +49,10 @@ usage: bnaga-parity ir OUT_DIR FILE...
     }
 }
 
-priv fn write_all_ir(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+priv fn write_each(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     for i in 2..args.len() {
-        try { write_ir(args[i], std.path.join(args[1], file_name(args[i])))? } catch {
+        let out = std.path.join(args[1], file_name(args[i]))
+        try { if args[0] == "ir" { write_ir(args[i], out)? } else { write_syntax(args[i], out)? } } catch {
             std.sys.IoError { .. } => std.sys.Stdio.eprintln("${args[i]}: cannot be read or written")
             std.Malformed { .. } => std.sys.Stdio.eprintln("${args[i]}: not UTF-8")
         }
@@ -64,9 +67,15 @@ priv fn file_name(path: str) -> str {
     name.to_owned()
 }
 
+priv fn write_syntax(path: str, out: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let src = std.sys.Fs.read_text(path)?
+    let ast = try { bnaga.wgsl.parse(src, bnaga.wgsl.Options {})? } catch { e => return std.sys.Stdio.eprintln(e.render(src, path)) }
+    std.sys.write_text(out, bnaga.wgsl.print(ast))?
+}
+
 priv fn write_ir(path: str, out: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     let src = std.sys.Fs.read_text(path)?
-    let m = try { bnaga.lower(bnaga.wgsl.parse(src, false)?)? } catch { e => return std.sys.Stdio.eprintln(e.render(src, path)) }
+    let m = try { bnaga.lower(bnaga.wgsl.parse(src, bnaga.wgsl.Options {})?)? } catch { e => return std.sys.Stdio.eprintln(e.render(src, path)) }
     std.sys.Fs.write("$out.ir", bnaga.pack_module(m))?
     let info = try { bnaga.validate(m, bnaga.ValidationOptions { capabilities: bnaga.CAP_ALL })? } catch {
         e => return std.sys.Stdio.eprintln(e.report().render(src, path))

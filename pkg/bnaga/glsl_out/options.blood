@@ -72,6 +72,16 @@ pub struct Options {
     pub zero_initialize_workgroup_memory: bool = true
 }
 
+/// What this back end can write. OpenGL has no way to do some of it.
+pub const SUPPORTED_CAPABILITIES: u64 = bnaga.CAP_IMMEDIATES | bnaga.CAP_FLOAT64 | bnaga.CAP_PRIMITIVE_INDEX
+    | bnaga.CAP_CLIP_DISTANCES | bnaga.CAP_MULTIVIEW | bnaga.CAP_EARLY_DEPTH_TEST | bnaga.CAP_MULTISAMPLED_SHADING
+    | bnaga.CAP_DUAL_SOURCE_BLENDING | bnaga.CAP_CUBE_ARRAY_TEXTURES | bnaga.CAP_SHADER_INT64
+    | bnaga.CAP_SHADER_INT64_ATOMIC_ALL_OPS | bnaga.CAP_TEXTURE_ATOMIC | bnaga.CAP_TEXTURE_INT64_ATOMIC | bnaga.CAP_SUBGROUP
+    | bnaga.CAP_SUBGROUP_BARRIER | bnaga.CAP_SHADER_FLOAT16 | bnaga.CAP_SHADER_INT16 | bnaga.CAP_SHADER_BARYCENTRICS
+    | bnaga.CAP_DRAW_INDEX | bnaga.CAP_MEMORY_DECORATION_COHERENT | bnaga.CAP_MEMORY_DECORATION_VOLATILE
+    | bnaga.CAP_STORAGE_TEXTURE_16BIT_NORM_FORMATS | bnaga.CAP_LINEAR_INTERPOLATION
+    | bnaga.CAP_UNRESTRICTED_POINTER_PARAMETERS
+
 /// What changes from pipeline to pipeline.
 pub struct PipelineOptions {
     pub shader_stage: bnaga.ShaderStage

@@ -75,7 +75,7 @@ priv fn compile(src: str, rounds: u64, mut totals: [Tally; 7]) needs { std.sys.C
 
 priv fn parse(src: str, mut best: u64) -> bnaga.Module needs { std.sys.Clock } fails { Skipped } {
     let start = std.sys.Clock.now()
-    let m = try { bnaga.lower(bnaga.wgsl.parse(src, false)?)? } catch { e => fail Skipped { why: e.message.clone() } }
+    let m = try { bnaga.lower(bnaga.wgsl.parse(src, bnaga.wgsl.Options {})?)? } catch { e => fail Skipped { why: e.message.clone() } }
     best = std.num.min(best, std.sys.Clock.now() - start)
     m
 }

@@ -2,9 +2,18 @@
 /// https://www.w3.org/TR/WGSL/#grammar-recursive-descent
 namespace bnaga.wgsl
 
-/// Parses a module. `docs` keeps doc comments.
-pub fn parse(src: str, docs: bool) -> Ast fails { Error } {
-    let t = lex(src, docs)
+/// What [[parse]] keeps and allows.
+@derive(Copy)
+pub struct Options {
+    /// Keeps doc comments.
+    pub docs: bool = false
+    /// `CAP_*` bits. An `enable` directive that needs others is an error.
+    pub capabilities: u64 = bnaga.CAP_ALL
+}
+
+/// Parses a module.
+pub fn parse(src: str, o: Options) -> Ast fails { Error } {
+    let t = lex(src, o.docs)
     let words = t.symbols.len()
     let p = Parser {
         ast: Ast { src: src.clone(), symbols: t.symbols, numbers: t.numbers },
@@ -16,6 +25,7 @@ pub fn parse(src: str, docs: bool) -> Ast fails { Error } {
         undo: [],
         scopes: [],
         listed_by: Vec.filled(words, 0),
+        capabilities: o.capabilities,
     }
     module(mut p)?
     p.ast
@@ -29,6 +39,7 @@ priv struct Parser {
     depth: u32 = 0
     docs: Vec<Doc>
     next_doc: u64 = 0
+    capabilities: u64
     /// Lists being built. Each is moved to `ast.lists` when it ends, so nested ones stay whole.
     scratch: Vec<u32>
     /// By symbol: the local it names now, plus one.

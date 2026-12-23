@@ -2,7 +2,7 @@
 namespace bnaga.msl
 
 priv fn written(src: str, o: Options, p: PipelineOptions) -> Output fails { Error } {
-    let m = try { bnaga.lower(bnaga.wgsl.parse(src, false)?)? } catch { e => fail .Unreachable(e.message) }
+    let m = try { bnaga.lower(bnaga.wgsl.parse(src, bnaga.wgsl.Options {})?)? } catch { e => fail .Unreachable(e.message) }
     let info = try { bnaga.validate(m, bnaga.ValidationOptions { capabilities: bnaga.CAP_ALL })? } catch { e => fail .Unreachable(std.text.join(e.chain, ": ")) }
     write(m, info, o, p)?
 }

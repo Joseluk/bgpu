@@ -1,7 +1,7 @@
 /// Lowering. `tools/parity.sh` compares whole shaders with naga; these pin down one rule each.
 namespace bnaga
 
-priv fn lowered(src: str) -> Module fails { bnaga.wgsl.Error } { lower_all(bnaga.wgsl.parse(src, false)?)? }
+priv fn lowered(src: str) -> Module fails { bnaga.wgsl.Error } { lower_all(bnaga.wgsl.parse(src, bnaga.wgsl.Options {})?)? }
 
 /// The value of `const x = $e;`, after folding.
 priv fn folded(e: str) -> Expr fails { bnaga.wgsl.Error } {
@@ -59,7 +59,7 @@ test "module-scope names may be used before their declaration, but not in a cycl
 }
 
 test "compaction drops what only constants needed" {
-    let m = lower(bnaga.wgsl.parse("const a = 2; var<private> x: array<f32, a * 3>; fn f() { let y = 1 + 2; }", false)?)?
+    let m = lower(bnaga.wgsl.parse("const a = 2; var<private> x: array<f32, a * 3>; fn f() { let y = 1 + 2; }", bnaga.wgsl.Options {})?)?
     assert m.constants.len() == 0
     // `f32` and the array.
     assert m.types.items.len() == 2

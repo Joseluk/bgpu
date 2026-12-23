@@ -29,7 +29,7 @@ test "f64 literals have an exponent when very small or large" {
 
 /// The module of `src`, written after `change`, or the message of the error.
 priv fn written(src: str, change: |mut bnaga.Module| -> ()) -> str fails { bnaga.wgsl.Error } {
-    let m = bnaga.lower(bnaga.wgsl.parse(src, false)?)?
+    let m = bnaga.lower(bnaga.wgsl.parse(src, bnaga.wgsl.Options {})?)?
     change(mut m)
     let options = bnaga.ValidationOptions { capabilities: bnaga.CAP_ALL }
     try {

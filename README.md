@@ -36,6 +36,7 @@ The shader compiler comes first, because its output can be compared with naga's 
   example runs a compute shader on the GPU.
 - **Done:** output for Metal, HLSL, GLSL and WGSL. The text is the same as naga's, byte for byte, with
   every version of each language and dozens of sets of options.
+- **Done:** the command line, which takes naga's options.
 - **In progress:** a Vulkan backend on those bindings, and GLSL as input.
 - **After that:** wgpu's API on top, rendering and windows.
 
@@ -49,10 +50,12 @@ blood test --release
 blood build bnaga_cli.main -o bnaga
 ```
 
-`bnaga check` compiles and validates WGSL files, and reports the first error in each:
+`bnaga` takes the same arguments as naga's command line. It translates the first file to the others, or
+only validates it:
 
 ```console
-$ ./bnaga check triangle.wgsl
+$ ./bnaga triangle.wgsl triangle.spv triangle.metal triangle.hlsl
+$ ./bnaga triangle.wgsl
 triangle.wgsl:3:23: error: expected `;`, found "}"
   |
 3 |     return vec4f(0.0) }

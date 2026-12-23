@@ -45,6 +45,33 @@ priv const EXTENSIONS: [ExtensionName; 17] = [
     ExtensionName { ext: .DebugPrintf, name: "wgpu_debug_printf" },
 ]
 
+/// What the device needs for `e`: any of these `CAP_*` bits.
+pub fn Extension.capabilities(e: Extension) -> u64 {
+    match e {
+        .F16 => bnaga.CAP_SHADER_FLOAT16
+        .DualSourceBlending => bnaga.CAP_DUAL_SOURCE_BLENDING
+        .ClipDistances => bnaga.CAP_CLIP_DISTANCES
+        .MeshShader => bnaga.CAP_MESH_SHADER
+        .RayQuery => bnaga.CAP_RAY_QUERY
+        .RayQueryVertexReturn => bnaga.CAP_RAY_HIT_VERTEX_POSITION
+        .RayTracingPipeline => bnaga.CAP_RAY_TRACING_PIPELINE
+        .RayTracingInvocationReorder => bnaga.CAP_RAY_TRACING_INVOCATION_REORDER
+        .CooperativeMatrix => bnaga.CAP_COOPERATIVE_MATRIX
+        .DrawIndex => bnaga.CAP_DRAW_INDEX
+        .PrimitiveIndex => bnaga.CAP_PRIMITIVE_INDEX
+        .PerVertex => bnaga.CAP_PER_VERTEX
+        .BindingArray => bnaga.CAP_BUFFER_BINDING_ARRAY | bnaga.CAP_BUFFER_BINDING_ARRAY_NON_UNIFORM_INDEXING
+            | bnaga.CAP_STORAGE_BUFFER_BINDING_ARRAY | bnaga.CAP_STORAGE_BUFFER_BINDING_ARRAY_NON_UNIFORM_INDEXING
+            | bnaga.CAP_STORAGE_TEXTURE_BINDING_ARRAY | bnaga.CAP_STORAGE_TEXTURE_BINDING_ARRAY_NON_UNIFORM_INDEXING
+            | bnaga.CAP_TEXTURE_AND_SAMPLER_BINDING_ARRAY | bnaga.CAP_TEXTURE_AND_SAMPLER_BINDING_ARRAY_NON_UNIFORM_INDEXING
+            | bnaga.CAP_ACCELERATION_STRUCTURE_BINDING_ARRAY
+        .F64 => bnaga.CAP_FLOAT64
+        .Int16 => bnaga.CAP_SHADER_INT16
+        .Int64 => bnaga.CAP_SHADER_INT64
+        .DebugPrintf => bnaga.CAP_DEBUG_PRINTF
+    }
+}
+
 /// The `enable` extensions a module turned on.
 @derive(Copy, Eq, Show)
 pub struct Extensions {

@@ -4,7 +4,7 @@ The shader compiler behind bgpu, ported from [naga](https://github.com/gfx-rs/wg
 It is pure Blood, with no capabilities and no FFI.
 
 ```blood
-let ast = bnaga.wgsl.parse(source, false)?
+let ast = bnaga.wgsl.parse(source, bnaga.wgsl.Options {})?
 let module = bnaga.lower(ast)?
 let info = bnaga.validate(module, bnaga.ValidationOptions { capabilities: bnaga.CAP_DEFAULT })?
 let words = bnaga.spv.write(module, info, bnaga.spv.Options {}, .None)?

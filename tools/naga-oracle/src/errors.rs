@@ -2,7 +2,7 @@
 
 use crate::shaders;
 use naga::{
-    front::wgsl::parse_str,
+    front::wgsl::{Frontend, Options},
     valid::{Capabilities, ValidationFlags, Validator},
     Span,
 };
@@ -84,7 +84,8 @@ struct Report {
 }
 
 fn verdict(src: &str, capabilities: Capabilities) -> Option<Report> {
-    let module = match parse_str(src) {
+    let options = Options { parse_doc_comments: false, capabilities };
+    let module = match Frontend::new_with_options(options).parse(src) {
         Ok(m) => m,
         Err(e) => {
             return Some(Report {
@@ -128,11 +129,11 @@ pub fn compare(dir: &Path, capabilities: Capabilities, report: &Path) -> ExitCod
     ExitCode::from(u8::from(bad > 0 || same == 0))
 }
 
-/// The error for each file, whose path is cut down to its name.
+/// The error for each file, whose path is cut down to its name. A list of the files with errors follows them.
 fn split_report(text: &str) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let mut current = None;
-    for line in text.lines() {
+    for line in text.lines().take_while(|l| !l.starts_with("Validation failed for ")) {
         if let Some((path, rest)) = line.split_once(".wgsl:") {
             let name = format!("{}.wgsl", path.rsplit(['/', '\\']).next().unwrap());
             current = rest.contains(" error: ").then(|| name.clone());

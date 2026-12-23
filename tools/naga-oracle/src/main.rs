@@ -37,8 +37,9 @@
 //!
 //! `naga-oracle spv-tables FILE`: writes the SPIR-V numbers that bnaga's front end needs.
 //!
-//! `naga-oracle errors DIR all|core REPORT`: requires REPORT, what `bnaga check` printed for the
-//! shaders in DIR, to be naga's verdict on each, labels and notes included. `core` is for `--core`.
+//! `naga-oracle errors DIR all|core REPORT`: requires REPORT, what `bnaga --bulk-validate` printed for the
+//! shaders in DIR, to be naga's verdict on each, labels and notes included. `core` is for what every
+//! implementation of WebGPU has.
 
 mod bench;
 mod errors;

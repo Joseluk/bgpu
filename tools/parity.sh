@@ -28,7 +28,7 @@ cargo run --release --quiet --manifest-path tools/types-oracle/Cargo.toml \
     --config "patch.\"https://github.com/gfx-rs/wgpu\".wgpu-types.path=\"$wgpu/wgpu-types\"" -- compare "$out/types.txt"
 
 echo "Syntax trees: naga builds the same IR from each shader and from bnaga's reconstruction of it."
-"$out/bnaga" print "$out/rebuilt" "$shaders"/*.wgsl
+"$out/bnaga-parity" syntax "$out/rebuilt" "$shaders"/*.wgsl
 oracle ir "$shaders" "$out/rebuilt"
 
 echo "IR: bnaga builds what naga does."
@@ -96,7 +96,7 @@ done
 
 echo "Errors: bnaga refuses what naga does, in the same words, with every capability and with none."
 oracle cases "$wgpu/naga/tests/naga/wgsl_errors.rs" "$out/errors"
-"$out/bnaga" check "$out"/errors/*.wgsl 2> "$out/all.txt" || true
+"$out/bnaga" --bulk-validate "$out"/errors/*.wgsl 2> "$out/all.txt" || true
 oracle errors "$out/errors" all "$out/all.txt"
-"$out/bnaga" check --core "$out"/errors/*.wgsl 2> "$out/core.txt" || true
+"$out/bnaga" --bulk-validate --capabilities multisampled_shading,cube_array_textures "$out"/errors/*.wgsl 2> "$out/core.txt" || true
 oracle errors "$out/errors" core "$out/core.txt"

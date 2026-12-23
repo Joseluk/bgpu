@@ -52,6 +52,9 @@ priv fn directives(mut p: Parser) fails { Error } {
 priv fn enable(mut p: Parser, w: Word) fails { Error } {
     let text = text_of(p, w.span)
     if Extension.from_name(text) is .Some(e) {
+        if p.capabilities & e.capabilities() == 0 {
+            fail error_at(w.span, "the `$text` extension is not supported in the current environment", "unsupported enable-extension")
+        }
         p.ast.extensions.add(e)
         return
     }

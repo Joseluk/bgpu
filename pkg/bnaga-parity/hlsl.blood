@@ -16,7 +16,7 @@ priv fn write_all_hlsl(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio }
 
 priv fn hlsl_module(path: str) -> Option<bnaga.Module> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let src = std.sys.Fs.read_text(path)?
-    try { .Some(bnaga.lower(bnaga.wgsl.parse(src, false)?)?) } catch { bnaga.wgsl.Error { .. } => .None }
+    try { .Some(bnaga.lower(bnaga.wgsl.parse(src, bnaga.wgsl.Options {})?)?) } catch { bnaga.wgsl.Error { .. } => .None }
 }
 
 priv fn hlsl_info(m: bnaga.Module) -> Option<bnaga.ModuleInfo> {
