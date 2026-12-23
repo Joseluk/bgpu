@@ -143,6 +143,7 @@ priv fn Run.call_device(mut r: Run, l: Line) -> Option<str> needs { bgpu_hal.Gpu
             r.forget_adapter()
             match move try { r.instance[0].request_adapter(request, bgpu_types.Backends.ALL_BITS)? } {
                 .Ok(a) => {
+                    if l.key("without") is .Some(s) { a.remove_downlevel_flags(downlevel_flags(s)) }
                     let i = a.info()
                     let bucket = if i.limit_bucket is .Some(b) { b.name.clone() } else { "-" }
                     let text = "${i.name} ${bnaga.rust_debug("${i.device_type}")} ${i.subgroup_min_size}..${i.subgroup_max_size} bucket=$bucket ${a.features().text()} ${limits_text(a.limits())}"

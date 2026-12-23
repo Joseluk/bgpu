@@ -155,6 +155,15 @@ impl Run {
 
     fn dev(&self) -> Dev { self.devices[&self.current].clone() }
 
+    /// The adapter as it is, but for some of its downlevel flags.
+    fn lesser_adapter(&self, a: &wgc::instance::Adapter, without: wgt::DownlevelFlags) -> Arc<wgc::instance::Adapter> {
+        let instance = self.instance.as_ref().unwrap();
+        let mut hal = unsafe { instance.raw(wgt::Backend::Noop).unwrap().enumerate_adapters(None, &Default::default()) }.remove(0);
+        (hal.info, hal.features, hal.capabilities.limits) = (a.get_info(), a.features(), a.limits());
+        hal.capabilities.downlevel.flags.remove(without);
+        unsafe { instance.create_adapter_from_hal(hal) }
+    }
+
     fn call(&mut self, l: &Line, body: &str) -> Option<String> {
         let name = l.word(0).to_string();
         let label = l.label();
@@ -190,7 +199,8 @@ impl Run {
                     apply_limit_buckets: l.has("buckets"),
                 };
                 match self.instance.as_ref().unwrap().request_adapter(&desc, wgt::Backends::all()) {
-                    Ok(a) => {
+                    Ok(mut a) => {
+                        if let Some(s) = l.key("without") { a = self.lesser_adapter(&a, args::downlevel_flags(s)); }
                         let i = a.get_info();
                         let bucket = i.limit_bucket.as_ref().map_or("-".into(), |b| b.name.to_string());
                         let text = format!("{} {:?} {}..{} bucket={bucket} {} {}", i.name, i.device_type, i.subgroup_min_size, i.subgroup_max_size, a.features(), limits_text(&a.limits()));

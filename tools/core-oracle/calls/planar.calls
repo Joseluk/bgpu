@@ -1,0 +1,527 @@
+# texture.rs of wgpu's validation tests: planes, copies of them, and formats that cannot be copied.
+instance
+adapter
+device d queue=q features=TEXTURE_FORMAT_NV12|TEXTURE_FORMAT_P010|TEXTURE_FORMAT_16BIT_NORM|DEPTH32FLOAT_STENCIL8
+# destroyed_texture
+texture t1 format=rgba8unorm size=256x256 usage=COPY_SRC label=src
+texture t2 format=rgba8unorm size=256x256 usage=COPY_DST label=dst
+encoder e
+e.copytt from=t1 to=t2 size=256x256
+finish e c
+destroy t2
+submit c
+# planar_texture_view_plane, and out of bounds
+texture t3 format=nv12 size=256x256 usage=TEXTURE_BINDING
+view v1 t3 format=r8unorm aspect=Plane0
+texture t4 format=nv12 size=256x256 usage=TEXTURE_BINDING
+view v2 t4 format=rg8unorm aspect=Plane1
+texture t5 format=p010 size=256x256 usage=TEXTURE_BINDING
+view v3 t5 format=r16unorm aspect=Plane0
+texture t6 format=p010 size=256x256 usage=TEXTURE_BINDING
+view v4 t6 format=rg16unorm aspect=Plane1
+texture t7 format=nv12 size=256x256 usage=TEXTURE_BINDING
+view v5 t7 format=r8unorm aspect=Plane2
+texture t8 format=p010 size=256x256 usage=TEXTURE_BINDING
+view v6 t8 format=r16unorm aspect=Plane2
+# non_planar_texture_view_plane
+texture t9 format=r8unorm size=256x256 usage=TEXTURE_BINDING
+view v7 t9 aspect=Plane0
+# planar_texture_bad_view_format, bad_size, storage_unsupported, render_attachment
+texture t10 format=nv12 size=256x256 usage=TEXTURE_BINDING views=rg8unorm
+texture t11 format=p010 size=256x256 usage=TEXTURE_BINDING views=rg16unorm
+texture t12 format=nv12 size=255x255 usage=TEXTURE_BINDING
+texture t13 format=nv12 size=256x255 usage=TEXTURE_BINDING
+texture t14 format=nv12 size=256x256 usage=STORAGE_BINDING
+texture t15 format=p010 size=255x255 usage=TEXTURE_BINDING
+texture t16 format=p010 size=256x255 usage=TEXTURE_BINDING
+texture t17 format=p010 size=256x256 usage=STORAGE_BINDING
+texture t18 format=nv12 size=256x256 usage=RENDER_ATTACHMENT
+view v8 t18 format=r8unorm aspect=Plane0
+texture t19 format=nv12 size=256x256 usage=RENDER_ATTACHMENT
+view v9 t19 format=rg8unorm aspect=Plane1
+texture t20 format=p010 size=256x256 usage=RENDER_ATTACHMENT
+# the formats and aspects that copies with buffers forbid
+buffer big usage=COPY_SRC|COPY_DST size=524288 label=big
+texture t21 format=depth24plus size=256x256 usage=COPY_SRC|COPY_DST
+encoder e
+e.copytb from=t21 to=big size=256x256 row=1024
+finish e c
+encoder e
+e.copybt from=big to=t21 size=256x256 row=1024
+finish e c
+texture t22 format=depth24plus-stencil8 size=256x256 usage=COPY_SRC|COPY_DST
+encoder e
+e.copytb from=t22 to=big size=256x256 row=1024 fromaspect=DepthOnly
+finish e c
+encoder e
+e.copybt from=big to=t22 size=256x256 row=1024 toaspect=DepthOnly
+finish e c
+texture t23 format=depth32float size=256x256 usage=COPY_SRC|COPY_DST
+encoder e
+e.copytb from=t23 to=big size=256x256 row=1024
+finish e c
+encoder e
+e.copybt from=big to=t23 size=256x256 row=1024
+finish e c
+texture t24 format=depth32float-stencil8 size=256x256 usage=COPY_SRC|COPY_DST
+encoder e
+e.copytb from=t24 to=big size=256x256 row=2048 fromaspect=DepthOnly
+finish e c
+encoder e
+e.copybt from=big to=t24 size=256x256 row=2048 toaspect=DepthOnly
+finish e c
+# transient_invalid_usage
+texture t25 format=rgba8unorm size=256x256 usage=RENDER_ATTACHMENT|TRANSIENT_ATTACHMENT|COPY_SRC
+texture t26 format=rgba8unorm size=256x256 usage=RENDER_ATTACHMENT|TRANSIENT_ATTACHMENT|COPY_DST
+texture t27 format=rgba8unorm size=256x256 usage=RENDER_ATTACHMENT|TRANSIENT_ATTACHMENT|TEXTURE_BINDING
+texture t28 format=rgba8unorm size=256x256 usage=RENDER_ATTACHMENT|TRANSIENT_ATTACHMENT|STORAGE_BINDING
+texture t29 format=rgba8unorm size=256x256 usage=RENDER_ATTACHMENT|TRANSIENT_ATTACHMENT|STORAGE_ATOMIC
+# no_overflow_in_texture_selector
+texture t30 format=r8unorm size=59x401x1948 usage=COPY_DST
+view v10 t30 layers=3385121660+3815184380
+# planar_copy_texture_to_texture_compatible
+texture t31 format=nv12 size=256x128 usage=COPY_SRC|COPY_DST
+texture t32 format=nv12 size=256x128 usage=COPY_SRC|COPY_DST
+encoder e
+e.copytt from=t31 to=t32 size=256x128
+finish e c
+submit c
+texture t33 format=p010 size=256x128 usage=COPY_SRC|COPY_DST
+texture t34 format=p010 size=256x128 usage=COPY_SRC|COPY_DST
+encoder e
+e.copytt from=t33 to=t34 size=256x128
+finish e c
+submit c
+texture t35 format=nv12 size=256x128 usage=COPY_SRC|COPY_DST
+texture t36 format=r8unorm size=256x128 usage=COPY_SRC|COPY_DST
+encoder e
+e.copytt from=t35 to=t36 size=256x128 fromaspect=Plane0
+finish e c
+submit c
+texture t37 format=nv12 size=256x128 usage=COPY_SRC|COPY_DST
+texture t38 format=rg8unorm size=128x64 usage=COPY_SRC|COPY_DST
+encoder e
+e.copytt from=t37 to=t38 size=128x64 fromaspect=Plane1
+finish e c
+submit c
+texture t39 format=p010 size=256x128 usage=COPY_SRC|COPY_DST
+texture t40 format=r16unorm size=256x128 usage=COPY_SRC|COPY_DST
+encoder e
+e.copytt from=t39 to=t40 size=256x128 fromaspect=Plane0
+finish e c
+submit c
+texture t41 format=p010 size=256x128 usage=COPY_SRC|COPY_DST
+texture t42 format=rg16unorm size=128x64 usage=COPY_SRC|COPY_DST
+encoder e
+e.copytt from=t41 to=t42 size=128x64 fromaspect=Plane1
+finish e c
+submit c
+texture t43 format=r8unorm size=256x128 usage=COPY_SRC|COPY_DST
+texture t44 format=nv12 size=256x128 usage=COPY_SRC|COPY_DST
+encoder e
+e.copytt from=t43 to=t44 size=256x128 toaspect=Plane0
+finish e c
+submit c
+texture t45 format=rg8unorm size=128x64 usage=COPY_SRC|COPY_DST
+texture t46 format=nv12 size=256x128 usage=COPY_SRC|COPY_DST
+encoder e
+e.copytt from=t45 to=t46 size=128x64 toaspect=Plane1
+finish e c
+submit c
+texture t47 format=rg16unorm size=128x64 usage=COPY_SRC|COPY_DST
+texture t48 format=p010 size=256x128 usage=COPY_SRC|COPY_DST
+encoder e
+e.copytt from=t47 to=t48 size=128x64 toaspect=Plane1
+finish e c
+submit c
+texture t49 format=nv12 size=256x128 usage=COPY_SRC|COPY_DST
+texture t50 format=nv12 size=256x128 usage=COPY_SRC|COPY_DST
+encoder e
+e.copytt from=t49 to=t50 size=256x128 fromaspect=Plane0 toaspect=Plane0
+finish e c
+submit c
+texture t51 format=nv12 size=256x128 usage=COPY_SRC|COPY_DST
+texture t52 format=nv12 size=256x128 usage=COPY_SRC|COPY_DST
+encoder e
+e.copytt from=t51 to=t52 size=128x64 fromaspect=Plane1 toaspect=Plane1
+finish e c
+submit c
+# planar_copy_texture_to_texture_incompatible
+texture t53 format=nv12 size=256x128 usage=COPY_SRC|COPY_DST
+texture t54 format=p010 size=256x128 usage=COPY_SRC|COPY_DST
+encoder e
+e.copytt from=t53 to=t54 size=2x2
+finish e c
+texture t55 format=nv12 size=256x128 usage=COPY_SRC|COPY_DST
+texture t56 format=r8unorm size=256x128 usage=COPY_SRC|COPY_DST
+encoder e
+e.copytt from=t55 to=t56 size=2x2
+finish e c
+texture t57 format=r8unorm size=256x128 usage=COPY_SRC|COPY_DST
+texture t58 format=nv12 size=256x128 usage=COPY_SRC|COPY_DST
+encoder e
+e.copytt from=t57 to=t58 size=2x2
+finish e c
+texture t59 format=nv12 size=256x128 usage=COPY_SRC|COPY_DST
+texture t60 format=nv12 size=256x128 usage=COPY_SRC|COPY_DST
+encoder e
+e.copytt from=t59 to=t60 size=2x2 toaspect=Plane0
+finish e c
+texture t61 format=nv12 size=256x128 usage=COPY_SRC|COPY_DST
+texture t62 format=nv12 size=256x128 usage=COPY_SRC|COPY_DST
+encoder e
+e.copytt from=t61 to=t62 size=2x2 fromaspect=Plane0
+finish e c
+texture t63 format=nv12 size=256x128 usage=COPY_SRC|COPY_DST
+texture t64 format=nv12 size=256x128 usage=COPY_SRC|COPY_DST
+encoder e
+e.copytt from=t63 to=t64 size=2x2 fromaspect=Plane0 toaspect=Plane1
+finish e c
+texture t65 format=nv12 size=256x128 usage=COPY_SRC|COPY_DST
+texture t66 format=p010 size=256x128 usage=COPY_SRC|COPY_DST
+encoder e
+e.copytt from=t65 to=t66 size=2x2 fromaspect=Plane0 toaspect=Plane0
+finish e c
+texture t67 format=nv12 size=256x128 usage=COPY_SRC|COPY_DST
+texture t68 format=r8unorm size=256x128 usage=COPY_SRC|COPY_DST
+encoder e
+e.copytt from=t67 to=t68 size=2x2 fromaspect=Plane1
+finish e c
+texture t69 format=r8unorm size=256x128 usage=COPY_SRC|COPY_DST
+texture t70 format=nv12 size=256x128 usage=COPY_SRC|COPY_DST
+encoder e
+e.copytt from=t69 to=t70 size=2x2 toaspect=Plane1
+finish e c
+# planar_copy_texture_to_texture_invalid_aspect
+texture t71 format=nv12 size=256x128 usage=COPY_SRC|COPY_DST
+texture t72 format=r8unorm size=256x128 usage=COPY_SRC|COPY_DST
+encoder e
+e.copytt from=t71 to=t72 size=2x2 fromaspect=Plane2
+finish e c
+encoder e
+e.copytt from=t72 to=t71 size=2x2 toaspect=Plane2
+finish e c
+encoder e
+e.copytt from=t71 to=t72 size=2x2 fromaspect=DepthOnly
+finish e c
+encoder e
+e.copytt from=t72 to=t71 size=2x2 toaspect=DepthOnly
+finish e c
+encoder e
+e.copytt from=t71 to=t72 size=2x2 fromaspect=StencilOnly
+finish e c
+encoder e
+e.copytt from=t72 to=t71 size=2x2 toaspect=StencilOnly
+finish e c
+# planar_copy_texture_to_texture_plane_bounds
+texture t73 format=nv12 size=256x128x2 usage=COPY_SRC|COPY_DST mips=2
+texture t74 format=r8unorm size=256x128x2 usage=COPY_SRC|COPY_DST
+texture t75 format=rg8unorm size=256x128x3 usage=COPY_SRC|COPY_DST
+encoder e
+e.copytt from=t73 to=t74 size=256x128x2 fromaspect=Plane0 fromat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t74 to=t73 size=256x128x2 toaspect=Plane0 toat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t73 to=t75 size=128x64x2 fromaspect=Plane1 fromat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t75 to=t73 size=128x64x2 toaspect=Plane1 toat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t73 to=t75 size=126x60 fromaspect=Plane1 fromat=2x4x0
+finish e c
+submit c
+encoder e
+e.copytt from=t75 to=t73 size=126x60 toaspect=Plane1 toat=2x4x0
+finish e c
+submit c
+encoder e
+e.copytt from=t73 to=t74 size=128x64 fromaspect=Plane0 frommip=1 fromat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t74 to=t73 size=128x64 toaspect=Plane0 tomip=1 toat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t73 to=t75 size=64x32 fromaspect=Plane1 frommip=1 fromat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t75 to=t73 size=64x32 toaspect=Plane1 tomip=1 toat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t73 to=t74 size=5x7 fromaspect=Plane0 fromat=1x3x0
+finish e c
+submit c
+encoder e
+e.copytt from=t74 to=t73 size=5x7 toaspect=Plane0 toat=1x3x0
+finish e c
+submit c
+encoder e
+e.copytt from=t73 to=t75 size=3x5 fromaspect=Plane1 fromat=1x3x0
+finish e c
+submit c
+encoder e
+e.copytt from=t75 to=t73 size=3x5 toaspect=Plane1 toat=1x3x0
+finish e c
+submit c
+encoder e
+e.copytt from=t73 to=t75 size=256x64 fromaspect=Plane1 fromat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t75 to=t73 size=256x64 toaspect=Plane1 toat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t73 to=t75 size=128x128 fromaspect=Plane1 fromat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t75 to=t73 size=128x128 toaspect=Plane1 toat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t73 to=t75 size=128x64 fromaspect=Plane1 fromat=2x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t75 to=t73 size=128x64 toaspect=Plane1 toat=2x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t73 to=t75 size=128x64 fromaspect=Plane1 fromat=0x2x0
+finish e c
+submit c
+encoder e
+e.copytt from=t75 to=t73 size=128x64 toaspect=Plane1 toat=0x2x0
+finish e c
+submit c
+encoder e
+e.copytt from=t73 to=t75 size=128x64x3 fromaspect=Plane1 fromat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t75 to=t73 size=128x64x3 toaspect=Plane1 toat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t73 to=t75 size=128x32 fromaspect=Plane1 frommip=1 fromat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t75 to=t73 size=128x32 toaspect=Plane1 tomip=1 toat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t73 to=t75 size=64x64 fromaspect=Plane1 frommip=1 fromat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t75 to=t73 size=64x64 toaspect=Plane1 tomip=1 toat=0x0x0
+finish e c
+submit c
+# planar_copy_texture_to_texture_all_planes_bounds_and_alignment
+texture t76 format=nv12 size=256x128 usage=COPY_SRC|COPY_DST
+texture t77 format=nv12 size=256x128 usage=COPY_SRC|COPY_DST
+encoder e
+e.copytt from=t76 to=t77 size=256x128 fromat=0x0x0 toat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t76 to=t77 size=4x8 fromat=2x4x0 toat=6x2x0
+finish e c
+submit c
+encoder e
+e.copytt from=t76 to=t77 size=0x0 fromat=0x0x0 toat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t76 to=t77 size=2x2 fromat=1x0x0 toat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t76 to=t77 size=2x2 fromat=0x1x0 toat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t76 to=t77 size=2x2 fromat=0x0x0 toat=1x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t76 to=t77 size=2x2 fromat=0x0x0 toat=0x1x0
+finish e c
+submit c
+encoder e
+e.copytt from=t76 to=t77 size=3x2 fromat=0x0x0 toat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t76 to=t77 size=2x3 fromat=0x0x0 toat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t76 to=t77 size=258x2 fromat=0x0x0 toat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t76 to=t77 size=256x2 fromat=2x0x0 toat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t76 to=t77 size=2x128 fromat=0x0x0 toat=0x2x0
+finish e c
+submit c
+texture t78 format=p010 size=256x128 usage=COPY_SRC|COPY_DST
+texture t79 format=p010 size=256x128 usage=COPY_SRC|COPY_DST
+encoder e
+e.copytt from=t78 to=t79 size=256x128 fromat=0x0x0 toat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t78 to=t79 size=4x8 fromat=2x4x0 toat=6x2x0
+finish e c
+submit c
+encoder e
+e.copytt from=t78 to=t79 size=0x0 fromat=0x0x0 toat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t78 to=t79 size=2x2 fromat=1x0x0 toat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t78 to=t79 size=2x2 fromat=0x1x0 toat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t78 to=t79 size=2x2 fromat=0x0x0 toat=1x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t78 to=t79 size=2x2 fromat=0x0x0 toat=0x1x0
+finish e c
+submit c
+encoder e
+e.copytt from=t78 to=t79 size=3x2 fromat=0x0x0 toat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t78 to=t79 size=2x3 fromat=0x0x0 toat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t78 to=t79 size=258x2 fromat=0x0x0 toat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t78 to=t79 size=256x2 fromat=2x0x0 toat=0x0x0
+finish e c
+submit c
+encoder e
+e.copytt from=t78 to=t79 size=2x128 fromat=0x0x0 toat=0x2x0
+finish e c
+submit c
+# planar_copy_texture_buffer
+texture t80 format=nv12 size=256x128 usage=COPY_SRC|COPY_DST
+encoder e
+e.copytb from=t80 to=big size=256x128 row=256 fromaspect=Plane0
+finish e c
+submit c
+encoder e
+e.copybt from=big to=t80 size=256x128 row=256 toaspect=Plane0
+finish e c
+submit c
+writetexture to=t80 size=256x128 row=256 bytes=65536 toaspect=Plane0
+encoder e
+e.copytb from=t80 to=big size=128x64 row=256 fromaspect=Plane1
+finish e c
+submit c
+encoder e
+e.copybt from=big to=t80 size=128x64 row=256 toaspect=Plane1
+finish e c
+submit c
+writetexture to=t80 size=128x64 row=256 bytes=65536 toaspect=Plane1
+encoder e
+e.copytb from=t80 to=big size=256x64 row=512 fromaspect=Plane1
+finish e c
+submit c
+encoder e
+e.copybt from=big to=t80 size=256x64 row=512 toaspect=Plane1
+finish e c
+submit c
+writetexture to=t80 size=256x64 row=512 bytes=65536 toaspect=Plane1
+encoder e
+e.copytb from=t80 to=big size=128x128 row=512 fromaspect=Plane1
+finish e c
+submit c
+encoder e
+e.copybt from=big to=t80 size=128x128 row=512 toaspect=Plane1
+finish e c
+submit c
+writetexture to=t80 size=128x128 row=512 bytes=65536 toaspect=Plane1
+encoder e
+e.copytb from=t80 to=big size=256x128 row=256
+finish e c
+submit c
+encoder e
+e.copybt from=big to=t80 size=256x128 row=256
+finish e c
+submit c
+writetexture to=t80 size=256x128 row=256 bytes=65536
+encoder e
+e.copytb from=t80 to=big size=2x2 row=256 fromaspect=Plane2
+finish e c
+submit c
+encoder e
+e.copybt from=big to=t80 size=2x2 row=256 toaspect=Plane2
+finish e c
+submit c
+writetexture to=t80 size=2x2 row=256 bytes=65536 toaspect=Plane2
+# planar_texture_missing_plane_features
+device few features=TEXTURE_FORMAT_P010
+texture t81 format=p010 size=256x256 usage=TEXTURE_BINDING
+device none
+texture t82 format=nv12 size=256x256 usage=TEXTURE_BINDING
+# copy_bytes_per_row_alignment
+device u0
+texture t83 format=r8unorm size=2x2 usage=COPY_SRC|COPY_DST
+buffer w0 usage=COPY_SRC|COPY_DST size=256
+encoder e
+e.copybt from=w0 to=t83 size=2x2 row=101
+finish e c
+submit c
+encoder e
+e.copytb from=t83 to=w0 size=2x2 row=101
+finish e c
+submit c
+device u1 features=UNRESTRICTED_BYTES_PER_ROW
+texture t84 format=r8unorm size=2x2 usage=COPY_SRC|COPY_DST
+buffer w1 usage=COPY_SRC|COPY_DST size=256
+encoder e
+e.copybt from=w1 to=t84 size=2x2 row=101
+finish e c
+submit c
+encoder e
+e.copytb from=t84 to=w1 size=2x2 row=101
+finish e c
+submit c
+device u2 features=UNRESTRICTED_BYTES_PER_ROW
+texture t85 format=rg8unorm size=2x2 usage=COPY_SRC|COPY_DST
+buffer w2 usage=COPY_SRC|COPY_DST size=256
+encoder e
+e.copybt from=w2 to=t85 size=2x2 row=101
+finish e c
+submit c
+encoder e
+e.copytb from=t85 to=w2 size=2x2 row=101
+finish e c
+submit c

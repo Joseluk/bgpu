@@ -1,0 +1,99 @@
+# Adapters that can do less. The first part is index_buffer_usage_requires_unrestricted_index_buffer of wgpu's buffer.rs.
+instance
+adapter without=UNRESTRICTED_INDEX_BUFFER
+device d queue=q
+buffer ok usage=INDEX|COPY_SRC|COPY_DST size=16
+buffer iv usage=INDEX|VERTEX size=4
+buffer iu usage=INDEX|UNIFORM size=4
+buffer ii usage=INDEX|INDIRECT size=4
+buffer is usage=INDEX|STORAGE size=4
+buffer v usage=VERTEX|COPY_SRC|COPY_DST size=16
+buffer c usage=COPY_SRC|COPY_DST size=16
+encoder e
+e.copybb ok 0 v 0 8
+finish e k
+encoder e
+e.copybb v 0 ok 0 8
+finish e k
+encoder e
+e.copybb ok 0 c 0 8
+e.copybb c 0 ok 0 8
+finish e k
+submit k
+# Indirect calls.
+adapter without=INDIRECT_EXECUTION
+device d queue=q
+buffer i usage=INDIRECT size=16
+buffer s usage=STORAGE size=16
+shader cs <<
+@compute @workgroup_size(1) fn main() {}
+.
+pipelinelayout pl
+compute p module=cs entry=main layout=pl
+encoder e
+e.compute p1
+p1.pipeline p
+p1.indirect s 0
+p1.end
+finish e k
+# No compute shaders at all.
+adapter without=COMPUTE_SHADERS
+device d queue=q
+buffer i usage=INDIRECT size=16
+shader cs <<
+@group(0) @binding(0) var<storage, read_write> x: u32;
+@compute @workgroup_size(1) fn main() { x = 1u; }
+.
+layout l0 0:COMPUTE:storage
+pipelinelayout pl l0
+compute p module=cs entry=main layout=pl
+adapter without=COMPUTE_SHADERS|INDIRECT_EXECUTION
+device d queue=q
+adapter without=COMPUTE_SHADERS
+device d queue=q features=TIMESTAMP_QUERY
+# What textures are viewed as when they are bound.
+adapter without=ARBITRARY_BINDING_VIEW_DIMENSIONS
+device d queue=q
+texture a usage=TEXTURE_BINDING size=4x4x1 binding=D2
+texture b usage=TEXTURE_BINDING size=4x4x2 binding=D2
+texture c usage=TEXTURE_BINDING size=4x4x6 binding=Cube label=c
+texture c2 usage=TEXTURE_BINDING size=4x4x7 binding=Cube
+texture ca usage=TEXTURE_BINDING size=4x4x12 binding=CubeArray
+texture cb usage=TEXTURE_BINDING size=4x4x7 binding=CubeArray
+texture n usage=TEXTURE_BINDING size=4x4x2 label=n
+view cv c dim=Cube
+view cw c dim=D2Array
+view nv n
+view nw n dim=D2
+layout l1 0:COMPUTE:texture:float:Cube
+layout l2 0:COMPUTE:texture:float:D2Array
+layout l3 0:COMPUTE:texture:float:D2
+group g1 l1 0:cv
+group g2 l2 0:cw
+group g3 l2 0:nv
+group g4 l3 0:nw
+adapter without=ARBITRARY_BINDING_VIEW_DIMENSIONS|CUBE_ARRAY_TEXTURES
+device d queue=q
+texture ca usage=TEXTURE_BINDING size=4x4x12 binding=CubeArray
+# Other flags.
+adapter without=VIEW_FORMATS|WEBGPU_TEXTURE_FORMAT_SUPPORT|ANISOTROPIC_FILTERING|DEPTH_TEXTURE_AND_BUFFER_COPIES|VERTEX_STORAGE|FRAGMENT_WRITABLE_STORAGE
+device d queue=q
+texture f usage=TEXTURE_BINDING views=rgba8unorm-srgb
+texture g usage=TEXTURE_BINDING
+sampler s aniso=16 min=Linear mag=Linear mip=Linear
+layout l4 0:VERTEX:storage
+layout l5 0:VERTEX:readonly
+layout l6 0:FRAGMENT:storage
+layout l7 0:FRAGMENT:image:write:rgba8unorm
+adapter without=VIEW_FORMATS|DEPTH_TEXTURE_AND_BUFFER_COPIES
+device d queue=q
+texture f usage=TEXTURE_BINDING views=rgba8unorm-srgb
+texture z usage=COPY_SRC|COPY_DST format=depth16unorm size=4x4
+buffer t usage=COPY_SRC|COPY_DST size=4096
+encoder e
+e.copytb from=z to=t size=4x4 row=256
+finish e k
+encoder e
+e.copybt from=t to=z size=4x4 row=256
+finish e k
+writetexture to=z size=4x4 row=8 bytes=32

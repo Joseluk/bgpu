@@ -1,5 +1,5 @@
 //! Makes files of calls that only make resources, from descriptors that are random but often right.
-use crate::make_core::Rng;
+use crate::make_core::{lesser_adapter, Rng};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -75,7 +75,7 @@ fn script(r: &mut Rng) -> Vec<String> {
         "TEXTURE_BINDING_ARRAY|BUFFER_BINDING_ARRAY|STORAGE_RESOURCE_BINDING_ARRAY|EXTERNAL_TEXTURE"]);
     let experimental = if features.starts_with("ALL") { " experimental" } else { "" };
     let base = *r.pick(&["", "", " base=downlevel", " base=webgl2", " base=adapter"]);
-    let mut out: Vec<String> = vec!["instance".into(), "adapter".into(), format!("device d label=dev queue=q features={features}{base}{experimental}")];
+    let mut out: Vec<String> = vec!["instance".into(), lesser_adapter(r), format!("device d label=dev queue=q features={features}{base}{experimental}")];
     let mut views: Vec<String> = vec![];
     for n in 0..12 {
         let name = format!("t{n}");

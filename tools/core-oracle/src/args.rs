@@ -79,6 +79,7 @@ macro_rules! flags {
 flags!(texture_usages, wgt::TextureUsages, u32);
 flags!(buffer_uses, wgt::BufferUses, u16);
 flags!(texture_uses, wgt::TextureUses, u32);
+flags!(downlevel_flags, wgt::DownlevelFlags, u32);
 flags!(instance_flags, wgt::InstanceFlags, u32);
 flags!(statistics, wgt::PipelineStatisticsTypes, u8);
 flags!(color_writes, wgt::ColorWrites, u32);

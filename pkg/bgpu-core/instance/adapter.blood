@@ -18,6 +18,9 @@ pub fn Adapter.backend(a: Adapter) -> bgpu_types.Backend { a.exposed.adapter.bac
 pub fn Adapter.info(a: Adapter) -> view bgpu_types.AdapterInfo from { a } { a.exposed.info }
 pub fn Adapter.features(a: Adapter) -> bgpu_types.Features { a.exposed.features }
 pub fn Adapter.limits(a: Adapter) -> view bgpu_types.Limits from { a } { a.exposed.capabilities.limits }
+/// Takes flags (`DownlevelFlags` bits) from what the adapter says it can, to try how a program does on a lesser one.
+/// It can only be made to say less, so its devices still never ask the back end for something it lacks.
+pub fn Adapter.remove_downlevel_flags(mut a: Adapter, flags: u32) { a.exposed.capabilities.downlevel.flags = a.exposed.capabilities.downlevel.flags & ~flags }
 pub fn Adapter.downlevel_capabilities(a: Adapter) -> view bgpu_types.DownlevelCapabilities from { a } { a.exposed.capabilities.downlevel }
 pub fn Adapter.cooperative_matrix_properties(a: Adapter) -> [bgpu_types.CooperativeMatrixProperties] from { a } {
     a.exposed.capabilities.cooperative_matrix_properties

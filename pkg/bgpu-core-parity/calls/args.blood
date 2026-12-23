@@ -68,6 +68,7 @@ fn wide(v: Option<u32>) -> Option<u64> { if v is .Some(n) { .Some(n.to_u64()) } 
 fn buffer_usages(s: str) -> u64 { flags(s, { p => bgpu_types.BufferUsages.from_name(p) }) }
 fn texture_usages(s: str) -> u32 { flags(s, { p => wide(bgpu_types.TextureUsages.from_name(p)) }).to_u32() }
 fn instance_flags(s: str) -> u32 { flags(s, { p => wide(bgpu_types.InstanceFlags.from_name(p)) }).to_u32() }
+fn downlevel_flags(s: str) -> u32 { flags(s, { p => wide(bgpu_types.DownlevelFlags.from_name(p)) }).to_u32() }
 fn texture_uses(s: str) -> u32 { flags(s, { p => wide(bgpu_types.TextureUses.from_name(p)) }).to_u32() }
 fn buffer_uses(s: str) -> u16 { flags(s, { p => if bgpu_types.BufferUses.from_name(p) is .Some(n) { .Some(n.to_u64()) } else { .None } }).to_u16() }
 fn shader_stages(s: str) -> u64 { flags(s, { p => bgpu_types.ShaderStages.from_name(p) }) }

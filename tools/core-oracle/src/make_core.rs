@@ -348,10 +348,22 @@ impl World {
     }
 }
 
+/// One file in four has an adapter that can do less than all the back end says.
+pub fn lesser_adapter(r: &mut Rng) -> String {
+    let all = [
+        "COMPUTE_SHADERS", "FRAGMENT_WRITABLE_STORAGE", "INDIRECT_EXECUTION", "CUBE_ARRAY_TEXTURES", "VERTEX_STORAGE", "ANISOTROPIC_FILTERING", "DEPTH_TEXTURE_AND_BUFFER_COPIES",
+        "WEBGPU_TEXTURE_FORMAT_SUPPORT", "UNRESTRICTED_INDEX_BUFFER", "VIEW_FORMATS", "ARBITRARY_BINDING_VIEW_DIMENSIONS",
+    ];
+    if !r.one_in(4) { return "adapter".into(); }
+    let some: Vec<&str> = all.into_iter().filter(|_| r.one_in(3)).collect();
+    format!("adapter without={}", some.join("|"))
+}
+
 fn script(r: &mut Rng) -> Vec<String> {
     let mut w = World { features: r.pick(FEATURES), ..Default::default() };
     w.say(r.pick(&["instance", "instance", "instance", "instance flags=0x0"]).to_string());
-    w.say("adapter".into());
+    let adapter = lesser_adapter(r);
+    w.say(adapter);
     let experimental = if w.features.starts_with("ALL") { " experimental" } else { "" };
     let limits = if w.features.contains("IMMEDIATES") { " limits=max_immediate_size:64" } else if w.features.contains("BINDING_ARRAY") { " limits=max_binding_array_elements_per_shader_stage:8" } else { "" };
     let base = *r.pick(&["", "", "", " base=downlevel", " base=webgl2"]);
