@@ -4,10 +4,10 @@ namespace bnaga.glsl_out
 priv fn put_literal(mut out: str, l: bnaga.Literal) fails { Error } {
     match l {
         .F64(v) => {
-            bnaga.back.push_debug_f64(mut out, v)
+            out.push(bnaga.back.f64_debug(v))
             out.push("LF")
         }
-        .F32(v) => bnaga.back.push_debug_f32(mut out, v)
+        .F32(v) => out.push(bnaga.back.f32_debug(v))
         .F16(_) => fail custom("GLSL has no 16-bit float type")
         .U16(v) => out.push("uint16_t($v)")
         .I16(v) => out.push("int16_t($v)")
@@ -163,7 +163,7 @@ priv fn put_member(mut w: Writer, c: Ctx, base: bnaga.ExprId, index: u32) fails 
             w.out.push(".")
             w.out.push(w.names.member(members, index))
         }
-        _ => fail custom("Cannot index ${c.m.inner_text(i)}")
+        _ => fail custom("Cannot index ${c.m.type_debug(i)}")
     }
 }
 
@@ -308,6 +308,6 @@ priv fn put_bitcast(mut w: Writer, c: Ctx, e: bnaga.ExprId, ty: bnaga.TypeId) fa
             if a.kind is .Uint && b.kind is .Float { name = "uintBitsToFloat(" }
         }
     }
-    if name == "" { fail custom("GLSL cannot bitcast from ${c.m.inner_text(from)} to ${c.m.inner_text(to)}") }
+    if name == "" { fail custom("GLSL cannot bitcast from ${c.m.type_debug(from)} to ${c.m.type_debug(to)}") }
     put_call(mut w, c, name, [e], ")")?
 }

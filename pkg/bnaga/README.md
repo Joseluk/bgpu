@@ -15,8 +15,8 @@ a `bnaga.wgsl.Error`, and `Error.render` turns it into text. The second argument
 comments. `bnaga.wgsl.print` writes a syntax tree back as WGSL.
 
 `bnaga.spv.write` gives SPIR-V, for one entry point or for all. If a module has overrides, replace them
-with their values first, with `bnaga.specialize`. `bnaga.msl.write`, `bnaga.hlsl.write` and
-`bnaga.wgsl_out.write` do the same for Metal, Direct3D and WebGPU.
+with their values first, with `bnaga.specialize`. `bnaga.msl.write`, `bnaga.hlsl.write`,
+`bnaga.glsl_out.write` and `bnaga.wgsl_out.write` do the same for Metal, Direct3D, OpenGL and WebGPU.
 
 ## Differences from naga
 
@@ -29,5 +29,5 @@ with their values first, with `bnaga.specialize`. `bnaga.msl.write`, `bnaga.hlsl
 - **SPIR-V:** the words are the same, except that the variables of a function come in the order of the
   source, where naga follows a hash map. Passing a pointer to part of a variable to a function is an
   error, where naga panics.
-- **Metal, HLSL and WGSL:** the text is the same. Where naga panics, bnaga gives an error.
+- **Metal, HLSL, GLSL and WGSL:** the text is the same. Where naga panics, bnaga gives an error.
 - **Loops:** `while` and `for` stay in the syntax tree. naga turns them into `loop` while parsing.

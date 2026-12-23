@@ -15,6 +15,9 @@
 /// [[write_msl]] and [[write_msl_variants]].
 ///
 /// `bnaga-parity wgsl OUT_DIR FILE...` writes its WGSL: see [[write_wgsl]].
+///
+/// `bnaga-parity glsl DIR FILE...` writes its GLSL, and `bnaga-parity glsl-variants DIR FILE...` that of altered
+/// modules: see [[write_glsl]].
 namespace bnaga_parity
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
@@ -27,11 +30,12 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         "msl" => write_all_msl(args, false)
         "msl-variants" => write_all_msl(args, true)
         "wgsl" => write_all_wgsl(args)
+        "glsl" | "glsl-variants" => write_all_glsl(args)
         _ => {
             std.sys.Stdio.eprintln("""
 usage: bnaga-parity ir OUT_DIR FILE...
        bnaga-parity spv|hlsl OUT_DIR OPTIONS_DIR FILE...
-       bnaga-parity msl|msl-variants DIR FILE...
+       bnaga-parity msl|msl-variants|glsl|glsl-variants DIR FILE...
        bnaga-parity wgsl OUT_DIR FILE...
 """)
             2

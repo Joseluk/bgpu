@@ -69,7 +69,7 @@ priv fn put_inner(mut out: str, c: Ctx, i: bnaga.TypeInner) fails { Error } {
         .Vector { size, scalar } => put_vector(mut out, size, scalar)?
         .Matrix { columns, rows, scalar } => put_matrix(mut out, columns, rows, scalar)?
         .Array { base, size, .. } => put_lengths(mut out, c, base, size)?
-        _ => fail custom("Unable to write type ${c.m.inner_text(i)}")
+        _ => fail custom("Unable to write type ${c.m.type_debug(i)}")
     }
 }
 
@@ -222,6 +222,6 @@ priv fn put_zero(mut w: Writer, c: Ctx, ty: bnaga.TypeId) fails { Error } {
             }
             w.out.push(")")
         }
-        _ => fail unsupported("a zero value of type ${c.m.inner_text(i)}")
+        _ => fail unsupported("a zero value of type ${c.m.type_debug(i)}")
     }
 }

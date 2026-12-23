@@ -161,17 +161,10 @@ priv fn clamped(v: f64, lo: f64, hi: f64) -> f64 { if v < lo { lo } else if v > 
 priv fn lossy(l: Literal, to: str) -> EvalError {
     let value = match l {
         .AbstractInt(v) => "$v"
-        .AbstractFloat(v) => rust_float(v)
+        .AbstractFloat(v) => bnaga.back.f64_debug(v)
         _ => ""
     }
     eval_error("the concrete type `$to` cannot represent the abstract value `$value` accurately")
-}
-
-/// `v` as Rust's `{:?}` writes it.
-priv fn rust_float(v: f64) -> str {
-    let b = std.text.Builder.new()
-    bnaga.back.push_f64_debug(mut b, v)
-    b.finish()
 }
 
 /// `l` as a `target`: https://www.w3.org/TR/WGSL/#conversion-builtin-functions

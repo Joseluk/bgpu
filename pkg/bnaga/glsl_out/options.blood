@@ -160,7 +160,7 @@ pub fn Error.text(e: Error) -> str {
         .VersionNotSupported => "The specified version isn't supported"
         .EntryPointNotFound => "The requested entry point couldn't be found"
         .UnsupportedExternal(name) => "A call was made to an unsupported external: $name"
-        .UnsupportedScalar(s) => "A scalar with an unsupported width was requested: ${s.rust_text()}"
+        .UnsupportedScalar(s) => "A scalar with an unsupported width was requested: ${bnaga.rust_debug("$s")}"
         .ImageMultipleSamplers => "A image was used with multiple samplers"
         .Custom(text) => text.clone()
         .Override => "overrides should not be present at this stage"

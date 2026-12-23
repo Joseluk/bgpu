@@ -32,10 +32,9 @@ The shader compiler comes first, because its output can be compared with naga's 
   the same answers as wgpu's.
 - **Done:** bindings for all of Vulkan, whose layouts and constants match those of Rust's ash. An
   example runs a compute shader on the GPU.
-- **Done:** output for Metal, HLSL and WGSL. The text is the same as naga's, byte for byte, with every
-  shader model and Metal version and dozens of sets of options.
-- **In progress:** a Vulkan backend on those bindings, and GLSL, both as input and as output, and
-  SPIR-V as input.
+- **Done:** output for Metal, HLSL, GLSL and WGSL. The text is the same as naga's, byte for byte, with
+  every version of each language and dozens of sets of options.
+- **In progress:** a Vulkan backend on those bindings, and SPIR-V and GLSL as input.
 - **After that:** wgpu's API on top, rendering and windows.
 
 ## Getting started

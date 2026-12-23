@@ -165,15 +165,22 @@ pub fn push_f64_debug(mut out: std.text.Builder, v: f64) {
     if !push_special(mut out, v) { push_debug(mut out, decimal_f64(v), size == 0.0 || size >= 1e-4 && size < 1e16) }
 }
 
-priv fn shown(v: f32) -> str {
+/// [[push_f32_debug]] and [[push_f64_debug]], as a string.
+pub fn f32_debug(v: f32) -> str {
     let b = std.text.Builder.new()
-    push_f32(mut b, v)
+    push_f32_debug(mut b, v)
     b.finish()
 }
 
-priv fn debugged(v: f64) -> str {
+pub fn f64_debug(v: f64) -> str {
     let b = std.text.Builder.new()
     push_f64_debug(mut b, v)
+    b.finish()
+}
+
+priv fn shown(v: f32) -> str {
+    let b = std.text.Builder.new()
+    push_f32(mut b, v)
     b.finish()
 }
 
@@ -181,7 +188,10 @@ test "floats are written as Rust does" {
     assert shown(1.0) == "1" && shown(-0.0) == "-0" && shown(0.1) == "0.1" && shown(1e20) == "100000000000000000000"
     // Halfway between two spellings of eight digits: Rust takes the greater.
     assert shown(2097152.25) == "2097152.3" && shown(-2097152.75) == "-2097152.8"
-    assert debugged(1.0) == "1.0" && debugged(0.0) == "0.0" && debugged(1e16) == "1e16" && debugged(1.5e-7) == "1.5e-7"
-    assert debugged(1e15) == "1000000000000000.0" && debugged(-0.0001) == "-0.0001"
-    assert debugged(std.f64.INFINITY) == "inf" && debugged(std.f64.NAN) == "NaN"
+    assert f64_debug(1.0) == "1.0" && f64_debug(0.0) == "0.0" && f64_debug(1e16) == "1e16" && f64_debug(1.5e-7) == "1.5e-7"
+    assert f64_debug(1e15) == "1000000000000000.0" && f64_debug(-0.0001) == "-0.0001"
+    assert f32_debug(18.8515625) == "18.851563" && f64_debug(18.8515625) == "18.8515625"
+    assert f32_debug(0.0001) == "0.0001" && f32_debug(0.00001) == "1e-5" && f32_debug(-0.000012345) == "-1.2345e-5"
+    assert f32_debug(9.99e15) == "9990000000000000.0" && f32_debug(1e-45) == "1e-45"
+    assert f64_debug(std.f64.INFINITY) == "inf" && f64_debug(std.f64.NAN) == "NaN"
 }

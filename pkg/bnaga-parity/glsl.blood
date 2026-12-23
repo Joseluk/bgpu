@@ -1,0 +1,190 @@
+/// GLSL, with the options of naga's own tests and with others.
+namespace bnaga_parity
+
+/// JSON has no NaN, so `null` stands for it.
+@derive(std.Json) priv struct GlslConstant { key: str, value: Option<f64> }
+
+@derive(std.Json)
+priv struct GlslSet {
+    version: u16
+    es: bool
+    webgl: bool
+    flags: u32
+    /// Group, binding and where they go.
+    bindings: Vec<Vec<u32>>
+    zero: bool
+    /// Positions in [[GLSL_CHECKS]].
+    checks: Vec<u8>
+    multiview: Option<u32>
+    excluded: Vec<str>
+    wrong_name: bool
+}
+
+@derive(std.Json) priv struct GlslSets { constants: Vec<GlslConstant>, sets: Vec<GlslSet> }
+
+@derive(std.Json)
+priv struct GlslMade {
+    /// Texts, reflection info and errors, each once.
+    texts: Vec<str> = []
+    /// For each set and entry point: 1 if it worked, then two indices into `texts`.
+    results: Vec<Vec<u64>> = []
+}
+
+priv const GLSL_CHECKS: [bnaga.back.BoundsCheck; 3] = [.Unchecked, .Restrict, .ReadZeroSkipWrite]
+
+priv fn write_all_glsl(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let failed: u8 = 0
+    for i in 2..args.len() {
+        try { write_glsl(args[i], std.path.join(args[1], file_name(args[i])), args[0] == "glsl-variants")? } catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("${args[i]}: cannot be read or written")
+                failed = 1
+            }
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("${args[i]}: not UTF-8")
+                failed = 1
+            }
+            std.json.Bad { .. } => {
+                std.sys.Stdio.eprintln("${args[i]}: its options cannot be read")
+                failed = 1
+            }
+        }
+    }
+    failed
+}
+
+/// `$base.json` has the sets of options, which `naga-oracle glsl-options` makes for each shader naga
+/// accepts, and `$base.out` gets what they give. With `variants`, the module is altered in each of the ways
+/// [[alter]] has instead: `$base.K.ir` gets it, and `$base.K.out` what one in [[VARIANT_STEP]] sets give.
+priv fn write_glsl(path: str, base: str, variants: bool) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    if !std.sys.Fs.exists("$base.json")? { return }
+    let sets = std.json.decode<GlslSets>(std.sys.Fs.read_text("$base.json")?)?
+    let src = std.sys.Fs.read_text(path)?
+    let m = try { bnaga.lower(bnaga.wgsl.parse(src, false)?)? } catch { e => return std.sys.Stdio.eprintln(e.render(src, path)) }
+    let info = try {
+        let _ = bnaga.validate(m, bnaga.ValidationOptions { capabilities: bnaga.CAP_ALL })?
+        bnaga.compact(mut m, false)
+        bnaga.validate(m, bnaga.ValidationOptions { capabilities: bnaga.CAP_ALL })?
+    } catch { e => return std.sys.Stdio.eprintln(e.report().render(src, path)) }
+    let given: Vec<bnaga.PipelineConstant> = [bnaga.PipelineConstant { key: k.key.clone(), value: k.value ?? std.f64.NAN } for k in sets.constants]
+    let made = try { bnaga.specialize(m, .None, given)? } catch { e => return std.sys.Stdio.eprintln("$path: ${e.text()}") }
+    let ready = made ?? bnaga.Specialized { module: m, info }
+    if !variants { return std.sys.write_text("$base.out", std.json.encode(all_glsl(ready.module, ready.info, sets.sets, 1)))? }
+    for k in 0..GLSL_VARIANTS {
+        let other = ready.module.clone()
+        alter(mut other, k)
+        // What the change made invalid is left out, on both sides.
+        let known = try { bnaga.validate(other, bnaga.ValidationOptions { capabilities: bnaga.CAP_ALL })? } catch { bnaga.ValidationError { .. } => continue }
+        std.sys.Fs.write("$base.$k.ir", bnaga.pack_module(other))?
+        std.sys.write_text("$base.$k.out", std.json.encode(all_glsl(other, known, sets.sets, VARIANT_STEP)))?
+    }
+}
+
+priv const GLSL_VARIANTS: u64 = 8
+priv const VARIANT_STEP: u64 = 7
+
+/// Changes `m` in way `k`, to something WGSL has no words for or that naga's front end never makes.
+priv fn alter(mut m: bnaga.Module, k: u64) {
+    match k {
+        0 => {
+            // Constants without a name are written out, and the rest gets the names that make up for it.
+            for c in mut m.constants { c.name = .None }
+            for g in mut m.globals { g.name = .None }
+        }
+        1 => for g in mut m.globals { if g.space is .Storage { .. } { g.memory = bnaga.MEMORY_COHERENT | bnaga.MEMORY_VOLATILE } }
+        2 | 3 => for i in 0..m.types.members.len() { m.types.members[i].binding = altered_binding(m.types.members[i].binding, m.types.inner(m.types.members[i].ty), k == 2) }
+        _ => {}
+    }
+    for f in mut m.functions { alter_function(mut f, m.types, k) }
+    for e in mut m.entry_points { alter_function(mut e.function, m.types, k) }
+}
+
+priv fn altered_binding(b: Option<bnaga.Binding>, i: bnaga.TypeInner, first: bool) -> Option<bnaga.Binding> {
+    match b {
+        .Some(.BuiltIn(.VertexIndex)) => .Some(.BuiltIn(if first { .BaseVertex } else { .DrawIndex }))
+        .Some(.BuiltIn(.InstanceIndex)) => .Some(.BuiltIn(if first { .BaseInstance } else { .VertexIndex }))
+        .Some(.Location { .. }) if i == bnaga.TypeInner.Scalar(bnaga.F32) => .Some(.BuiltIn(.PointSize))
+        .Some(.Location { .. }) if i == bnaga.TypeInner.Vector { size: .Bi, scalar: bnaga.F32 } => .Some(.BuiltIn(.PointCoord))
+        .Some(.Location { location, sampling, .. }) if i.scalar() is .Some(s) && s.kind is .Float => {
+            .Some(.Location { location, interpolation: .Some(if first { .Linear } else { .Perspective }), sampling: if first { .Some(.Centroid) } else { sampling }, blend_src: .None, per_primitive: false })
+        }
+        _ => b
+    }
+}
+
+priv fn alter_function(mut f: bnaga.Function, t: bnaga.Types, k: u64) {
+    if k == 0 {
+        f.named.clear()
+        for a in mut f.arguments { a.name = .None }
+        for v in mut f.locals { v.name = .None }
+    }
+    if k == 2 || k == 3 { for a in mut f.arguments { a.binding = altered_binding(a.binding, t.inner(a.ty), k == 2) } }
+    if k == 4 { for i in 0..f.body.cases.len() { f.body.cases[i].fall_through = i + 1 < f.body.cases.len() && !(f.body.cases[i].value is .Default) } }
+    for x in mut f.exprs.items { x = altered_expr(x, k) }
+}
+
+priv fn altered_expr(x: bnaga.Expr, k: u64) -> bnaga.Expr {
+    match x {
+        .Binary { op: .Divide | .Add, left, right } if k == 5 => .Binary { op: .Modulo, left, right }
+        .Math { fun: .Transpose, arg, .. } if k == 5 => .Math { fun: .Inverse, arg, arg1: .None, arg2: .None, arg3: .None }
+        .Math { fun: .Cross, arg, arg1, .. } if k == 6 => .Math { fun: .Pow, arg, arg1, arg2: .None, arg3: .None }
+        .ImageQuery { image, query: .NumLayers } if k == 6 => .ImageQuery { image, query: .NumLevels }
+        .ImageQuery { image, query: .NumLevels } if k == 6 => .ImageQuery { image, query: .Size { level: .None } }
+        .ImageSample { image, sampler, gather: .None, coordinate, array_index, offset, level, depth_ref, clamp_to_edge } if k >= 6 => {
+            // 6 always samples at level zero, and 7 finds the level where the shader says one.
+            let other: bnaga.SampleLevel = if k == 6 { .Zero } else if level is .Zero | .Exact(_) { .Auto } else { level }
+            .ImageSample { image, sampler, gather: .None, coordinate, array_index, offset, level: other, depth_ref, clamp_to_edge }
+        }
+        _ => x
+    }
+}
+
+/// What one in `step` of `sets` gives for each entry point.
+priv fn all_glsl(m: bnaga.Module, info: bnaga.ModuleInfo, sets: Vec<GlslSet>, step: u64) -> GlslMade {
+    let out = GlslMade {}
+    let known: Map<str, u64> = Map.new()
+    for n in 0..sets.len() {
+        if n % step != 0 { continue }
+        let s = sets[n]
+        let c = s.checks
+        let bounds = bnaga.back.BoundsChecks {
+            index: GLSL_CHECKS[c[0].to_u64()], buffer: GLSL_CHECKS[c[1].to_u64()], image_load: GLSL_CHECKS[c[2].to_u64()], binding_array: GLSL_CHECKS[c[3].to_u64()],
+        }
+        let o = bnaga.glsl_out.Options {
+            version: if s.es { .Embedded { version: s.version, is_webgl: s.webgl } } else { .Desktop(s.version) }
+            writer_flags: s.flags
+            zero_initialize_workgroup_memory: s.zero
+        }
+        for b in s.bindings { o.binding_map.push(bnaga.glsl_out.Remapping { from: bnaga.ResourceBinding { group: b[0], binding: b[1] }, to: b[2].to_u8() }) }
+        for e in m.entry_points {
+            if s.excluded.contains(e.name.clone()) { continue }
+            let p = bnaga.glsl_out.PipelineOptions {
+                shader_stage: e.stage, entry_point: if s.wrong_name { "${e.name}?" } else { e.name.clone() }, multiview: s.multiview,
+            }
+            out.results.push(try {
+                let r = bnaga.glsl_out.write(m, info, o, p, bounds)?
+                [1, text_index(mut out.texts, mut known, r.text), text_index(mut out.texts, mut known, reflection_text(m, r.reflection))]
+            } catch { x => [0, text_index(mut out.texts, mut known, x.text()), 0] })
+        }
+    }
+    out
+}
+
+priv fn text_index(mut texts: Vec<str>, mut known: Map<str, u64>, text: str) -> u64 {
+    if known.lookup(text) is .Some(i) { return i }
+    let i = texts.len()
+    texts.push(text.clone())
+    let _ = known.insert(text.clone(), i)
+    i
+}
+
+priv fn reflection_text(m: bnaga.Module, r: bnaga.glsl_out.Reflection) -> str {
+    let lines: Vec<str> = []
+    for t in r.textures { lines.push("texture ${t.name} ${t.texture.ix} ${if t.sampler is .Some(s) { "${s.ix}" } else { "none" }}") }
+    for u in r.uniforms { lines.push("uniform ${u.global.ix} ${u.name}") }
+    for v in r.varyings { lines.push("varying ${v.name} ${v.location} ${v.index}") }
+    lines.sort()
+    for i in r.immediates { lines.push("immediate ${i.access_path} ${i.offset} ${i.size} ${m.type_debug(i.ty)}") }
+    lines.push("clip distances ${r.clip_distance_count}")
+    std.text.join(lines, "\n")
+}

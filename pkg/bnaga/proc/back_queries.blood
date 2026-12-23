@@ -1,4 +1,4 @@
-/// Questions about layouts and array lengths, and the texts of errors, for back ends.
+/// Questions about layouts and array lengths, for back ends.
 namespace bnaga
 
 /// Size and alignment of each type, or `None` when one is too large.
@@ -34,12 +34,6 @@ pub fn Module.array_len(m: Module, size: ArraySize) -> ArrayLen {
     }
 }
 
-/// A type as Rust's `Debug` prints naga's.
-@cold pub fn Module.inner_text(m: Module, i: TypeInner) -> str { debug_inner(m, i) }
-
-/// A scalar as Rust's `Debug` prints naga's.
-@cold pub fn Scalar.rust_text(s: Scalar) -> str { debug("$s") }
-
 test "array lengths, layouts and texts of types" {
     let m = Module {}
     let f = m.types.insert(.None, .Scalar(F32), Span {})
@@ -54,6 +48,6 @@ test "array lengths, layouts and texts of types" {
     assert m.array_len(pending) == ArrayLen.Known(7)
     let .Some(layouts) = m.type_layouts() else { return assert false }
     assert layouts[v.ix.to_u64()] == Layout { size: 12, align: 16 }
-    assert F32.rust_text() == "Scalar { kind: Float, width: 4 }"
-    assert m.inner_text(m.types.inner(v)) == "Vector { size: Tri, scalar: Scalar { kind: Float, width: 4 } }"
+    assert rust_debug("$F32") == "Scalar { kind: Float, width: 4 }"
+    assert m.type_debug(m.types.inner(v)) == "Vector { size: Tri, scalar: Scalar { kind: Float, width: 4 } }"
 }

@@ -68,6 +68,17 @@ for from in "$shaders" "$own/msl"; do
     oracle msl-variants "$from" "$out/msl"
 done
 
+echo "GLSL: the same, and what it says about bindings."
+for from in "$shaders" "$own/glsl"; do
+    rm -rf "$out/glsl"
+    mkdir -p "$out/glsl"
+    oracle glsl-options "$from" "$out/glsl"
+    "$out/bnaga-parity" glsl "$out/glsl" "$from"/*.wgsl
+    oracle glsl "$from" "$out/glsl"
+    "$out/bnaga-parity" glsl-variants "$out/glsl" "$from"/*.wgsl
+    oracle glsl-variants "$from" "$out/glsl"
+done
+
 echo "WGSL: the same, and bnaga reads back what it wrote."
 mkdir -p "$out/wgsl"
 "$out/bnaga-parity" wgsl "$out/wgsl" "$shaders"/*.wgsl
