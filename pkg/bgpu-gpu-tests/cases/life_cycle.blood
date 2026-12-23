@@ -124,7 +124,7 @@ priv fn clear(c: Context, kind: Kind, buffer: Option<bgpu.Buffer>, texture: Opti
 }
 
 /// What is destroyed around a submission.
-priv enum Victim { Buffer(bgpu.Buffer), Texture(bgpu.Texture), External(bgpu.ExternalTexture), Queries(bgpu.QuerySet) }
+@derive(Copy) priv enum Victim { Buffer(bgpu.Buffer), Texture(bgpu.Texture), External(bgpu.ExternalTexture), Queries(bgpu.QuerySet) }
 
 priv fn destroy_all(c: Context, victims: [Victim]) needs { Test } {
     for v in victims {

@@ -18,7 +18,7 @@ priv fn immediate_params(size: u32) -> Params {
 }
 
 /// A buffer that a shader writes, with its group.
-priv struct Output { layout: bgpu.BindGroupLayout, group: bgpu.BindGroup, buffer: bgpu.Buffer }
+@derive(Copy) priv struct Output { layout: bgpu.BindGroupLayout, group: bgpu.BindGroup, buffer: bgpu.Buffer }
 
 priv fn Output.new(c: Context, visibility: u64, size: u64) -> Output needs { Test } {
     let layout = writable_layout(c, visibility, size)

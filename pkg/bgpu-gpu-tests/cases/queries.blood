@@ -108,7 +108,7 @@ fn query_tests(mut t: Tests) needs { Test } {
 const DOES_NOTHING: str = "@compute @workgroup_size(1) fn cs_main() {}"
 
 /// Queries, and a buffer full of other bytes to resolve them to.
-priv struct Resolved { set: bgpu.QuerySet, buffer: bgpu.Buffer }
+@derive(Copy) priv struct Resolved { set: bgpu.QuerySet, buffer: bgpu.Buffer }
 
 priv fn Resolved.new(c: Context, ty: bgpu_types.QueryType, count: u32) -> Resolved needs { Test } {
     let usage = bgpu_types.BufferUsages.QUERY_RESOLVE | bgpu_types.BufferUsages.COPY_SRC | bgpu_types.BufferUsages.COPY_DST

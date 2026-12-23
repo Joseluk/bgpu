@@ -30,7 +30,7 @@ fn only_on(move p: Params, backends: u32) -> Params {
 
 priv fn glsl(source: str) -> str { "#version 330 core\n$source" }
 
-priv fn every_source(of_glsl: str) -> bgpu_types.CreateShaderModuleDescriptorPassthrough {
+priv fn every_source(of_glsl: str) -> bgpu_types.CreateShaderModuleDescriptorPassthrough needs { Test } {
     bgpu_types.CreateShaderModuleDescriptorPassthrough { spirv: .Some(pass_words()), hlsl: .Some(PASS_HLSL), msl: .Some(PASS_MSL), glsl: .Some(glsl(of_glsl)), wgsl: .Some(PASS_WGSL) }
 }
 
@@ -49,12 +49,14 @@ priv fn from_hex(text: str) -> Vec<u8> {
 }
 
 /// The shaders as SPIR-V, which our own compiler writes.
-priv fn pass_words() -> Vec<u32> {
-    try {
+priv fn pass_words() -> Vec<u32> needs { Test } {
+    let words: Option<Vec<u32>> = try {
         let m = bnaga.lower(bnaga.wgsl.parse(PASS_WGSL, bnaga.wgsl.Options {})?)?
         let info = bnaga.validate(m, bnaga.ValidationOptions {})?
         bnaga.spv.write(m, info, bnaga.spv.Options {}, .None)?
-    } catch { _ => [] }
+    }
+    check(words.is_some(), "the shaders can be written as SPIR-V")
+    words ?? []
 }
 
 /// Makes a pipeline with a vertex and a fragment shader.
