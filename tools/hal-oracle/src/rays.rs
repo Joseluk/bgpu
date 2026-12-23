@@ -113,7 +113,8 @@ pub fn rays() -> (Vec<u8>, String) {
                 entries,
                 mode,
                 flags,
-                source_acceleration_structure: None,
+                // The same as none, but wgpu-hal gives Direct3D no address then.
+                source_acceleration_structure: (mode == Mode::Update).then_some(destination),
                 destination_acceleration_structure: destination,
                 scratch_buffer: &scratch,
                 scratch_buffer_offset: 0,
@@ -207,63 +208,67 @@ pub fn rays() -> (Vec<u8>, String) {
     };
     show(&mut s, wgt::TextureUses::UNINITIALIZED);
 
-    let traced = s.bind(&resources(wgt::ShaderStages::RAY_GENERATION));
-    let module = s.shader(include_str!(
-        "../../../pkg/bgpu-hal-examples/shaders/ray_pipeline.wgsl"
-    ));
-    let none = naga::back::PipelineConstants::default();
-    unsafe {
-        let pipeline = s
-            .device
-            .create_ray_tracing_pipeline(&wgpu_hal::RayTracingPipelineDescriptor {
-                label: None,
-                layout: &traced.layout,
-                ray_generation: stage(&module, "generate", &none),
-                miss: stage(&module, "miss", &none),
-                intersection: &[wgpu_hal::RayObjectIntersectionState {
-                    closest_hit: stage(&module, "closest_hit", &none),
-                    any_hit: None,
-                }],
-                max_recursion_depth: 1,
-                cache: None,
-            })
-            .unwrap();
-        let handles = s
-            .device
-            .get_raytracing_pipeline_group_data(&pipeline, 0..3)
-            .unwrap();
-        let size = handles.len() / 3;
-        let table = s.buffer(
-            "table",
-            768,
-            wgt::BufferUses::MAP_WRITE | wgt::BufferUses::RAY_TRACING_PIPELINE_SHADER_DATA,
-        );
-        let mut bytes = [0u8; 768];
-        for i in 0..3 {
-            bytes[i * 256..][..size].copy_from_slice(&handles[i * size..][..size]);
+    let traced_pixels = if IS_DX12 {
+        Vec::new()
+    } else {
+        let traced = s.bind(&resources(wgt::ShaderStages::RAY_GENERATION));
+        let module = s.shader(include_str!(
+            "../../../pkg/bgpu-hal-examples/shaders/ray_pipeline.wgsl"
+        ));
+        let none = naga::back::PipelineConstants::default();
+        unsafe {
+            let pipeline = s
+                .device
+                .create_ray_tracing_pipeline(&wgpu_hal::RayTracingPipelineDescriptor {
+                    label: None,
+                    layout: &traced.layout,
+                    ray_generation: stage(&module, "generate", &none),
+                    miss: stage(&module, "miss", &none),
+                    intersection: &[wgpu_hal::RayObjectIntersectionState {
+                        closest_hit: stage(&module, "closest_hit", &none),
+                        any_hit: None,
+                    }],
+                    max_recursion_depth: 1,
+                    cache: None,
+                })
+                .unwrap();
+            let handles = s
+                .device
+                .get_raytracing_pipeline_group_data(&pipeline, 0..3)
+                .unwrap();
+            let size = handles.len() / 3;
+            let table = s.buffer(
+                "table",
+                768,
+                wgt::BufferUses::MAP_WRITE | wgt::BufferUses::RAY_TRACING_PIPELINE_SHADER_DATA,
+            );
+            let mut bytes = [0u8; 768];
+            for i in 0..3 {
+                bytes[i * 256..][..size].copy_from_slice(&handles[i * size..][..size]);
+            }
+            s.write(&table, &bytes);
+            let group = |i: u64| wgpu_hal::PipelineGroupData {
+                buffer: &table,
+                offset: i * 256,
+                stride: 256,
+                count: 1,
+            };
+            s.begin("trace");
+            s.change(&target, wgt::TextureUses::UNINITIALIZED, STORAGE);
+            s.encoder
+                .begin_ray_tracing_pass(&wgpu_hal::RayTracingPassDescriptor {
+                    label: Some("trace"),
+                });
+            s.encoder.set_ray_tracing_pipeline(&pipeline);
+            s.encoder
+                .set_bind_group(&traced.layout, 0, &traced.group, &[]);
+            s.encoder
+                .trace_rays([SIZE[0], SIZE[1], 1], group(0), group(1), group(2));
+            s.encoder.end_ray_tracing_pass();
+            s.run();
         }
-        s.write(&table, &bytes);
-        let group = |i: u64| wgpu_hal::PipelineGroupData {
-            buffer: &table,
-            offset: i * 256,
-            stride: 256,
-            count: 1,
-        };
-        s.begin("trace");
-        s.change(&target, wgt::TextureUses::UNINITIALIZED, STORAGE);
-        s.encoder
-            .begin_ray_tracing_pass(&wgpu_hal::RayTracingPassDescriptor {
-                label: Some("trace"),
-            });
-        s.encoder.set_ray_tracing_pipeline(&pipeline);
-        s.encoder
-            .set_bind_group(&traced.layout, 0, &traced.group, &[]);
-        s.encoder
-            .trace_rays([SIZE[0], SIZE[1], 1], group(0), group(1), group(2));
-        s.encoder.end_ray_tracing_pass();
-        s.run();
-    }
-    let traced_pixels = s.read_pixels(&target, STORAGE, SIZE);
+        s.read_pixels(&target, STORAGE, SIZE)
+    };
 
     place(&s, -0.9);
     s.begin("update");

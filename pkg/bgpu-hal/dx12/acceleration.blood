@@ -116,7 +116,8 @@ fn CommandEncoder.build_acceleration_structures(e: CommandEncoder, descriptors: 
         let b = BuildInputs.new(x.entries, x.flags, x.mode is .Update, true)
         let source = match x.source_acceleration_structure {
             .Some(s) => resource(s.raw).get_gpu_virtual_address(),
-            .None => 0u64,
+            // In place. wgpu-hal gives no address here, which takes the device down.
+            .None => if x.mode is .Update { resource(x.destination_acceleration_structure.raw).get_gpu_virtual_address() } else { 0u64 },
         }
         let desc = bgpu_d3d12.D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC {
             dest_acceleration_structure_data: resource(x.destination_acceleration_structure.raw).get_gpu_virtual_address(), inputs: b.raw, source_acceleration_structure_data: source,

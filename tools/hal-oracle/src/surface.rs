@@ -3,11 +3,6 @@
 use wgpu_hal::{Adapter as _, Instance as _};
 use wgpu_types as wgt;
 
-const IS_DX12: bool = matches!(
-    <crate::vk::Api as wgpu_hal::Api>::VARIANT,
-    wgt::Backend::Dx12
-);
-
 #[link(name = "user32")]
 extern "system" {
     fn CreateWindowExA(
@@ -58,7 +53,7 @@ pub fn print() {
         backend_options.vulkan.swapchain_kind = kind;
         // Direct3D 12 always presents through DXGI.
         backend_options.dx12.presentation_system = match kind {
-            wgt::VulkanSwapchainKind::Native if IS_DX12 => continue,
+            wgt::VulkanSwapchainKind::Native if crate::setup::IS_DX12 => continue,
             wgt::VulkanSwapchainKind::DxgiFromVisual => wgt::Dx12SwapchainKind::DxgiFromVisual,
             _ => wgt::Dx12SwapchainKind::DxgiFromHwnd,
         };

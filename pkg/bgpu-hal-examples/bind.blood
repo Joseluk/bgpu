@@ -51,12 +51,12 @@ pub fn Session.spirv(s: Session, wgsl: str) -> bgpu_hal.ShaderModule needs { bgp
     try { s.device.create_shader_module(bgpu_hal.ShaderModuleDescriptor {}, .SpirV(words))? } catch { e => fail .Shader(e.text()) }
 }
 
-/// Runs a compute shader in groups of 8 by 8 over a texture of this size, as commands of their own.
-pub fn Session.compute(mut s: Session, module: bgpu_hal.ShaderModule, bound: Bound, target: bgpu_hal.Texture, width: u32, height: u32) needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+/// Runs a compute shader in groups of 8 by 8 over a texture of this size, as commands of their own. `last` is the state it is in.
+pub fn Session.compute(mut s: Session, module: bgpu_hal.ShaderModule, bound: Bound, target: bgpu_hal.Texture, last: u32, width: u32, height: u32) needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
     let none: Vec<bnaga.PipelineConstant> = []
     let pipeline = try { s.device.create_compute_pipeline(bgpu_hal.ComputePipelineDescriptor { layout: bound.layout, stage: stage(module, "main", none) })? } catch { e => fail .Pipeline(e.text()) }
     s.begin("compute")?
-    s.change(target, bgpu_types.TextureUses.UNINITIALIZED, STORAGE)
+    s.change(target, last, STORAGE)
     s.encoder.begin_compute_pass(bgpu_hal.ComputePassDescriptor {})
     s.encoder.set_compute_pipeline(pipeline)
     let no_offsets: [u32; 0] = []

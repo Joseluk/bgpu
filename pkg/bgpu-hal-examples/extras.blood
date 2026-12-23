@@ -94,7 +94,7 @@ pub fn external(mut s: Session, frame_wgsl: str, array_wgsl: str) -> Vec<u8> nee
     r.external.push(bgpu_hal.ExternalTextureBinding { planes: [bgpu_hal.TextureBinding { view: luma_view, usage: read }, chroma_plane, chroma_plane], params: bgpu_hal.BufferBinding { buffer: params, size: 208 } })
     let frame = s.bind(r)?
     let module = s.spirv(frame_wgsl)?
-    s.compute(module, frame, target, SIZE, SIZE)?
+    s.compute(module, frame, target, bgpu_types.TextureUses.UNINITIALIZED, SIZE, SIZE)?
     let pixels = s.read_pixels(target, STORAGE, SIZE, SIZE)?
     s.device.destroy_shader_module(module)
     frame.destroy(s)
@@ -111,7 +111,7 @@ pub fn external(mut s: Session, frame_wgsl: str, array_wgsl: str) -> Vec<u8> nee
     }
     let array = s.bind(tiles)?
     let other = s.shader(array_wgsl)?
-    s.compute(other, array, target, SIZE, SIZE)?
+    s.compute(other, array, target, bgpu_types.TextureUses.COPY_SRC, SIZE, SIZE)?
     pixels.append_copy(s.read_pixels(target, STORAGE, SIZE, SIZE)?)
     s.device.destroy_shader_module(other)
     array.destroy(s)

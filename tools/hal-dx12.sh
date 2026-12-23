@@ -3,11 +3,12 @@
 #
 # 1. What each adapter reports, and what each kind of surface of a window does.
 # 2. The pixels of `triangle` and `scene` on both adapters, and of `halmark` on the GPU: WARP takes a minute for it.
-# 3. The checks of `features` and `compute`, and a window that is drawn on, resized and closed.
+# 3. The checks of `features`, `commands` and `compute`, and a window that is drawn on, resized and closed.
 #
 # All ours runs with the debug layer on, which must say nothing. WARP makes it warn of the memory of its own upload heaps,
-# with wgpu-hal too. With DXC set to the path of a dxcompiler.dll everything is done again with it: FXC knows no meshes,
-# rays or multiview. Needs cargo, and blood on PATH. OUT is for what it builds and draws.
+# with wgpu-hal too. With DXC set to the path of a dxcompiler.dll everything is done again with it, and `mesh`, `layers`
+# and `rays` are compared as well: FXC knows nothing of those. wgpu-hal loses WARP in `rays`, so only ours runs there.
+# Needs cargo, and blood on PATH. OUT is for what it builds and draws.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=$(cygpath -m "$(mkdir -p "${1:-target/hal-dx12}" && cd "${1:-target/hal-dx12}" && pwd)")
@@ -39,7 +40,17 @@ compare() {
             "$theirs" "$picture" "$out/$with-$picture-$a.wgpu" "--adapter=$a" > /dev/null
             same "$out/$with-$picture-$a.raw" "$out/$with-$picture-$a.wgpu" "$with, pixels of $picture on adapter $a"
         done
+        if [ "$with" = dxc ]; then
+            for picture in mesh layers rays; do
+                ours "$with-$picture-$a" "$picture" "$out/$with-$picture-$a.raw" "--adapter=$a"
+                if [ "$a$picture" = 1rays ]; then continue; fi
+                "$theirs" "$picture" "$out/$with-$picture-$a.wgpu" "--adapter=$a" > /dev/null
+                same "$out/$with-$picture-$a.raw" "$out/$with-$picture-$a.wgpu" "$with, pixels of $picture on adapter $a"
+            done
+        fi
         ours "$with-compute-$a" compute "--adapter=$a"
+        ours "$with-commands-$a" commands "--adapter=$a"
+        grep "commands:" "$out/$with-commands-$a.err"
         ours "$with-features-$a" features "--adapter=$a"
         echo "$with, features on adapter $a: $(grep -c ": right" "$out/$with-features-$a.err") right, $(grep -c "cannot" "$out/$with-features-$a.err" || true) not there"
     done

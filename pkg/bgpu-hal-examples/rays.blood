@@ -131,7 +131,7 @@ pub fn rays(mut s: Session, query: str, pipeline: str) -> (Vec<u8>, str) needs {
     r.structures.push(tlas)
     let seen = s.bind(r)?
     let module = s.shader(query)?
-    s.compute(module, seen, target, SIZE, SIZE)?
+    s.compute(module, seen, target, bgpu_types.TextureUses.UNINITIALIZED, SIZE, SIZE)?
     let pixels = s.read_pixels(target, STORAGE, SIZE, SIZE)?
 
     if s.has(bgpu_types.Features.EXPERIMENTAL_RAY_TRACING_PIPELINES) {
@@ -153,7 +153,7 @@ pub fn rays(mut s: Session, query: str, pipeline: str) -> (Vec<u8>, str) needs {
     s.build(top, top_flags, .Update, tlas, scratch)
     s.structure_barrier(BUILT, bgpu_hal.AccelerationStructureUses.SHADER_INPUT)
     s.run()?
-    s.compute(module, seen, target, SIZE, SIZE)?
+    s.compute(module, seen, target, bgpu_types.TextureUses.COPY_SRC, SIZE, SIZE)?
     pixels.append_copy(s.read_pixels(target, STORAGE, SIZE, SIZE)?)
 
     s.device.destroy_shader_module(module)

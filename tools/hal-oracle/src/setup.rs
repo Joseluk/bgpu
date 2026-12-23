@@ -6,6 +6,12 @@ use wgpu_hal::{Adapter as _, CommandEncoder as _, Device as _, Instance as _, Qu
 pub use crate::vk;
 pub use wgpu_types as wgt;
 
+/// Direct3D has no ray tracing pipelines in wgpu-hal.
+pub const IS_DX12: bool = matches!(
+    <crate::vk::Api as wgpu_hal::Api>::VARIANT,
+    wgt::Backend::Dx12
+);
+
 pub struct Session {
     pub encoder: vk::CommandEncoder,
     pub fence: vk::Fence,
