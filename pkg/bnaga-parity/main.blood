@@ -8,6 +8,8 @@
 ///   set to I + 1. The error, if there is one, goes to `FILE.N.V.err`.
 ///
 /// `bnaga-parity spv OUT_DIR OPTIONS_DIR FILE...` writes its SPIR-V: see [[write_spv]].
+///
+/// `bnaga-parity hlsl OUT_DIR OPTIONS_DIR FILE...` writes its HLSL: see [[write_hlsl]].
 namespace bnaga_parity
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
@@ -16,8 +18,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     match command {
         "ir" => write_all_ir(args)
         "spv" => write_all_spv(args)
+        "hlsl" => write_all_hlsl(args)
         _ => {
-            std.sys.Stdio.eprintln("usage: bnaga-parity ir OUT_DIR FILE...\n       bnaga-parity spv OUT_DIR OPTIONS_DIR FILE...")
+            std.sys.Stdio.eprintln("usage: bnaga-parity ir OUT_DIR FILE...\n       bnaga-parity spv OUT_DIR OPTIONS_DIR FILE...\n       bnaga-parity hlsl OUT_DIR OPTIONS_DIR FILE...")
             2
         }
     }

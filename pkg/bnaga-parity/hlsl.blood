@@ -1,0 +1,273 @@
+/// `bnaga-parity hlsl OUT_DIR OPTIONS_DIR FILE...` writes to OUT_DIR/FILE.hlsl what each shader that is
+/// valid looks like in HLSL, with the options in OPTIONS_DIR/FILE.json and with those of [[hlsl_variant]], for
+/// all its entry points at once and for each alone. `tools/naga-oracle/src/hlsl.rs` has the same variants.
+namespace bnaga_parity
+
+priv fn write_all_hlsl(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    for i in 3..args.len() {
+        let name = file_name(args[i])
+        try { write_hlsl(args[i], std.path.join(args[2], "$name.json"), std.path.join(args[1], "$name.hlsl"))? } catch {
+            std.sys.IoError { .. } => std.sys.Stdio.eprintln("${args[i]}: cannot be read or written")
+            std.Malformed { .. } => std.sys.Stdio.eprintln("${args[i]}: not UTF-8")
+        }
+    }
+    0
+}
+
+priv fn hlsl_module(path: str) -> Option<bnaga.Module> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let src = std.sys.Fs.read_text(path)?
+    try { .Some(bnaga.lower(bnaga.wgsl.parse(src, false)?)?) } catch { bnaga.wgsl.Error { .. } => .None }
+}
+
+priv fn hlsl_info(m: bnaga.Module) -> Option<bnaga.ModuleInfo> {
+    try { .Some(bnaga.validate(m, bnaga.ValidationOptions { capabilities: bnaga.CAP_ALL })?) } catch { bnaga.ValidationError { .. } => .None }
+}
+
+/// What to write.
+priv struct HlslRun {
+    o: bnaga.hlsl.Options
+    multisampled: bool = false
+    /// Drops the other entry points before writing.
+    specialized: bool = false
+    /// Pairs vertex shaders with the first fragment shader of the module.
+    paired: bool = false
+    /// Leaves the overrides in, which is a mistake.
+    raw: bool = false
+    /// Asks for an entry point that does not exist.
+    lost: bool = false
+}
+
+priv fn write_hlsl(path: str, options: str, to: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let .Some(m) = hlsl_module(path)? else { return }
+    if hlsl_info(m).is_none() { return }
+    bnaga.compact(mut m, false)
+    let json = try { std.json.Value.parse(std.sys.Fs.read_text(options)?)? } catch {
+        std.json.Bad { .. } => return std.sys.Stdio.eprintln("$options: not JSON")
+        _ => ?
+    }
+    let constants: Vec<bnaga.PipelineConstant> = []
+    if json.get_view("pipeline_constants") is .Some(.Object { keys, values }) {
+        for i in 0..keys.len() {
+            // Written as text, since JSON has no NaN.
+            let text = values[i].as_str() ?? "NaN"
+            constants.push(bnaga.PipelineConstant { key: keys[i].clone(), value: std.num.parse_f64(text) ?? std.f64.NAN })
+        }
+    }
+    let own_consumer: Option<bnaga.Module> = .None
+    let consumer_name = ""
+    if json.get_view("fragment_module") is .Some(f) {
+        consumer_name = hlsl_json_text(f, "entry_point")
+        let file = hlsl_json_text(f, "path")
+        own_consumer = hlsl_module("${path[..path.len() - file_name(path).len()]}$file")?
+    }
+    let out = std.text.Builder.new()
+    for k in 0..HLSL_VARIANTS {
+        let run = hlsl_variant(json, k)
+        for e in 0..m.entry_points.len() + 1 {
+            if e == 0 && run.specialized { continue }
+            let entry: Option<bnaga.EntryPointName> =
+                if e == 0 { .None } else { .Some(bnaga.EntryPointName { stage: m.entry_points[e - 1].stage, name: m.entry_points[e - 1].name.clone() }) }
+            out.push_str("#### $k $e\n")
+            let info = hlsl_info(m)
+            let made: Option<bnaga.Specialized> = .None
+            if !run.raw {
+                made = try { bnaga.specialize(m, if run.specialized { entry.clone() } else { .None }, constants)? } catch {
+                    x => {
+                        out.push_str("overrides: ${x.text()}\n")
+                        continue
+                    }
+                }
+            }
+            if run.lost && entry is .Some(p) { entry = .Some(bnaga.EntryPointName { stage: p.stage, name: "${p.name}?" }) }
+            if made is .None && info is .Some(i) { made = .Some(bnaga.Specialized { module: m.clone(), info: i.clone() }) }
+            let .Some(s) = made else { continue }
+            let consumer: Option<bnaga.hlsl.FragmentEntryPoint> = if run.paired { first_fragment(s.module) } else if k < 3 && own_consumer is .Some(f) {
+                bnaga.hlsl.FragmentEntryPoint.find(f, consumer_name)
+            } else { .None }
+            let pipeline = bnaga.hlsl.PipelineOptions { entry_point: entry, multisampled: run.multisampled }
+            let written = try { bnaga.hlsl.write(s.module, s.info, run.o, pipeline, consumer)? } catch {
+                x => {
+                    // naga panics here.
+                    out.push_str(if x is .Unsupported(_) { "panic\n" } else { "error: ${x.text()}\n" })
+                    continue
+                }
+            }
+            out.push_str(written.text)
+            out.push_str("----\n")
+            for r in written.entry_points {
+                match r {
+                    .Ok(name) => out.push_str("$name\n")
+                    .Err(x) => out.push_str("error: ${x.text()}\n")
+                }
+            }
+        }
+    }
+    std.sys.write_text(to, out.to_str())?
+}
+
+priv fn first_fragment(m: bnaga.Module) -> Option<bnaga.hlsl.FragmentEntryPoint> from { m } {
+    for e in m.entry_points { if e.stage is .Fragment { return bnaga.hlsl.FragmentEntryPoint.find(m, e.name) } }
+    .None
+}
+
+// ---------------------------------------------------------------- option sets
+
+priv const HLSL_MODELS: [bnaga.hlsl.ShaderModel; 12] = [.V5_0, .V5_1, .V6_0, .V6_1, .V6_2, .V6_3, .V6_4, .V6_5, .V6_6, .V6_7, .V6_8, .V6_9]
+
+/// Four sets built on the test's own options, each shader model with and without the two options that
+/// clamp, and then what is left.
+priv const HLSL_VARIANTS: u32 = 4 + 48 + 8
+
+priv fn hlsl_target(space: u8, register: u32) -> bnaga.hlsl.BindTarget { bnaga.hlsl.BindTarget { space, register } }
+
+priv fn hlsl_variant(json: std.json.Value, k: u32) -> HlslRun {
+    if k < 3 { return HlslRun { o: hlsl_own_options(json), specialized: k == 1, multisampled: k == 2 } }
+    let o = bnaga.hlsl.Options { immediates_target: .Some(hlsl_target(0, 0)) }
+    if k == 3 { return HlslRun { o, paired: true } }
+    if k < 52 {
+        o.shader_model = HLSL_MODELS[((k - 4) / 4).to_u64()]
+        o.restrict_indexing = k & 1 != 0
+        o.force_loop_bounding = k & 2 != 0
+        return HlslRun { o }
+    }
+    match k {
+        52 => hlsl_bind_everything(mut o, 16)
+        53 => {
+            hlsl_bind_everything(mut o, 2)
+            o.external_texture_binding_map.clear()
+        }
+        54 => {
+            o.shader_model = .V6_5
+            o.zero_initialize_workgroup_memory = false
+            o.ray_query_initialization_tracking = false
+            o.restrict_indexing = false
+            o.force_loop_bounding = false
+            o.task_dispatch_limits = .Some(bnaga.back.TaskDispatchLimits { max_mesh_workgroups_per_dim: 5000000, max_mesh_workgroups_total: 77 })
+            return HlslRun { o, multisampled: true }
+        }
+        55 => {
+            o.fake_missing_bindings = false
+            o.immediates_target = .None
+        }
+        56 => {
+            o.shader_model = .V6_9
+            o.immediates_target = .None
+        }
+        58 => return HlslRun { o, raw: true }
+        59 => return HlslRun { o, lost: true }
+        _ => {
+            hlsl_bind_everything(mut o, 1)
+            o.fake_missing_bindings = true
+            o.shader_model = .V6_0
+        }
+    }
+    HlslRun { o }
+}
+
+/// Fills every map, with `count` bindings in each of four groups.
+priv fn hlsl_bind_everything(mut o: bnaga.hlsl.Options, count: u32) {
+    o.shader_model = .V6_6
+    o.fake_missing_bindings = false
+    o.special_constants_binding = .Some(hlsl_target(1, 3))
+    o.immediates_target = .Some(hlsl_target(2, 4))
+    o.sampler_heap_target = bnaga.hlsl.SamplerHeapBindTargets { standard_samplers: hlsl_target(5, 6), comparison_samplers: hlsl_target(7, 8) }
+    for group in 0..4u32 {
+        o.sampler_buffer_binding_map.push(bnaga.hlsl.BoundSamplers { group, target: hlsl_target(9, group + 10) })
+        let offsets = bnaga.hlsl.OffsetsBindTarget { space: 11, register: group, size: 16 }
+        o.dynamic_storage_buffer_offsets_targets.push(bnaga.hlsl.BoundOffsets { group: 3 - group, target: offsets })
+        for binding in 0..count {
+            let resource = bnaga.ResourceBinding { group, binding }
+            let even = binding % 2 == 0
+            let t = bnaga.hlsl.BindTarget {
+                space: group.to_u8(), register: binding + 1, binding_array_size: if binding % 3 == 0 { .Some(7) } else { .None },
+                dynamic_storage_buffer_offsets_index: if even { .None } else { .Some(binding) }, restrict_indexing: even,
+            }
+            o.binding_map.push(bnaga.hlsl.Bound { resource, target: t })
+            let external = bnaga.hlsl.ExternalTextureBindTarget { planes: [hlsl_target(0, binding), hlsl_target(1, binding), hlsl_target(2, binding)], params: hlsl_target(3, binding) }
+            if even { o.external_texture_binding_map.push(bnaga.hlsl.BoundExternal { resource, target: external }) }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- options from JSON
+
+priv fn hlsl_json_u32(v: std.json.Value, key: str) -> Option<u32> {
+    if v.get_view(key) is .Some(x) && x.as_u64() is .Some(n) { .Some(n.to_u32()) } else { .None }
+}
+
+priv fn hlsl_json_text(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" }
+}
+
+priv fn hlsl_json_bool(v: std.json.Value, key: str, otherwise: bool) -> bool {
+    if v.get_view(key) is .Some(x) { x.as_bool() ?? otherwise } else { otherwise }
+}
+
+priv fn hlsl_json_resource(v: std.json.Value) -> bnaga.ResourceBinding {
+    bnaga.ResourceBinding { group: hlsl_json_u32(v, "group") ?? 0, binding: hlsl_json_u32(v, "binding") ?? 0 }
+}
+
+priv fn hlsl_json_target(v: std.json.Value) -> bnaga.hlsl.BindTarget {
+    bnaga.hlsl.BindTarget {
+        space: (hlsl_json_u32(v, "space") ?? 0).to_u8(), register: hlsl_json_u32(v, "register") ?? 0,
+        binding_array_size: hlsl_json_u32(v, "binding_array_size"),
+        dynamic_storage_buffer_offsets_index: hlsl_json_u32(v, "dynamic_storage_buffer_offsets_index"),
+        restrict_indexing: hlsl_json_bool(v, "restrict_indexing", false),
+    }
+}
+
+priv fn hlsl_own_options(json: std.json.Value) -> bnaga.hlsl.Options {
+    let o = bnaga.hlsl.Options {}
+    if json.get_view("hlsl") is .Some(h) {
+        for s in HLSL_MODELS { if hlsl_json_text(h, "shader_model") == "V${s.text()}" { o.shader_model = s } }
+        o.fake_missing_bindings = hlsl_json_bool(h, "fake_missing_bindings", true)
+        o.zero_initialize_workgroup_memory = hlsl_json_bool(h, "zero_initialize_workgroup_memory", true)
+        o.restrict_indexing = hlsl_json_bool(h, "restrict_indexing", true)
+        o.force_loop_bounding = hlsl_json_bool(h, "force_loop_bounding", true)
+        o.ray_query_initialization_tracking = hlsl_json_bool(h, "ray_query_initialization_tracking", true)
+        if h.get_view("special_constants_binding") is .Some(t) { o.special_constants_binding = .Some(hlsl_json_target(t)) }
+        if h.get_view("immediates_target") is .Some(t) { o.immediates_target = .Some(hlsl_json_target(t)) }
+        if h.get_view("binding_map") is .Some(.List { items }) {
+            for i in 0..items.len() {
+                let .Some(r) = items[i].get_view("resource_binding") else { continue }
+                let .Some(t) = items[i].get_view("bind_target") else { continue }
+                o.binding_map.push(bnaga.hlsl.Bound { resource: hlsl_json_resource(r), target: hlsl_json_target(t) })
+            }
+        }
+        if h.get_view("external_texture_binding_map") is .Some(.List { items }) {
+            for i in 0..items.len() {
+                let .Some(r) = items[i].get_view("resource_binding") else { continue }
+                let .Some(t) = items[i].get_view("bind_target") else { continue }
+                let .Some(.List { items: planes }) = t.get_view("planes") else { continue }
+                let .Some(params) = t.get_view("params") else { continue }
+                let external = bnaga.hlsl.ExternalTextureBindTarget {
+                    planes: [hlsl_json_target(planes[0]), hlsl_json_target(planes[1]), hlsl_json_target(planes[2])], params: hlsl_json_target(params),
+                }
+                o.external_texture_binding_map.push(bnaga.hlsl.BoundExternal { resource: hlsl_json_resource(r), target: external })
+            }
+        }
+        if h.get_view("sampler_buffer_binding_map") is .Some(.List { items }) {
+            for i in 0..items.len() {
+                let .Some(t) = items[i].get_view("bind_target") else { continue }
+                o.sampler_buffer_binding_map.push(bnaga.hlsl.BoundSamplers { group: hlsl_json_u32(items[i], "group") ?? 0, target: hlsl_json_target(t) })
+            }
+        }
+        if h.get_view("dynamic_storage_buffer_offsets_targets") is .Some(.List { items }) {
+            for i in 0..items.len() {
+                let .Some(t) = items[i].get_view("bind_target") else { continue }
+                let offsets = bnaga.hlsl.OffsetsBindTarget { space: (hlsl_json_u32(t, "space") ?? 0).to_u8(), register: hlsl_json_u32(t, "register") ?? 0, size: hlsl_json_u32(t, "size") ?? 0 }
+                o.dynamic_storage_buffer_offsets_targets.push(bnaga.hlsl.BoundOffsets { group: hlsl_json_u32(items[i], "index") ?? 0, target: offsets })
+            }
+        }
+    }
+    // naga's tests have these limits as soon as they have options.
+    if json.len() > 0 {
+        let limits = bnaga.back.TaskDispatchLimits { max_mesh_workgroups_per_dim: 256, max_mesh_workgroups_total: 1024 }
+        if json.get_view("task_limits") is .Some(t) {
+            limits.max_mesh_workgroups_per_dim = hlsl_json_u32(t, "max_mesh_workgroups_per_dim") ?? 0
+            limits.max_mesh_workgroups_total = hlsl_json_u32(t, "max_mesh_workgroups_total") ?? 0
+        }
+        o.task_dispatch_limits = .Some(limits)
+    }
+    o
+}

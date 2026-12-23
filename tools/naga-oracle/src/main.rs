@@ -21,11 +21,15 @@
 //! `naga-oracle options SHADERS DIR`: writes the options of each of naga's tests, NAME.toml, to
 //! DIR/NAME.json, which `bnaga-parity` can read. A test without options gives `{}`.
 //!
+//! `naga-oracle hlsl SHADERS WRITTEN`: requires the HLSL `bnaga-parity hlsl` wrote, in WRITTEN/NAME.hlsl, to be
+//! what naga writes for each shader.
+//!
 //! `naga-oracle errors DIR all|core REPORT`: requires REPORT, what `bnaga check` printed for the
 //! shaders in DIR, to be naga's verdict on each, labels and notes included. `core` is for `--core`.
 
 mod bench;
 mod errors;
+mod hlsl;
 mod options;
 mod pack;
 mod spv;
@@ -48,11 +52,12 @@ fn main() -> ExitCode {
         ["spv", shaders, written] => spv::compare(Path::new(shaders), Path::new(written)),
         ["bench", rounds, ref files @ ..] => bench::run(rounds.parse().expect("a number of rounds"), files),
         ["options", shaders, dir] => options::convert(Path::new(shaders), Path::new(dir)),
+        ["hlsl", shaders, out] => hlsl::compare(Path::new(shaders), Path::new(out)),
         ["cases", tests, dir] => errors::extract(Path::new(tests), Path::new(dir)),
         ["errors", dir, "all", report] => errors::compare(Path::new(dir), Capabilities::all(), Path::new(report)),
         ["errors", dir, "core", report] => errors::compare(Path::new(dir), Capabilities::default(), Path::new(report)),
         _ => {
-            eprintln!("usage: naga-oracle ir ORIGINALS REBUILT\n       naga-oracle modules ORIGINALS PACKED\n       naga-oracle cases WGSL_ERRORS_RS DIR\n       naga-oracle errors DIR all|core REPORT\n       naga-oracle info ORIGINALS PACKED\n       naga-oracle specialized ORIGINALS PACKED\n       naga-oracle options SHADERS DIR\n       naga-oracle spv SHADERS WRITTEN\n       naga-oracle bench ROUNDS FILE...");
+            eprintln!("usage: naga-oracle ir ORIGINALS REBUILT\n       naga-oracle modules ORIGINALS PACKED\n       naga-oracle cases WGSL_ERRORS_RS DIR\n       naga-oracle errors DIR all|core REPORT\n       naga-oracle info ORIGINALS PACKED\n       naga-oracle specialized ORIGINALS PACKED\n       naga-oracle options SHADERS DIR\n       naga-oracle spv SHADERS WRITTEN\n       naga-oracle hlsl SHADERS WRITTEN\n       naga-oracle bench ROUNDS FILE...");
             ExitCode::from(2)
         }
     }
