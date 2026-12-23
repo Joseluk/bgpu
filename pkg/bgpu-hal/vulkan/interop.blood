@@ -162,11 +162,11 @@ pub fn raw_device(d: bgpu_hal.Device) -> Option<RawDevice> needs { bgpu_hal.Gpu 
     ObjectAndMemory { memory: bgpu_vk.DeviceMemory, offset: u64, size: u64 },
 }
 
-priv fn Device.adopt(d: Device, o: Ownership) -> u32 {
+priv fn Device.adopt(d: Device, o: Ownership, is_image: bool) -> u32 {
     match o {
         .Caller => BORROWED,
         .Object => 0,
-        .ObjectAndMemory { memory, offset, size } => std.sync.Mutex.with(d.general, |mut a: Allocator| -> u32 { a.adopt(memory, offset, size) }),
+        .ObjectAndMemory { memory, offset, size } => std.sync.Mutex.with(d.general, |mut a: Allocator| -> u32 { a.adopt(memory, offset, size, is_image) }),
     }
 }
 
@@ -174,7 +174,7 @@ priv fn Device.adopt(d: Device, o: Ownership) -> u32 {
 /// hold the sizes of an indirect `trace_rays`, it must have been made with `SHADER_DEVICE_ADDRESS`.
 pub fn buffer_from_raw(d: bgpu_hal.Device, raw: bgpu_vk.Buffer, owner: Ownership) -> bgpu_hal.Buffer {
     if d.backend() != bgpu_hal.Backend.Vulkan { return bgpu_hal.Buffer {} }
-    bgpu_hal.Buffer { raw: raw.raw, memory: d.as_vulkan().adopt(owner) }
+    bgpu_hal.Buffer { raw: raw.raw, memory: d.as_vulkan().adopt(owner, false) }
 }
 
 /// A handle for an image of this device that the caller made and gave memory. `desc` must say what it is, and must have
@@ -182,7 +182,7 @@ pub fn buffer_from_raw(d: bgpu_hal.Device, raw: bgpu_vk.Buffer, owner: Ownership
 pub fn texture_from_raw(d: bgpu_hal.Device, raw: bgpu_vk.Image, desc: bgpu_hal.TextureDescriptor, owner: Ownership) -> bgpu_hal.Texture needs { bgpu_hal.Gpu } {
     if d.backend() != bgpu_hal.Backend.Vulkan { return bgpu_hal.Texture {} }
     let v = d.as_vulkan()
-    v.texture_from_image(raw, desc, v.adopt(owner))
+    v.texture_from_image(raw, desc, v.adopt(owner, true))
 }
 
 /// A texture that Direct3D made on the same GPU and shares through `handle`, for Windows. `desc` must say what it is, and

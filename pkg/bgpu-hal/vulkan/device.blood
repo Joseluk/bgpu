@@ -141,6 +141,13 @@ fn Device.generate_allocator_report(d: Device) -> bgpu_types.AllocatorReport {
     out
 }
 
+fn Device.count_memory(d: Device) -> bgpu_hal.MemoryCount {
+    let out = bgpu_hal.MemoryCount {}
+    std.sync.Mutex.with(d.general, |mut a: Allocator| { a.count(mut out) })
+    std.sync.Mutex.with(d.transient, |mut a: Allocator| { a.count(mut out) })
+    out
+}
+
 fn Device.pipeline_cache_validation_key(d: Device) -> [u8; 16] { d.pipeline_cache_validation_key }
 
 /// Makes a buffer and gives it memory. `alignment` is the least its memory may have.

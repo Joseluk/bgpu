@@ -319,6 +319,8 @@ fn Device.destroy_sampler(d: Device, sampler: bgpu_hal.Sampler) { std.sync.Mutex
 
 fn Device.generate_allocator_report(d: Device) -> bgpu_types.AllocatorReport { std.sync.Shared.with_mutex(d.refs.memory, |mut a: Allocator| -> bgpu_types.AllocatorReport { a.report() }) }
 
+fn Device.count_memory(d: Device) -> bgpu_hal.MemoryCount { std.sync.Shared.with_mutex(d.refs.memory, |mut a: Allocator| -> bgpu_hal.MemoryCount { a.count() }) }
+
 fn Device.check_if_oom(d: Device) needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
     let .Some(threshold) = d.c.memory_budget_thresholds.for_device_loss else { return }
     let groups: [bgpu_d3d12.DXGI_MEMORY_SEGMENT_GROUP; 2] = [bgpu_d3d12.DXGI_MEMORY_SEGMENT_GROUP_LOCAL, bgpu_d3d12.DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL]

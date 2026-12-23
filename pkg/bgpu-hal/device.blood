@@ -430,7 +430,32 @@ pub fn Device.tlas_instance_to_bytes(d: Device, instance: TlasInstance, mut out:
     }
 }
 
-pub fn Device.get_internal_counters(_d: Device) -> bgpu_types.HalCounters { bgpu_types.HalCounters {} }
+/// The buffers and textures that have memory, and how many bytes.
+@derive(Copy) struct MemoryCount { buffers: u64 = 0, buffer_bytes: u64 = 0, images: u64 = 0, image_bytes: u64 = 0 }
+
+fn MemoryCount.add(mut m: MemoryCount, is_image: bool, size: u64) {
+    if is_image {
+        m.images += 1
+        m.image_bytes += size
+    } else {
+        m.buffers += 1
+        m.buffer_bytes += size
+    }
+}
+
+/// How many buffers and textures there are and what they take. It goes through all of them, so that nothing is counted
+/// while they are made. The rest is left at zero: who made it knows.
+pub fn Device.get_internal_counters(d: Device) -> bgpu_types.HalCounters {
+    let m = match d.backend {
+        .Noop => MemoryCount {},
+        .Vulkan => d.vulkan[0].count_memory(),
+        .Dx12 => d.dx12[0].count_memory(),
+    }
+    bgpu_types.HalCounters {
+        buffers: bgpu_types.InternalCounter.of(m.buffers), buffer_memory: bgpu_types.InternalCounter.of(m.buffer_bytes),
+        textures: bgpu_types.InternalCounter.of(m.images), texture_memory: bgpu_types.InternalCounter.of(m.image_bytes),
+    }
+}
 
 /// What memory is taken and by what. `.None` if the back end does not say.
 pub fn Device.generate_allocator_report(d: Device) -> Option<bgpu_types.AllocatorReport> {

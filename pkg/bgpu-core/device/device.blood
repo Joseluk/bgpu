@@ -173,8 +173,23 @@ pub fn Device.stop_graphics_debugger_capture(d: Device) {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| { if l.state.slot[0].valid { l.gear.hal.stop_graphics_debugger_capture() } })
 }
 
+/// How many things the device has now. Buffers and textures are told by the hal, with the device's own among them.
 pub fn Device.get_internal_counters(d: Device) -> bgpu_types.HalCounters {
-    std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> bgpu_types.HalCounters { l.gear.hal.get_internal_counters() })
+    std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> bgpu_types.HalCounters {
+        let out = l.gear.hal.get_internal_counters()
+        let s = l.state.slot[0]
+        out.texture_views = bgpu_types.InternalCounter.of(s.views.count())
+        out.bind_groups = bgpu_types.InternalCounter.of(s.groups.count())
+        out.bind_group_layouts = bgpu_types.InternalCounter.of(s.layouts.count())
+        out.pipeline_layouts = bgpu_types.InternalCounter.of(s.pipeline_layouts.count())
+        out.render_pipelines = bgpu_types.InternalCounter.of(s.render_pipelines.count())
+        out.compute_pipelines = bgpu_types.InternalCounter.of(s.compute_pipelines.count())
+        out.samplers = bgpu_types.InternalCounter.of(s.samplers.count())
+        out.shader_modules = bgpu_types.InternalCounter.of(s.shaders.count())
+        out.query_sets = bgpu_types.InternalCounter.of(s.query_sets.count())
+        out.command_encoders = bgpu_types.InternalCounter.of(l.gear.encoders.len_linear())
+        out
+    })
 }
 pub fn Device.generate_allocator_report(d: Device) -> Option<bgpu_types.AllocatorReport> {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> Option<bgpu_types.AllocatorReport> { l.gear.hal.generate_allocator_report() })

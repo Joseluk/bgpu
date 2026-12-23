@@ -88,3 +88,5 @@ fn Table.is_there<T>(t: Table<T>, w: WeakRef) -> bool { t.slots[w.index.to_u64()
 
 /// How many places have ever been used at once.
 fn Table.size<T>(t: Table<T>) -> u32 { t.slots.len().to_u32() }
+/// How many there are, good or not.
+fn Table.count<T>(t: Table<T>) -> u64 { t.slots.len() - t.free.len() }

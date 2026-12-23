@@ -1,16 +1,15 @@
 /// Object counters and allocator reports.
 namespace bgpu_types
 
-/// wgpu only counts with its `counters` feature. This is the default build, where a counter stays at zero.
-@derive(Copy, Eq) pub struct InternalCounter { priv unused: u8 = 0 }
+/// How many there were, or how many bytes, when the counters were asked for. In wgpu a counter goes on counting, if it is built
+/// with its `counters` feature.
+@derive(Copy, Eq) pub struct InternalCounter { priv value: i64 = 0 }
+
+pub fn InternalCounter.of(value: u64) -> InternalCounter { InternalCounter { value: value.to_i64() } }
 
 pub fn InternalCounter.new() -> InternalCounter { InternalCounter {} }
 pub fn InternalCounter.default() -> InternalCounter { InternalCounter {} }
-pub fn InternalCounter.read(c: InternalCounter) -> i64 { 0 }
-pub fn InternalCounter.take(c: InternalCounter) -> i64 { 0 }
-pub fn InternalCounter.add(c: InternalCounter, value: i64) {}
-pub fn InternalCounter.sub(c: InternalCounter, value: i64) {}
-pub fn InternalCounter.set(c: InternalCounter, value: i64) {}
+pub fn InternalCounter.read(c: InternalCounter) -> i64 { c.value }
 
 @derive(Copy, Eq) pub struct HalCounters {
     pub buffers: InternalCounter = InternalCounter {}

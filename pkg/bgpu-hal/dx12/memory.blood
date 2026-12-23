@@ -34,7 +34,7 @@ struct Block {
 struct MemoryType { location: MemoryLocation, category: HeapCategory, properties: bgpu_d3d12.D3D12_HEAP_PROPERTIES, blocks: Vec<Block> = [], shared_blocks: u32 = 0 }
 
 /// What a resource is placed in, or only its size if it has a heap of its own.
-@derive(Copy) struct Allocation { heap: bgpu_d3d12.ID3D12Heap = bgpu_d3d12.ID3D12Heap {}, offset: u64 = 0, size: u64 = 0, ty: u32 = 0, block: u32 = 0, chunk: u32 = 0 }
+@derive(Copy) struct Allocation { heap: bgpu_d3d12.ID3D12Heap = bgpu_d3d12.ID3D12Heap {}, offset: u64 = 0, size: u64 = 0, ty: u32 = 0, block: u32 = 0, chunk: u32 = 0, is_image: bool = false }
 
 struct Allocator { types: Vec<MemoryType>, sizes: bgpu_hal.vulkan.AllocationSizes, allocations: bgpu_hal.Slab<Allocation> }
 
@@ -119,6 +119,7 @@ fn Allocator.allocate(mut a: Allocator, device: bgpu_d3d12.ID3D12Device, locatio
     for i in 0..a.types.len() {
         if a.types[i].location != location || (a.types[i].category != HeapCategory.All && a.types[i].category != category) { continue }
         let found = a.types[i].allocate(device, i.to_u32(), size, alignment, a.sizes, name)?
+        found.is_image = category != HeapCategory.Buffer
         return a.allocations.insert(found)
     }
     fail bgpu_hal.vulkan.AllocationError.NoCompatibleMemoryType
@@ -141,6 +142,13 @@ fn Allocator.release(mut a: Allocator, at: u32) needs { bgpu_hal.Gpu } {
 }
 
 fn Allocator.destroy(a: Allocator) needs { bgpu_hal.Gpu } { for t in a.types { for b in t.blocks { release(b.heap.raw) } } }
+
+/// How many buffers and textures have memory of it, and how much.
+fn Allocator.count(a: Allocator) -> bgpu_hal.MemoryCount {
+    let out = bgpu_hal.MemoryCount {}
+    for x in a.allocations.items { if x is .Some(m) { out.add(m.is_image, m.size) } }
+    out
+}
 
 fn Allocator.report(a: Allocator) -> bgpu_types.AllocatorReport {
     let out = bgpu_types.AllocatorReport { allocations: [], blocks: [], total_allocated_bytes: 0, total_reserved_bytes: 0 }

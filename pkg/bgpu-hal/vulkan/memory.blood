@@ -87,6 +87,8 @@ struct MemoryType { properties: bgpu_vk.MemoryPropertyFlags, heap_size: u64, blo
     ty: u32 = 0
     block: u32 = 0
     chunk: u32 = 0
+    /// Buffers are linear, and images are not.
+    is_image: bool = false
     /// The caller made this memory, for one resource alone.
     is_dedicated: bool = false
 }
@@ -151,10 +153,11 @@ priv fn Block.destroy(b: Block, c: Context) needs { bgpu_hal.Gpu } {
     c.raw.free_memory(b.memory)
 }
 
-priv fn Block.allocation(b: Block, properties: bgpu_vk.MemoryPropertyFlags, ty: u32, at: u64, size: u64, piece: Piece) -> Allocation {
+priv fn Block.allocation(b: Block, properties: bgpu_vk.MemoryPropertyFlags, ty: u32, at: u64, r: Request, piece: Piece) -> Allocation {
     Allocation {
-        memory: b.memory, offset: piece.offset, size, mapped: if b.mapped.is_null() { b.mapped } else { b.mapped.add(piece.offset) },
+        memory: b.memory, offset: piece.offset, size: r.size, mapped: if b.mapped.is_null() { b.mapped } else { b.mapped.add(piece.offset) },
         is_coherent: properties.contains(bgpu_vk.MemoryPropertyFlags.HOST_COHERENT), ty, block: at.to_u32(), chunk: piece.chunk,
+        is_image: r.use_ is .NonLinear,
     }
 }
 
@@ -195,7 +198,7 @@ priv fn MemoryType.take_from(mut t: MemoryType, at: u64, ty: u32, r: Request, gr
     // One allocation has all of a personal block.
     if t.blocks[at].is_personal && !t.blocks[at].list.is_empty() { return .None }
     let .Some(piece) = t.blocks[at].list.take(r.size, r.alignment, r.use_, granularity, name) else { return .None }
-    .Some(t.blocks[at].allocation(t.properties, ty, at, r.size, piece))
+    .Some(t.blocks[at].allocation(t.properties, ty, at, r, piece))
 }
 
 priv fn Allocator.find_type(a: Allocator, bits: u32, wanted: bgpu_vk.MemoryPropertyFlags) -> Option<u32> {
@@ -226,8 +229,8 @@ fn Allocator.allocate(mut a: Allocator, c: Context, r: Request, name: str) -> u3
 }
 
 /// Keeps memory that something else allocated, to free it with the resource it is bound to.
-fn Allocator.adopt(mut a: Allocator, memory: bgpu_vk.DeviceMemory, offset: u64, size: u64) -> u32 {
-    a.allocations.insert(Allocation { memory, offset, size, is_dedicated: true })
+fn Allocator.adopt(mut a: Allocator, memory: bgpu_vk.DeviceMemory, offset: u64, size: u64, is_image: bool) -> u32 {
+    a.allocations.insert(Allocation { memory, offset, size, is_image, is_dedicated: true })
 }
 
 fn Allocator.get(a: Allocator, at: u32) -> Allocation { a.allocations.items[at.to_u64() - 1] ?? Allocation {} }
@@ -252,6 +255,11 @@ fn Allocator.release(mut a: Allocator, c: Context, at: u32) needs { bgpu_hal.Gpu
 /// Frees every block. Nothing that is bound to them may be used again.
 fn Allocator.destroy(a: Allocator, c: Context) needs { bgpu_hal.Gpu } {
     for t in a.types { for b in t.blocks { if b.memory.raw != 0 { b.destroy(c) } } }
+}
+
+/// Adds how many buffers and images have memory of it, and how much.
+fn Allocator.count(a: Allocator, mut out: bgpu_hal.MemoryCount) {
+    for x in a.allocations.items { if x is .Some(m) { out.add(m.is_image, m.size) } }
 }
 
 /// Adds what it holds to a report.

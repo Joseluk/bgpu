@@ -243,7 +243,7 @@ fn Device.destroy_sampler(d: Device, sampler: bgpu_hal.Sampler) needs { bgpu_hal
 /// caller's to close.
 fn Device.texture_from_shared_handle(d: Device, handle: u64, ty: bgpu_vk.ExternalMemoryHandleTypeFlags, desc: bgpu_hal.TextureDescriptor) -> bgpu_hal.Texture needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
     let i = d.import_shared_image(handle, ty, desc)?
-    let entry = std.sync.Mutex.with(d.general, |mut a: Allocator| -> u32 { a.adopt(i.memory, 0, i.size) })
+    let entry = std.sync.Mutex.with(d.general, |mut a: Allocator| -> u32 { a.adopt(i.memory, 0, i.size, true) })
     d.texture_from_image(i.raw, desc, entry)
 }
 
@@ -261,7 +261,7 @@ fn Device.texture_from_dmabuf_fd(d: Device, fd: i32, desc: bgpu_hal.TextureDescr
     // From here on closing the file is up to Vulkan.
     errdefer i.destroy(d.c)
     try { d.c.raw.bind_image_memory(i.raw, i.memory, 0)? } catch { e => fail oom_error(e) }
-    let entry = std.sync.Mutex.with(d.general, |mut a: Allocator| -> u32 { a.adopt(i.memory, 0, i.size) })
+    let entry = std.sync.Mutex.with(d.general, |mut a: Allocator| -> u32 { a.adopt(i.memory, 0, i.size, true) })
     d.texture_from_image(i.raw, desc, entry)
 }
 
