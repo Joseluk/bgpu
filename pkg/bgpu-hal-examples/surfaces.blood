@@ -49,16 +49,18 @@ priv fn hdr_text(mut out: std.text.Builder, tag: str, hdr: bgpu_types.DisplayHdr
     }
 }
 
-pub fn print_surfaces() needs { bgpu_hal.Gpu, std.Log, std.sys.Stdio, User32, Unix } fails { Failed } {
+pub fn print_surfaces(choice: Choice) needs { bgpu_hal.Gpu, std.Log, std.sys.Stdio, User32, Unix } fails { Failed } {
     let .Some(w) = Window.open(.Win32, 640, 480) else { fail .Surface("this is for Windows") }
     defer w.close()
     let (display, handle) = w.handles()
     let out = std.text.Builder.new()
     for kind in [bgpu_types.VulkanSwapchainKind.Native, bgpu_types.VulkanSwapchainKind.DxgiFromHwnd, bgpu_types.VulkanSwapchainKind.DxgiFromVisual] {
-        let options = bgpu_types.BackendOptions {}
-        options.vulkan.swapchain_kind = kind
-        let desc = bgpu_hal.InstanceDescriptor { name: "surfaces", flags: 0, memory_budget_thresholds: bgpu_types.MemoryBudgetThresholds {}, backend_options: options }
-        let instance = try { bgpu_hal.Instance.init(.Vulkan, desc)? } catch { bgpu_hal.InstanceError { message } => fail .Instance(message) }
+        let c = choice.clone()
+        c.options.vulkan.swapchain_kind = kind
+        // Direct3D 12 always presents through DXGI.
+        if c.backend is .Dx12 && kind is .Native { continue }
+        c.options.dx12.presentation_system = if kind is .DxgiFromVisual { .DxgiFromVisual } else { .DxgiFromHwnd }
+        let instance = c.instance()?
         let surface = try { instance.create_surface(display, handle)? } catch { bgpu_hal.InstanceError { message } => fail .Surface(message) }
         let adapters = instance.enumerate_adapters(.None)
         for i in 0..adapters.len() {

@@ -172,12 +172,14 @@ dependencies = [
  "log",
  "presser",
  "thiserror",
+ "windows",
 ]
 
 [[package]]
 name = "hal-oracle"
 version = "0.0.0"
 dependencies = [
+ "log",
  "naga",
  "raw-window-handle",
  "serde_json",
@@ -308,6 +310,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 [[package]]
 name = "naga"
 version = "31.0.0"
+source = "git+https://github.com/gfx-rs/wgpu?rev=33b2d00cee3e58fe2b210d24bb84b57aae3c8036#33b2d00cee3e58fe2b210d24bb84b57aae3c8036"
 dependencies = [
  "arrayvec",
  "bit-set",
@@ -332,6 +335,7 @@ dependencies = [
 [[package]]
 name = "naga-types"
 version = "31.0.0"
+source = "git+https://github.com/gfx-rs/wgpu?rev=33b2d00cee3e58fe2b210d24bb84b57aae3c8036#33b2d00cee3e58fe2b210d24bb84b57aae3c8036"
 dependencies = [
  "bytemuck",
  "hashbrown 0.17.2",
@@ -490,6 +494,12 @@ checksum = "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
 dependencies = [
  "proc-macro2",
 ]
+
+[[package]]
+name = "range-alloc"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca45419789ae5a7899559e9512e58ca889e41f04f1f2445e9f4b290ceccd1d08"
 
 [[package]]
 name = "raw-window-handle"
@@ -717,10 +727,12 @@ dependencies = [
 [[package]]
 name = "wgpu-hal"
 version = "31.0.0"
+source = "git+https://github.com/gfx-rs/wgpu?rev=33b2d00cee3e58fe2b210d24bb84b57aae3c8036#33b2d00cee3e58fe2b210d24bb84b57aae3c8036"
 dependencies = [
  "android_system_properties",
  "arrayvec",
  "ash",
+ "bit-set",
  "bitflags",
  "bytemuck",
  "cfg-if",
@@ -734,6 +746,7 @@ dependencies = [
  "naga-types",
  "ordered-float",
  "profiling",
+ "range-alloc",
  "raw-window-handle",
  "raw-window-metal",
  "scopeguard",
@@ -750,6 +763,7 @@ dependencies = [
 [[package]]
 name = "wgpu-naga-bridge"
 version = "31.0.0"
+source = "git+https://github.com/gfx-rs/wgpu?rev=33b2d00cee3e58fe2b210d24bb84b57aae3c8036#33b2d00cee3e58fe2b210d24bb84b57aae3c8036"
 dependencies = [
  "naga",
  "wgpu-types",
@@ -758,6 +772,7 @@ dependencies = [
 [[package]]
 name = "wgpu-sync"
 version = "31.0.0"
+source = "git+https://github.com/gfx-rs/wgpu?rev=33b2d00cee3e58fe2b210d24bb84b57aae3c8036#33b2d00cee3e58fe2b210d24bb84b57aae3c8036"
 dependencies = [
  "cfg-if",
  "lock_api",
@@ -768,6 +783,7 @@ dependencies = [
 [[package]]
 name = "wgpu-types"
 version = "31.0.0"
+source = "git+https://github.com/gfx-rs/wgpu?rev=33b2d00cee3e58fe2b210d24bb84b57aae3c8036#33b2d00cee3e58fe2b210d24bb84b57aae3c8036"
 dependencies = [
  "bitflags",
  "bytemuck",

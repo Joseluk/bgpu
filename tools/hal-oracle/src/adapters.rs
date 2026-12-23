@@ -2,19 +2,17 @@
 
 use wgpu_hal::{Adapter as _, Instance as _};
 
-type Api = wgpu_hal::api::Vulkan;
-
-pub fn instance() -> wgpu_hal::vulkan::Instance {
+pub fn instance() -> crate::vk::Instance {
     let descriptor = wgpu_hal::InstanceDescriptor {
         name: "hal-oracle",
-        flags: wgpu_types::InstanceFlags::empty(),
+        flags: crate::commands::flags(),
         memory_budget_thresholds: wgpu_types::MemoryBudgetThresholds::default(),
-        backend_options: wgpu_types::BackendOptions::default(),
+        backend_options: wgpu_types::BackendOptions::from_env_or_default(),
         telemetry: None,
         display: None,
     };
     // SAFETY: there is no telemetry and no display to outlive.
-    unsafe { <Api as wgpu_hal::Api>::Instance::init(&descriptor) }.expect("no Vulkan")
+    unsafe { crate::vk::Instance::init(&descriptor) }.expect("no driver")
 }
 
 pub fn print() {
@@ -88,10 +86,12 @@ pub fn print() {
             let caps = unsafe { exposed.adapter.texture_format_capabilities(format) };
             println!("T {i} {} {}", name(format), caps.bits());
         }
-        for extension in exposed.adapter.required_device_extensions(exposed.features) {
-            println!("E {i} {}", extension.to_str().unwrap());
+        for extension in crate::extensions(&exposed.adapter, exposed.features) {
+            println!("E {i} {}", extension);
         }
-        private(i, &format!("{:#?}", exposed.adapter));
+        if let Some(text) = crate::debug(&exposed.adapter) {
+            private(i, &text);
+        }
     }
 }
 

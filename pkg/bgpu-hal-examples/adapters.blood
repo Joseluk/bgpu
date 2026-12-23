@@ -107,13 +107,8 @@ priv fn capability_lines(mut out: std.text.Builder, i: u64, c: bgpu_hal.Capabili
     for m in c.cooperative_matrix_properties { out.push_line("M $i ${m.m_size}x${m.n_size}x${m.k_size} ${variant(m.ab_type)} ${variant(m.cr_type)} ${m.saturating_accumulation}") }
 }
 
-pub fn print_adapters() needs { bgpu_hal.Gpu, std.Log, std.sys.Stdio } fails { Failed } {
-    let options = bgpu_types.BackendOptions {}
-    let instance = try {
-        bgpu_hal.Instance.init(.Vulkan, bgpu_hal.InstanceDescriptor {
-            name: "bgpu-hal-examples", flags: 0, memory_budget_thresholds: bgpu_types.MemoryBudgetThresholds {}, backend_options: options,
-        })?
-    } catch { bgpu_hal.InstanceError { message } => fail .Instance(message) }
+pub fn print_adapters(choice: Choice) needs { bgpu_hal.Gpu, std.Log, std.sys.Stdio } fails { Failed } {
+    let instance = choice.instance()?
     let out = std.text.Builder.new()
     let adapters = instance.enumerate_adapters(.None)
     let formats = bgpu_types.TextureFormat.all_formats()
@@ -124,7 +119,7 @@ pub fn print_adapters() needs { bgpu_hal.Gpu, std.Log, std.sys.Stdio } fails { F
         capability_lines(mut out, i, adapters[i].capabilities)
         for f in formats { out.push_line("T $i ${f.name()} ${adapters[i].adapter.texture_format_capabilities(f)}") }
         for e in bgpu_hal.vulkan.required_device_extensions(adapters[i].adapter, adapters[i].features) { out.push_line("E $i $e") }
-        out.push_line("P $i ${bgpu_hal.vulkan.private_text(adapters[i].adapter)}")
+        if choice.backend is .Vulkan { out.push_line("P $i ${bgpu_hal.vulkan.private_text(adapters[i].adapter)}") }
     }
     bgpu_hal.Instance.close(move instance)
     try { std.sys.Stdio.write_out(out.finish())? } catch { _ => fail .Output }

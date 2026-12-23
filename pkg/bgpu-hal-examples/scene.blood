@@ -203,6 +203,11 @@ pub fn scene(mut s: Session, wgsl: str) -> (Vec<u8>, [u64; 2]) needs { bgpu_hal.
     s.change(target, bgpu_types.TextureUses.UNINITIALIZED, color)
     s.change(depth, bgpu_types.TextureUses.UNINITIALIZED, DEPTH)
     s.encoder.reset_queries(queries, bgpu_hal.IndexRange { start: 0, end: 2 })
+    // Direct3D wants a new target cleared before anything is resolved to it.
+    let new: [Option<bgpu_hal.ColorAttachment>; 1] = [.Some(whole_target(v, bgpu_types.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }))]
+    try { s.encoder.begin_render_pass(bgpu_hal.RenderPassDescriptor { extent: bgpu_types.Extent3d { width: SIZE, height: SIZE, depth_or_array_layers: 1 }, color_attachments: new })? } catch { e => fail .Device(e) }
+    s.encoder.end_render_pass()
+    s.change(target, color, color)
     let forget = bgpu_hal.AttachmentOps.LOAD_CLEAR | bgpu_hal.AttachmentOps.STORE_DISCARD
     let attachments: [Option<bgpu_hal.ColorAttachment>; 1] = [.Some(bgpu_hal.ColorAttachment {
         target: bgpu_hal.Attachment { view: many_view, usage: color }, resolve_target: .Some(bgpu_hal.Attachment { view: v, usage: color }),

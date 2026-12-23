@@ -51,14 +51,19 @@ pub linear struct Session {
     pub last: u64
 }
 
-/// Opens the first adapter with all its features. `validate` turns the validation layer on, if there is one, and `kind`
-/// says what windows are presented through.
-pub fn Session.open(validate: bool, kind: bgpu_types.VulkanSwapchainKind) -> Session needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
-    let options = bgpu_types.BackendOptions {}
-    options.vulkan.swapchain_kind = kind
-    let instance = try { bgpu_hal.Instance.init(.Vulkan, instance_desc(options, validate))? } catch { bgpu_hal.InstanceError { message } => fail .Instance(message) }
+/// What the arguments and wgpu's environment variables ask for. `validate` turns the validation layer on, if there is one.
+pub struct Choice { pub backend: bgpu_hal.Backend, pub adapter: u64, pub validate: bool, pub options: bgpu_types.BackendOptions }
+
+pub fn Choice.instance(c: Choice) -> bgpu_hal.Instance needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    try { bgpu_hal.Instance.init(c.backend, instance_desc(c.options, c.validate))? } catch { bgpu_hal.InstanceError { message } => fail .Instance(message) }
+}
+
+/// Opens the adapter with all its features.
+pub fn Session.open(choice: Choice) -> Session needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let instance = choice.instance()?
     let adapters = instance.enumerate_adapters(.None)
-    adapters.truncate(1)
+    adapters.truncate(choice.adapter + 1)
+    if adapters.len() <= choice.adapter { fail .NoAdapter }
     let .Some(first) = adapters.try_pop() else { fail .NoAdapter }
     let opened = try { first.adapter.open(first.features, first.capabilities.limits, .MemoryUsage, 0)? } catch { e => fail .Device(e) }
     Session.over(move instance, first.adapter, first.features, move opened)?

@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use wgpu_hal::{Adapter as _, CommandEncoder as _, Device as _, Instance as _, Queue as _};
 
-pub use wgpu_hal::vulkan as vk;
+pub use crate::vk;
 pub use wgpu_types as wgt;
 
 pub struct Session {
@@ -19,7 +19,9 @@ impl Session {
     pub fn open() -> Self {
         let instance = crate::adapters::instance();
         unsafe {
-            let exposed = instance.enumerate_adapters(None, None).swap_remove(0);
+            let exposed = instance
+                .enumerate_adapters(None, None)
+                .swap_remove(crate::commands::adapter());
             let limits = exposed.capabilities.limits.clone();
             let open = exposed
                 .adapter

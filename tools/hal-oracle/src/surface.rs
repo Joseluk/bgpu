@@ -3,6 +3,11 @@
 use wgpu_hal::{Adapter as _, Instance as _};
 use wgpu_types as wgt;
 
+const IS_DX12: bool = matches!(
+    <crate::vk::Api as wgpu_hal::Api>::VARIANT,
+    wgt::Backend::Dx12
+);
+
 #[link(name = "user32")]
 extern "system" {
     fn CreateWindowExA(
@@ -49,17 +54,23 @@ pub fn print() {
         wgt::VulkanSwapchainKind::DxgiFromHwnd,
         wgt::VulkanSwapchainKind::DxgiFromVisual,
     ] {
-        let mut backend_options = wgt::BackendOptions::default();
+        let mut backend_options = wgt::BackendOptions::from_env_or_default();
         backend_options.vulkan.swapchain_kind = kind;
+        // Direct3D 12 always presents through DXGI.
+        backend_options.dx12.presentation_system = match kind {
+            wgt::VulkanSwapchainKind::Native if IS_DX12 => continue,
+            wgt::VulkanSwapchainKind::DxgiFromVisual => wgt::Dx12SwapchainKind::DxgiFromVisual,
+            _ => wgt::Dx12SwapchainKind::DxgiFromHwnd,
+        };
         let descriptor = wgpu_hal::InstanceDescriptor {
             name: "hal-oracle",
-            flags: wgt::InstanceFlags::empty(),
+            flags: crate::commands::flags(),
             memory_budget_thresholds: wgt::MemoryBudgetThresholds::default(),
             backend_options,
             telemetry: None,
             display: None,
         };
-        let instance = unsafe { wgpu_hal::vulkan::Instance::init(&descriptor) }.unwrap();
+        let instance = unsafe { crate::vk::Instance::init(&descriptor) }.unwrap();
         let mut handle =
             raw_window_handle::Win32WindowHandle::new((hwnd as isize).try_into().unwrap());
         handle.hinstance = Some((instance_handle as isize).try_into().unwrap());

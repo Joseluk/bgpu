@@ -5,14 +5,23 @@ version = "0.0.0"
 edition = "2021"
 publish = false
 
+[[bin]]
+name = "hal-oracle"
+path = "src/main.rs"
+
+[[bin]]
+name = "hal-oracle-dx12"
+path = "src/dx12.rs"
+
 [dependencies]
+log = "0.4"
 raw-window-handle = "0.6"
 serde_json = "1"
 
 [dependencies.wgpu-hal]
 git = "https://github.com/gfx-rs/wgpu"
 rev = "33b2d00cee3e58fe2b210d24bb84b57aae3c8036"
-features = ["vulkan"]
+features = ["vulkan", "dx12"]
 
 [dependencies.wgpu-types]
 git = "https://github.com/gfx-rs/wgpu"

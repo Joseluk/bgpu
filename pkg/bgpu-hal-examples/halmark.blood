@@ -233,7 +233,8 @@ priv fn render_frame(s: Session, h: Halmark, bunnies: Vec<Bunny>, mut c: FrameCo
     s.device.unmap_buffer(h.locals)
 
     c.encoder.begin_encoding(.Some("frame"))?
-    let before: [bgpu_hal.TextureBarrier; 1] = [bgpu_hal.TextureBarrier { texture: h.target, usage: bgpu_hal.StateTransition { from: bgpu_types.TextureUses.UNINITIALIZED, to: bgpu_types.TextureUses.COLOR_TARGET } }]
+    let last = if frame == 0 { bgpu_types.TextureUses.UNINITIALIZED } else { bgpu_types.TextureUses.COLOR_TARGET }
+    let before: [bgpu_hal.TextureBarrier; 1] = [bgpu_hal.TextureBarrier { texture: h.target, usage: bgpu_hal.StateTransition { from: last, to: bgpu_types.TextureUses.COLOR_TARGET } }]
     c.encoder.transition_textures(before)
     begin_frame_pass(mut c.encoder, h)?
     draw_bunnies(mut c.encoder, h, bunnies.len().to_u32())
