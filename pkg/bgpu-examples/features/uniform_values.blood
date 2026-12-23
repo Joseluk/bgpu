@@ -1,0 +1,109 @@
+/// The Mandelbrot set. The arrows move it, the wheel makes it larger, and U and D change how exact it is.
+namespace bgpu_examples
+
+struct UniformValues { x: f32 = 0.0, y: f32 = 0.0, zoom: f32 = 1.0, max_iterations: u32 = 50, pipeline: bgpu.RenderPipeline, group: bgpu.BindGroup, uniforms: bgpu.Buffer }
+
+fn UniformValues.new(t: Target, d: bgpu.Device) -> UniformValues needs { Draw } {
+    let module = d.create_shader_module(source: .Wgsl(UNIFORM_VALUES_SHADER))
+    let uniforms = d.create_buffer(size: 16, usage: bgpu_types.BufferUsages.UNIFORM | bgpu_types.BufferUsages.COPY_DST)
+    let layout = d.create_bind_group_layout(entries: [.{ binding: 0, visibility: bgpu_types.ShaderStages.VERTEX | bgpu_types.ShaderStages.FRAGMENT, ty: uniform(16) }])
+    let group = d.create_bind_group(layout: layout, entries: [.{ binding: 0, resource: uniforms.as_entire_binding() }])
+    let pipeline = d.create_render_pipeline(
+        layout: .Some(d.create_pipeline_layout(bind_group_layouts: [.Some(layout)])), vertex: .{ module: module, entry_point: "vs_main" },
+        fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: t.format })] }),
+    )
+    UniformValues { pipeline, group, uniforms }
+}
+
+fn UniformValues.press(mut e: UniformValues, key: bgpu_window.Key) {
+    let step = 0.1 / e.zoom
+    match key {
+        .Up => e.y += step,
+        .Down => e.y -= step,
+        .Left => e.x -= step,
+        .Right => e.x += step,
+        // U and D.
+        .Char(85) => e.max_iterations += 3,
+        .Char(68) => e.max_iterations = e.max_iterations.saturating_sub(3),
+        _ => (),
+    }
+}
+
+fn UniformValues.scroll(mut e: UniformValues, lines: f32) { e.zoom = std.num.max(e.zoom + 1.1 * lines * e.zoom.pow(1.02), 1.1) }
+
+fn UniformValues.render(e: UniformValues, view_: bgpu.TextureView, d: bgpu.Device) needs { Draw } {
+    let data = bgpu.bytes_of([e.x, e.y, e.zoom])
+    e.max_iterations.push_to(mut data)
+    d.write_buffer(e.uniforms, 0, data)
+    let encoder = d.create_command_encoder()
+    let pass = encoder.begin_render_pass(color_attachments: [.Some(.{ view: view_, ops: .{ load: .Clear(bgpu_types.Color.GREEN) } })])
+    pass.set_pipeline(e.pipeline)
+    pass.set_bind_group(0, e.group)
+    pass.draw(0..3)
+    pass.end(mut encoder)
+    let _ = d.submit([encoder.finish()])
+}
+
+priv const UNIFORM_VALUES_SHADER: str = "
+// Some credit to https://github.com/paulgb/wgsl-playground/tree/main.
+
+// We use separate the x and y instead of using a vec2 to avoid wgsl padding.
+struct AppState {
+    pos_x: f32,
+    pos_y: f32,
+    zoom: f32,
+    max_iterations: u32,
+}
+
+struct VertexInput {
+    @builtin(vertex_index) vertex_index: u32,
+};
+
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) coord: vec2<f32>,
+};
+
+@group(0)
+@binding(0)
+var<uniform> app_state: AppState;
+
+@vertex
+fn vs_main(in: VertexInput) -> VertexOutput {
+    var vertices = array<vec2<f32>, 3>(
+        vec2<f32>(-1., 1.),
+        vec2<f32>(3.0, 1.),
+        vec2<f32>(-1., -3.0),
+    );
+    var out: VertexOutput;
+    out.coord = vertices[in.vertex_index];
+    out.position = vec4<f32>(out.coord, 0.0, 1.0);
+
+    return out;
+}
+
+@fragment
+fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    let max_iterations = app_state.max_iterations;
+    var final_iteration = max_iterations;
+    let c = vec2(
+        // Translated to put everything nicely in frame.
+        (in.coord.x) * 3.0 / app_state.zoom + app_state.pos_x,
+        (in.coord.y) * 3.0 / app_state.zoom + app_state.pos_y
+    );
+    var current_z = c;
+    var next_z: vec2<f32>;
+    for (var i = 0u; i < max_iterations; i++) {
+        next_z.x = (current_z.x * current_z.x - current_z.y * current_z.y) + c.x;
+        next_z.y = (2.0 * current_z.x * current_z.y) + c.y;
+        current_z = next_z;
+        if length(current_z) > 4.0 {
+            final_iteration = i;
+            break;
+        }
+    }
+    let value = f32(final_iteration) / f32(max_iterations);
+
+    return vec4(value, value, value, 1.0);
+}
+"

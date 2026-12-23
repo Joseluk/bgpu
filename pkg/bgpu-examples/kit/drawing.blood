@@ -1,8 +1,8 @@
 /// The examples that draw a picture: what each needs, and how to draw it off screen or in a window.
 namespace bgpu_examples
 
-/// What it takes to draw. Some examples read files.
-bundle Draw = { bgpu.Gpu, std.Log, std.sys.Fs, std.sys.Env }
+/// What it takes to draw. Some examples read files, and some move with time.
+bundle Draw = { bgpu.Gpu, std.Log, std.sys.Fs, std.sys.Env, std.sys.Clock }
 
 /// What an example draws on.
 @derive(Copy) struct Target { width: u32, height: u32, format: bgpu_types.TextureFormat }
@@ -31,11 +31,14 @@ enum Drawing {
     Mipmap(Mipmap),
     MsaaLine(MsaaLine),
     MultipleRenderTargets(MultipleRenderTargets),
+    Multiview(Multiview),
+    RenderWithCompute(RenderWithCompute),
     Shadow(Shadow),
     Skybox(Skybox),
     SrgbBlend(SrgbBlend),
     StencilTriangles(StencilTriangles),
     TextureArrays(TextureArrays),
+    UniformValues(UniformValues),
     Water(Water),
 }
 
@@ -61,6 +64,8 @@ fn pictures() -> Vec<Picture> {
         Picture { name: "mipmap-query", optional_features: queries, test_features: queries },
         Picture { name: "msaa-line", optional_features: any_samples, test_features: any_samples },
         Picture { name: "multiple_render_targets" },
+        Picture { name: "multiview", required_features: bgpu_types.Features.MULTIVIEW, limits: bgpu_types.Limits { max_multiview_view_count: 2 } },
+        Picture { name: "render-with-compute", limits: bgpu_types.Limits { max_storage_textures_per_shader_stage: 1 } },
         Picture { name: "shadow", optional_features: bgpu_types.Features.DEPTH_CLIP_CONTROL },
         Picture { name: "skybox", optional_features: compressed },
         Picture { name: "skybox-bc7", optional_features: bc, test_features: bc },
@@ -72,6 +77,7 @@ fn pictures() -> Vec<Picture> {
         Picture { name: "texture-arrays", required_features: arrays, optional_features: non_uniform, limits: array_limits.clone() },
         Picture { name: "texture-arrays-uniform", required_features: arrays, limits: array_limits.clone() },
         Picture { name: "texture-arrays-non-uniform", required_features: arrays, optional_features: non_uniform, test_features: non_uniform, limits: array_limits },
+        Picture { name: "uniform-values", width: 896, height: 896, limits: bgpu_types.Limits.downlevel_defaults() },
         Picture { name: "water" },
     ]
 }
@@ -86,10 +92,13 @@ fn Drawing.new(name: str, t: Target, a: bgpu.Adapter, d: bgpu.Device) -> Drawing
         "mipmap" | "mipmap-query" => .Mipmap(Mipmap.new(t, d)),
         "msaa-line" => .MsaaLine(MsaaLine.new(t, a, d)),
         "multiple_render_targets" => .MultipleRenderTargets(MultipleRenderTargets.new(t, d)),
+        "multiview" => .Multiview(Multiview.new(t, d)),
+        "render-with-compute" => .RenderWithCompute(RenderWithCompute.new(t, d)),
         "shadow" => .Shadow(Shadow.new(t, a, d)),
         "skybox" | "skybox-bc7" | "skybox-etc2" | "skybox-astc" => .Skybox(Skybox.new(t, d)?),
         "srgb-blend-srg" | "srgb-blend-linear" => .SrgbBlend(SrgbBlend.new(t, d)),
         "texture-arrays" | "texture-arrays-uniform" | "texture-arrays-non-uniform" => .TextureArrays(TextureArrays.new(t, d, name == "texture-arrays-uniform")),
+        "uniform-values" => .UniformValues(UniformValues.new(t, d)),
         "water" => .Water(Water.new(t, d)),
         _ => .StencilTriangles(StencilTriangles.new(t, d)),
     }
@@ -129,6 +138,14 @@ fn Drawing.render(mut x: Drawing, view_: bgpu.TextureView, d: bgpu.Device) needs
             e.render(view_, d)
             .MultipleRenderTargets(move e)
         }
+        .Multiview(e) => {
+            e.render(view_, d)
+            .Multiview(move e)
+        }
+        .RenderWithCompute(e) => {
+            e.render(view_, d)
+            .RenderWithCompute(move e)
+        }
         .Shadow(e) => {
             e.render(view_, d)
             .Shadow(move e)
@@ -148,6 +165,10 @@ fn Drawing.render(mut x: Drawing, view_: bgpu.TextureView, d: bgpu.Device) needs
         .TextureArrays(e) => {
             e.render(view_, d)
             .TextureArrays(move e)
+        }
+        .UniformValues(e) => {
+            e.render(view_, d)
+            .UniformValues(move e)
         }
         .Water(e) => {
             e.render(view_, d)
@@ -182,6 +203,10 @@ fn Drawing.resize(mut x: Drawing, t: Target, d: bgpu.Device) needs { Draw } {
             e.resize(t, d)
             .MultipleRenderTargets(move e)
         }
+        .RenderWithCompute(e) => {
+            e.resize(t, d)
+            .RenderWithCompute(move e)
+        }
         .Shadow(e) => {
             e.resize(t, d)
             .Shadow(move e)
@@ -213,6 +238,10 @@ fn Drawing.press(mut x: Drawing, key: bgpu_window.Key) {
             e.press(key)
             .MsaaLine(move e)
         }
+        .UniformValues(e) => {
+            e.press(key)
+            .UniformValues(move e)
+        }
         other => move other,
     }
 }
@@ -223,6 +252,17 @@ fn Drawing.point(mut x: Drawing, at_x: f32, at_y: f32) {
         .Skybox(e) => {
             e.point(at_x, at_y)
             .Skybox(move e)
+        }
+        other => move other,
+    }
+}
+
+/// Tells how many lines the wheel turned.
+fn Drawing.scroll(mut x: Drawing, lines: f32) {
+    x = match move x {
+        .UniformValues(e) => {
+            e.scroll(lines)
+            .UniformValues(move e)
         }
         other => move other,
     }

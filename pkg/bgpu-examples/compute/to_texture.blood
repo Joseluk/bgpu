@@ -1,0 +1,87 @@
+/// Two pictures without a window: one that a compute shader writes to a storage texture, and a triangle.
+namespace bgpu_examples
+
+priv const PICTURE_SIDE: u32 = 512
+
+/// The Mandelbrot set, from a compute shader.
+fn storage_texture(d: bgpu.Device) -> bgpu.Texture needs { Draw } {
+    let texture = d.create_texture(size: .{ width: PICTURE_SIDE, height: PICTURE_SIDE }, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.STORAGE_BINDING | bgpu_types.TextureUsages.COPY_SRC)
+    let layout = d.create_bind_group_layout(entries: [
+        .{ binding: 0, visibility: bgpu_types.ShaderStages.COMPUTE, ty: .StorageTexture { access: .WriteOnly, format: .Rgba8Unorm, view_dimension: .D2 } },
+    ])
+    let group = d.create_bind_group(layout: layout, entries: [.{ binding: 0, resource: .TextureView(d.create_view(texture)) }])
+    let pipeline_layout = d.create_pipeline_layout(bind_group_layouts: [.Some(layout)])
+    let pipeline = d.create_compute_pipeline(layout: .Some(pipeline_layout), module: d.create_shader_module(source: .Wgsl(STORAGE_TEXTURE_SHADER)), entry_point: "main")
+    dispatch(d, pipeline, group, PICTURE_SIDE, PICTURE_SIDE)
+    texture
+}
+
+fn render_to_texture(d: bgpu.Device) -> bgpu.Texture needs { Draw } {
+    let format: bgpu_types.TextureFormat = .Rgba8UnormSrgb
+    let texture = d.create_texture(size: .{ width: PICTURE_SIDE, height: PICTURE_SIDE }, format: format, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.COPY_SRC, view_formats: [format])
+    let module = d.create_shader_module(source: .Wgsl(TRIANGLE_TO_TEXTURE_SHADER))
+    let pipeline = d.create_render_pipeline(vertex: .{ module: module, entry_point: "vs_main" }, fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: format })] }))
+    let encoder = d.create_command_encoder()
+    let pass = encoder.begin_render_pass(color_attachments: [.Some(.{ view: d.create_view(texture), ops: .{ load: .Clear(bgpu_types.Color.GREEN) } })])
+    pass.set_pipeline(pipeline)
+    pass.draw(0..3)
+    pass.end(mut encoder)
+    let _ = d.submit([encoder.finish()])
+    texture
+}
+
+/// The pixels of one of the two.
+fn picture_without_window(name: str) -> Vec<u8> needs { Draw } fails { bgpu.Error } {
+    let m = Machine.open()?
+    defer m.close()
+    read_pixels(m.device, if name == "storage_texture" { storage_texture(m.device) } else { render_to_texture(m.device) })?
+}
+
+priv const STORAGE_TEXTURE_SHADER: str = "
+const MAX_ITERATIONS: u32 = 50u;
+
+@group(0)
+@binding(0)
+var texture: texture_storage_2d<rgba8unorm, write>;
+
+@compute
+@workgroup_size(1)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    var final_iteration = MAX_ITERATIONS;
+    var c = vec2(
+        // Translated to put everything nicely in frame.
+        (f32(id.x) / f32(textureDimensions(texture).x)) * 3.0 - 2.25,
+        (f32(id.y) / f32(textureDimensions(texture).y)) * 3.0 - 1.5
+    );
+    var current_z = c;
+    var next_z: vec2<f32>;
+    for (var i = 0u; i < MAX_ITERATIONS; i++) {
+        next_z.x = (current_z.x * current_z.x - current_z.y * current_z.y) + c.x;
+        next_z.y = (2.0 * current_z.x * current_z.y) + c.y;
+        current_z = next_z;
+        if length(current_z) > 4.0 {
+            final_iteration = i;
+            break;
+        }
+    }
+    let value = f32(final_iteration) / f32(MAX_ITERATIONS);
+    textureStore(texture, vec2(i32(id.x), i32(id.y)), vec4(value, value, value, 1.0));
+}
+"
+
+priv const TRIANGLE_TO_TEXTURE_SHADER: str = "
+@vertex
+fn vs_main(@builtin(vertex_index) in_vertex_index: u32) -> @builtin(position) vec4<f32> {
+    var vertices = array<vec4<f32>, 3>(
+        vec4<f32>(0.0, 1.0, 0.0, 1.0),
+        vec4<f32>(-1.0, -1.0, 0.0, 1.0),
+        vec4<f32>(1.0, -1.0, 0.0, 1.0)
+    );
+    return vertices[in_vertex_index];
+}
+
+@fragment
+fn fs_main() -> @location(0) vec4<f32> {
+    return vec4<f32>(1.0, 0.0, 0.0, 1.0);
+}
+"

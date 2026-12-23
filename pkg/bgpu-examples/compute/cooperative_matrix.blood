@@ -1,0 +1,230 @@
+/// Multiplies two matrices of 64 x 64 by tiles, with the instructions that some adapters have for it.
+namespace bgpu_examples
+
+priv const SIDE: u64 = 64
+
+/// Numbers as the shader has them, in 16 or 32 bits.
+priv fn pack(xs: [f32], is_half: bool) -> Vec<u8> {
+    if !is_half { return bgpu.bytes_of(xs) }
+    let out: Vec<u8> = []
+    for x in xs { x.to_f16().to_bits().push_to(mut out) }
+    out
+}
+priv fn unpack(bytes: [u8], is_half: bool) -> Vec<f32> {
+    if !is_half { return bgpu.to_f32s(bytes) }
+    [std.f16.from_bits(bytes[i * 2].to_u16() | bytes[i * 2 + 1].to_u16() << 8).to_f32() for i in 0..bytes.len() / 2]
+}
+priv fn rounded(x: f32, is_half: bool) -> f32 { if is_half { x.to_f16().to_f32() } else { x } }
+
+fn cooperative_matrix() needs { Compute } fails { bgpu.Error } {
+    let features = bgpu_types.Features.EXPERIMENTAL_COOPERATIVE_MATRIX.union(bgpu_types.Features.SHADER_F16)
+    let m = try { Machine.open(features, bgpu_types.Limits.defaults())? } catch { bgpu.Error { message, .. } => {
+        print("skipped: $message")
+        return
+    } }
+    defer m.close()
+    let seen: Vec<bgpu_types.CooperativeMatrixProperties> = []
+    for p in m.adapter.cooperative_matrix_properties() {
+        print("${p.m_size}x${p.n_size}x${p.k_size} AB=${p.ab_type} CR=${p.cr_type}${if p.saturating_accumulation { " (saturating)" } else { "" }}")
+        let has_floats = p.ab_type is .F16 | .F32 && p.cr_type is .F16 | .F32
+        if !has_floats || p.saturating_accumulation || seen.any({ q => q == p }) { continue }
+        seen.push(p)
+        let is_square = p.m_size == p.n_size && p.n_size == p.k_size
+        if is_square && p.m_size == 8 && p.ab_type is .F32 && p.cr_type is .F32 { multiply(m, p, .Some(MATRIX_SHADER))? }
+        if is_square && p.m_size == 16 && p.ab_type is .F16 && p.cr_type is .F16 { multiply(m, p, .Some(MATRIX_F16_SHADER))? }
+        if !is_square { multiply(m, p, .None)? }
+    }
+}
+
+/// Multiplies with a shader, or with one for tiles of any size.
+priv fn multiply(m: Machine, p: bgpu_types.CooperativeMatrixProperties, shader: Option<view str>) needs { Compute } fails { bgpu.Error } {
+    let (is_ab_half, is_cr_half) = (p.ab_type is .F16, p.cr_type is .F16)
+    let a: Vec<f32> = [((i / SIDE * 3 + i % SIDE * 5) % 11).to_f32() * 0.1 for i in 0..SIDE * SIDE]
+    let b: Vec<f32> = [((i / SIDE * 7 + i % SIDE * 11) % 13).to_f32() * 0.1 for i in 0..SIDE * SIDE]
+    let zeros: Vec<f32> = [0.0f32 for _ in 0..SIDE * SIDE]
+    let d = m.device
+    let usage = bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC
+    let buffers = [
+        d.create_buffer_init(label: "Matrix A", contents: pack(a, is_ab_half), usage: usage),
+        d.create_buffer_init(label: "Matrix B", contents: pack(b, is_ab_half), usage: usage),
+        d.create_buffer_init(label: "Matrix C", contents: pack(zeros, is_cr_half), usage: usage),
+        d.create_buffer_init(label: "Dimensions", contents: bgpu.bytes_of([64u32, 64, 64, 64]), usage: bgpu_types.BufferUsages.UNIFORM),
+    ]
+    let bound: u64 = if shader is .Some(_) { 4 } else { 3 }
+    let threads = std.num.max(std.num.min(m.adapter.get_info().subgroup_max_size, d.limits().max_compute_invocations_per_workgroup), 1)
+    let module = d.create_shader_module(label: "Cooperative Matrix Shader", source: .Wgsl(shader ?? tiles_shader(p, threads)))
+    let pipeline = d.create_compute_pipeline(label: "Cooperative Matrix Pipeline", module: module, entry_point: "main")
+    let entries: Vec<bgpu.BindGroupEntry> = [bgpu.BindGroupEntry { binding: i.to_u32(), resource: buffers[i].as_entire_binding() } for i in 0..bound]
+    let group = d.create_bind_group(layout: d.get_bind_group_layout(pipeline, 0), entries: entries)
+    dispatch(d, pipeline, group, 64 / p.m_size, 64 / p.n_size)
+    let result = unpack(d.download_buffer(buffers[2])?, is_cr_half)
+
+    let most: f32 = 0.0
+    for i in 0..SIDE {
+        for j in 0..SIDE {
+            let sum: f32 = 0.0
+            for k in 0..SIDE { sum += rounded(a[i * SIDE + k], is_ab_half) * rounded(b[k * SIDE + j], is_ab_half) }
+            most = std.num.max(most, (result[i * SIDE + j] - rounded(sum, is_cr_half)).abs())
+        }
+    }
+    print("  Max error vs CPU reference: $most")
+    expect(most < (if is_ab_half || is_cr_half { 0.1 } else { 0.01 }), "the product")?
+}
+
+priv fn tiles_shader(p: bgpu_types.CooperativeMatrixProperties, threads: u32) -> str {
+    let ab = if p.ab_type is .F16 { "f16" } else { "f32" }
+    let cr = if p.cr_type is .F16 { "f16" } else { "f32" }
+    let (m, n, k) = (p.m_size, p.n_size, p.k_size)
+    let enable = if ab == "f16" || cr == "f16" { "enable f16;" } else { "" }
+    "$enable
+enable wgpu_cooperative_matrix;
+@group(0) @binding(0) var<storage, read> matrix_a: array<$ab>;
+@group(0) @binding(1) var<storage, read> matrix_b: array<$ab>;
+@group(0) @binding(2) var<storage, read_write> matrix_c: array<$cr>;
+@compute @workgroup_size($threads, 1, 1)
+fn main(@builtin(workgroup_id) workgroup_id: vec3<u32>) {
+    let tile_row = workgroup_id.x * ${m}u;
+    let tile_col = workgroup_id.y * ${n}u;
+    let c_offset = tile_row * 64u + tile_col;
+    var c_tile = coopLoadT<coop_mat${n}x${m}<$cr, C>>(&matrix_c[c_offset], 64u);
+    for (var k: u32 = 0u; k < 64u; k += ${k}u) {
+        let a_tile = coopLoadT<coop_mat${k}x${m}<$ab, A>>(&matrix_a[tile_row * 64u + k], 64u);
+        let b_tile = coopLoadT<coop_mat${n}x${k}<$ab, B>>(&matrix_b[k * 64u + tile_col], 64u);
+        c_tile = coopMultiplyAdd(a_tile, b_tile, c_tile);
+    }
+    coopStoreT(c_tile, &matrix_c[c_offset], 64u);
+}"
+}
+
+priv const MATRIX_SHADER: str = "
+// Cooperative Matrix Multiplication Example
+//
+// This shader demonstrates using cooperative matrix operations to perform
+// matrix multiplication: C = A * B + C
+//
+// The matrices are stored in row-major order in storage buffers.
+// Each workgroup cooperatively loads tiles of A and B, multiplies them,
+// and accumulates the result into C.
+
+enable wgpu_cooperative_matrix;
+
+// Matrix dimensions (8x8 tiles)
+const TILE_SIZE: u32 = 8u;
+
+@group(0) @binding(0)
+var<storage, read> matrix_a: array<f32>;
+
+@group(0) @binding(1)
+var<storage, read> matrix_b: array<f32>;
+
+@group(0) @binding(2)
+var<storage, read_write> matrix_c: array<f32>;
+
+// Dimensions passed as uniforms: M, N, K for C[M,N] = A[M,K] * B[K,N]
+@group(0) @binding(3)
+var<uniform> dimensions: vec4<u32>; // x=M, y=N, z=K, w=stride
+
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(workgroup_id) workgroup_id: vec3<u32>) {
+    let M = dimensions.x;
+    let N = dimensions.y;
+    let K = dimensions.z;
+    let stride = dimensions.w;
+
+    // Each workgroup handles one 8x8 tile of the output matrix C
+    let tile_row = workgroup_id.x * TILE_SIZE;
+    let tile_col = workgroup_id.y * TILE_SIZE;
+
+    // Load the C tile (accumulator)
+    let c_offset = tile_row * stride + tile_col;
+    var c_tile = coopLoadT<coop_mat8x8<f32, C>>(&matrix_c[c_offset], stride);
+
+    // Iterate over K dimension in tiles
+    for (var k: u32 = 0u; k < K; k += TILE_SIZE) {
+        // Load A tile: rows [tile_row, tile_row+8), cols [k, k+8)
+        let a_offset = tile_row * K + k;
+        let a_tile = coopLoadT<coop_mat8x8<f32, A>>(&matrix_a[a_offset], K);
+
+        // Load B tile: rows [k, k+8), cols [tile_col, tile_col+8)
+        let b_offset = k * stride + tile_col;
+        let b_tile = coopLoadT<coop_mat8x8<f32, B>>(&matrix_b[b_offset], stride);
+
+        // Multiply and accumulate: C += A * B
+        c_tile = coopMultiplyAdd(a_tile, b_tile, c_tile);
+    }
+
+    // Store the result back to C
+    coopStoreT(c_tile, &matrix_c[c_offset], stride);
+}
+"
+
+priv const MATRIX_F16_SHADER: str = "
+// Cooperative Matrix Multiplication Example (16x16 f16 variant)
+//
+// This shader demonstrates using cooperative matrix operations to perform
+// matrix multiplication: C = A * B + C
+//
+// This variant uses 16x16 tiles with f16 precision, which is supported
+// on AMD GPUs via VK_KHR_cooperative_matrix.
+//
+// The matrices are stored in row-major order in storage buffers.
+// Each workgroup cooperatively loads tiles of A and B, multiplies them,
+// and accumulates the result into C.
+
+enable f16;
+enable wgpu_cooperative_matrix;
+
+// Matrix dimensions (16x16 tiles)
+const TILE_SIZE: u32 = 16u;
+
+@group(0) @binding(0)
+var<storage, read> matrix_a: array<f16>;
+
+@group(0) @binding(1)
+var<storage, read> matrix_b: array<f16>;
+
+@group(0) @binding(2)
+var<storage, read_write> matrix_c: array<f16>;
+
+// Dimensions passed as uniforms: M, N, K for C[M,N] = A[M,K] * B[K,N]
+@group(0) @binding(3)
+var<uniform> dimensions: vec4<u32>; // x=M, y=N, z=K, w=stride
+
+// Workgroup size must be a multiple of subgroup size (64 on AMD)
+// Using 64x1x1 ensures compatibility while still processing 16x16 tiles
+@compute @workgroup_size(64, 1, 1)
+fn main(@builtin(workgroup_id) workgroup_id: vec3<u32>) {
+    let M = dimensions.x;
+    let N = dimensions.y;
+    let K = dimensions.z;
+    let stride = dimensions.w;
+
+    // Each workgroup handles one 16x16 tile of the output matrix C
+    let tile_row = workgroup_id.x * TILE_SIZE;
+    let tile_col = workgroup_id.y * TILE_SIZE;
+
+    // Load the C tile (accumulator). `matrix_c` is row-major, so this must
+    // use the row-major (`...T`) load/store variants -- the plain
+    // `coopLoad`/`coopStore` are column-major and would silently read/write
+    // a transposed tile.
+    let c_offset = tile_row * stride + tile_col;
+    var c_tile = coopLoadT<coop_mat16x16<f16, C>>(&matrix_c[c_offset], stride);
+
+    // Iterate over K dimension in tiles
+    for (var k: u32 = 0u; k < K; k += TILE_SIZE) {
+        // Load A tile: rows [tile_row, tile_row+16), cols [k, k+16)
+        let a_offset = tile_row * K + k;
+        let a_tile = coopLoadT<coop_mat16x16<f16, A>>(&matrix_a[a_offset], K);
+
+        // Load B tile: rows [k, k+16), cols [tile_col, tile_col+16)
+        let b_offset = k * stride + tile_col;
+        let b_tile = coopLoadT<coop_mat16x16<f16, B>>(&matrix_b[b_offset], stride);
+
+        // Multiply and accumulate: C += A * B
+        c_tile = coopMultiplyAdd(a_tile, b_tile, c_tile);
+    }
+
+    // Store the result back to C
+    coopStoreT(c_tile, &matrix_c[c_offset], stride);
+}
+"

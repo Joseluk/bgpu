@@ -15,8 +15,8 @@ namespace bgpu_window
 /// What windows need of the system.
 pub bundle System = { User32, Unix }
 
-@derive(Copy) pub struct WindowOptions {
-    pub title: view str
+pub struct WindowOptions {
+    pub title: str
     /// Of the part to draw in.
     pub width: u32 = 800
     pub height: u32 = 600

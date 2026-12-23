@@ -1,0 +1,50 @@
+/// One draw to two layers of a texture, of which each is shown for a second.
+namespace bgpu_examples
+
+struct Multiview { pipeline: bgpu.RenderPipeline, all: bgpu.TextureView, layers: [bgpu.TextureView; 2], blitter: bgpu.TextureBlitter, start: u64 }
+
+/// A bit for each layer to draw to.
+priv const LAYER_MASK: u32 = 3
+
+fn Multiview.new(t: Target, d: bgpu.Device) -> Multiview needs { Draw } {
+    let format: bgpu_types.TextureFormat = .Rgba8Unorm
+    let module = d.create_shader_module(source: .Wgsl(MULTIVIEW_SHADER))
+    let pipeline = d.create_render_pipeline(
+        vertex: .{ module: module, entry_point: "vs_main" }, fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: format })] }),
+        multiview_mask: .Some(LAYER_MASK),
+    )
+    let usage = bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.COPY_SRC | bgpu_types.TextureUsages.TEXTURE_BINDING
+    let texture = d.create_texture(size: .{ width: 512, height: 512, depth_or_array_layers: 2 }, format: format, usage: usage)
+    let all = d.create_view(texture, dimension: .Some(.D2Array), usage: .Some(bgpu_types.TextureUsages.RENDER_ATTACHMENT))
+    let layers = [layer_view(d, texture, 0), layer_view(d, texture, 1)]
+    Multiview { pipeline, all, layers, blitter: bgpu.TextureBlitter.new(d, t.format), start: std.sys.Clock.now() }
+}
+
+priv fn layer_view(d: bgpu.Device, texture: bgpu.Texture, layer: u32) -> bgpu.TextureView needs { Draw } {
+    d.create_view(texture, dimension: .Some(.D2), usage: .Some(bgpu_types.TextureUsages.TEXTURE_BINDING), base_array_layer: layer, array_layer_count: .Some(1))
+}
+
+fn Multiview.render(e: Multiview, view_: bgpu.TextureView, d: bgpu.Device) needs { Draw } {
+    let encoder = d.create_command_encoder()
+    let pass = encoder.begin_render_pass(color_attachments: [.Some(.{ view: e.all, ops: .{ load: .Clear(.{ r: 0.02, g: 0.02, b: 0.02, a: 1.0 }) } })], multiview_mask: .Some(LAYER_MASK))
+    pass.set_pipeline(e.pipeline)
+    pass.draw(0..6)
+    pass.end(mut encoder)
+    let seconds = (std.sys.Clock.now() - e.start) / 1_000_000_000
+    e.blitter.copy_to(d, mut encoder, e.layers[seconds % 2], view_)
+    let _ = d.submit([encoder.finish()])
+}
+
+priv const MULTIVIEW_SHADER: str = "
+const triangles = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertex_index: u32) -> @builtin(position) vec4f {
+    return vec4f(triangles[vertex_index], 0.0, 1.0);
+}
+
+@fragment
+fn fs_main(@builtin(view_index) view_index: u32) -> @location(0) vec4f {
+    return vec4f(f32(view_index) * 0.25 + 0.125, 1.0 - f32(view_index) * 0.25, 1.0 - 0.5 * f32(view_index), 1.0);
+}
+"

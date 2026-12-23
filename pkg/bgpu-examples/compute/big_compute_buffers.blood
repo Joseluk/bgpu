@@ -1,0 +1,71 @@
+/// A gigabyte of numbers in an array of buffers, since none can be that large.
+namespace bgpu_examples
+
+priv const LARGEST_BUFFER: u64 = 1 << 27
+
+fn big_compute_buffers() needs { Compute } fails { bgpu.Error } {
+    let features = bgpu_types.Features.BUFFER_BINDING_ARRAY.union(bgpu_types.Features.STORAGE_RESOURCE_BINDING_ARRAY).union(bgpu_types.Features.SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING)
+    let m = Machine.open(features, bgpu_types.Limits { max_buffer_size: LARGEST_BUFFER, max_binding_array_elements_per_shader_stage: 8 })?
+    defer m.close()
+    let d = m.device
+    let zeros: Vec<u8> = Vec.with_capacity(LARGEST_BUFFER)
+    for _ in 0..LARGEST_BUFFER { zeros.push(0) }
+    let buffers: Vec<bgpu.BufferBinding> = []
+    for i in 0..8 {
+        let buffer = d.create_buffer_init(label: "Storage Buffer-$i", contents: zeros, usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.COPY_SRC)
+        buffers.push(bgpu.BufferBinding { buffer })
+    }
+    let layout = d.create_bind_group_layout(label: "Custom Storage Bind Group Layout", entries: [.{ binding: 0, visibility: bgpu_types.ShaderStages.COMPUTE, ty: storage(false, .Some(4)), count: .Some(8) }])
+    let group = d.create_bind_group(label: "Combined Storage Bind Group", layout: layout, entries: [.{ binding: 0, resource: .BufferArray(buffers) }])
+    let pipeline_layout = d.create_pipeline_layout(label: "Compute Pipeline Layout", bind_group_layouts: [.Some(layout)])
+    let pipeline = d.create_compute_pipeline(label: "Compute Pipeline", layout: .Some(pipeline_layout), module: d.create_shader_module(source: .Wgsl(BIG_SHADER)), entry_point: "main")
+    // As many workgroups as there can be.
+    dispatch(d, pipeline, group, 65535)
+    let one = bgpu.bytes_of([1.0f32])
+    for b in buffers {
+        let bytes = d.download_buffer(b.buffer)?
+        let is_right = bytes.len() == LARGEST_BUFFER
+        for i in 0..bytes.len() { if bytes[i] != one[i % 4] { is_right = false } }
+        expect(is_right, "all ones")?
+    }
+    print("All 1.0s")
+}
+
+priv const BIG_SHADER: str = "
+enable wgpu_binding_array;
+
+const OFFSET: u32 = 1u << 8u;
+const BUFFER_MAX_ELEMENTS: u32 = 1u << 25u; // Think `buffer.len()`
+const NUM_BUFFERS: u32 = 8u;
+const TOTAL_SIZE: u32 = BUFFER_MAX_ELEMENTS * NUM_BUFFERS;
+
+
+// `binding_array` requires a custom struct
+struct ContiguousArray {
+    inner: array<f32>
+}
+
+@group(0) @binding(0)
+var<storage, read_write> storage_array: binding_array<ContiguousArray, NUM_BUFFERS>;
+
+
+@compute @workgroup_size(256, 1, 1)
+fn main(@builtin(global_invocation_id) global_id: vec3<u32>) {
+    let base_index = global_id.x * OFFSET;
+
+    for (var i = 0u; i < OFFSET; i++) {
+        let index = base_index + i;
+
+        if index < TOTAL_SIZE {
+            let buffer_index = index / BUFFER_MAX_ELEMENTS;
+            let inner_index = index % BUFFER_MAX_ELEMENTS;
+
+            storage_array[buffer_index].inner[inner_index] = add_one(storage_array[buffer_index].inner[inner_index]);
+        }
+    }
+}
+
+fn add_one(n: f32) -> f32 {
+    return n + 1.0;
+}
+"

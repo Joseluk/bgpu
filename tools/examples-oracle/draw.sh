@@ -6,7 +6,7 @@
 set -u
 program=$1 backend=$2 out=$3; shift 3
 mkdir -p "$out"
-[ $# -gt 0 ] || set -- $("$program" | tr -d '\r' | grep -v '^hello')
+[ $# -gt 0 ] || set -- $("$program" | tr -d '\r' | sed -n "s/^picture //p")
 for name in "$@"; do
     rm -f "$out/$name.rgba"
     WGPU_BACKEND=$backend WGPU_VALIDATION=1 WGPU_DEBUG=1 timeout 60 "$program" "$name" "$out/$name.rgba" > "$out/$name.txt" 2>&1

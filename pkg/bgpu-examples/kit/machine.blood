@@ -1,0 +1,54 @@
+/// What the examples without a window start from.
+namespace bgpu_examples
+
+/// What it takes to work things out and tell them.
+bundle Compute = { Draw, std.sys.Stdio }
+
+linear struct Machine { instance: bgpu.Instance, adapter: bgpu.Adapter, device: bgpu.Device }
+
+fn Machine.open(features: bgpu_types.Features = bgpu_types.Features {}, limits: bgpu_types.Limits = bgpu_types.Limits.downlevel_defaults()) -> Machine needs { Draw } fails { bgpu.Error } {
+    let instance = bgpu.Instance.from_env()
+    let adapter = match try { instance.request_adapter_from_env()? } {
+        .Ok(a) => move a
+        .Err(e) => {
+            instance.close()
+            fail e
+        }
+    }
+    match try { adapter.request_device(required_features: features, required_limits: limits.clone(), experimental_features: .enabled())? } {
+        .Ok(device) => Machine { instance: move instance, adapter: move adapter, device: move device }
+        .Err(e) => {
+            adapter.close()
+            instance.close()
+            fail e
+        }
+    }
+}
+
+fn Machine.close(move m: Machine) needs { Draw } {
+    let Machine { instance, adapter, device } = move m
+    device.close()
+    adapter.close()
+    instance.close()
+}
+
+/// Says that an example did not work out what it should.
+fn expect(is_right: bool, what: str) fails { bgpu.Error } { if !is_right { fail bgpu.Error { kind: .Internal, message: "wrong: $what" } } }
+
+/// Runs a pipeline over some buffers, one at each binding from 0 on.
+fn dispatch(d: bgpu.Device, pipeline: bgpu.ComputePipeline, group: bgpu.BindGroup, x: u32, y: u32 = 1) needs { Draw } {
+    let encoder = d.create_command_encoder()
+    let pass = encoder.begin_compute_pass()
+    pass.set_pipeline(pipeline)
+    pass.set_bind_group(0, group)
+    pass.dispatch_workgroups(x, y)
+    pass.end(mut encoder)
+    let _ = d.submit([encoder.finish()])
+}
+
+/// The numbers in a row, separated by commas.
+fn row<T: std.Show>(xs: [T]) -> str {
+    let out: str = ""
+    for i in 0..xs.len() { out = if i == 0 { "${xs[i]}" } else { "$out, ${xs[i]}" } }
+    "[$out]"
+}

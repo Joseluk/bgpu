@@ -14,7 +14,7 @@ pub struct ShaderModuleDescriptor {
     SpirV([u32]),
 }
 
-/// Reads and validates a shader. If it is wrong the error shows where.
+/// Reads and validates a shader. If it is wrong, [[Device.get_compilation_info]] says where.
 pub fn Device.create_shader_module(d: Device, desc: ShaderModuleDescriptor) -> ShaderModule needs { Gpu } {
     let source: bgpu_core.ShaderSource = match desc.source {
         .Wgsl(text) => .Wgsl(text.to_owned()),

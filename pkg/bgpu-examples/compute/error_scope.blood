@@ -1,0 +1,30 @@
+/// Catching errors, with one scope and with two.
+namespace bgpu_examples
+
+fn error_scope() needs { Compute } fails { bgpu.Error } {
+    let m = Machine.open(bgpu_types.Features {}, bgpu_types.Limits.downlevel_webgl2_defaults())?
+    defer m.close()
+    let d = m.device
+    let good = "@vertex fn main() -> @builtin(position) vec4<f32> { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }"
+    let bad = "this is not valid wgsl"
+
+    let scope = d.push_error_scope(.Validation)
+    let _ = d.create_shader_module(source: .Wgsl(good))
+    let none = scope.pop(d)
+    expect(none is .None, "a valid shader gives no error")?
+    print("PASS: valid shader produced no error")
+
+    scope = d.push_error_scope(.Validation)
+    let _ = d.create_shader_module(source: .Wgsl(bad))
+    let some = scope.pop(d)
+    expect(some is .Some(_), "an invalid shader gives an error")?
+    if some is .Some(e) { print("PASS: invalid shader produced a validation error: ${e.message}") }
+
+    let outer = d.push_error_scope(.Validation)
+    let inner = d.push_error_scope(.Validation)
+    let _ = d.create_shader_module(source: .Wgsl(bad))
+    let caught_inside = inner.pop(d)
+    let caught_outside = outer.pop(d)
+    expect(caught_inside is .Some(_) && caught_outside is .None, "the inner scope has the error")?
+    print("PASS: nested scopes attribute the error to the inner scope")
+}

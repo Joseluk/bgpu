@@ -1,0 +1,84 @@
+/// The same pipeline and buffers for ten lists of numbers: how many steps the Collatz sequence takes to get to 1 from each.
+namespace bgpu_examples
+
+priv const TOO_LARGE: u32 = 0xffff_ffff
+
+/// What the shader works out.
+priv fn collatz(from_: u32) -> u32 {
+    let (n, steps) = (from_, 0u32)
+    while n > 1 {
+        if n % 2 == 0 { n /= 2 } else {
+            if n >= 0x5555_5555 { return TOO_LARGE }
+            n = 3 * n + 1
+        }
+        steps += 1
+    }
+    steps
+}
+
+fn repeated_compute() needs { Compute } fails { bgpu.Error } {
+    let m = Machine.open()?
+    defer m.close()
+    let d = m.device
+    let numbers = d.create_buffer(size: 1024, usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.COPY_SRC)
+    let download = d.create_buffer(size: 1024, usage: bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.MAP_READ)
+    let pipeline = d.create_compute_pipeline(module: d.create_shader_module(source: .Wgsl(COLLATZ_SHADER)), entry_point: "main")
+    let group = d.create_bind_group(layout: d.get_bind_group_layout(pipeline, 0), entries: [.{ binding: 0, resource: numbers.as_entire_binding() }])
+    let random = Random { seed: 1 }
+    for _ in 0..10 {
+        let input: Vec<u32> = [(random.next() & 0xffff).to_u32() for _ in 0..256]
+        d.write_buffer(numbers, 0, bgpu.bytes_of(input))
+        let encoder = d.create_command_encoder()
+        let pass = encoder.begin_compute_pass()
+        pass.set_pipeline(pipeline)
+        pass.set_bind_group(0, group)
+        pass.dispatch_workgroups(256)
+        pass.end(mut encoder)
+        encoder.copy_buffer_to_buffer(numbers, 0, download, 0)
+        let _ = d.submit([encoder.finish()])
+        let steps = bgpu.to_u32s(d.read_buffer(download)?)
+        print("Results: ${row(steps)}")
+        for i in 0..256 { expect(steps[i] == collatz(input[i]), "the steps from ${input[i]}")? }
+    }
+}
+
+priv const COLLATZ_SHADER: str = "
+@group(0)
+@binding(0)
+var<storage, read_write> v_indices: array<u32>; // this is used as both input and output for convenience
+
+// The Collatz Conjecture states that for any integer n:
+// If n is even, n = n/2
+// If n is odd, n = 3n+1
+// And repeat this process for each new n, you will always eventually reach 1.
+// Though the conjecture has not been proven, no counterexample has ever been found.
+// This function returns how many times this recurrence needs to be applied to reach 1.
+fn collatz_iterations(n_base: u32) -> u32{
+    var n: u32 = n_base;
+    var i: u32 = 0u;
+    loop {
+        if (n <= 1u) {
+            break;
+        }
+        if (n % 2u == 0u) {
+            n = n / 2u;
+        }
+        else {
+            // Overflow? (i.e. 3*n + 1 > 0xffffffffu?)
+            if (n >= 1431655765u) {   // 0x55555555u
+                return 4294967295u;   // 0xffffffffu
+            }
+
+            n = 3u * n + 1u;
+        }
+        i = i + 1u;
+    }
+    return i;
+}
+
+@compute
+@workgroup_size(1)
+fn main(@builtin(global_invocation_id) global_id: vec3<u32>) {
+    v_indices[global_id.x] = collatz_iterations(v_indices[global_id.x]);
+}
+"

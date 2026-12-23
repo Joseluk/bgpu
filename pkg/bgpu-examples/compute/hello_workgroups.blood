@@ -1,0 +1,51 @@
+/// Two buffers, and a shader whose workgroups write to both.
+namespace bgpu_examples
+
+fn hello_workgroups() needs { Compute } fails { bgpu.Error } {
+    let a: Vec<u32> = [i.to_u32() for i in 0..100]
+    let b: Vec<u32> = [i.to_u32() * 2 for i in 0..100]
+    print("Input a: ${row(a)}")
+    print("Input b: ${row(b)}")
+    let m = Machine.open()?
+    defer m.close()
+    let d = m.device
+    let usage = bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC
+    let a_buffer = d.create_buffer_init(contents: bgpu.bytes_of(a), usage: usage)
+    let b_buffer = d.create_buffer_init(contents: bgpu.bytes_of(b), usage: usage)
+    let pipeline = d.create_compute_pipeline(module: d.create_shader_module(source: .Wgsl(WORKGROUPS_SHADER)), entry_point: "main")
+    let group = d.create_bind_group(layout: d.get_bind_group_layout(pipeline, 0), entries: [
+        .{ binding: 0, resource: a_buffer.as_entire_binding() }, .{ binding: 1, resource: b_buffer.as_entire_binding() },
+    ])
+    // Each workgroup works on both, so there are as many as one has numbers.
+    dispatch(d, pipeline, group, 100)
+    let (a_out, b_out) = (bgpu.to_u32s(d.download_buffer(a_buffer)?), bgpu.to_u32s(d.download_buffer(b_buffer)?))
+    print("Output in A: ${row(a_out)}")
+    print("Output in B: ${row(b_out)}")
+    for i in 0..100 { expect(a_out[i] == a[i] + 1 && b_out[i] == b[i] + 1, "one more than each number")? }
+}
+
+priv const WORKGROUPS_SHADER: str = "
+// This is useful because we can't use, say, vec2<array<i32>> because
+// of array<T> being unsized. Normally we would interweave them or use
+// and array of structs but this is just for the sake of demonstration.
+
+@group(0)
+@binding(0)
+var<storage, read_write> a: array<i32>;
+
+@group(0)
+@binding(1)
+var<storage, read_write> b: array<i32>;
+
+@compute
+@workgroup_size(2, 1, 1)
+fn main(@builtin(local_invocation_id) lid: vec3<u32>, @builtin(workgroup_id) wid: vec3<u32>) {
+    if lid.x == 0u {
+        // Do computation (use your imagionation)
+        a[wid.x] += 1;
+    } else if lid.x == 1u {
+        // Do computation
+        b[wid.x] += 1;
+    }
+}
+"

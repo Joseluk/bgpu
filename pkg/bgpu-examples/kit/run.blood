@@ -18,17 +18,22 @@ fn draw_off_screen(p: Picture) -> Option<Vec<u8>> needs { Draw } fails { bgpu.Er
     let example = Drawing.new(p.name, Target { width: p.width, height: p.height, format }, adapter, device)?
     example.render(device.create_view(target), device)
 
-    // The width is a multiple of 64, so each row is one of 256 bytes.
-    let pixels = device.create_buffer(size: p.width.to_u64() * p.height.to_u64() * 4, usage: bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.MAP_READ)
-    let encoder = device.create_command_encoder()
-    encoder.copy_texture_to_buffer(.{ texture: target }, .{ buffer: pixels, layout: .{ bytes_per_row: .Some(p.width * 4) } }, size)
-    device.submit([encoder.finish()])
-    .Some(device.read_buffer(pixels)?)
+    .Some(read_pixels(device, target)?)
+}
+
+/// The pixels of a texture whose width is a multiple of 64, so that each row is one of 256 bytes.
+fn read_pixels(d: bgpu.Device, texture: bgpu.Texture) -> Vec<u8> needs { Draw } fails { bgpu.Error } {
+    let row_size = texture.width() * 4
+    let pixels = d.create_buffer(size: row_size.to_u64() * texture.height().to_u64(), usage: bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.MAP_READ)
+    let encoder = d.create_command_encoder()
+    encoder.copy_texture_to_buffer(.{ texture: texture }, .{ buffer: pixels, layout: .{ bytes_per_row: .Some(row_size) } }, texture.size())
+    let _ = d.submit([encoder.finish()])
+    d.read_buffer(pixels)?
 }
 
 /// Draws in a window until it is closed or Escape is pressed.
 fn draw_in_window(p: Picture) needs { Draw, bgpu_window.System } fails { bgpu.Error, bgpu_window.Error } {
-    let window = bgpu_window.Window.open(title: p.name, width: p.width, height: p.height)?
+    let window = bgpu_window.Window.open(title: p.name.clone(), width: p.width, height: p.height)?
     defer window.close()
     let instance = bgpu.Instance.from_env()
     defer instance.close()
@@ -60,6 +65,7 @@ fn draw_in_window(p: Picture) needs { Draw, bgpu_window.System } fails { bgpu.Er
                     if pressed { example.press(key) }
                 }
                 .MouseMoved { x, y } => example.point(x, y),
+                .Scrolled(lines) => example.scroll(lines),
                 _ => (),
             }
         }

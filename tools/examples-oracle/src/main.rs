@@ -8,7 +8,8 @@
 
 use std::path::{Path, PathBuf};
 
-/// Name, directory, screenshot, the highest mean, and the highest value of a percentile.
+/// Name, directory, screenshot, the highest mean, and the highest value of a percentile. The last four are not tests of
+/// wgpu and have no screenshot, so they are only held against what it draws.
 type Picture = (
     &'static str,
     &'static str,
@@ -149,6 +150,28 @@ const PICTURES: &[Picture] = &[
         None,
     ),
     ("water", "water", "screenshot", 0.018, None),
+    ("multiview", "multiview", "screenshot", 0.0, None),
+    (
+        "render-with-compute",
+        "render_with_compute",
+        "screenshot",
+        0.0,
+        None,
+    ),
+    (
+        "storage_texture",
+        "storage_texture",
+        "screenshot",
+        0.0,
+        None,
+    ),
+    (
+        "render_to_texture",
+        "render_to_texture",
+        "screenshot",
+        0.0,
+        None,
+    ),
 ];
 
 fn read_png(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
@@ -205,27 +228,29 @@ fn main() {
             is_good &= theirs.is_none();
             continue;
         };
-        let (width, height, reference) =
-            read_png(&dir.join(format!("{screenshot}.png"))).expect("no screenshot");
-        if pixels.len() != reference.len() {
-            println!(
-                "{name}: {} bytes instead of {}",
-                pixels.len(),
-                reference.len()
+        let mut fits = true;
+        let mut mean = 0.0;
+        if let Some((width, height, reference)) = read_png(&dir.join(format!("{screenshot}.png"))) {
+            if pixels.len() != reference.len() {
+                println!(
+                    "{name}: {} bytes instead of {}",
+                    pixels.len(),
+                    reference.len()
+                );
+                is_good = false;
+                continue;
+            }
+            let map = nv_flip::flip(
+                nv_flip::FlipImageRgb8::with_data(width, height, &rgb(&reference)),
+                nv_flip::FlipImageRgb8::with_data(width, height, &rgb(&pixels)),
+                nv_flip::DEFAULT_PIXELS_PER_DEGREE,
             );
-            is_good = false;
-            continue;
-        }
-        let map = nv_flip::flip(
-            nv_flip::FlipImageRgb8::with_data(width, height, &rgb(&reference)),
-            nv_flip::FlipImageRgb8::with_data(width, height, &rgb(&pixels)),
-            nv_flip::DEFAULT_PIXELS_PER_DEGREE,
-        );
-        let mut pool = nv_flip::FlipPool::from_image(&map);
-        let mean = pool.mean();
-        let mut fits = mean <= max_mean;
-        if let Some((p, max)) = percentile {
-            fits &= pool.get_percentile(p, true) <= max;
+            let mut pool = nv_flip::FlipPool::from_image(&map);
+            mean = pool.mean();
+            fits = mean <= max_mean;
+            if let Some((p, max)) = percentile {
+                fits &= pool.get_percentile(p, true) <= max;
+            }
         }
         let equal = match theirs {
             None => "wgpu did not draw it".to_owned(),
