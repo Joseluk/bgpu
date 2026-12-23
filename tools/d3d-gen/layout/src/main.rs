@@ -14,17 +14,45 @@ macro_rules! layout {
         println!();
     };
 }
-macro_rules! number { ($name:ident $value:path) => { println!("C {} {}", stringify!($name), $value) }; }
-macro_rules! newtype { ($name:ident $value:path) => { println!("C {} {}", stringify!($name), $value.0) }; }
-macro_rules! pointer { ($name:ident $value:path) => { println!("C {} {}", stringify!($name), $value.0 as usize) }; }
-macro_rules! float { ($name:ident $value:path) => { println!("C {} {:08x}", stringify!($name), $value.to_bits()) }; }
-macro_rules! guid { ($name:ident $value:path) => { println!("C {} {:032x}", stringify!($name), $value.to_u128()) }; }
-macro_rules! string {
+macro_rules! number {
     ($name:ident $value:path) => {
-        println!("C {} {}", stringify!($name), unsafe { $value.to_string() }.unwrap())
+        println!("C {} {}", stringify!($name), $value)
     };
 }
-macro_rules! iid { ($name:ident $ty:path) => { println!("I {} {:032x}", stringify!($name), <$ty>::IID.to_u128()) }; }
+macro_rules! newtype {
+    ($name:ident $value:path) => {
+        println!("C {} {}", stringify!($name), $value.0)
+    };
+}
+macro_rules! pointer {
+    ($name:ident $value:path) => {
+        println!("C {} {}", stringify!($name), $value.0 as usize)
+    };
+}
+macro_rules! float {
+    ($name:ident $value:path) => {
+        println!("C {} {:08x}", stringify!($name), $value.to_bits())
+    };
+}
+macro_rules! guid {
+    ($name:ident $value:path) => {
+        println!("C {} {:032x}", stringify!($name), $value.to_u128())
+    };
+}
+macro_rules! string {
+    ($name:ident $value:path) => {
+        println!(
+            "C {} {}",
+            stringify!($name),
+            unsafe { $value.to_string() }.unwrap()
+        )
+    };
+}
+macro_rules! iid {
+    ($name:ident $ty:path) => {
+        println!("I {} {:032x}", stringify!($name), <$ty>::IID.to_u128())
+    };
+}
 macro_rules! table {
     ($name:ident $ty:path, $($method:ident)*) => {
         print!("T {} {}", stringify!($name), size_of::<$ty>() / 8);
