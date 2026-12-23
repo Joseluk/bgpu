@@ -1,8 +1,8 @@
 /// wgpu's tests that need a GPU, ported from its `tests/tests/wgpu-gpu`:
 ///
 /// - `bgpu-gpu-tests list [WORD...]` names the tests that have any of the words.
-/// - `bgpu-gpu-tests run [WORD...] [--jobs=N] [--backend=NAME] [--all]` runs them on every adapter there is, each in a process of its own and
-///   N (4) at a time. It tells of what failed, or with `--all` of each. What takes all the memory only runs if it is asked for.
+/// - `bgpu-gpu-tests run [WORD...] [--except=WORD] [--jobs=N] [--backend=NAME] [--all]` runs them on every adapter there is, each in a process
+///   of its own and N (4) at a time. It tells of what failed, or with `--all` of each. What takes all the memory only runs if it is asked for.
 /// - `bgpu-gpu-tests one NAME BACKEND INDEX` runs one here.
 ///
 /// The environment chooses the compiler of Direct3D 12 and the rest, as for wgpu.
@@ -21,7 +21,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.P
             }
             "run" => run_all(args),
             _ => {
-                std.sys.Stdio.eprintln("usage: bgpu-gpu-tests list | run [WORD...] [--jobs=N] [--backend=NAME] [--all]")
+                std.sys.Stdio.eprintln("usage: bgpu-gpu-tests list | run [WORD...] [--except=WORD] [--jobs=N] [--backend=NAME] [--all]")
                 2
             }
         }
@@ -30,15 +30,17 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.P
 
 priv fn number(s: str) -> u64 { std.text.parse_u64(s) ?? 0 }
 
-/// Whether a name has one of the words, if there are any.
+/// Whether a name has one of the words, if there are any, and none that is to be left out.
 priv fn is_wanted(name: str, args: [str]) -> bool {
     let has_words = false
+    let is_named = false
     for i in 1..args.len() {
+        if args[i].starts_with("--except=") && name.contains(args[i]["--except=".len()..args[i].len()]) { return false }
         if args[i].starts_with("--") { continue }
         has_words = true
-        if name.contains(args[i]) { return true }
+        is_named = is_named || name.contains(args[i])
     }
-    !has_words && !name.contains("oom_test")
+    is_named || !has_words && !name.contains("oom_test")
 }
 
 priv fn has_option(args: [str], name: str) -> bool {

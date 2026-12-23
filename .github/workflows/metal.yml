@@ -1,0 +1,33 @@
+name: Metal
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: metal-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BLOOD_VERSION: 0.0.21
+  BLOOD_SHA256: 6e9ab48ee402bbec2d22ac5fcf414ab01d2fe5faec5a52c6204df1d299245f5a
+
+jobs:
+  # In one job, for there are few machines with macOS and it can take a while to get one.
+  metal:
+    name: compare Metal with wgpu, and run GPU tests
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Blood
+        run: sh tools/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - run: bash tools/mtl-gen/check.sh
+      - run: blood test pkg/bgpu-metal
+      - run: bash tools/hal-metal.sh
+      - run: blood build bgpu_gpu_tests.main -o gpu-tests --release
+      - run: MTL_DEBUG_LAYER=1 ./gpu-tests run --backend=metal --jobs=3

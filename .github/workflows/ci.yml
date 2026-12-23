@@ -47,28 +47,35 @@ jobs:
       - name: Compare
         run: sh tools/parity.sh target/wgpu ${{ matrix.part }}
 
-  metal:
-    name: ${{ matrix.name }}
-    runs-on: macos-26
+  # These draw with the CPU. The names of the devices are in what they print.
+  gpu-linux:
+    name: run GPU tests on Vulkan and OpenGL
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      BLOOD_SHA256: 6e9ab48ee402bbec2d22ac5fcf414ab01d2fe5faec5a52c6204df1d299245f5a
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: compare Metal with wgpu
-            run: |
-              bash tools/mtl-gen/check.sh
-              blood test pkg/bgpu-metal
-              bash tools/hal-metal.sh
-          - name: run GPU tests on Metal
-            run: |
-              blood build bgpu_gpu_tests.main -o gpu-tests --release
-              MTL_DEBUG_LAYER=1 ./gpu-tests run --backend=metal --jobs=3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Blood
         run: sh tools/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
-      - name: Run
-        run: ${{ matrix.run }}
+      - name: Install Mesa and the validation layers
+        run: sudo apt-get update -q && sudo apt-get install -qy mesa-vulkan-drivers libegl1 libgl1-mesa-dri libgles2 vulkan-validationlayers
+      - run: blood build bgpu_gpu_tests.main -o gpu-tests --release
+      # With these validation layers, the one left out waits for too long.
+      - run: ./gpu-tests run --backend=vulkan --except=wait_on_failed_submission
+      - run: ./gpu-tests run --backend=gl
+
+  windows:
+    name: test on Windows, with Direct3D 12
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      BLOOD_SHA256: 14a9f40f751ad9c623b910f37febeb1b6077b25432b237b0650890751e27f664
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Blood
+        run: sh tools/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - run: blood test
+      - run: blood build bgpu_gpu_tests.main -o gpu-tests.exe --release
+      - run: ./gpu-tests.exe run --backend=dx12
