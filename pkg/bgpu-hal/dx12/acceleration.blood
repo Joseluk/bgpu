@@ -116,7 +116,7 @@ fn CommandEncoder.build_acceleration_structures(e: CommandEncoder, descriptors: 
         let b = BuildInputs.new(x.entries, x.flags, x.mode is .Update, true)
         let source = match x.source_acceleration_structure {
             .Some(s) => resource(s.raw).get_gpu_virtual_address(),
-            // In place. wgpu-hal gives no address here, which takes the device down.
+            // In place, which takes the same address twice.
             .None => if x.mode is .Update { resource(x.destination_acceleration_structure.raw).get_gpu_virtual_address() } else { 0u64 },
         }
         let desc = bgpu_d3d12.D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC {
@@ -130,7 +130,11 @@ fn CommandEncoder.build_acceleration_structures(e: CommandEncoder, descriptors: 
 }
 
 /// Waits for every write by a shader or a build, whatever it was to.
-fn CommandEncoder.place_acceleration_structure_barrier(e: CommandEncoder) needs { bgpu_hal.Gpu } { e.list.resource_barrier([uav_barrier(0)]) }
+fn CommandEncoder.place_acceleration_structure_barrier(e: CommandEncoder, b: bgpu_hal.AccelerationStructureBarrier) needs { bgpu_hal.Gpu } {
+    // Any stage may trace rays in it: the second barrier makes all of them wait.
+    let everything = bgpu_d3d12.D3D12_RESOURCE_BARRIER { r#type: bgpu_d3d12.D3D12_RESOURCE_BARRIER_TYPE_ALIASING }
+    if b.usage.to & bgpu_hal.AccelerationStructureUses.SHADER_INPUT != 0 { e.list.resource_barrier([uav_barrier(0), everything]) } else { e.list.resource_barrier([uav_barrier(0)]) }
+}
 
 fn CommandEncoder.copy_acceleration_structure(e: CommandEncoder, src: bgpu_hal.AccelerationStructure, dst: bgpu_hal.AccelerationStructure, copy: bgpu_types.AccelerationStructureCopy) needs { bgpu_hal.Gpu } {
     let list = e.list4()

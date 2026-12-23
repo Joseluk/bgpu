@@ -492,7 +492,7 @@ pub fn CommandEncoder.place_acceleration_structure_barrier(mut e: CommandEncoder
     match e.backend {
         .Noop => e.noop.structure_barrier(barrier),
         .Vulkan => e.vulkan.place_acceleration_structure_barrier(barrier),
-        .Dx12 => e.dx12.place_acceleration_structure_barrier(),
+        .Dx12 => e.dx12.place_acceleration_structure_barrier(barrier),
     }
 }
 
