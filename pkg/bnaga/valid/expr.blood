@@ -58,7 +58,7 @@ priv fn indexable_length(m: Module, i: TypeInner, resolved: bool) -> Option<u32>
     }
     if size is .Pending(_) {
         if !resolved { return .None }
-        let n = array_length(m, size)
+        let n = m.array_length(size)
         if n.is_none() { fail invalid("array element count must be positive (> 0)") }
         return n
     }
@@ -366,7 +366,7 @@ priv fn check_expr(c: Checker, m: Module, f: Function, s: Scope, x: Expr) -> u16
         }
         .SubgroupBallotResult | .SubgroupOperationResult { .. } => return c.subgroup_stages
         .CooperativeLoad { columns, rows, role, data } => {
-            let scalar: Option<Scalar> = if pointee(scope_type(m, s, data.pointer)) is .Some(r) { t.resolve(r).scalar() } else { .None }
+            let scalar: Option<Scalar> = if scope_type(m, s, data.pointer).pointee() is .Some(r) { t.resolve(r).scalar() } else { .None }
             let .Some(k) = scalar else { fail invalid("Loading of [${data.pointer.ix}] can't be done") }
             try { fits_cooperative(c.o, columns, rows, k, role)? } catch { e => fail because(invalid("Invalid type of cooperative load"), e) }
             return STAGE_COMPUTE

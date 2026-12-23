@@ -96,7 +96,7 @@ priv fn pointer_flags(space: AddressSpace) -> u8 {
 }
 
 /// The number of elements of an array, once overrides are known. `None` is any number.
-priv fn array_length(m: Module, size: ArraySize) -> Option<u32> {
+pub fn Module.array_length(m: Module, size: ArraySize) -> Option<u32> {
     match size {
         .Constant(n) => .Some(n)
         .Dynamic => .None
@@ -165,7 +165,7 @@ priv fn check_type(c: Checker, m: Module, id: TypeId) -> TypeCheck fails { Valid
             let b = c.types[base.ix.to_u64()]
             let wanted = TYPE_DATA | TYPE_SIZED | TYPE_CREATION_RESOLVED
             if b.flags & wanted != wanted || m.types.inner(base) is .HitObject { fail invalid("Base type [${base.ix}] for the array is invalid") }
-            if c.o.overrides_resolved && size is .Pending(_) && array_length(m, size).is_none() {
+            if c.o.overrides_resolved && size is .Pending(_) && m.array_length(size).is_none() {
                 fail invalid("Override-sized array type [${id.ix}] does not have a positive size")
             }
             let align = c.layouts[base.ix.to_u64()].align

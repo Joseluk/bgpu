@@ -215,7 +215,7 @@ priv fn split_emits(mut b: Body, e: Exprs, block: Run) -> Run {
             .Emit { start, end } => {
                 let from: Option<u32> = .None
                 for i in start..end + 1 {
-                    let stop = i == end || needs_no_emit(e.items[i.to_u64()])
+                    let stop = i == end || e.items[i.to_u64()].needs_no_emit()
                     if !stop {
                         if from.is_none() { from = .Some(i) }
                         continue

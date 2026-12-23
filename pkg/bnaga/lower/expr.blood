@@ -81,7 +81,7 @@ priv fn reference(mut l: Lower, e: bnaga.wgsl.ExprId) -> Place fails { bnaga.wgs
                 .AccessIndex { base, .. } => .Some(base)
                 _ => .None
             }
-            if base is .Some(b) && pointee(inner(mut l, b)?) is .Some(r) && l.b.m.types.resolve(r) is .Vector { .. } {
+            if base is .Some(b) && inner(mut l, b)?.pointee() is .Some(r) && l.b.m.types.resolve(r) is .Vector { .. } {
                 fail refusal(expr_span(l.b, p.expr), "cannot take the address of a vector component", "invalid operand for address-of")
             }
             Place { expr: p.expr }
@@ -227,7 +227,7 @@ priv fn lower_member(mut l: Lower, base: bnaga.wgsl.ExprId, field: bnaga.wgsl.Wo
     let p = reference(mut l, base)?
     p = through_pointer(mut l, p)?
     let i = inner(mut l, p.expr)?
-    if p.reference && pointee(i) is .Some(r) { i = l.b.m.types.resolve(r) }
+    if p.reference && i.pointee() is .Some(r) { i = l.b.m.types.resolve(r) }
     let name = word_text(l, field)
     if i is .Struct { members, .. } {
         for k in 0..members.len {

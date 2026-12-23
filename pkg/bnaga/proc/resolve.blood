@@ -102,7 +102,7 @@ priv fn resolve_expr(m: Module, f: Function, past: Vec<Resolution>, x: Expr) -> 
         .HitObjectQuery { .. } => scalar_type(BOOL)
         .SubgroupBallotResult => vector_type(.Quad, U32)
         .CooperativeLoad { columns, rows, role, data } => {
-            let .Some(r) = pointee(t.resolve(past[data.pointer.ix.to_u64()])) else { fail untyped("Invalid pointer [${data.pointer.ix}]") }
+            let .Some(r) = t.resolve(past[data.pointer.ix.to_u64()]).pointee() else { fail untyped("Invalid pointer [${data.pointer.ix}]") }
             let .Some(scalar) = t.resolve(r).scalar() else { fail untyped("Invalid pointer [${data.pointer.ix}]") }
             .Value(.CooperativeMatrix { columns, rows, scalar, role })
         }

@@ -186,7 +186,7 @@ priv fn check_stmt(mut c: Checker, m: Module, f: Function, s: Scope, x: Stmt, sp
                 fail invalid_expr(f.exprs, target, "Invalid target type for a cooperative store")
             }
             let p = scope_type(m, s, data.pointer)
-            let have: Option<Scalar> = if pointee(p) is .Some(r) { t.resolve(r).scalar() } else { .None }
+            let have: Option<Scalar> = if p.pointee() is .Some(r) { t.resolve(r).scalar() } else { .None }
             if have != Option<Scalar>.Some(scalar) { fail invalid_expr(f.exprs, data.pointer, "Cooperative load/store data pointer has invalid type") }
             check_writable(f, p, data.pointer)?
         }
@@ -304,7 +304,7 @@ priv fn check_store(c: Checker, m: Module, f: Function, s: Scope, pointer: ExprI
         fail e
     }
     let p = scope_type(m, s, pointer)
-    let ok = match pointee(p) {
+    let ok = match p.pointee() {
         .None => false
         .Some(r) => match t.resolve(r) {
             .Atomic(k) => i == TypeInner.Scalar(k)
@@ -719,7 +719,7 @@ priv fn check_function(mut c: Checker, m: Module, f: Function, entry: bool) -> F
     let check_exprs = c.o.flags & CHECK_EXPRESSIONS != 0
     for k in 0..n {
         let x = f.exprs.items[k]
-        c.in_scope[k] = needs_no_emit(x)
+        c.in_scope[k] = x.needs_no_emit()
         if !check_exprs { continue }
         c.unset[k] = x is .CallResult(_) | .AtomicResult { .. }
         s.info.available_stages &= try { check_expr(c, m, f, s, x)? } catch {

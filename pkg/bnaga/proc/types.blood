@@ -70,7 +70,7 @@ priv fn pointer_space(i: TypeInner) -> Option<AddressSpace> {
 }
 
 /// The type a pointer points at.
-priv fn pointee(i: TypeInner) -> Option<Resolution> {
+pub fn TypeInner.pointee(i: TypeInner) -> Option<Resolution> {
     match i {
         .Pointer { base, .. } => .Some(.Stored(base))
         .ValuePointer { size: .None, scalar, .. } => .Some(scalar_type(scalar))

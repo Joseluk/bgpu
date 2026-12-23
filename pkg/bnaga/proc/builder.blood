@@ -115,7 +115,7 @@ priv fn cover(a: Span, c: Span) -> Span {
 // ---------------------------------------------------------------- expressions
 
 /// Expressions that have a value without being evaluated, so no `Emit` may cover them.
-priv fn needs_no_emit(x: Expr) -> bool {
+pub fn Expr.needs_no_emit(x: Expr) -> bool {
     x is .Literal(_) | .Constant(_) | .Override(_) | .ZeroValue(_) | .FunctionArgument(_) | .GlobalVariable(_) | .LocalVariable(_)
 }
 
@@ -125,7 +125,7 @@ priv fn append(mut b: Builder, x: Expr, span: Span, k: Known) -> ExprId {
         b.global.known.push(k)
         return b.m.global_exprs.push(x, span)
     }
-    let pause = b.emit_from.is_some() && needs_no_emit(x)
+    let pause = b.emit_from.is_some() && x.needs_no_emit()
     if pause { finish_emit(mut b) }
     b.local.known.push(k)
     let id = b.f.exprs.push(x, span)
