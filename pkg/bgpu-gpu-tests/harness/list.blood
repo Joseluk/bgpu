@@ -42,6 +42,7 @@ fn all_tests(mut t: Tests) needs { Test } {
     subgroups(mut t)
     texture_tests(mut t)
     transfer_tests(mut t)
+    transient_and_capabilities(mut t)
     vertex_formats(mut t)
     vertex_indices(mut t)
     vertex_state(mut t)

@@ -1,0 +1,43 @@
+/// Attachments that are never kept, and what the back ends of our compiler can write.
+namespace bgpu_gpu_tests
+
+fn transient_and_capabilities(mut t: Tests) needs { Test } {
+    if t.picks("transient::resolve_with_transient", Params { failures: [on(DX12).validation("RENDER_TARGET_OR_DEPTH_STENCIL_RESOUCE_NOT_INITIALIZED")] }) { resolve_transient(t.c()) }
+    if t.picks("naga_capabilities::validate_capabilities", plain_params()) {
+        let given = bgpu_core.shader_capabilities(t.c().adapter.features(), t.c().adapter.get_downlevel_capabilities().flags)
+        let written = match t.c().info().backend {
+            .Vulkan => bnaga.spv_capabilities(),
+            .Dx12 => bnaga.hlsl_capabilities(),
+            // Arrays of buffers are not listed for MSL, though it has them.
+            .Metal => bnaga.msl_capabilities() | bnaga.CAP_BUFFER_BINDING_ARRAY,
+            .Gl => bnaga.glsl_capabilities(),
+            _ => std.u64.MAX,
+        }
+        for i in 0..bnaga.CAPABILITY_NAMES.len() { if (given & ~written) >> i & 1 != 0 { give_up("the adapter lets shaders use ${bnaga.CAPABILITY_NAMES[i]}, which cannot be written") } }
+    }
+}
+
+/// Draws white over four samples that are thrown away once they are resolved.
+priv fn resolve_transient(c: Context) needs { Test } {
+    let module = c.device.create_shader_module(source: .Wgsl("@vertex
+fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+    let positions: array<vec2f, 3> = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(-1.0, 3.0), vec2f(3.0, -1.0));
+    return vec4f(positions[index], 0.0, 1.0);
+}
+
+@fragment
+fn fs_main() -> @location(0) vec4f { return vec4f(1.0); }"))
+    let pipeline = c.device.create_render_pipeline(vertex: .{ module: module }, multisample: .{ count: 4 }, fragment: .Some(.{ module: module, targets: [.Some(.{ format: .Rgba8Unorm })] }))
+    let size = bgpu_types.Extent3d { width: 256, height: 256 }
+    let samples = c.device.create_texture(size: size, sample_count: 4, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.TRANSIENT_ATTACHMENT)
+    let target = plain_texture(c, 256, 256, .Rgba8Unorm, bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.COPY_SRC)
+    let to = readable(c, 256 * 256 * 4)
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_render_pass(color_attachments: [.Some(.{ view: c.device.create_view(samples), resolve_target: .Some(c.device.create_view(target)), ops: .{ load: .Clear(bgpu_types.Color.TRANSPARENT), store: .Discard } })])
+    pass.set_pipeline(pipeline)
+    pass.draw(0..3)
+    pass.end(mut e)
+    e.copy_texture_to_buffer(.{ texture: target }, .{ buffer: to, layout: .{ bytes_per_row: .Some(1024), rows_per_image: .Some(256) } }, size)
+    submit(c, move e)
+    check_list(bytes_in(c, to), Vec.filled(256 * 256 * 4, 255u8), "the target")
+}
