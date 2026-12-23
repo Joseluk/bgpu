@@ -21,10 +21,15 @@ case $(uname -s) in MINGW* | MSYS*) wgpu=$(cygpath -m "$wgpu"); out=$(cygpath -m
 blood=$(command -v blood || command -v blood.exe)
 
 # wgpu's back end that does nothing, changed as for `tools/parity.sh`. What it adds is off here.
-rm -rf "$out/wgpu"
-mkdir -p "$out/wgpu"
-git -C "$wgpu" archive HEAD | tar -xf - -C "$out/wgpu"
-patch -d "$out/wgpu" -p1 --quiet < tools/core-oracle/noop.patch
+# It is only unpacked if it is another, for cargo builds all of it again.
+is=$( (git -C "$wgpu" rev-parse HEAD; cat tools/core-oracle/noop.patch) | git hash-object --stdin)
+if [ "$(cat "$out/wgpu/.is" 2> /dev/null)" != "$is" ]; then
+    rm -rf "$out/wgpu"
+    mkdir -p "$out/wgpu"
+    git -C "$wgpu" archive HEAD | tar -xf - -C "$out/wgpu"
+    patch -d "$out/wgpu" -p1 --quiet < tools/core-oracle/noop.patch
+    echo "$is" > "$out/wgpu/.is"
+fi
 export CARGO_TARGET_DIR="${BENCH_CARGO:-$out/cargo}"
 [ "$(uname -m)" = x86_64 ] && export RUSTFLAGS="-C target-cpu=x86-64-v3"
 # build TOOL PATH...: what is at each PATH of the checkout is used instead of downloading it. A patch that a tool has no use for
@@ -65,6 +70,12 @@ ours() {
       "$out/api.exe"
       "$out/driver.exe" record; } 2>&1 | grep -v ": left out: "
 }
+# From here on all runs on one processor, on both sides: to be moved from one to another costs more than some of what is timed.
+case $(uname -s) in
+    MINGW* | MSYS*) powershell.exe -NoProfile -Command "(Get-Process -Id $(cat /proc/$$/winpid)).ProcessorAffinity = 0x400" ;;
+    Linux) taskset -pc 2 $$ > /dev/null ;;
+esac
+
 n=0
 while [ $n -lt "$runs" ]; do
     n=$((n + 1))
