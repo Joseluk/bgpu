@@ -14,6 +14,7 @@ priv struct Skipped { why: str }
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let args = std.os.args()
+    if args.len() == 3 && args[0] == "spv-in" { return time_spv_in(args) }
     let rounds: u64 = 0
     if args.len() > 1 { rounds = try { std.num.parse_u64(args[0])? } catch { std.Malformed { .. } | std.Overflow { .. } => 0 } }
     if rounds == 0 {

@@ -1,0 +1,46 @@
+/// `bnaga-bench spv-in ROUNDS CASES` reads each SPIR-V module of a file that `naga-oracle spv-in-cases`
+/// wrote ROUNDS times, and prints the fastest round of each, added up. `naga-oracle spv-in-bench` does the
+/// same with naga.
+namespace bnaga_bench
+
+priv fn time_spv_in(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let rounds: u64 = 0
+    let cases: Vec<u8> = []
+    try {
+        rounds = std.num.parse_u64(args[1])?
+        cases = std.sys.Fs.read(args[2])?
+    } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } | std.Overflow { .. } => {
+            std.sys.Stdio.eprintln("usage: bnaga-bench spv-in ROUNDS CASES")
+            return 2
+        }
+    }
+    let total: u64 = 0
+    let modules: u64 = 0
+    let bytes: u64 = 0
+    let at: u64 = 0
+    while at < cases.len() {
+        let n: [u64; 2] = [0, 0]
+        for k in 0..2u64 {
+            for i in 0..4u64 { n[k] |= cases[at + k * 4 + i].to_u64() << (i * 8) }
+        }
+        let start = at + 8
+        at = start + n[1]
+        let o = bnaga.spv_in.Options { adjust_coordinate_space: n[0] & 1 != 0, strict_capabilities: n[0] & 2 != 0 }
+        let best: u64 = 0xFFFF_FFFF_FFFF
+        let accepted = false
+        for _ in 0..rounds {
+            let t = std.sys.Clock.now()
+            let made: Result<bnaga.Module, bnaga.spv_in.Error> = try { .Ok(bnaga.spv_in.parse_bytes(cases[start..at], o)?) } catch { e => .Err(e) }
+            best = std.num.min(best, std.sys.Clock.now() - t)
+            accepted = made is .Ok(_)
+            if !accepted { break }
+        }
+        if !accepted { continue }
+        total += best
+        modules += 1
+        bytes += at - start
+    }
+    std.sys.Stdio.eprintln("$modules modules, $bytes bytes: ${total / 1000} us")
+    if modules == 0 { 1 } else { 0 }
+}
