@@ -19,6 +19,8 @@ priv const USAGE: str = "usage: bgpu-hal-examples COMMAND [--dx12] [--adapter=N]
   window [dxgi | visual]
              draw in a window for a second, resize it, and check what it showed; on
              Windows, through a swapchain of DXGI if asked
+  features   run small programs that check what the others leave out: meshes, rays,
+             layers, slices, arrays, external textures, and copies aligned to nothing
   surface    print what each kind of surface of a window reports, on Windows
   record     measure how long 100,000 draws take to record"
 
@@ -132,6 +134,11 @@ priv fn run(command: str, file: str, choice: Choice) -> u8 needs { bgpu_hal.Gpu,
                     if shown.wrong != 0 { return 1 }
                 }
             }
+        }
+        "features" => {
+            let s = Session.open(choice)?
+            defer Session.close(move s)
+            if bgpu_hal_examples.features.check_features(mut s)? != 0 { return 1 }
         }
         "surface" => print_surfaces(choice)?
         "record" => {

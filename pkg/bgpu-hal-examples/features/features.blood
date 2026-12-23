@@ -1,0 +1,313 @@
+/// Small programs for what the other examples leave out, each of which checks its own results.
+namespace bgpu_hal_examples.features
+
+priv const STORAGE: u16 = bgpu_types.BufferUses.STORAGE_READ_WRITE
+priv const RESULT: u16 = bgpu_types.BufferUses.STORAGE_READ_WRITE | bgpu_types.BufferUses.COPY_SRC | bgpu_types.BufferUses.COPY_DST
+priv const READ_BACK: u16 = bgpu_types.BufferUses.COPY_DST | bgpu_types.BufferUses.COPY_SRC
+priv const UNTOUCHED: u32 = bgpu_types.TextureUses.UNINITIALIZED
+priv const TARGET: u32 = bgpu_types.TextureUses.COLOR_TARGET
+priv const COMPUTE: u64 = bgpu_types.ShaderStages.COMPUTE
+priv const WRITABLE: bgpu_types.BindingType = .Buffer { ty: .Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: .None }
+priv const MOVABLE: bgpu_types.BindingType = .Buffer { ty: .Storage { read_only: false }, has_dynamic_offset: true, min_binding_size: .None }
+priv const NO_FORMATS: [bgpu_types.TextureFormat; 0] = []
+
+/// Indirect dispatches, which must tell the shader how many workgroups there are, dynamic offsets of storage buffers,
+/// immediates that change, and a buffer that is cleared.
+priv fn check_dispatches(mut s: bgpu_hal_examples.Session, mut t: Things) -> Vec<u32> needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
+    let out = t.buffer(s, 1024, RESULT)?
+    let calls = t.calls(s, [[3, 2, 1, 3, 2, 1, 0]], 3)?
+    let r = Resources {}
+    for _ in 0..2 { r.buffers.push(bgpu_hal.BufferBinding { buffer: out, size: 256 }) }
+    let (layout, group) = t.bind(s, COMPUTE, [(.None, MOVABLE), (.None, MOVABLE)], r, 8)?
+    let p = t.compute(s, "
+        @group(0) @binding(0) var<storage, read_write> a: array<u32>;
+        @group(0) @binding(1) var<storage, read_write> b: array<u32>;
+        var<immediate> add: vec2<u32>;
+        @compute @workgroup_size(1)
+        fn main(@builtin(num_workgroups) n: vec3<u32>, @builtin(global_invocation_id) id: vec3<u32>) {
+            if id.y == 0u { a[id.x] = n.x * 100u + n.y * 10u + n.z + add.x; b[id.x] = add.y + id.x; }
+        }", layout)?
+    s.begin("dispatches")?
+    s.change_buffer(out, 0, bgpu_types.BufferUses.COPY_DST)
+    s.encoder.clear_buffer(out, bgpu_hal.MemoryRange { start: 0, end: 1024 })
+    s.change_buffer(out, bgpu_types.BufferUses.COPY_DST, STORAGE)
+    s.encoder.begin_compute_pass(bgpu_hal.ComputePassDescriptor {})
+    s.encoder.set_compute_pipeline(p)
+    s.encoder.set_bind_group(layout, 0, group, [256, 768])
+    s.encoder.set_immediates(layout, 0, [1000, 50])
+    s.encoder.dispatch_workgroups(2, 1, 1)
+    s.encoder.set_bind_group(layout, 0, group, [0, 512])
+    s.encoder.set_immediates(layout, 4, [7])
+    s.encoder.dispatch_workgroups_indirect(calls, 0)
+    // As many as the first time, which the indirect call must not hide.
+    s.encoder.set_bind_group(layout, 0, group, [128, 640])
+    s.encoder.dispatch_workgroups(2, 1, 1)
+    s.encoder.end_compute_pass()
+    let w = t.finish(mut s, out, STORAGE, 256)?
+    [w[0], w[2], w[3], w[128], w[130], w[64], w[65], w[192], w[193], w[255], w[33]]
+}
+
+/// Copies whose offsets and rows are aligned to nothing but the texels, there and back.
+priv fn check_copies(mut s: bgpu_hal_examples.Session, mut t: Things) -> Vec<u32> needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
+    let words: Vec<u32> = [i.to_u32() * 0x01020304 for i in 0..32]
+    let from_ = t.filled(s, words, bgpu_types.BufferUses.COPY_SRC)?
+    let out = t.buffer(s, 256, READ_BACK)?
+    let usage = bgpu_types.TextureUses.COPY_SRC | bgpu_types.TextureUses.COPY_DST
+    let desc = bgpu_hal.TextureDescriptor { size: bgpu_types.Extent3d { width: 8, height: 8, depth_or_array_layers: 2 }, format: .Rgba8Unorm, usage, view_formats: NO_FORMATS }
+    let a = t.texture(s, desc)?
+    let b = t.texture(s, desc)?
+    s.begin("copies")?
+    s.change_buffer(out, 0, bgpu_types.BufferUses.COPY_DST)
+    s.encoder.clear_buffer(out, bgpu_hal.MemoryRange { start: 0, end: 256 })
+    s.change(a, UNTOUCHED, bgpu_types.TextureUses.COPY_DST)
+    s.change(b, UNTOUCHED, bgpu_types.TextureUses.COPY_DST)
+    s.encoder.copy_buffer_to_texture(from_, a, [texels(4, 20, 1, [2, 3, 0], [5, 3, 1])])
+    s.change(a, bgpu_types.TextureUses.COPY_DST, bgpu_types.TextureUses.COPY_SRC)
+    let part = bgpu_hal.TextureCopy { src_base: texels(0, 0, 1, [2, 3, 0], [0, 0, 0]).texture_base, dst_base: texels(0, 0, 0, [1, 1, 0], [0, 0, 0]).texture_base, size: bgpu_hal.CopyExtent { width: 5, height: 3, depth: 1 } }
+    s.encoder.copy_texture_to_texture(a, bgpu_types.TextureUses.COPY_SRC, b, [part])
+    s.change(b, bgpu_types.TextureUses.COPY_DST, bgpu_types.TextureUses.COPY_SRC)
+    s.encoder.copy_texture_to_buffer(b, bgpu_types.TextureUses.COPY_SRC, out, [texels(12, 24, 0, [1, 1, 0], [5, 3, 1])])
+    let w = t.finish(mut s, out, bgpu_types.BufferUses.COPY_DST, 64)?
+    [w[0], w[2], w[3], w[7], w[8], w[9], w[13], w[15], w[19], w[20]]
+}
+
+/// Draws on each slice of a volume.
+priv fn check_slices(mut s: bgpu_hal_examples.Session, mut t: Things) -> Vec<u32> needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
+    let x = t.texture(s, bgpu_hal.TextureDescriptor {
+        size: bgpu_types.Extent3d { width: 64, height: 1, depth_or_array_layers: 4 }, dimension: .D3, format: .Rgba8Unorm, usage: TARGET | bgpu_types.TextureUses.COPY_SRC, view_formats: NO_FORMATS,
+    })?
+    let v = t.view_of(s, x, bgpu_hal.TextureViewDescriptor { format: .Rgba8Unorm, dimension: .D3, usage: TARGET })?
+    let out = t.buffer(s, 1024, READ_BACK)?
+    s.begin("slices")?
+    s.change(x, UNTOUCHED, TARGET)
+    for i in 0u32..4 {
+        let a = bgpu_hal_examples.whole_target(v, bgpu_types.Color { r: i.to_f64() / 5.0, g: 1.0, b: 0.0, a: 0.0 })
+        color_pass(mut s, bgpu_hal.ColorAttachment { depth_slice: .Some(3 - i), ..a }, 64, 1, 1, .None)?
+        s.encoder.end_render_pass()
+    }
+    s.change(x, TARGET, bgpu_types.TextureUses.COPY_SRC)
+    s.encoder.copy_texture_to_buffer(x, bgpu_types.TextureUses.COPY_SRC, out, [texels(0, 256, 0, [0, 0, 0], [64, 1, 4])])
+    let w = t.finish(mut s, out, bgpu_types.BufferUses.COPY_DST, 256)?
+    [w[0], w[64], w[128], w[192], w[255]]
+}
+
+/// One draw on two layers, each of which knows which it is.
+priv fn check_views(mut s: bgpu_hal_examples.Session, mut t: Things) -> Vec<u32> needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
+    let x = t.texture(s, bgpu_hal.TextureDescriptor {
+        size: bgpu_types.Extent3d { width: 64, height: 1, depth_or_array_layers: 2 }, format: .Rgba8Unorm, usage: TARGET | bgpu_types.TextureUses.COPY_SRC, view_formats: NO_FORMATS,
+    })?
+    let v = t.view_of(s, x, bgpu_hal.TextureViewDescriptor { format: .Rgba8Unorm, dimension: .D2Array, usage: TARGET })?
+    let out = t.buffer(s, 512, READ_BACK)?
+    let (layout, _) = t.bind(s, COMPUTE, [], Resources {}, 0)?
+    let p = t.render(s, "
+        @vertex fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> { return vec4(f32(i % 2u) * 4.0 - 1.0, f32(i / 2u) * 4.0 - 1.0, 0.0, 1.0); }
+        @fragment fn fs_main(@builtin(view_index) i: u32) -> @location(0) vec4<f32> { return vec4(f32(i + 1u) / 5.0, 0.0, 1.0, 0.0); }", layout, .Some(3), false)?
+    s.begin("views")?
+    s.change(x, UNTOUCHED, TARGET)
+    color_pass(mut s, bgpu_hal_examples.whole_target(v, bgpu_types.Color {}), 64, 1, 2, .Some(3))?
+    s.encoder.set_render_pipeline(p)
+    s.encoder.draw(0, 3, 0, 1)
+    s.encoder.end_render_pass()
+    s.change(x, TARGET, bgpu_types.TextureUses.COPY_SRC)
+    s.encoder.copy_texture_to_buffer(x, bgpu_types.TextureUses.COPY_SRC, out, [texels(0, 256, 0, [0, 0, 0], [64, 1, 1]), texels(256, 256, 1, [0, 0, 0], [64, 1, 1])])
+    let w = t.finish(mut s, out, bgpu_types.BufferUses.COPY_DST, 128)?
+    [w[0], w[63], w[64], w[127]]
+}
+
+/// Draws one pixel for each instance, with as many draws as a buffer says and then with two indirect ones, and what the
+/// shader is told of each. It is not told where draws with a count start, as in wgpu.
+priv fn check_counts(mut s: bgpu_hal_examples.Session, mut t: Things) -> Vec<u32> needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
+    let color = TARGET | bgpu_types.TextureUses.COPY_SRC
+    let x = t.texture(s, bgpu_hal.TextureDescriptor { size: bgpu_types.Extent3d { width: 64, height: 1, depth_or_array_layers: 1 }, format: .Rgba8Unorm, usage: color, view_formats: NO_FORMATS })?
+    let v = t.view_of(s, x, bgpu_hal.TextureViewDescriptor { format: .Rgba8Unorm, usage: TARGET })?
+    let out = t.buffer(s, 256, READ_BACK)?
+    let counted = t.filled(s, [3, 1, 0, 0, 3, 3, 0, 0, 3, 2, 0, 0, 3, 9, 0, 0], bgpu_types.BufferUses.INDIRECT)?
+    let calls = t.calls(s, [[6, 20, 0, 3, 1, 6, 20], [12, 21, 0, 3, 2, 12, 21]], 4)?
+    let count = t.filled(s, [77, 3], bgpu_types.BufferUses.INDIRECT)?
+    let (layout, _) = t.bind(s, COMPUTE, [], Resources {}, 0)?
+    let p = t.render(s, "
+        struct Out { @builtin(position) at: vec4<f32>, @location(0) @interpolate(flat) seen: vec2<u32> }
+        @vertex fn vs_main(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32) -> Out {
+            let corner = vec2(f32(i % 3u % 2u) * 1.5, f32(i % 3u / 2u) * 4.0 - 1.0);
+            return Out(vec4((f32(n) + corner.x) / 32.0 - 1.0, corner.y, 0.0, 1.0), vec2(i / 3u, n));
+        }
+        @fragment fn fs_main(o: Out) -> @location(0) vec4<f32> { return vec4(f32(o.seen.x) / 255.0, f32(o.seen.y) / 255.0, 0.0, 1.0); }", layout, .None, false)?
+    s.begin("counts")?
+    s.change(x, UNTOUCHED, TARGET)
+    color_pass(mut s, bgpu_hal_examples.whole_target(v, bgpu_types.Color {}), 64, 1, 1, .None)?
+    s.encoder.set_render_pipeline(p)
+    s.encoder.draw_indirect_count(counted, 0, count, 4, 4)
+    s.encoder.draw_indirect(calls, 0, 2)
+    s.encoder.draw(33, 3, 5, 1)
+    s.encoder.end_render_pass()
+    s.change(x, TARGET, bgpu_types.TextureUses.COPY_SRC)
+    s.encoder.copy_texture_to_buffer(x, bgpu_types.TextureUses.COPY_SRC, out, [texels(0, 256, 0, [0, 0, 0], [64, 1, 1])])
+    let w = t.finish(mut s, out, bgpu_types.BufferUses.COPY_DST, 64)?
+    [w[0], w[1], w[2], w[3], w[5], w[8], w[20], w[21], w[22]]
+}
+
+/// A mesh shader that a task shader starts, directly and from a buffer, on the two halves of the target.
+priv fn check_meshes(mut s: bgpu_hal_examples.Session, mut t: Things) -> Vec<u32> needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
+    let color = TARGET | bgpu_types.TextureUses.COPY_SRC
+    let x = t.texture(s, bgpu_hal.TextureDescriptor { size: bgpu_types.Extent3d { width: 64, height: 1, depth_or_array_layers: 1 }, format: .Rgba8Unorm, usage: color, view_formats: NO_FORMATS })?
+    let v = t.view_of(s, x, bgpu_hal.TextureViewDescriptor { format: .Rgba8Unorm, usage: TARGET })?
+    let out = t.buffer(s, 256, READ_BACK)?
+    let calls = t.filled(s, [1, 1, 1], bgpu_types.BufferUses.INDIRECT)?
+    let (layout, _) = t.bind(s, COMPUTE, [], Resources {}, 0)?
+    let p = t.render(s, "
+        enable wgpu_mesh_shader;
+        // DXC makes invalid code of a payload with one member, and WARP interpolates what is not flat.
+        struct Payload { tint: vec4<f32>, hides: bool }
+        struct Vertex { @builtin(position) at: vec4<f32>, @location(0) shade: f32 }
+        struct Primitive { @builtin(triangle_indices) indices: vec3<u32>, @builtin(cull_primitive) cull: bool, @per_primitive @location(1) @interpolate(flat) tint: vec4<f32> }
+        struct PrimitiveIn { @per_primitive @location(1) @interpolate(flat) tint: vec4<f32> }
+        struct Mesh {
+            @builtin(vertices) vertices: array<Vertex, 3>, @builtin(primitives) primitives: array<Primitive, 1>,
+            @builtin(vertex_count) vertex_count: u32, @builtin(primitive_count) primitive_count: u32,
+        }
+        var<task_payload> payload: Payload;
+        var<workgroup> mesh: Mesh;
+        @task @payload(payload) @workgroup_size(1)
+        fn ts_main() -> @builtin(mesh_task_size) vec3<u32> { payload.tint = vec4(0.2, 0.4, 0.6, 1.0); payload.hides = false; return vec3(1u, 1u, 1u); }
+        @mesh(mesh) @payload(payload) @workgroup_size(1)
+        fn ms_main() {
+            mesh.vertex_count = 3u;
+            mesh.primitive_count = 1u;
+            for (var i = 0u; i < 3u; i++) { mesh.vertices[i].at = vec4(f32(i % 2u) * 4.0 - 1.0, f32(i / 2u) * 4.0 - 1.0, 0.0, 1.0); mesh.vertices[i].shade = 1.0; }
+            mesh.primitives[0].indices = vec3(0u, 1u, 2u);
+            mesh.primitives[0].cull = payload.hides;
+            mesh.primitives[0].tint = payload.tint;
+        }
+        @fragment fn fs_main(v: Vertex, p: PrimitiveIn) -> @location(0) vec4<f32> { return p.tint * v.shade; }", layout, .None, true)?
+    s.begin("meshes")?
+    s.change(x, UNTOUCHED, TARGET)
+    color_pass(mut s, bgpu_hal_examples.whole_target(v, bgpu_types.Color {}), 64, 1, 1, .None)?
+    s.encoder.set_render_pipeline(p)
+    s.encoder.set_scissor_rect(bgpu_hal.Rect { x: 0u32, y: 0u32, w: 20u32, h: 1u32 })
+    s.encoder.draw_mesh_tasks(1, 1, 1)
+    s.encoder.set_scissor_rect(bgpu_hal.Rect { x: 32u32, y: 0u32, w: 20u32, h: 1u32 })
+    s.encoder.draw_mesh_tasks_indirect(calls, 0, 1)
+    s.encoder.end_render_pass()
+    s.change(x, TARGET, bgpu_types.TextureUses.COPY_SRC)
+    s.encoder.copy_texture_to_buffer(x, bgpu_types.TextureUses.COPY_SRC, out, [texels(0, 256, 0, [0, 0, 0], [64, 1, 1])])
+    let w = t.finish(mut s, out, bgpu_types.BufferUses.COPY_DST, 64)?
+    [w[0], w[19], w[20], w[32], w[51], w[52]]
+}
+
+/// Arrays of textures and samplers, and a storage texture that is written and then read.
+priv fn check_arrays(mut s: bgpu_hal_examples.Session, mut t: Things) -> Vec<u32> needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
+    let r = Resources {}
+    let one = bgpu_types.Extent3d { width: 2, height: 1, depth_or_array_layers: 1 }
+    let stored = t.texture(s, bgpu_hal.TextureDescriptor { size: one, format: .R32Uint, usage: bgpu_types.TextureUses.STORAGE_READ_WRITE, view_formats: NO_FORMATS })?
+    let usage = bgpu_types.TextureUses.COPY_DST | bgpu_types.TextureUses.RESOURCE
+    let sources = t.filled(s, [0xFF000010, 0xFF000090, 0xFF000020, 0xFF0000A0, 0xFF000030, 0xFF0000B0], bgpu_types.BufferUses.COPY_SRC)?
+    s.begin("arrays")?
+    for i in 0..3 {
+        let x = t.texture(s, bgpu_hal.TextureDescriptor { size: one, format: .Rgba8Unorm, usage, view_formats: NO_FORMATS })?
+        s.change(x, UNTOUCHED, bgpu_types.TextureUses.COPY_DST)
+        s.encoder.copy_buffer_to_texture(sources, x, [texels(i * 8, 8, 0, [0, 0, 0], [2, 1, 1])])
+        s.change(x, bgpu_types.TextureUses.COPY_DST, bgpu_types.TextureUses.RESOURCE)
+        let v = t.view_of(s, x, bgpu_hal.TextureViewDescriptor { format: .Rgba8Unorm, usage: bgpu_types.TextureUses.RESOURCE })?
+        r.textures.push(bgpu_hal.TextureBinding { view: v, usage: bgpu_types.TextureUses.RESOURCE })
+    }
+    s.change(stored, UNTOUCHED, bgpu_types.TextureUses.STORAGE_READ_WRITE)
+    let v = t.view_of(s, stored, bgpu_hal.TextureViewDescriptor { format: .R32Uint, usage: bgpu_types.TextureUses.STORAGE_READ_WRITE })?
+    r.textures.push(bgpu_hal.TextureBinding { view: v, usage: bgpu_types.TextureUses.STORAGE_READ_WRITE })
+    for mode in [bgpu_types.AddressMode.ClampToEdge, bgpu_types.AddressMode.Repeat] {
+        let x = try { s.device.create_sampler(bgpu_hal.SamplerDescriptor { address_modes: [mode, mode, mode] })? } catch { e => fail .Device(e) }
+        t.samplers.push(x)
+        r.samplers.push(x)
+    }
+    let out = t.buffer(s, 64, RESULT)?
+    r.buffers.push(bgpu_hal.BufferBinding { buffer: out, size: 64 })
+    let (layout, group) = t.bind(s, COMPUTE, [
+        (.None, WRITABLE), (.Some(3), .Texture { sample_type: .Float { filterable: true }, view_dimension: .D2, multisampled: false }),
+        (.Some(2), .Sampler(.Filtering)), (.None, .StorageTexture { access: .ReadWrite, format: .R32Uint, view_dimension: .D2 }),
+    ], r, 0)?
+    let p = t.compute(s, "
+        enable wgpu_binding_array;
+        @group(0) @binding(0) var<storage, read_write> out: array<u32>;
+        @group(0) @binding(1) var pictures: binding_array<texture_2d<f32>, 3>;
+        @group(0) @binding(2) var samplers: binding_array<sampler, 2>;
+        @group(0) @binding(3) var stored: texture_storage_2d<r32uint, read_write>;
+        @compute @workgroup_size(1)
+        fn main() {
+            for (var i = 0u; i < 6u; i++) {
+                out[i] = u32(textureSampleLevel(pictures[i % 3u], samplers[i / 3u], vec2(1.25, 0.5), 0.0).x * 255.0 + 0.5);
+            }
+            textureStore(stored, vec2(1, 0), vec4(4321u, 0u, 0u, 0u));
+            storageBarrier();
+            textureBarrier();
+            out[6] = textureLoad(stored, vec2(1, 0)).x;
+        }", layout)?
+    s.change_buffer(out, 0, STORAGE)
+    s.encoder.begin_compute_pass(bgpu_hal.ComputePassDescriptor {})
+    s.encoder.set_compute_pipeline(p)
+    s.encoder.set_bind_group(layout, 0, group, [])
+    s.encoder.dispatch_workgroups(1, 1, 1)
+    s.encoder.end_compute_pass()
+    t.finish(mut s, out, STORAGE, 7)?
+}
+
+/// The times before and after a pass: the first is there, and the second is not before it.
+priv fn check_times(mut s: bgpu_hal_examples.Session, mut t: Things) -> Vec<u32> needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
+    let set = try { s.device.create_query_set(bgpu_types.QuerySetDescriptor { ty: .Timestamp, count: 3 })? } catch { e => fail .Device(e) }
+    t.queries.push(set)
+    let out = t.buffer(s, 256, bgpu_types.BufferUses.QUERY_RESOLVE | READ_BACK)?
+    s.begin("times")?
+    s.encoder.reset_queries(set, bgpu_hal.IndexRange { start: 0, end: 3 })
+    s.encoder.begin_compute_pass(bgpu_hal.ComputePassDescriptor { timestamp_writes: .Some(bgpu_hal.PassTimestampWrites { query_set: set, beginning_of_pass_write_index: .Some(0), end_of_pass_write_index: .Some(1) }) })
+    s.encoder.end_compute_pass()
+    s.encoder.write_timestamp(set, 2)
+    s.change_buffer(out, 0, bgpu_types.BufferUses.QUERY_RESOLVE)
+    s.encoder.copy_query_results(set, bgpu_hal.IndexRange { start: 0, end: 3 }, out, 0, 8)
+    let w = t.finish(mut s, out, bgpu_types.BufferUses.QUERY_RESOLVE, 6)?
+    let at = [w[i * 2].to_u64() | (w[i * 2 + 1].to_u64() << 32) for i in 0..3]
+    [if at[0] != 0 { 1 } else { 0 }, if at[1] >= at[0] && at[2] >= at[1] { 1 } else { 0 }, if s.queue.get_timestamp_period() > 0.0 { 1 } else { 0 }]
+}
+
+/// Compares what a check gave with what it should. Whether it is the same.
+priv fn compare(name: str, got: Vec<u32>, wanted: [u32]) -> bool needs { std.sys.Stdio } {
+    let same = got.len() == wanted.len()
+    if same { for i in 0..wanted.len() { if got[i] != wanted[i] { same = false } } }
+    let shown: Vec<str> = ["$x" for x in got]
+    std.sys.Stdio.eprintln("$name: ${if same { "right" } else { "WRONG: ${std.text.join(shown, " ")}" }}")
+    same
+}
+
+/// Runs every check that the adapter has the features for. Gives how many were wrong.
+pub fn check_features(mut s: bgpu_hal_examples.Session) -> u32 needs { bgpu_hal.Gpu, std.Log, std.sys.Stdio } fails { bgpu_hal_examples.Failed } {
+    let wrong: u32 = 0
+    for name in ["dispatches", "copies", "slices", "views", "counts", "meshes", "arrays", "times", "rays", "external"] {
+        let needed = match name {
+            "views" => bgpu_types.Features.MULTIVIEW,
+            "counts" => bgpu_types.Features.MULTI_DRAW_INDIRECT_COUNT.union(bgpu_types.Features.INDIRECT_FIRST_INSTANCE),
+            "meshes" => bgpu_types.Features.EXPERIMENTAL_MESH_SHADER,
+            "arrays" => bgpu_types.Features.TEXTURE_BINDING_ARRAY.union(bgpu_types.Features.SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING),
+            "times" => bgpu_types.Features.TIMESTAMP_QUERY.union(bgpu_types.Features.TIMESTAMP_QUERY_INSIDE_ENCODERS),
+            "rays" => bgpu_types.Features.EXPERIMENTAL_RAY_QUERY,
+            "external" => bgpu_types.Features.EXTERNAL_TEXTURE,
+            _ => bgpu_types.Features {},
+        }
+        if !s.features.contains(needed) {
+            std.sys.Stdio.eprintln("$name: this adapter cannot")
+            continue
+        }
+        let t = Things {}
+        defer t.destroy(s.device)
+        let is_right = match name {
+            "dispatches" => compare(name, check_dispatches(mut s, mut t)?, [1321, 1321, 0, 7, 9, 1211, 1211, 50, 51, 0, 1211]),
+            "copies" => compare(name, check_copies(mut s, mut t)?, [0, 0, 0x01020304, 5 * 0x01020304, 0, 6 * 0x01020304, 10 * 0x01020304, 11 * 0x01020304, 15 * 0x01020304, 0]),
+            "slices" => compare(name, check_slices(mut s, mut t)?, [0x0000FF99, 0x0000FF66, 0x0000FF33, 0x0000FF00, 0x0000FF00]),
+            "views" => compare(name, check_views(mut s, mut t)?, [0x00FF0033, 0x00FF0033, 0x00FF0066, 0x00FF0066]),
+            "counts" => compare(name, check_counts(mut s, mut t)?, [0xFF000000, 0xFF000100, 0xFF000200, 0, 0xFF00050B, 0, 0xFF001402, 0xFF001504, 0xFF001604]),
+            "meshes" => compare(name, check_meshes(mut s, mut t)?, [0xFF996633, 0xFF996633, 0, 0xFF996633, 0xFF996633, 0]),
+            "arrays" => compare(name, check_arrays(mut s, mut t)?, [0x90, 0xA0, 0xB0, 0x10, 0x20, 0x30, 4321]),
+            "times" => compare(name, check_times(mut s, mut t)?, [1, 1, 1]),
+            "rays" => compare(name, check_rays(mut s, mut t)?, [1, 5000, 77, 0, 0, 1, 5000, 77, 0, 0, 1]),
+            _ => compare(name, check_external(mut s, mut t)?, [0xFF605040, 0xFF908070, 0xFF302010, 0xFFC0B0A0, 22]),
+        }
+        if !is_right { wrong += 1 }
+    }
+    wrong
+}

@@ -1,0 +1,156 @@
+/// Checks of ray queries, compaction and external textures.
+namespace bgpu_hal_examples.features
+
+priv const BUILT: u8 = bgpu_hal.AccelerationStructureUses.BUILD_OUTPUT
+
+priv fn Things.structure(mut t: Things, s: bgpu_hal_examples.Session, size: u64, format: bgpu_hal.AccelerationStructureFormat, allow_compaction: bool) -> bgpu_hal.AccelerationStructure needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
+    let x = try { s.device.create_acceleration_structure(bgpu_hal.AccelerationStructureDescriptor { size, format, allow_compaction })? } catch { e => fail .Device(e) }
+    t.structures.push(x)
+    x
+}
+
+/// Records the building of a new structure of `entries`. Gives it and its size.
+priv fn Things.build(mut t: Things, mut s: bgpu_hal_examples.Session, entries: bgpu_hal.AccelerationStructureEntries, format: bgpu_hal.AccelerationStructureFormat, flags: u8) -> (bgpu_hal.AccelerationStructure, u64) needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
+    let sizes = s.device.get_acceleration_structure_build_sizes(bgpu_hal.GetAccelerationStructureBuildSizesDescriptor { entries, flags })
+    let x = t.structure(s, sizes.acceleration_structure_size, format, flags & bgpu_types.AccelerationStructureFlags.ALLOW_COMPACTION != 0)?
+    let scratch = t.buffer(s, sizes.build_scratch_size, bgpu_types.BufferUses.ACCELERATION_STRUCTURE_SCRATCH)?
+    s.change_buffer(scratch, 0, bgpu_types.BufferUses.ACCELERATION_STRUCTURE_SCRATCH)
+    s.encoder.build_acceleration_structures([bgpu_hal.BuildAccelerationStructureDescriptor { entries, mode: .Build, flags, destination_acceleration_structure: x, scratch_buffer: scratch }])
+    (x, sizes.acceleration_structure_size)
+}
+
+priv fn change_structures(mut s: bgpu_hal_examples.Session, from_: u8, to: u8) needs { bgpu_hal.Gpu } {
+    s.encoder.place_acceleration_structure_barrier(bgpu_hal.AccelerationStructureBarrier { usage: bgpu_hal.StateTransition { from: from_, to } })
+}
+
+/// A scene of one instance of `blas`, two units to the right, numbered 77.
+priv fn Things.scene_of(mut t: Things, mut s: bgpu_hal_examples.Session, blas: bgpu_hal.AccelerationStructure) -> bgpu_hal.AccelerationStructure needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
+    let bytes: Vec<u8> = []
+    s.device.tlas_instance_to_bytes(bgpu_hal.TlasInstance {
+        transform: [1.0, 0.0, 0.0, 2.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0], custom_data: 77, mask: 0xFF, blas_address: s.device.get_acceleration_structure_device_address(blas),
+    }, mut bytes)
+    let b = t.buffer(s, bytes.len(), bgpu_types.BufferUses.MAP_WRITE | bgpu_types.BufferUses.TOP_LEVEL_ACCELERATION_STRUCTURE_INPUT)?
+    s.map(b, bytes.len())?.write(0, bytes)
+    s.device.unmap_buffer(b)
+    let (tlas, _) = t.build(mut s, .Instances(bgpu_hal.AccelerationStructureInstances { buffer: .Some(b), count: 1 }), .TopLevel, bgpu_types.AccelerationStructureFlags.PREFER_FAST_TRACE)?
+    tlas
+}
+
+/// Shoots a ray at the triangle and one beside it, and writes what they met after word `first` of `out`.
+priv fn shoot(mut s: bgpu_hal_examples.Session, mut t: Things, tlas: bgpu_hal.AccelerationStructure, out: bgpu_hal.Buffer, first: u32) needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
+    let r = Resources { buffers: [bgpu_hal.BufferBinding { buffer: out, size: 256 }], structures: [tlas] }
+    let writable: bgpu_types.BindingType = .Buffer { ty: .Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: .None }
+    let (layout, group) = t.bind(s, bgpu_types.ShaderStages.COMPUTE, [(.None, writable), (.None, .AccelerationStructure { vertex_return: false })], r, 4)?
+    let p = t.compute(s, "
+        enable wgpu_ray_query;
+        @group(0) @binding(0) var<storage, read_write> out: array<u32>;
+        @group(0) @binding(1) var scene: acceleration_structure;
+        var<immediate> first: u32;
+        fn meet(origin: vec3<f32>) -> RayIntersection {
+            var q: ray_query;
+            rayQueryInitialize(&q, scene, RayDesc(RAY_FLAG_NONE, 0xFFu, 0.1, 100.0, origin, vec3(0.0, 0.0, 1.0)));
+            while rayQueryProceed(&q) {}
+            return rayQueryGetCommittedIntersection(&q);
+        }
+        @compute @workgroup_size(1)
+        fn main() {
+            let hit = meet(vec3(2.0, 0.0, 0.0));
+            out[first] = hit.kind;
+            out[first + 1u] = u32(hit.t * 1000.0 + 0.5);
+            out[first + 2u] = hit.instance_custom_data;
+            out[first + 3u] = hit.instance_index + hit.primitive_index + hit.geometry_index;
+            out[first + 4u] = meet(vec3(-2.0, 0.0, 0.0)).kind;
+        }", layout)?
+    s.encoder.begin_compute_pass(bgpu_hal.ComputePassDescriptor {})
+    s.encoder.set_compute_pipeline(p)
+    s.encoder.set_bind_group(layout, 0, group, [])
+    s.encoder.set_immediates(layout, 0, [first])
+    s.encoder.dispatch_workgroups(1, 1, 1)
+    s.encoder.end_compute_pass()
+}
+
+/// Traces rays through a structure, then through a compacted copy of it, whose size must be possible.
+fn check_rays(mut s: bgpu_hal_examples.Session, mut t: Things) -> Vec<u32> needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
+    let query = bgpu_types.BufferUses.ACCELERATION_STRUCTURE_QUERY
+    let storage = bgpu_types.BufferUses.STORAGE_READ_WRITE
+    let corners: [f32; 9] = [-1.0, -1.0, 5.0, 1.0, -1.0, 5.0, 0.0, 1.0, 5.0]
+    let words: Vec<u32> = [x.to_bits() for x in corners]
+    let vertices = t.filled(s, words, bgpu_types.BufferUses.BOTTOM_LEVEL_ACCELERATION_STRUCTURE_INPUT)?
+    let triangles = [bgpu_hal.AccelerationStructureTriangles { vertex_buffer: .Some(vertices), vertex_format: .Float32x3, vertex_count: 3, vertex_stride: 12, flags: bgpu_types.AccelerationStructureGeometryFlags.OPAQUE }]
+    let out = t.buffer(s, 256, storage | bgpu_types.BufferUses.COPY_SRC)?
+    let sizes = t.buffer(s, 256, query | bgpu_types.BufferUses.COPY_SRC)?
+    s.begin("rays")?
+    let (blas, size) = t.build(mut s, .Triangles(triangles), .BottomLevel, bgpu_types.AccelerationStructureFlags.ALLOW_COMPACTION)?
+    change_structures(mut s, BUILT, bgpu_hal.AccelerationStructureUses.BUILD_INPUT | bgpu_hal.AccelerationStructureUses.QUERY_INPUT)
+    let tlas = t.scene_of(mut s, blas)?
+    change_structures(mut s, BUILT, bgpu_hal.AccelerationStructureUses.SHADER_INPUT)
+    s.change_buffer(sizes, 0, query)
+    s.encoder.read_acceleration_structure_compact_size(blas, sizes)
+    s.change_buffer(out, 0, storage)
+    shoot(mut s, mut t, tlas, out, 0)?
+    let small = t.finish(mut s, sizes, query, 2)?[0].to_u64()
+
+    s.begin("compact rays")?
+    let copy = t.structure(s, std.num.max(small, 1), .BottomLevel, false)?
+    s.encoder.copy_acceleration_structure_to_acceleration_structure(blas, copy, .Compact)
+    change_structures(mut s, bgpu_hal.AccelerationStructureUses.COPY_DST, bgpu_hal.AccelerationStructureUses.BUILD_INPUT)
+    let again = t.scene_of(mut s, copy)?
+    change_structures(mut s, BUILT, bgpu_hal.AccelerationStructureUses.SHADER_INPUT)
+    s.change_buffer(out, storage, storage)
+    shoot(mut s, mut t, again, out, 5)?
+    let w = t.finish(mut s, out, storage, 10)?
+    w.push(if small > 0 && small <= size { 1 } else { 0 })
+    w
+}
+
+/// Reads an external texture of one plane, with a transform that swaps nothing, by texel and by sampling.
+fn check_external(mut s: bgpu_hal_examples.Session, mut t: Things) -> Vec<u32> needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
+    let none: [bgpu_types.TextureFormat; 0] = []
+    let read = bgpu_types.TextureUses.RESOURCE
+    let source = t.filled(s, [0xFF302010, 0xFF605040, 0xFF908070, 0xFFC0B0A0], bgpu_types.BufferUses.COPY_SRC)?
+    let x = t.texture(s, bgpu_hal.TextureDescriptor { size: bgpu_types.Extent3d { width: 2, height: 2, depth_or_array_layers: 1 }, format: .Rgba8Unorm, usage: read | bgpu_types.TextureUses.COPY_DST, view_formats: none })?
+    let v = t.view_of(s, x, bgpu_hal.TextureViewDescriptor { format: .Rgba8Unorm, usage: read })?
+    // Three matrices that change nothing, two curves that are straight lines, two more matrices, the size and the planes.
+    let one: f32 = 1.0
+    let words: Vec<u32> = Vec.filled(64, 0)
+    for i in [0u64, 5, 10, 15, 16, 21, 26, 28, 30, 31, 32, 34, 35, 36, 39, 42, 45] { words[i] = one.to_bits() }
+    words[48] = 2
+    words[49] = 2
+    words[50] = 1
+    let params = t.filled(s, words, bgpu_types.BufferUses.UNIFORM)?
+    let sampler = try { s.device.create_sampler(bgpu_hal.SamplerDescriptor {})? } catch { e => fail .Device(e) }
+    t.samplers.push(sampler)
+    let out = t.buffer(s, 256, bgpu_types.BufferUses.STORAGE_READ_WRITE | bgpu_types.BufferUses.COPY_SRC)?
+    let plane = bgpu_hal.TextureBinding { view: v, usage: read }
+    let r = Resources {
+        buffers: [bgpu_hal.BufferBinding { buffer: out, size: 256 }], samplers: [sampler],
+        external: [bgpu_hal.ExternalTextureBinding { planes: [plane, plane, plane], params: bgpu_hal.BufferBinding { buffer: params, size: 208 } }],
+    }
+    let writable: bgpu_types.BindingType = .Buffer { ty: .Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: .None }
+    let (layout, group) = t.bind(s, bgpu_types.ShaderStages.COMPUTE, [(.None, writable), (.None, .ExternalTexture), (.None, .Sampler(.Filtering))], r, 0)?
+    let p = t.compute(s, "
+        @group(0) @binding(0) var<storage, read_write> out: array<u32>;
+        @group(0) @binding(1) var picture: texture_external;
+        @group(0) @binding(2) var nearest: sampler;
+        fn bytes(c: vec4<f32>) -> u32 { return pack4x8unorm(c); }
+        @compute @workgroup_size(1)
+        fn main() {
+            out[0] = bytes(textureLoad(picture, vec2(1u, 0u)));
+            out[1] = bytes(textureLoad(picture, vec2(0u, 1u)));
+            out[2] = bytes(textureSampleBaseClampToEdge(picture, nearest, vec2(0.25, 0.25)));
+            out[3] = bytes(textureSampleBaseClampToEdge(picture, nearest, vec2(0.75, 0.75)));
+            let size = textureDimensions(picture);
+            out[4] = size.x * 10u + size.y;
+        }", layout)?
+    s.begin("external")?
+    s.change(x, bgpu_types.TextureUses.UNINITIALIZED, bgpu_types.TextureUses.COPY_DST)
+    s.encoder.copy_buffer_to_texture(source, x, [texels(0, 8, 0, [0, 0, 0], [2, 2, 1])])
+    s.change(x, bgpu_types.TextureUses.COPY_DST, read)
+    s.change_buffer(out, 0, bgpu_types.BufferUses.STORAGE_READ_WRITE)
+    s.encoder.begin_compute_pass(bgpu_hal.ComputePassDescriptor {})
+    s.encoder.set_compute_pipeline(p)
+    s.encoder.set_bind_group(layout, 0, group, [])
+    s.encoder.dispatch_workgroups(1, 1, 1)
+    s.encoder.end_compute_pass()
+    t.finish(mut s, out, bgpu_types.BufferUses.STORAGE_READ_WRITE, 5)?
+}

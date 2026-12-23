@@ -1,0 +1,163 @@
+/// What the checks of `features.blood` make, and how they run a shader over it.
+namespace bgpu_hal_examples.features
+
+/// Everything made for a check, to be destroyed together.
+struct Things {
+    buffers: Vec<bgpu_hal.Buffer> = []
+    textures: Vec<bgpu_hal.Texture> = []
+    views: Vec<bgpu_hal.TextureView> = []
+    samplers: Vec<bgpu_hal.Sampler> = []
+    structures: Vec<bgpu_hal.AccelerationStructure> = []
+    queries: Vec<bgpu_hal.QuerySet> = []
+    modules: Vec<bgpu_hal.ShaderModule> = []
+    group_layouts: Vec<bgpu_hal.BindGroupLayout> = []
+    groups: Vec<bgpu_hal.BindGroup> = []
+    layouts: Vec<bgpu_hal.PipelineLayout> = []
+    computes: Vec<bgpu_hal.ComputePipeline> = []
+    renders: Vec<bgpu_hal.RenderPipeline> = []
+}
+
+fn Things.destroy(t: Things, d: bgpu_hal.Device) needs { bgpu_hal.Gpu } {
+    for x in t.renders { d.destroy_render_pipeline(x) }
+    for x in t.computes { d.destroy_compute_pipeline(x) }
+    for x in t.layouts { d.destroy_pipeline_layout(x) }
+    for x in t.groups { d.destroy_bind_group(x) }
+    for x in t.group_layouts { d.destroy_bind_group_layout(x) }
+    for x in t.modules { d.destroy_shader_module(x) }
+    for x in t.queries { d.destroy_query_set(x) }
+    for x in t.structures { d.destroy_acceleration_structure(x) }
+    for x in t.samplers { d.destroy_sampler(x) }
+    for x in t.views { d.destroy_texture_view(x) }
+    for x in t.textures { d.destroy_texture(x) }
+    for x in t.buffers { d.destroy_buffer(x) }
+}
+
+fn Things.buffer(mut t: Things, s: bgpu_hal_examples.Session, size: u64, usage: u16) -> bgpu_hal.Buffer needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
+    let b = s.buffer("check", size, usage)?
+    t.buffers.push(b)
+    b
+}
+
+/// A buffer that the CPU fills with `words`.
+fn Things.filled(mut t: Things, s: bgpu_hal_examples.Session, words: [u32], usage: u16) -> bgpu_hal.Buffer needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
+    let bytes = words.len() * 4
+    let b = t.buffer(s, bytes, usage | bgpu_types.BufferUses.MAP_WRITE)?
+    s.map(b, bytes)?.write_u32(0, words)
+    s.device.unmap_buffer(b)
+    b
+}
+
+/// A buffer of indirect calls, each of which has three constants and then `words` words that the GPU takes. Only Direct3D,
+/// which cannot tell shaders of indirect calls what is in them, wants the constants.
+fn Things.calls(mut t: Things, s: bgpu_hal_examples.Session, calls: [[u32; 7]], words: u64) -> bgpu_hal.Buffer needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
+    let first: u64 = if s.device.backend() is .Dx12 { 0 } else { 3 }
+    let all: Vec<u32> = []
+    for c in calls { for i in first..3 + words { all.push(c[i]) } }
+    t.filled(s, all, bgpu_types.BufferUses.INDIRECT)?
+}
+
+fn Things.texture(mut t: Things, s: bgpu_hal_examples.Session, desc: bgpu_hal.TextureDescriptor) -> bgpu_hal.Texture needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
+    let x = try { s.device.create_texture(desc)? } catch { e => fail .Device(e) }
+    t.textures.push(x)
+    x
+}
+
+fn Things.view_of(mut t: Things, s: bgpu_hal_examples.Session, texture: bgpu_hal.Texture, desc: bgpu_hal.TextureViewDescriptor) -> bgpu_hal.TextureView needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
+    let x = try { s.device.create_texture_view(texture, desc)? } catch { e => fail .Device(e) }
+    t.views.push(x)
+    x
+}
+
+/// What a group binds, each list in the order of the bindings that use it.
+struct Resources {
+    buffers: Vec<bgpu_hal.BufferBinding> = []
+    samplers: Vec<bgpu_hal.Sampler> = []
+    textures: Vec<bgpu_hal.TextureBinding> = []
+    structures: Vec<bgpu_hal.AccelerationStructure> = []
+    external: Vec<bgpu_hal.ExternalTextureBinding> = []
+}
+
+/// A layout and a group of one binding for each of `types`: how many it is an array of, or `.None`, and its type.
+fn Things.bind(mut t: Things, s: bgpu_hal_examples.Session, visibility: u64, types: [(Option<u32>, bgpu_types.BindingType)], r: Resources, immediate_size: u32) -> (bgpu_hal.PipelineLayout, bgpu_hal.BindGroup) needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
+    let entries: Vec<bgpu_types.BindGroupLayoutEntry> = []
+    let bound: Vec<bgpu_hal.BindGroupEntry> = []
+    let next: [u32; 5] = [0; 5]
+    for i in 0..types.len() {
+        let (count, ty) = types[i]
+        entries.push(bgpu_types.BindGroupLayoutEntry { binding: i.to_u32(), visibility, ty, count })
+        let list: u64 = match ty { .Buffer { .. } => 0, .Sampler(_) => 1, .Texture { .. } | .StorageTexture { .. } => 2, .AccelerationStructure { .. } => 3, .ExternalTexture => 4 }
+        bound.push(bgpu_hal.BindGroupEntry { binding: i.to_u32(), resource_index: next[list], count: count ?? 1 })
+        next[list] += count ?? 1
+    }
+    try {
+        let group_layout = s.device.create_bind_group_layout(bgpu_hal.BindGroupLayoutDescriptor { entries })?
+        t.group_layouts.push(group_layout)
+        let layouts: [Option<bgpu_hal.BindGroupLayout>; 1] = [.Some(group_layout)]
+        // Direct3D does not tell shaders these by itself.
+        let flags = bgpu_hal.PipelineLayoutFlags.FIRST_VERTEX_INSTANCE | bgpu_hal.PipelineLayoutFlags.NUM_WORK_GROUPS | bgpu_hal.PipelineLayoutFlags.INDIRECT_BUILTIN_UPDATE
+        let layout = s.device.create_pipeline_layout(bgpu_hal.PipelineLayoutDescriptor { flags, bind_group_layouts: layouts, immediate_size })?
+        t.layouts.push(layout)
+        let group = s.device.create_bind_group(bgpu_hal.BindGroupDescriptor {
+            layout: group_layout, buffers: r.buffers, samplers: r.samplers, textures: r.textures, entries: bound, acceleration_structures: r.structures, external_textures: r.external,
+        })?
+        t.groups.push(group)
+        (layout, group)
+    } catch { e => fail .Device(e) }
+}
+
+fn Things.compute(mut t: Things, s: bgpu_hal_examples.Session, wgsl: str, layout: bgpu_hal.PipelineLayout) -> bgpu_hal.ComputePipeline needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
+    let module = s.shader(wgsl)?
+    t.modules.push(module)
+    let none: Vec<bnaga.PipelineConstant> = []
+    let p = try { s.device.create_compute_pipeline(bgpu_hal.ComputePipelineDescriptor { layout, stage: bgpu_hal_examples.stage(module, "main", none) })? } catch { e => fail .Pipeline(e.text()) }
+    t.computes.push(p)
+    p
+}
+
+/// A pipeline that draws triangles on one target of RGBA, with `vs_main` or else with `ts_main` and `ms_main`.
+fn Things.render(mut t: Things, s: bgpu_hal_examples.Session, wgsl: str, layout: bgpu_hal.PipelineLayout, multiview_mask: Option<u32>, has_meshes: bool) -> bgpu_hal.RenderPipeline needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
+    let module = s.shader(wgsl)?
+    t.modules.push(module)
+    let none: Vec<bnaga.PipelineConstant> = []
+    let no_buffers: [Option<bgpu_hal.VertexBufferLayout>; 0] = []
+    let targets: [Option<bgpu_types.ColorTargetState>; 1] = [.Some(bgpu_types.ColorTargetState { format: .Rgba8Unorm })]
+    let vertex_processor: bgpu_hal.VertexProcessor = if has_meshes {
+        .Mesh { task_stage: .Some(bgpu_hal_examples.stage(module, "ts_main", none)), mesh_stage: bgpu_hal_examples.stage(module, "ms_main", none) }
+    } else {
+        .Standard { vertex_buffers: no_buffers, vertex_stage: bgpu_hal_examples.stage(module, "vs_main", none) }
+    }
+    let p = try {
+        s.device.create_render_pipeline(bgpu_hal.RenderPipelineDescriptor { layout, vertex_processor, fragment_stage: .Some(bgpu_hal_examples.stage(module, "fs_main", none)), color_targets: targets, multiview_mask })?
+    } catch { e => fail .Pipeline(e.text()) }
+    t.renders.push(p)
+    p
+}
+
+/// Runs what was recorded, and gives the first `count` words of `b`, which was last used as `usage`.
+fn Things.finish(mut t: Things, mut s: bgpu_hal_examples.Session, b: bgpu_hal.Buffer, usage: u16, count: u64) -> Vec<u32> needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
+    let out = t.buffer(s, count * 4, bgpu_types.BufferUses.MAP_READ | bgpu_types.BufferUses.COPY_DST)?
+    if usage != bgpu_types.BufferUses.COPY_SRC { s.change_buffer(b, usage, bgpu_types.BufferUses.COPY_SRC) }
+    let all: [bgpu_hal.BufferCopy; 1] = [bgpu_hal.BufferCopy { size: count * 4 }]
+    s.encoder.copy_buffer_to_buffer(b, out, all)
+    s.change_buffer(out, bgpu_types.BufferUses.COPY_DST, bgpu_types.BufferUses.MAP_READ)
+    s.run()?
+    let words: Vec<u32> = Vec.filled(count, 0)
+    s.map(out, count * 4)?.read_u32(0, mut words)
+    s.device.unmap_buffer(out)
+    words
+}
+
+/// A copy of `size` texels between a buffer and a layer of a texture.
+fn texels(offset: u64, bytes_per_row: u32, array_layer: u32, origin: [u32; 3], size: [u32; 3]) -> bgpu_hal.BufferTextureCopy {
+    bgpu_hal.BufferTextureCopy {
+        buffer_layout: bgpu_types.TexelCopyBufferLayout { offset, bytes_per_row: .Some(bytes_per_row), rows_per_image: .Some(size[1]) },
+        texture_base: bgpu_hal.TextureCopyBase { array_layer, origin: bgpu_types.Origin3d { x: origin[0], y: origin[1], z: origin[2] }, aspect: bgpu_hal.FormatAspects.COLOR },
+        size: bgpu_hal.CopyExtent { width: size[0], height: size[1], depth: size[2] },
+    }
+}
+
+fn color_pass(mut s: bgpu_hal_examples.Session, target: bgpu_hal.ColorAttachment, width: u32, height: u32, layers: u32, multiview_mask: Option<u32>) needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
+    let attachments: [Option<bgpu_hal.ColorAttachment>; 1] = [.Some(target)]
+    let extent = bgpu_types.Extent3d { width, height, depth_or_array_layers: layers }
+    try { s.encoder.begin_render_pass(bgpu_hal.RenderPassDescriptor { extent, color_attachments: attachments, multiview_mask })? } catch { e => fail .Device(e) }
+}
