@@ -3,7 +3,8 @@
 # every example that draws off screen, the examples that check themselves, and a window that is drawn on, resized and closed.
 # Then it says how long each takes to record 100,000 draws. Only for macOS.
 #
-# All ours but the last runs with Metal's validation layer on, which must say nothing. Needs cargo, and blood on PATH. OUT is
+# All ours but the last runs with Metal's validation layer on, which must say nothing. A virtual device has no log for what
+# shaders print, and both sides warn of it. Needs cargo, and blood on PATH. OUT is
 # for what it builds and draws.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -24,7 +25,7 @@ ours() {
         failed=1
         return 1
     fi
-    if grep -v "Metal API Validation Enabled" "$out/$name.err" | grep -iE "validation|assert|metal\[|MTL"; then echo "MESSAGES: $name"; failed=1; fi
+    if grep -v "Metal API Validation Enabled\|MTLLogState" "$out/$name.err" | grep -iE "validation|assert|metal\[|MTL"; then echo "MESSAGES: $name"; failed=1; fi
 }
 same() { if cmp "$1.bgpu" "$1.wgpu"; then echo "same: $2"; else failed=1; fi; }
 
@@ -38,7 +39,7 @@ for picture in triangle scene halmark rays mesh external layers; do
     if ! "$theirs" $picture "$out/$picture.wgpu" > /dev/null 2> "$out/$picture.theirs"; then echo "wgpu-hal cannot draw $picture here: $(grep -v "^note" "$out/$picture.theirs" | tail -1)"; continue; fi
     if ours $picture $picture "$out/$picture.bgpu"; then same "$out/$picture" "pixels of $picture"; fi
 done
-for check in compute commands features window; do if ours $check $check; then cat "$out/$check.err"; fi; done
+for check in compute commands features window; do if ours $check $check; then grep -v "Metal API Validation Enabled\|MTLLogState" "$out/$check.err"; fi; done
 echo "ours, $("$out/examples" record --metal 2>&1 | tail -1)"
-echo "theirs, $("$theirs" record | tail -1)"
+echo "theirs, $("$theirs" record 2> /dev/null | tail -1)"
 exit $failed

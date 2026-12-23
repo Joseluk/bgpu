@@ -47,20 +47,29 @@ fn message(owner: &str, is_class: bool, selector: &str) {
             }
         }
     }
-    if let (None, Some(class)) = (&types, AnyClass::get(&name)) {
-        from = "class";
-        let method = if is_class {
-            class.class_method(sel)
-        } else {
-            class.instance_method(sel)
-        };
-        if let Some(method) = method {
-            let raw = unsafe { ffi::method_getTypeEncoding(method) };
-            types = Some(
-                unsafe { CStr::from_ptr(raw) }
-                    .to_string_lossy()
-                    .into_owned(),
-            );
+    // Many classes only declare their messages: what `new` makes is of another one that has them.
+    let made = if owner == "NSString" {
+        "NSPlaceholderString".into()
+    } else {
+        format!("{owner}Internal")
+    };
+    for class_name in [owner.to_string(), made] {
+        let class = AnyClass::get(&CString::new(class_name).unwrap());
+        if let (None, Some(class)) = (&types, class) {
+            let method = if is_class {
+                class.class_method(sel)
+            } else {
+                class.instance_method(sel)
+            };
+            if let Some(method) = method {
+                from = "class";
+                let raw = unsafe { ffi::method_getTypeEncoding(method) };
+                types = Some(
+                    unsafe { CStr::from_ptr(raw) }
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+            }
         }
     }
     println!(

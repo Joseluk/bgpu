@@ -107,7 +107,8 @@ def agrees(ours, code, structs, scalars, objects):
     if ours is None:
         return False
     if code[0] in "@#":
-        return ours in objects or ours == "Ptr"
+        # What an array holds has no type of its own here.
+        return ours in objects or ours in ("Ptr", "u64")
     if code[0] in "^*":
         return ours == "Ptr" or ours.startswith(("[", "mut "))
     if code[0] == "{":
