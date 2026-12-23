@@ -138,10 +138,16 @@ priv fn offset_error(mut p: Front, kind: ErrorKind, move message: str, meta: bna
 
 /// The type as laid out by `layout`, with its alignment and size. naga's `calculate_offset`.
 priv fn calculate_offset(mut p: Front, ty: bnaga.TypeId, meta: bnaga.Span, layout: StructLayout) -> Placed fails { Error } {
+    // naga lays a type out again wherever it is used, which is exponential in how deep structs nest. The
+    // answer never changes, so it is kept, unless there were errors to report again.
+    let key = ty.ix.to_u64() * 2 + (if layout is .Std430 { 1 } else { 0 })
+    if p.placed.lookup(key) is .Some(found) { return found }
+    let errors = p.errors.len()
     enter_level(mut p)?
     let placed = place(mut p, ty, meta, layout)?
     leave_level(mut p)
     if placed.span > MAX_SPAN { fail semantic_str("Type is too large", meta) }
+    if p.errors.len() == errors { let _ = p.placed.insert(key, placed) }
     placed
 }
 

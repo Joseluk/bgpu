@@ -148,6 +148,8 @@ priv struct Front {
     hir: Vec<HirExpr> = []
     hir_lists: Vec<u32> = []
     nesting: u32 = 0
+    /// What [[calculate_offset]] has answered, by type and layout.
+    placed: Map<u64, Placed> = Map.new()
 }
 
 priv fn push_error(mut p: Front, move e: Error) {
