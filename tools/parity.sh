@@ -211,4 +211,15 @@ oracle diag "$out/diag/cases" "$out/diag/out"
 "$out/bnaga-parity" diag "$out/diag/errors-out" "$out"/errors/*.wgsl
 oracle diag "$out/errors" "$out/diag/errors-out"
 
+echo "naga's tests: the shaders written in the sources of its tests say what naga says of them."
+for from in tests/naga/validation.rs tests/naga/spirv_capabilities.rs tests/naga/spirv_debug_info.rs \
+    src/front/wgsl/tests.rs src/front/wgsl/error.rs src/front/wgsl/parse/lexer.rs src/front/wgsl/parse/directive.rs \
+    src/front/glsl/parser_tests.rs; do
+    name=$(echo "$from" | tr '/.' '__')
+    mkdir -p "$out/tests/$name" "$out/tests/$name-out"
+    oracle cases "$wgpu/naga/$from" "$out/tests/$name"
+    "$out/bnaga-parity" diag "$out/tests/$name-out" "$out/tests/$name"/*
+    oracle diag "$out/tests/$name" "$out/tests/$name-out"
+done
+
 fi

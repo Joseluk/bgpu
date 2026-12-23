@@ -13,10 +13,18 @@ pub fn extract(tests: &Path, dir: &Path) -> ExitCode {
     let text = fs::read_to_string(tests).expect("readable tests").replace("\r\n", "\n");
     let mut written = 0;
     for body in text.split("#[test]\n").skip(1) {
-        let name = body.trim_start_matches("fn ").split('(').next().unwrap();
-        for (i, src) in literals(body).into_iter().filter(|s| is_wgsl(s)).enumerate() {
+        let name = body.trim_start().trim_start_matches("fn ").split('(').next().unwrap();
+        let (glsl, wgsl): (Vec<_>, Vec<_>) = literals(body).into_iter().partition(|s| s.trim_start().starts_with("#version"));
+        for (i, src) in wgsl.into_iter().filter(|s| is_wgsl(s)).enumerate() {
             fs::write(dir.join(format!("{name}-{i}.wgsl")), src).expect("writable directory");
             written += 1;
+        }
+        // The stage a test reads its GLSL as is in its code, so each is written for all three.
+        for (i, src) in glsl.into_iter().enumerate() {
+            for stage in ["vert", "frag", "comp"] {
+                fs::write(dir.join(format!("{name}-{i}.{stage}")), &src).expect("writable directory");
+                written += 1;
+            }
         }
     }
     println!("{written} cases");
