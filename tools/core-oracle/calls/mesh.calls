@@ -1,0 +1,1131 @@
+# Mesh shader draws: wgpu's own validation tests of them in mesh_shader.rs, then every way to draw and each limit.
+instance
+adapter
+device Feature experimental features=EXPERIMENTAL_MESH_SHADER|MULTIVIEW|SELECTIVE_MULTIVIEW limits=max_task_workgroup_total_count:4194304,max_task_workgroups_per_dimension:256,max_mesh_output_vertices:256,max_mesh_output_primitives:256,max_mesh_output_layers:8,max_mesh_multiview_view_count:4,max_multiview_view_count:4,max_task_payload_size:16384,max_task_invocations_per_workgroup:128,max_task_invocations_per_dimension:128,max_mesh_invocations_per_workgroup:128,max_mesh_invocations_per_dimension:128,max_mesh_workgroup_total_count:4194304,max_mesh_workgroups_per_dimension:256
+shader SM <<
+enable wgpu_mesh_shader;
+struct VertexOutput { @builtin(position) position: vec4<f32>, }
+struct PrimitiveOutput { @builtin(triangle_indices) indices: vec3<u32>, }
+struct MeshOutput {
+    @builtin(vertices) vertices: array<VertexOutput, 3>,
+    @builtin(primitives) primitives: array<PrimitiveOutput, 1>,
+    @builtin(vertex_count) vertex_count: u32,
+    @builtin(primitive_count) primitive_count: u32,
+}
+var<workgroup> mesh_output: MeshOutput;
+@mesh(mesh_output) @workgroup_size(1) fn ms_main() { mesh_output.vertex_count = 3; mesh_output.primitive_count = 1; mesh_output.primitives[0].indices = vec3<u32>(0, 1, 2); }
+@vertex fn vs() -> @builtin(position) vec4f { return vec4f(0.0); }
+.
+pipelinelayout PL
+render RP mmodule=SM mentry=ms_main depth=depth32float depthwrite=true depthcompare=Always layout=PL multiview=3
+texture ZT size=4x4x2 format=depth32float usage=RENDER_ATTACHMENT
+view ZV ZT dim=D2Array
+buffer IB size=64 usage=INDIRECT
+encoder E1
+E1.render P1 colors= depth=ZV/clear:1/store/rw/-/-/rw multiview=3
+P1.pipeline RP
+P1.drawmesh 1 1 1
+P1.end
+finish E1 C1
+encoder E2
+E2.render P2 colors= depth=ZV/clear:1/store/rw/-/-/rw multiview=3
+P2.pipeline RP
+P2.indirect DrawMeshTasks IB 0
+P2.end
+finish E2 C2
+encoder E3
+E3.render P3 colors= depth=ZV/clear:1/store/rw/-/-/rw multiview=3
+P3.pipeline RP
+P3.multi DrawMeshTasks IB 0 2
+P3.end
+finish E3 C3
+device Below experimental features=EXPERIMENTAL_MESH_SHADER|MULTIVIEW|SELECTIVE_MULTIVIEW|EXPERIMENTAL_MESH_SHADER_MULTIVIEW limits=max_task_workgroup_total_count:4194304,max_task_workgroups_per_dimension:256,max_mesh_output_vertices:256,max_mesh_output_primitives:256,max_mesh_output_layers:8,max_mesh_multiview_view_count:2,max_multiview_view_count:4,max_task_payload_size:16384,max_task_invocations_per_workgroup:128,max_task_invocations_per_dimension:128,max_mesh_invocations_per_workgroup:128,max_mesh_invocations_per_dimension:128,max_mesh_workgroup_total_count:4194304,max_mesh_workgroups_per_dimension:256
+shader SM <<
+enable wgpu_mesh_shader;
+struct VertexOutput { @builtin(position) position: vec4<f32>, }
+struct PrimitiveOutput { @builtin(triangle_indices) indices: vec3<u32>, }
+struct MeshOutput {
+    @builtin(vertices) vertices: array<VertexOutput, 3>,
+    @builtin(primitives) primitives: array<PrimitiveOutput, 1>,
+    @builtin(vertex_count) vertex_count: u32,
+    @builtin(primitive_count) primitive_count: u32,
+}
+var<workgroup> mesh_output: MeshOutput;
+@mesh(mesh_output) @workgroup_size(1) fn ms_main() { mesh_output.vertex_count = 3; mesh_output.primitive_count = 1; mesh_output.primitives[0].indices = vec3<u32>(0, 1, 2); }
+@vertex fn vs() -> @builtin(position) vec4f { return vec4f(0.0); }
+.
+pipelinelayout PL
+render RP mmodule=SM mentry=ms_main depth=depth32float depthwrite=true depthcompare=Always layout=PL multiview=3
+texture ZT size=4x4x2 format=depth32float usage=RENDER_ATTACHMENT
+view ZV ZT dim=D2Array
+buffer IB size=64 usage=INDIRECT
+encoder E4
+E4.render P4 colors= depth=ZV/clear:1/store/rw/-/-/rw multiview=3
+P4.pipeline RP
+P4.drawmesh 1 1 1
+P4.end
+finish E4 C4
+encoder E5
+E5.render P5 colors= depth=ZV/clear:1/store/rw/-/-/rw multiview=3
+P5.pipeline RP
+P5.indirect DrawMeshTasks IB 0
+P5.end
+finish E5 C5
+encoder E6
+E6.render P6 colors= depth=ZV/clear:1/store/rw/-/-/rw multiview=3
+P6.pipeline RP
+P6.multi DrawMeshTasks IB 0 2
+P6.end
+finish E6 C6
+device At experimental features=EXPERIMENTAL_MESH_SHADER|MULTIVIEW|SELECTIVE_MULTIVIEW|EXPERIMENTAL_MESH_SHADER_MULTIVIEW limits=max_task_workgroup_total_count:4194304,max_task_workgroups_per_dimension:256,max_mesh_output_vertices:256,max_mesh_output_primitives:256,max_mesh_output_layers:8,max_mesh_multiview_view_count:2,max_multiview_view_count:4,max_task_payload_size:16384,max_task_invocations_per_workgroup:128,max_task_invocations_per_dimension:128,max_mesh_invocations_per_workgroup:128,max_mesh_invocations_per_dimension:128,max_mesh_workgroup_total_count:4194304,max_mesh_workgroups_per_dimension:256
+shader SM <<
+enable wgpu_mesh_shader;
+struct VertexOutput { @builtin(position) position: vec4<f32>, }
+struct PrimitiveOutput { @builtin(triangle_indices) indices: vec3<u32>, }
+struct MeshOutput {
+    @builtin(vertices) vertices: array<VertexOutput, 3>,
+    @builtin(primitives) primitives: array<PrimitiveOutput, 1>,
+    @builtin(vertex_count) vertex_count: u32,
+    @builtin(primitive_count) primitive_count: u32,
+}
+var<workgroup> mesh_output: MeshOutput;
+@mesh(mesh_output) @workgroup_size(1) fn ms_main() { mesh_output.vertex_count = 3; mesh_output.primitive_count = 1; mesh_output.primitives[0].indices = vec3<u32>(0, 1, 2); }
+@vertex fn vs() -> @builtin(position) vec4f { return vec4f(0.0); }
+.
+pipelinelayout PL
+render RP mmodule=SM mentry=ms_main depth=depth32float depthwrite=true depthcompare=Always layout=PL multiview=7
+texture ZT size=4x4x3 format=depth32float usage=RENDER_ATTACHMENT
+view ZV ZT dim=D2Array
+buffer IB size=64 usage=INDIRECT
+encoder E7
+E7.render P7 colors= depth=ZV/clear:1/store/rw/-/-/rw multiview=7
+P7.pipeline RP
+P7.drawmesh 1 1 1
+P7.end
+finish E7 C7
+encoder E8
+E8.render P8 colors= depth=ZV/clear:1/store/rw/-/-/rw multiview=7
+P8.pipeline RP
+P8.indirect DrawMeshTasks IB 0
+P8.end
+finish E8 C8
+encoder E9
+E9.render P9 colors= depth=ZV/clear:1/store/rw/-/-/rw multiview=7
+P9.pipeline RP
+P9.multi DrawMeshTasks IB 0 2
+P9.end
+finish E9 C9
+device Selective experimental features=EXPERIMENTAL_MESH_SHADER|MULTIVIEW|SELECTIVE_MULTIVIEW|EXPERIMENTAL_MESH_SHADER_MULTIVIEW limits=max_task_workgroup_total_count:4194304,max_task_workgroups_per_dimension:256,max_mesh_output_vertices:256,max_mesh_output_primitives:256,max_mesh_output_layers:8,max_mesh_multiview_view_count:2,max_multiview_view_count:4,max_task_payload_size:16384,max_task_invocations_per_workgroup:128,max_task_invocations_per_dimension:128,max_mesh_invocations_per_workgroup:128,max_mesh_invocations_per_dimension:128,max_mesh_workgroup_total_count:4194304,max_mesh_workgroups_per_dimension:256
+shader SM <<
+enable wgpu_mesh_shader;
+struct VertexOutput { @builtin(position) position: vec4<f32>, }
+struct PrimitiveOutput { @builtin(triangle_indices) indices: vec3<u32>, }
+struct MeshOutput {
+    @builtin(vertices) vertices: array<VertexOutput, 3>,
+    @builtin(primitives) primitives: array<PrimitiveOutput, 1>,
+    @builtin(vertex_count) vertex_count: u32,
+    @builtin(primitive_count) primitive_count: u32,
+}
+var<workgroup> mesh_output: MeshOutput;
+@mesh(mesh_output) @workgroup_size(1) fn ms_main() { mesh_output.vertex_count = 3; mesh_output.primitive_count = 1; mesh_output.primitives[0].indices = vec3<u32>(0, 1, 2); }
+@vertex fn vs() -> @builtin(position) vec4f { return vec4f(0.0); }
+.
+pipelinelayout PL
+render RP mmodule=SM mentry=ms_main depth=depth32float depthwrite=true depthcompare=Always layout=PL multiview=4
+texture ZT size=4x4x3 format=depth32float usage=RENDER_ATTACHMENT
+view ZV ZT dim=D2Array
+buffer IB size=64 usage=INDIRECT
+encoder E10
+E10.render P10 colors= depth=ZV/clear:1/store/rw/-/-/rw multiview=4
+P10.pipeline RP
+P10.drawmesh 1 1 1
+P10.end
+finish E10 C10
+encoder E11
+E11.render P11 colors= depth=ZV/clear:1/store/rw/-/-/rw multiview=4
+P11.pipeline RP
+P11.indirect DrawMeshTasks IB 0
+P11.end
+finish E11 C11
+encoder E12
+E12.render P12 colors= depth=ZV/clear:1/store/rw/-/-/rw multiview=4
+P12.pipeline RP
+P12.multi DrawMeshTasks IB 0 2
+P12.end
+finish E12 C12
+device Plain experimental features=EXPERIMENTAL_MESH_SHADER|MULTIVIEW|SELECTIVE_MULTIVIEW|EXPERIMENTAL_MESH_SHADER_MULTIVIEW limits=max_task_workgroup_total_count:4194304,max_task_workgroups_per_dimension:256,max_mesh_output_vertices:256,max_mesh_output_primitives:256,max_mesh_output_layers:8,max_mesh_multiview_view_count:4,max_multiview_view_count:4,max_task_payload_size:16384,max_task_invocations_per_workgroup:128,max_task_invocations_per_dimension:128,max_mesh_invocations_per_workgroup:128,max_mesh_invocations_per_dimension:128,max_mesh_workgroup_total_count:4194304,max_mesh_workgroups_per_dimension:256
+shader SM <<
+enable wgpu_mesh_shader;
+struct VertexOutput { @builtin(position) position: vec4<f32>, }
+struct PrimitiveOutput { @builtin(triangle_indices) indices: vec3<u32>, }
+struct MeshOutput {
+    @builtin(vertices) vertices: array<VertexOutput, 3>,
+    @builtin(primitives) primitives: array<PrimitiveOutput, 1>,
+    @builtin(vertex_count) vertex_count: u32,
+    @builtin(primitive_count) primitive_count: u32,
+}
+var<workgroup> mesh_output: MeshOutput;
+@mesh(mesh_output) @workgroup_size(1) fn ms_main() { mesh_output.vertex_count = 3; mesh_output.primitive_count = 1; mesh_output.primitives[0].indices = vec3<u32>(0, 1, 2); }
+@vertex fn vs() -> @builtin(position) vec4f { return vec4f(0.0); }
+.
+pipelinelayout PL
+render RP mmodule=SM mentry=ms_main depth=depth32float depthwrite=true depthcompare=Always layout=PL
+render RV vmodule=SM ventry=vs depth=depth32float depthwrite=true depthcompare=Always layout=PL
+texture ZT size=4x4x1 format=depth32float usage=RENDER_ATTACHMENT
+view ZV ZT
+buffer IB size=64 usage=INDIRECT
+buffer NB size=64 usage=VERTEX
+encoder E13
+E13.render P13 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P13.pipeline RP
+P13.drawmesh 1 1 1
+P13.end
+finish E13 C13
+encoder E14
+E14.render P14 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P14.pipeline RP
+P14.drawmesh 0 0 0
+P14.end
+finish E14 C14
+encoder E15
+E15.render P15 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P15.pipeline RP
+P15.drawmesh 256 1 1
+P15.end
+finish E15 C15
+encoder E16
+E16.render P16 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P16.pipeline RP
+P16.drawmesh 257 1 1
+P16.end
+finish E16 C16
+encoder E17
+E17.render P17 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P17.pipeline RP
+P17.drawmesh 1 257 1
+P17.end
+finish E17 C17
+encoder E18
+E18.render P18 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P18.pipeline RP
+P18.drawmesh 1 1 257
+P18.end
+finish E18 C18
+encoder E19
+E19.render P19 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P19.pipeline RP
+P19.drawmesh 256 256 256
+P19.end
+finish E19 C19
+encoder E20
+E20.render P20 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P20.pipeline RP
+P20.drawmesh 32 32 1
+P20.end
+finish E20 C20
+encoder E21
+E21.render P21 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P21.pipeline RP
+P21.drawmesh 32 32 2
+P21.end
+finish E21 C21
+encoder E22
+E22.render P22 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P22.pipeline RP
+P22.drawmesh 4294967295 4294967295 4294967295
+P22.end
+finish E22 C22
+encoder E23
+E23.render P23 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P23.pipeline RP
+P23.indirect DrawMeshTasks IB 0
+P23.end
+finish E23 C23
+encoder E24
+E24.render P24 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P24.pipeline RP
+P24.indirect DrawMeshTasks IB 52
+P24.end
+finish E24 C24
+encoder E25
+E25.render P25 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P25.pipeline RP
+P25.indirect DrawMeshTasks IB 56
+P25.end
+finish E25 C25
+encoder E26
+E26.render P26 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P26.pipeline RP
+P26.indirect DrawMeshTasks IB 2
+P26.end
+finish E26 C26
+encoder E27
+E27.render P27 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P27.pipeline RP
+P27.indirect DrawMeshTasks NB 0
+P27.end
+finish E27 C27
+encoder E28
+E28.render P28 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P28.pipeline RP
+P28.multi DrawMeshTasks IB 0 5
+P28.end
+finish E28 C28
+encoder E29
+E29.render P29 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P29.pipeline RP
+P29.multi DrawMeshTasks IB 4 5
+P29.end
+finish E29 C29
+encoder E30
+E30.render P30 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P30.pipeline RP
+P30.multi DrawMeshTasks IB 8 5
+P30.end
+finish E30 C30
+encoder E31
+E31.render P31 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P31.pipeline RP
+P31.multi DrawMeshTasks IB 0 0
+P31.end
+finish E31 C31
+encoder E32
+E32.render P32 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P32.pipeline RP
+P32.counted DrawMeshTasks IB 0 IB 60 5
+P32.end
+finish E32 C32
+encoder E33
+E33.render P33 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P33.pipeline RP
+P33.counted DrawMeshTasks IB 0 IB 64 5
+P33.end
+finish E33 C33
+encoder E34
+E34.render P34 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P34.pipeline RP
+P34.counted DrawMeshTasks IB 0 IB 2 1
+P34.end
+finish E34 C34
+encoder E35
+E35.render P35 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P35.pipeline RP
+P35.counted DrawMeshTasks IB 0 NB 0 1
+P35.end
+finish E35 C35
+encoder E36
+E36.render P36 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P36.pipeline RP
+P36.counted DrawMeshTasks IB 0 IB 0 9
+P36.end
+finish E36 C36
+encoder E37
+E37.render P37 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P37.pipeline RP
+P37.draw 3 1 0 0
+P37.end
+finish E37 C37
+encoder E38
+E38.render P38 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P38.pipeline RP
+P38.indirect Draw IB 0
+P38.end
+finish E38 C38
+encoder E39
+E39.render P39 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P39.pipeline RV
+P39.drawmesh 1 1 1
+P39.end
+finish E39 C39
+encoder E40
+E40.render P40 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P40.pipeline RV
+P40.drawmesh 0 0 0
+P40.end
+finish E40 C40
+encoder E41
+E41.render P41 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P41.pipeline RV
+P41.drawmesh 256 1 1
+P41.end
+finish E41 C41
+encoder E42
+E42.render P42 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P42.pipeline RV
+P42.drawmesh 257 1 1
+P42.end
+finish E42 C42
+encoder E43
+E43.render P43 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P43.pipeline RV
+P43.drawmesh 1 257 1
+P43.end
+finish E43 C43
+encoder E44
+E44.render P44 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P44.pipeline RV
+P44.drawmesh 1 1 257
+P44.end
+finish E44 C44
+encoder E45
+E45.render P45 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P45.pipeline RV
+P45.drawmesh 256 256 256
+P45.end
+finish E45 C45
+encoder E46
+E46.render P46 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P46.pipeline RV
+P46.drawmesh 32 32 1
+P46.end
+finish E46 C46
+encoder E47
+E47.render P47 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P47.pipeline RV
+P47.drawmesh 32 32 2
+P47.end
+finish E47 C47
+encoder E48
+E48.render P48 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P48.pipeline RV
+P48.drawmesh 4294967295 4294967295 4294967295
+P48.end
+finish E48 C48
+encoder E49
+E49.render P49 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P49.pipeline RV
+P49.indirect DrawMeshTasks IB 0
+P49.end
+finish E49 C49
+encoder E50
+E50.render P50 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P50.pipeline RV
+P50.indirect DrawMeshTasks IB 52
+P50.end
+finish E50 C50
+encoder E51
+E51.render P51 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P51.pipeline RV
+P51.indirect DrawMeshTasks IB 56
+P51.end
+finish E51 C51
+encoder E52
+E52.render P52 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P52.pipeline RV
+P52.indirect DrawMeshTasks IB 2
+P52.end
+finish E52 C52
+encoder E53
+E53.render P53 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P53.pipeline RV
+P53.indirect DrawMeshTasks NB 0
+P53.end
+finish E53 C53
+encoder E54
+E54.render P54 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P54.pipeline RV
+P54.multi DrawMeshTasks IB 0 5
+P54.end
+finish E54 C54
+encoder E55
+E55.render P55 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P55.pipeline RV
+P55.multi DrawMeshTasks IB 4 5
+P55.end
+finish E55 C55
+encoder E56
+E56.render P56 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P56.pipeline RV
+P56.multi DrawMeshTasks IB 8 5
+P56.end
+finish E56 C56
+encoder E57
+E57.render P57 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P57.pipeline RV
+P57.multi DrawMeshTasks IB 0 0
+P57.end
+finish E57 C57
+encoder E58
+E58.render P58 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P58.pipeline RV
+P58.counted DrawMeshTasks IB 0 IB 60 5
+P58.end
+finish E58 C58
+encoder E59
+E59.render P59 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P59.pipeline RV
+P59.counted DrawMeshTasks IB 0 IB 64 5
+P59.end
+finish E59 C59
+encoder E60
+E60.render P60 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P60.pipeline RV
+P60.counted DrawMeshTasks IB 0 IB 2 1
+P60.end
+finish E60 C60
+encoder E61
+E61.render P61 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P61.pipeline RV
+P61.counted DrawMeshTasks IB 0 NB 0 1
+P61.end
+finish E61 C61
+encoder E62
+E62.render P62 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P62.pipeline RV
+P62.counted DrawMeshTasks IB 0 IB 0 9
+P62.end
+finish E62 C62
+encoder E63
+E63.render P63 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P63.pipeline RV
+P63.draw 3 1 0 0
+P63.end
+finish E63 C63
+encoder E64
+E64.render P64 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P64.pipeline RV
+P64.indirect Draw IB 0
+P64.end
+finish E64 C64
+encoder E65
+E65.render P65 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P65.drawmesh 1 1 1
+P65.end
+finish E65 C65
+encoder E66
+E66.render P66 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P66.drawmesh 0 0 0
+P66.end
+finish E66 C66
+encoder E67
+E67.render P67 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P67.drawmesh 256 1 1
+P67.end
+finish E67 C67
+encoder E68
+E68.render P68 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P68.drawmesh 257 1 1
+P68.end
+finish E68 C68
+encoder E69
+E69.render P69 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P69.drawmesh 1 257 1
+P69.end
+finish E69 C69
+encoder E70
+E70.render P70 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P70.drawmesh 1 1 257
+P70.end
+finish E70 C70
+encoder E71
+E71.render P71 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P71.drawmesh 256 256 256
+P71.end
+finish E71 C71
+encoder E72
+E72.render P72 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P72.drawmesh 32 32 1
+P72.end
+finish E72 C72
+encoder E73
+E73.render P73 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P73.drawmesh 32 32 2
+P73.end
+finish E73 C73
+encoder E74
+E74.render P74 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P74.drawmesh 4294967295 4294967295 4294967295
+P74.end
+finish E74 C74
+encoder E75
+E75.render P75 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P75.indirect DrawMeshTasks IB 0
+P75.end
+finish E75 C75
+encoder E76
+E76.render P76 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P76.indirect DrawMeshTasks IB 52
+P76.end
+finish E76 C76
+encoder E77
+E77.render P77 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P77.indirect DrawMeshTasks IB 56
+P77.end
+finish E77 C77
+encoder E78
+E78.render P78 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P78.indirect DrawMeshTasks IB 2
+P78.end
+finish E78 C78
+encoder E79
+E79.render P79 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P79.indirect DrawMeshTasks NB 0
+P79.end
+finish E79 C79
+encoder E80
+E80.render P80 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P80.multi DrawMeshTasks IB 0 5
+P80.end
+finish E80 C80
+encoder E81
+E81.render P81 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P81.multi DrawMeshTasks IB 4 5
+P81.end
+finish E81 C81
+encoder E82
+E82.render P82 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P82.multi DrawMeshTasks IB 8 5
+P82.end
+finish E82 C82
+encoder E83
+E83.render P83 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P83.multi DrawMeshTasks IB 0 0
+P83.end
+finish E83 C83
+encoder E84
+E84.render P84 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P84.counted DrawMeshTasks IB 0 IB 60 5
+P84.end
+finish E84 C84
+encoder E85
+E85.render P85 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P85.counted DrawMeshTasks IB 0 IB 64 5
+P85.end
+finish E85 C85
+encoder E86
+E86.render P86 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P86.counted DrawMeshTasks IB 0 IB 2 1
+P86.end
+finish E86 C86
+encoder E87
+E87.render P87 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P87.counted DrawMeshTasks IB 0 NB 0 1
+P87.end
+finish E87 C87
+encoder E88
+E88.render P88 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P88.counted DrawMeshTasks IB 0 IB 0 9
+P88.end
+finish E88 C88
+encoder E89
+E89.render P89 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P89.draw 3 1 0 0
+P89.end
+finish E89 C89
+encoder E90
+E90.render P90 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P90.indirect Draw IB 0
+P90.end
+finish E90 C90
+bundle B91 colors= depth=depth32float/rw/ro
+B91.pipeline RP
+B91.draw 3 1 0 0
+B91.finish D91
+bundle B92 colors= depth=depth32float/rw/ro
+B92.pipeline RP
+B92.finish D92
+encoder E93
+E93.render P93 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P93.pipeline RP
+P93.bundles D92
+P93.drawmesh 1 1 1
+P93.end
+finish E93 C93
+encoder E94
+E94.render P94 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P94.pipeline RP
+P94.drawmesh 1 2 3
+P94.indirect DrawMeshTasks IB 0
+P94.multi DrawMeshTasks IB 0 2
+P94.end
+finish E94 C94
+submit C94
+poll wait
+device Small experimental features=EXPERIMENTAL_MESH_SHADER|MULTIVIEW|SELECTIVE_MULTIVIEW|EXPERIMENTAL_MESH_SHADER_MULTIVIEW|MULTI_DRAW_INDIRECT_COUNT limits=max_task_workgroup_total_count:4194304,max_task_workgroups_per_dimension:256,max_mesh_output_vertices:256,max_mesh_output_primitives:256,max_mesh_output_layers:8,max_mesh_multiview_view_count:4,max_multiview_view_count:4,max_task_payload_size:16384,max_task_invocations_per_workgroup:128,max_task_invocations_per_dimension:128,max_mesh_invocations_per_workgroup:128,max_mesh_invocations_per_dimension:128,max_mesh_workgroup_total_count:1024,max_mesh_workgroups_per_dimension:256
+shader SM <<
+enable wgpu_mesh_shader;
+struct VertexOutput { @builtin(position) position: vec4<f32>, }
+struct PrimitiveOutput { @builtin(triangle_indices) indices: vec3<u32>, }
+struct MeshOutput {
+    @builtin(vertices) vertices: array<VertexOutput, 3>,
+    @builtin(primitives) primitives: array<PrimitiveOutput, 1>,
+    @builtin(vertex_count) vertex_count: u32,
+    @builtin(primitive_count) primitive_count: u32,
+}
+var<workgroup> mesh_output: MeshOutput;
+@mesh(mesh_output) @workgroup_size(1) fn ms_main() { mesh_output.vertex_count = 3; mesh_output.primitive_count = 1; mesh_output.primitives[0].indices = vec3<u32>(0, 1, 2); }
+@vertex fn vs() -> @builtin(position) vec4f { return vec4f(0.0); }
+.
+pipelinelayout PL
+render RP mmodule=SM mentry=ms_main depth=depth32float depthwrite=true depthcompare=Always layout=PL
+render RV vmodule=SM ventry=vs depth=depth32float depthwrite=true depthcompare=Always layout=PL
+texture ZT size=4x4x1 format=depth32float usage=RENDER_ATTACHMENT
+view ZV ZT
+buffer IB size=64 usage=INDIRECT
+buffer NB size=64 usage=VERTEX
+encoder E95
+E95.render P95 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P95.pipeline RP
+P95.drawmesh 1 1 1
+P95.end
+finish E95 C95
+encoder E96
+E96.render P96 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P96.pipeline RP
+P96.drawmesh 0 0 0
+P96.end
+finish E96 C96
+encoder E97
+E97.render P97 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P97.pipeline RP
+P97.drawmesh 256 1 1
+P97.end
+finish E97 C97
+encoder E98
+E98.render P98 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P98.pipeline RP
+P98.drawmesh 257 1 1
+P98.end
+finish E98 C98
+encoder E99
+E99.render P99 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P99.pipeline RP
+P99.drawmesh 1 257 1
+P99.end
+finish E99 C99
+encoder E100
+E100.render P100 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P100.pipeline RP
+P100.drawmesh 1 1 257
+P100.end
+finish E100 C100
+encoder E101
+E101.render P101 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P101.pipeline RP
+P101.drawmesh 256 256 256
+P101.end
+finish E101 C101
+encoder E102
+E102.render P102 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P102.pipeline RP
+P102.drawmesh 32 32 1
+P102.end
+finish E102 C102
+encoder E103
+E103.render P103 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P103.pipeline RP
+P103.drawmesh 32 32 2
+P103.end
+finish E103 C103
+encoder E104
+E104.render P104 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P104.pipeline RP
+P104.drawmesh 4294967295 4294967295 4294967295
+P104.end
+finish E104 C104
+encoder E105
+E105.render P105 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P105.pipeline RP
+P105.indirect DrawMeshTasks IB 0
+P105.end
+finish E105 C105
+encoder E106
+E106.render P106 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P106.pipeline RP
+P106.indirect DrawMeshTasks IB 52
+P106.end
+finish E106 C106
+encoder E107
+E107.render P107 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P107.pipeline RP
+P107.indirect DrawMeshTasks IB 56
+P107.end
+finish E107 C107
+encoder E108
+E108.render P108 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P108.pipeline RP
+P108.indirect DrawMeshTasks IB 2
+P108.end
+finish E108 C108
+encoder E109
+E109.render P109 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P109.pipeline RP
+P109.indirect DrawMeshTasks NB 0
+P109.end
+finish E109 C109
+encoder E110
+E110.render P110 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P110.pipeline RP
+P110.multi DrawMeshTasks IB 0 5
+P110.end
+finish E110 C110
+encoder E111
+E111.render P111 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P111.pipeline RP
+P111.multi DrawMeshTasks IB 4 5
+P111.end
+finish E111 C111
+encoder E112
+E112.render P112 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P112.pipeline RP
+P112.multi DrawMeshTasks IB 8 5
+P112.end
+finish E112 C112
+encoder E113
+E113.render P113 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P113.pipeline RP
+P113.multi DrawMeshTasks IB 0 0
+P113.end
+finish E113 C113
+encoder E114
+E114.render P114 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P114.pipeline RP
+P114.counted DrawMeshTasks IB 0 IB 60 5
+P114.end
+finish E114 C114
+encoder E115
+E115.render P115 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P115.pipeline RP
+P115.counted DrawMeshTasks IB 0 IB 64 5
+P115.end
+finish E115 C115
+encoder E116
+E116.render P116 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P116.pipeline RP
+P116.counted DrawMeshTasks IB 0 IB 2 1
+P116.end
+finish E116 C116
+encoder E117
+E117.render P117 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P117.pipeline RP
+P117.counted DrawMeshTasks IB 0 NB 0 1
+P117.end
+finish E117 C117
+encoder E118
+E118.render P118 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P118.pipeline RP
+P118.counted DrawMeshTasks IB 0 IB 0 9
+P118.end
+finish E118 C118
+encoder E119
+E119.render P119 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P119.pipeline RP
+P119.draw 3 1 0 0
+P119.end
+finish E119 C119
+encoder E120
+E120.render P120 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P120.pipeline RP
+P120.indirect Draw IB 0
+P120.end
+finish E120 C120
+encoder E121
+E121.render P121 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P121.pipeline RV
+P121.drawmesh 1 1 1
+P121.end
+finish E121 C121
+encoder E122
+E122.render P122 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P122.pipeline RV
+P122.drawmesh 0 0 0
+P122.end
+finish E122 C122
+encoder E123
+E123.render P123 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P123.pipeline RV
+P123.drawmesh 256 1 1
+P123.end
+finish E123 C123
+encoder E124
+E124.render P124 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P124.pipeline RV
+P124.drawmesh 257 1 1
+P124.end
+finish E124 C124
+encoder E125
+E125.render P125 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P125.pipeline RV
+P125.drawmesh 1 257 1
+P125.end
+finish E125 C125
+encoder E126
+E126.render P126 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P126.pipeline RV
+P126.drawmesh 1 1 257
+P126.end
+finish E126 C126
+encoder E127
+E127.render P127 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P127.pipeline RV
+P127.drawmesh 256 256 256
+P127.end
+finish E127 C127
+encoder E128
+E128.render P128 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P128.pipeline RV
+P128.drawmesh 32 32 1
+P128.end
+finish E128 C128
+encoder E129
+E129.render P129 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P129.pipeline RV
+P129.drawmesh 32 32 2
+P129.end
+finish E129 C129
+encoder E130
+E130.render P130 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P130.pipeline RV
+P130.drawmesh 4294967295 4294967295 4294967295
+P130.end
+finish E130 C130
+encoder E131
+E131.render P131 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P131.pipeline RV
+P131.indirect DrawMeshTasks IB 0
+P131.end
+finish E131 C131
+encoder E132
+E132.render P132 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P132.pipeline RV
+P132.indirect DrawMeshTasks IB 52
+P132.end
+finish E132 C132
+encoder E133
+E133.render P133 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P133.pipeline RV
+P133.indirect DrawMeshTasks IB 56
+P133.end
+finish E133 C133
+encoder E134
+E134.render P134 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P134.pipeline RV
+P134.indirect DrawMeshTasks IB 2
+P134.end
+finish E134 C134
+encoder E135
+E135.render P135 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P135.pipeline RV
+P135.indirect DrawMeshTasks NB 0
+P135.end
+finish E135 C135
+encoder E136
+E136.render P136 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P136.pipeline RV
+P136.multi DrawMeshTasks IB 0 5
+P136.end
+finish E136 C136
+encoder E137
+E137.render P137 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P137.pipeline RV
+P137.multi DrawMeshTasks IB 4 5
+P137.end
+finish E137 C137
+encoder E138
+E138.render P138 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P138.pipeline RV
+P138.multi DrawMeshTasks IB 8 5
+P138.end
+finish E138 C138
+encoder E139
+E139.render P139 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P139.pipeline RV
+P139.multi DrawMeshTasks IB 0 0
+P139.end
+finish E139 C139
+encoder E140
+E140.render P140 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P140.pipeline RV
+P140.counted DrawMeshTasks IB 0 IB 60 5
+P140.end
+finish E140 C140
+encoder E141
+E141.render P141 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P141.pipeline RV
+P141.counted DrawMeshTasks IB 0 IB 64 5
+P141.end
+finish E141 C141
+encoder E142
+E142.render P142 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P142.pipeline RV
+P142.counted DrawMeshTasks IB 0 IB 2 1
+P142.end
+finish E142 C142
+encoder E143
+E143.render P143 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P143.pipeline RV
+P143.counted DrawMeshTasks IB 0 NB 0 1
+P143.end
+finish E143 C143
+encoder E144
+E144.render P144 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P144.pipeline RV
+P144.counted DrawMeshTasks IB 0 IB 0 9
+P144.end
+finish E144 C144
+encoder E145
+E145.render P145 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P145.pipeline RV
+P145.draw 3 1 0 0
+P145.end
+finish E145 C145
+encoder E146
+E146.render P146 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P146.pipeline RV
+P146.indirect Draw IB 0
+P146.end
+finish E146 C146
+encoder E147
+E147.render P147 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P147.drawmesh 1 1 1
+P147.end
+finish E147 C147
+encoder E148
+E148.render P148 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P148.drawmesh 0 0 0
+P148.end
+finish E148 C148
+encoder E149
+E149.render P149 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P149.drawmesh 256 1 1
+P149.end
+finish E149 C149
+encoder E150
+E150.render P150 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P150.drawmesh 257 1 1
+P150.end
+finish E150 C150
+encoder E151
+E151.render P151 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P151.drawmesh 1 257 1
+P151.end
+finish E151 C151
+encoder E152
+E152.render P152 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P152.drawmesh 1 1 257
+P152.end
+finish E152 C152
+encoder E153
+E153.render P153 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P153.drawmesh 256 256 256
+P153.end
+finish E153 C153
+encoder E154
+E154.render P154 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P154.drawmesh 32 32 1
+P154.end
+finish E154 C154
+encoder E155
+E155.render P155 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P155.drawmesh 32 32 2
+P155.end
+finish E155 C155
+encoder E156
+E156.render P156 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P156.drawmesh 4294967295 4294967295 4294967295
+P156.end
+finish E156 C156
+encoder E157
+E157.render P157 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P157.indirect DrawMeshTasks IB 0
+P157.end
+finish E157 C157
+encoder E158
+E158.render P158 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P158.indirect DrawMeshTasks IB 52
+P158.end
+finish E158 C158
+encoder E159
+E159.render P159 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P159.indirect DrawMeshTasks IB 56
+P159.end
+finish E159 C159
+encoder E160
+E160.render P160 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P160.indirect DrawMeshTasks IB 2
+P160.end
+finish E160 C160
+encoder E161
+E161.render P161 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P161.indirect DrawMeshTasks NB 0
+P161.end
+finish E161 C161
+encoder E162
+E162.render P162 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P162.multi DrawMeshTasks IB 0 5
+P162.end
+finish E162 C162
+encoder E163
+E163.render P163 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P163.multi DrawMeshTasks IB 4 5
+P163.end
+finish E163 C163
+encoder E164
+E164.render P164 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P164.multi DrawMeshTasks IB 8 5
+P164.end
+finish E164 C164
+encoder E165
+E165.render P165 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P165.multi DrawMeshTasks IB 0 0
+P165.end
+finish E165 C165
+encoder E166
+E166.render P166 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P166.counted DrawMeshTasks IB 0 IB 60 5
+P166.end
+finish E166 C166
+encoder E167
+E167.render P167 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P167.counted DrawMeshTasks IB 0 IB 64 5
+P167.end
+finish E167 C167
+encoder E168
+E168.render P168 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P168.counted DrawMeshTasks IB 0 IB 2 1
+P168.end
+finish E168 C168
+encoder E169
+E169.render P169 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P169.counted DrawMeshTasks IB 0 NB 0 1
+P169.end
+finish E169 C169
+encoder E170
+E170.render P170 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P170.counted DrawMeshTasks IB 0 IB 0 9
+P170.end
+finish E170 C170
+encoder E171
+E171.render P171 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P171.draw 3 1 0 0
+P171.end
+finish E171 C171
+encoder E172
+E172.render P172 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P172.indirect Draw IB 0
+P172.end
+finish E172 C172
+bundle B173 colors= depth=depth32float/rw/ro
+B173.pipeline RP
+B173.draw 3 1 0 0
+B173.finish D173
+bundle B174 colors= depth=depth32float/rw/ro
+B174.pipeline RP
+B174.finish D174
+encoder E175
+E175.render P175 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P175.pipeline RP
+P175.bundles D174
+P175.drawmesh 1 1 1
+P175.end
+finish E175 C175
+encoder E176
+E176.render P176 colors= depth=ZV/clear:1/store/rw/-/-/rw
+P176.pipeline RP
+P176.drawmesh 1 2 3
+P176.indirect DrawMeshTasks IB 0
+P176.multi DrawMeshTasks IB 0 2
+P176.end
+finish E176 C176
+submit C176
+poll wait

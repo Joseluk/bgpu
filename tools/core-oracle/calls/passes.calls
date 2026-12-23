@@ -1,0 +1,1980 @@
+# What wgpu's own validation tests check of render passes and bundles, and the errors no other file reaches.
+# render_bundle.rs, debug_group_balance and invalid_bundle_rejected_by_pass
+instance
+adapter
+device dev
+texture CT size=4x4x1 format=rgba8unorm usage=RENDER_ATTACHMENT
+view CV CT
+bundle B1 colors=rgba8unorm
+B1.finish D1
+encoder E2
+E2.render P2 colors=CV/clear/store
+P2.push independent
+P2.bundles D1
+P2.pop
+P2.end
+finish E2 C2
+encoder E3
+E3.render P3 colors=CV/clear/store
+P3.end
+finish E3 C3
+bundle B4 colors=rgba8unorm
+B4.marker here
+B4.finish D4
+encoder E5
+E5.render P5 colors=CV/clear/store
+P5.push independent
+P5.bundles D4
+P5.pop
+P5.end
+finish E5 C5
+encoder E6
+E6.render P6 colors=CV/clear/store
+P6.marker here
+P6.end
+finish E6 C6
+bundle B7 colors=rgba8unorm
+B7.push group
+B7.pop
+B7.finish D7
+encoder E8
+E8.render P8 colors=CV/clear/store
+P8.push independent
+P8.bundles D7
+P8.pop
+P8.end
+finish E8 C8
+encoder E9
+E9.render P9 colors=CV/clear/store
+P9.push group
+P9.pop
+P9.end
+finish E9 C9
+bundle B10 colors=rgba8unorm
+B10.push group
+B10.push group
+B10.marker here
+B10.pop
+B10.pop
+B10.finish D10
+encoder E11
+E11.render P11 colors=CV/clear/store
+P11.push independent
+P11.bundles D10
+P11.pop
+P11.end
+finish E11 C11
+encoder E12
+E12.render P12 colors=CV/clear/store
+P12.push group
+P12.push group
+P12.marker here
+P12.pop
+P12.pop
+P12.end
+finish E12 C12
+bundle B13 colors=rgba8unorm
+B13.push group
+B13.pop
+B13.push group
+B13.pop
+B13.finish D13
+encoder E14
+E14.render P14 colors=CV/clear/store
+P14.push independent
+P14.bundles D13
+P14.pop
+P14.end
+finish E14 C14
+encoder E15
+E15.render P15 colors=CV/clear/store
+P15.push group
+P15.pop
+P15.push group
+P15.pop
+P15.end
+finish E15 C15
+bundle B16 colors=rgba8unorm
+B16.pop
+B16.finish D16
+encoder E17
+E17.render P17 colors=CV/clear/store
+P17.push independent
+P17.bundles D16
+P17.pop
+P17.end
+finish E17 C17
+encoder E18
+E18.render P18 colors=CV/clear/store
+P18.pop
+P18.end
+finish E18 C18
+bundle B19 colors=rgba8unorm
+B19.push group
+B19.finish D19
+encoder E20
+E20.render P20 colors=CV/clear/store
+P20.push independent
+P20.bundles D19
+P20.pop
+P20.end
+finish E20 C20
+encoder E21
+E21.render P21 colors=CV/clear/store
+P21.push group
+P21.end
+finish E21 C21
+bundle B22 colors=rgba8unorm
+B22.pop
+B22.push group
+B22.finish D22
+encoder E23
+E23.render P23 colors=CV/clear/store
+P23.push independent
+P23.bundles D22
+P23.pop
+P23.end
+finish E23 C23
+encoder E24
+E24.render P24 colors=CV/clear/store
+P24.pop
+P24.push group
+P24.end
+finish E24 C24
+bundle B25 colors=rgba8unorm
+B25.push group
+B25.pop
+B25.pop
+B25.push group
+B25.finish D25
+encoder E26
+E26.render P26 colors=CV/clear/store
+P26.push independent
+P26.bundles D25
+P26.pop
+P26.end
+finish E26 C26
+encoder E27
+E27.render P27 colors=CV/clear/store
+P27.push group
+P27.pop
+P27.pop
+P27.push group
+P27.end
+finish E27 C27
+bundle B28 colors=rgba8unorm
+B28.push group
+B28.pop
+B28.pop
+B28.finish D28
+encoder E29
+E29.render P29 colors=CV/clear/store
+P29.push independent
+P29.bundles D28
+P29.pop
+P29.end
+finish E29 C29
+encoder E30
+E30.render P30 colors=CV/clear/store
+P30.push group
+P30.pop
+P30.pop
+P30.end
+finish E30 C30
+# render_bundle.rs, debug_group_balance and invalid_bundle_rejected_by_pass with flags=0x0
+instance flags=0x0
+adapter
+device dev
+texture CT size=4x4x1 format=rgba8unorm usage=RENDER_ATTACHMENT
+view CV CT
+bundle B31 colors=rgba8unorm
+B31.finish D31
+encoder E32
+E32.render P32 colors=CV/clear/store
+P32.push independent
+P32.bundles D31
+P32.pop
+P32.end
+finish E32 C32
+encoder E33
+E33.render P33 colors=CV/clear/store
+P33.end
+finish E33 C33
+bundle B34 colors=rgba8unorm
+B34.marker here
+B34.finish D34
+encoder E35
+E35.render P35 colors=CV/clear/store
+P35.push independent
+P35.bundles D34
+P35.pop
+P35.end
+finish E35 C35
+encoder E36
+E36.render P36 colors=CV/clear/store
+P36.marker here
+P36.end
+finish E36 C36
+bundle B37 colors=rgba8unorm
+B37.push group
+B37.pop
+B37.finish D37
+encoder E38
+E38.render P38 colors=CV/clear/store
+P38.push independent
+P38.bundles D37
+P38.pop
+P38.end
+finish E38 C38
+encoder E39
+E39.render P39 colors=CV/clear/store
+P39.push group
+P39.pop
+P39.end
+finish E39 C39
+bundle B40 colors=rgba8unorm
+B40.push group
+B40.push group
+B40.marker here
+B40.pop
+B40.pop
+B40.finish D40
+encoder E41
+E41.render P41 colors=CV/clear/store
+P41.push independent
+P41.bundles D40
+P41.pop
+P41.end
+finish E41 C41
+encoder E42
+E42.render P42 colors=CV/clear/store
+P42.push group
+P42.push group
+P42.marker here
+P42.pop
+P42.pop
+P42.end
+finish E42 C42
+bundle B43 colors=rgba8unorm
+B43.push group
+B43.pop
+B43.push group
+B43.pop
+B43.finish D43
+encoder E44
+E44.render P44 colors=CV/clear/store
+P44.push independent
+P44.bundles D43
+P44.pop
+P44.end
+finish E44 C44
+encoder E45
+E45.render P45 colors=CV/clear/store
+P45.push group
+P45.pop
+P45.push group
+P45.pop
+P45.end
+finish E45 C45
+bundle B46 colors=rgba8unorm
+B46.pop
+B46.finish D46
+encoder E47
+E47.render P47 colors=CV/clear/store
+P47.push independent
+P47.bundles D46
+P47.pop
+P47.end
+finish E47 C47
+encoder E48
+E48.render P48 colors=CV/clear/store
+P48.pop
+P48.end
+finish E48 C48
+bundle B49 colors=rgba8unorm
+B49.push group
+B49.finish D49
+encoder E50
+E50.render P50 colors=CV/clear/store
+P50.push independent
+P50.bundles D49
+P50.pop
+P50.end
+finish E50 C50
+encoder E51
+E51.render P51 colors=CV/clear/store
+P51.push group
+P51.end
+finish E51 C51
+bundle B52 colors=rgba8unorm
+B52.pop
+B52.push group
+B52.finish D52
+encoder E53
+E53.render P53 colors=CV/clear/store
+P53.push independent
+P53.bundles D52
+P53.pop
+P53.end
+finish E53 C53
+encoder E54
+E54.render P54 colors=CV/clear/store
+P54.pop
+P54.push group
+P54.end
+finish E54 C54
+bundle B55 colors=rgba8unorm
+B55.push group
+B55.pop
+B55.pop
+B55.push group
+B55.finish D55
+encoder E56
+E56.render P56 colors=CV/clear/store
+P56.push independent
+P56.bundles D55
+P56.pop
+P56.end
+finish E56 C56
+encoder E57
+E57.render P57 colors=CV/clear/store
+P57.push group
+P57.pop
+P57.pop
+P57.push group
+P57.end
+finish E57 C57
+bundle B58 colors=rgba8unorm
+B58.push group
+B58.pop
+B58.pop
+B58.finish D58
+encoder E59
+E59.render P59 colors=CV/clear/store
+P59.push independent
+P59.bundles D58
+P59.pop
+P59.end
+finish E59 C59
+encoder E60
+E60.render P60 colors=CV/clear/store
+P60.push group
+P60.pop
+P60.pop
+P60.end
+finish E60 C60
+# render_bundle.rs, debug_group_balance and invalid_bundle_rejected_by_pass with flags=DISCARD_HAL_LABELS
+instance flags=DISCARD_HAL_LABELS
+adapter
+device dev
+texture CT size=4x4x1 format=rgba8unorm usage=RENDER_ATTACHMENT
+view CV CT
+bundle B61 colors=rgba8unorm
+B61.finish D61
+encoder E62
+E62.render P62 colors=CV/clear/store
+P62.push independent
+P62.bundles D61
+P62.pop
+P62.end
+finish E62 C62
+encoder E63
+E63.render P63 colors=CV/clear/store
+P63.end
+finish E63 C63
+bundle B64 colors=rgba8unorm
+B64.marker here
+B64.finish D64
+encoder E65
+E65.render P65 colors=CV/clear/store
+P65.push independent
+P65.bundles D64
+P65.pop
+P65.end
+finish E65 C65
+encoder E66
+E66.render P66 colors=CV/clear/store
+P66.marker here
+P66.end
+finish E66 C66
+bundle B67 colors=rgba8unorm
+B67.push group
+B67.pop
+B67.finish D67
+encoder E68
+E68.render P68 colors=CV/clear/store
+P68.push independent
+P68.bundles D67
+P68.pop
+P68.end
+finish E68 C68
+encoder E69
+E69.render P69 colors=CV/clear/store
+P69.push group
+P69.pop
+P69.end
+finish E69 C69
+bundle B70 colors=rgba8unorm
+B70.push group
+B70.push group
+B70.marker here
+B70.pop
+B70.pop
+B70.finish D70
+encoder E71
+E71.render P71 colors=CV/clear/store
+P71.push independent
+P71.bundles D70
+P71.pop
+P71.end
+finish E71 C71
+encoder E72
+E72.render P72 colors=CV/clear/store
+P72.push group
+P72.push group
+P72.marker here
+P72.pop
+P72.pop
+P72.end
+finish E72 C72
+bundle B73 colors=rgba8unorm
+B73.push group
+B73.pop
+B73.push group
+B73.pop
+B73.finish D73
+encoder E74
+E74.render P74 colors=CV/clear/store
+P74.push independent
+P74.bundles D73
+P74.pop
+P74.end
+finish E74 C74
+encoder E75
+E75.render P75 colors=CV/clear/store
+P75.push group
+P75.pop
+P75.push group
+P75.pop
+P75.end
+finish E75 C75
+bundle B76 colors=rgba8unorm
+B76.pop
+B76.finish D76
+encoder E77
+E77.render P77 colors=CV/clear/store
+P77.push independent
+P77.bundles D76
+P77.pop
+P77.end
+finish E77 C77
+encoder E78
+E78.render P78 colors=CV/clear/store
+P78.pop
+P78.end
+finish E78 C78
+bundle B79 colors=rgba8unorm
+B79.push group
+B79.finish D79
+encoder E80
+E80.render P80 colors=CV/clear/store
+P80.push independent
+P80.bundles D79
+P80.pop
+P80.end
+finish E80 C80
+encoder E81
+E81.render P81 colors=CV/clear/store
+P81.push group
+P81.end
+finish E81 C81
+bundle B82 colors=rgba8unorm
+B82.pop
+B82.push group
+B82.finish D82
+encoder E83
+E83.render P83 colors=CV/clear/store
+P83.push independent
+P83.bundles D82
+P83.pop
+P83.end
+finish E83 C83
+encoder E84
+E84.render P84 colors=CV/clear/store
+P84.pop
+P84.push group
+P84.end
+finish E84 C84
+bundle B85 colors=rgba8unorm
+B85.push group
+B85.pop
+B85.pop
+B85.push group
+B85.finish D85
+encoder E86
+E86.render P86 colors=CV/clear/store
+P86.push independent
+P86.bundles D85
+P86.pop
+P86.end
+finish E86 C86
+encoder E87
+E87.render P87 colors=CV/clear/store
+P87.push group
+P87.pop
+P87.pop
+P87.push group
+P87.end
+finish E87 C87
+bundle B88 colors=rgba8unorm
+B88.push group
+B88.pop
+B88.pop
+B88.finish D88
+encoder E89
+E89.render P89 colors=CV/clear/store
+P89.push independent
+P89.bundles D88
+P89.pop
+P89.end
+finish E89 C89
+encoder E90
+E90.render P90 colors=CV/clear/store
+P90.push group
+P90.pop
+P90.pop
+P90.end
+finish E90 C90
+# render_bundle.rs, finish_ends_encoder
+bundle B91 colors=rgba8unorm
+B91.finish D91
+B91.push ended
+B91.pop
+B91.marker ended
+B91.draw 3 1 0 0
+B91.vertex 0 - 0
+B91.finish F91
+bundle B92 colors=rgba8unorm
+B92.pop
+B92.finish D92
+B92.push ended
+B92.pop
+B92.marker ended
+B92.draw 3 1 0 0
+B92.vertex 0 - 0
+B92.finish F92
+bundle B93 colors=rgba8unorm
+B93.push unclosed
+B93.finish D93
+B93.push ended
+B93.pop
+B93.marker ended
+B93.draw 3 1 0 0
+B93.vertex 0 - 0
+B93.finish F93
+# render_bundle.rs, bundle_resource_lifetimes: all is dropped before it is used
+instance flags=VALIDATION|DEBUG
+adapter
+device dev
+texture CT size=4x4x1 format=rgba8unorm usage=RENDER_ATTACHMENT
+view CV CT
+encoder E94
+E94.render P94 colors=CV/clear/store
+bundle B94 colors=rgba8unorm
+shader SM <<
+@group(0) @binding(0) var<uniform> position: vec4f;
+@vertex fn vs(@location(0) vertex: vec4f) -> @builtin(position) vec4f { return position + vertex; }
+@fragment fn fs() -> @location(0) vec4f { return vec4f(1.0); }
+.
+render RP vmodule=SM fmodule=SM targets=rgba8unorm buffers=16/v/Float32x4@0+0
+buffer UB size=16 usage=UNIFORM
+getlayout GL RP 0
+group BG GL 0:UB
+buffer VB size=48 usage=VERTEX
+buffer IB size=6 usage=INDEX
+buffer DB size=36 usage=INDIRECT
+B94.group 0 -
+B94.vertex 0 - 0
+B94.pipeline RP
+B94.group 0 BG
+B94.vertex 0 VB 0
+B94.index IB Uint16 0
+B94.indirect Draw DB 0
+B94.indirect DrawIndexed DB 16
+drop SM
+drop RP
+drop UB
+drop GL
+drop BG
+drop VB
+drop IB
+drop DB
+B94.finish D94
+P94.bundles D94
+drop D94
+P94.end
+finish E94 C94
+submit C94
+poll wait
+encoder E95
+E95.render P95 colors=CV/clear/store
+bundle B95 colors=rgba8unorm
+shader SM <<
+@group(0) @binding(0) var<uniform> position: vec4f;
+@vertex fn vs(@location(0) vertex: vec4f) -> @builtin(position) vec4f { return position + vertex; }
+@fragment fn fs() -> @location(0) vec4f { return vec4f(1.0); }
+.
+render RP vmodule=SM fmodule=SM targets=rgba8unorm buffers=16/v/Float32x4@0+0
+buffer UB size=16 usage=UNIFORM
+getlayout GL RP 0
+group BG GL 0:UB
+buffer VB size=48 usage=VERTEX
+buffer IB size=6 usage=INDEX
+buffer DB size=36 usage=INDIRECT
+P95.group 0 -
+P95.vertex 0 - 0
+P95.pipeline RP
+P95.group 0 BG
+P95.vertex 0 VB 0
+P95.index IB Uint16 0
+P95.indirect Draw DB 0
+P95.indirect DrawIndexed DB 16
+drop SM
+drop RP
+drop UB
+drop GL
+drop BG
+drop VB
+drop IB
+drop DB
+B95.finish D95
+drop D95
+P95.end
+finish E95 C95
+submit C95
+poll wait
+# render_bundle.rs, draw_errors_reported_at_finish
+instance
+adapter
+device dev
+shader SM <<
+@vertex fn vs() -> @builtin(position) vec4f { return vec4f(0.0); }
+@fragment fn fs() -> @location(0) vec4f { return vec4f(1.0); }
+.
+render RP vmodule=SM fmodule=SM targets=bgra8unorm
+bundle B96 colors=rgba8unorm
+B96.draw 3 1 0 0
+B96.finish D96
+bundle B97 colors=rgba8unorm
+B97.pipeline RP
+B97.finish D97
+# late_binding_size.rs
+instance
+adapter
+device dev
+texture CT size=4x4x1 format=rgba8unorm usage=RENDER_ATTACHMENT
+view CV CT
+shader SM <<
+struct Data { a: array<vec4<u32>, 4> }
+@group(0) @binding(0) var<storage, read> data: Data;
+@vertex fn vs() -> @builtin(position) vec4<f32> { return vec4<f32>(f32(data.a[0].x)); }
+@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }
+.
+layout GL 0:VERTEX:readonly
+pipelinelayout PL GL
+render RP vmodule=SM fmodule=SM targets=rgba8unorm layout=PL
+buffer SB16 size=16 usage=STORAGE
+group BG16 GL 0:SB16
+encoder E98
+E98.render P98 colors=CV/clear/store
+P98.pipeline RP
+P98.group 0 BG16
+P98.draw 3 1 0 0
+P98.end
+finish E98 C98
+bundle B99 colors=rgba8unorm
+B99.pipeline RP
+B99.group 0 BG16
+B99.draw 3 1 0 0
+B99.finish D99
+encoder E100
+E100.render P100 colors=CV/clear/store
+P100.group 0 BG16
+P100.pipeline RP
+P100.draw 3 1 0 0
+P100.end
+finish E100 C100
+bundle B101 colors=rgba8unorm
+B101.group 0 BG16
+B101.pipeline RP
+B101.draw 3 1 0 0
+B101.finish D101
+encoder E102
+E102.render P102 colors=CV/clear/store
+P102.pipeline RP
+P102.group 0 -
+P102.group 0 BG16
+P102.draw 3 1 0 0
+P102.end
+finish E102 C102
+bundle B103 colors=rgba8unorm
+B103.pipeline RP
+B103.group 0 -
+B103.group 0 BG16
+B103.draw 3 1 0 0
+B103.finish D103
+encoder E104
+E104.render P104 colors=CV/clear/store
+P104.pipeline RP
+P104.group 0 BG16
+P104.group 0 -
+P104.group 0 BG16
+P104.draw 3 1 0 0
+P104.end
+finish E104 C104
+bundle B105 colors=rgba8unorm
+B105.pipeline RP
+B105.group 0 BG16
+B105.group 0 -
+B105.group 0 BG16
+B105.draw 3 1 0 0
+B105.finish D105
+encoder E106
+E106.render P106 colors=CV/clear/store
+P106.group 0 BG16
+P106.group 0 -
+P106.pipeline RP
+P106.group 0 BG16
+P106.draw 3 1 0 0
+P106.end
+finish E106 C106
+bundle B107 colors=rgba8unorm
+B107.group 0 BG16
+B107.group 0 -
+B107.pipeline RP
+B107.group 0 BG16
+B107.draw 3 1 0 0
+B107.finish D107
+encoder E108
+E108.render P108 colors=CV/clear/store
+P108.pipeline RP
+P108.group 0 -
+P108.group 0 -
+P108.group 0 BG16
+P108.draw 3 1 0 0
+P108.end
+finish E108 C108
+bundle B109 colors=rgba8unorm
+B109.pipeline RP
+B109.group 0 -
+B109.group 0 -
+B109.group 0 BG16
+B109.draw 3 1 0 0
+B109.finish D109
+buffer SB64 size=64 usage=STORAGE
+group BG64 GL 0:SB64
+encoder E110
+E110.render P110 colors=CV/clear/store
+P110.pipeline RP
+P110.group 0 BG64
+P110.draw 3 1 0 0
+P110.end
+finish E110 C110
+bundle B111 colors=rgba8unorm
+B111.pipeline RP
+B111.group 0 BG64
+B111.draw 3 1 0 0
+B111.finish D111
+encoder E112
+E112.render P112 colors=CV/clear/store
+P112.group 0 BG64
+P112.pipeline RP
+P112.draw 3 1 0 0
+P112.end
+finish E112 C112
+bundle B113 colors=rgba8unorm
+B113.group 0 BG64
+B113.pipeline RP
+B113.draw 3 1 0 0
+B113.finish D113
+encoder E114
+E114.render P114 colors=CV/clear/store
+P114.pipeline RP
+P114.group 0 -
+P114.group 0 BG64
+P114.draw 3 1 0 0
+P114.end
+finish E114 C114
+bundle B115 colors=rgba8unorm
+B115.pipeline RP
+B115.group 0 -
+B115.group 0 BG64
+B115.draw 3 1 0 0
+B115.finish D115
+encoder E116
+E116.render P116 colors=CV/clear/store
+P116.pipeline RP
+P116.group 0 BG64
+P116.group 0 -
+P116.group 0 BG64
+P116.draw 3 1 0 0
+P116.end
+finish E116 C116
+bundle B117 colors=rgba8unorm
+B117.pipeline RP
+B117.group 0 BG64
+B117.group 0 -
+B117.group 0 BG64
+B117.draw 3 1 0 0
+B117.finish D117
+encoder E118
+E118.render P118 colors=CV/clear/store
+P118.group 0 BG64
+P118.group 0 -
+P118.pipeline RP
+P118.group 0 BG64
+P118.draw 3 1 0 0
+P118.end
+finish E118 C118
+bundle B119 colors=rgba8unorm
+B119.group 0 BG64
+B119.group 0 -
+B119.pipeline RP
+B119.group 0 BG64
+B119.draw 3 1 0 0
+B119.finish D119
+encoder E120
+E120.render P120 colors=CV/clear/store
+P120.pipeline RP
+P120.group 0 -
+P120.group 0 -
+P120.group 0 BG64
+P120.draw 3 1 0 0
+P120.end
+finish E120 C120
+bundle B121 colors=rgba8unorm
+B121.pipeline RP
+B121.group 0 -
+B121.group 0 -
+B121.group 0 BG64
+B121.draw 3 1 0 0
+B121.finish D121
+# immediates.rs
+instance
+adapter
+device dev features=IMMEDIATES|SHADER_F16 limits=max_immediate_size:64
+texture CT size=4x4x1 format=rgba8unorm-srgb usage=RENDER_ATTACHMENT
+view CV CT
+shader SM <<
+enable f16;
+struct ImmediateA { @size(34) a1: f16, }
+var<immediate> im_a: ImmediateA;
+struct ImmediateB { b1: u32, b2: vec4<f32>, }
+var<immediate> im_b: ImmediateB;
+struct VertexOutput { @builtin(position) position: vec4f, @location(0) @interpolate(flat) index: u32, }
+@vertex fn vertex() -> VertexOutput { return VertexOutput(vec4f(1.0, 0.0, 0.0, 1.0), u32(im_a.a1)); }
+@fragment fn fragment(@location(0) @interpolate(flat) ix: u32) -> @location(0) vec4f { return im_b.b2; }
+.
+pipelinelayout PL32 immediates=32
+render RP32 vmodule=SM fmodule=SM targets=rgba8unorm-srgb topology=PointList layout=PL32
+pipelinelayout PL34 immediates=34
+render RP34 vmodule=SM fmodule=SM targets=rgba8unorm-srgb topology=PointList layout=PL34
+pipelinelayout PL36 immediates=36
+render RP36 vmodule=SM fmodule=SM targets=rgba8unorm-srgb topology=PointList layout=PL36
+render RP vmodule=SM fmodule=SM targets=rgba8unorm-srgb topology=PointList
+encoder E122
+E122.render P122 colors=CV/clear/store
+P122.pipeline RP
+P122.immediates 0 4
+P122.immediates 16 16
+P122.draw 4 1 0 0
+P122.end
+finish E122 C122
+encoder E123
+E123.render P123 colors=CV/clear/store
+P123.immediates 0 4
+P123.immediates 16 16
+P123.pipeline RP
+P123.draw 4 1 0 0
+P123.end
+finish E123 C123
+bundle B124 colors=rgba8unorm-srgb
+B124.pipeline RP
+B124.immediates 0 4
+B124.immediates 16 16
+B124.draw 4 1 0 0
+B124.finish D124
+encoder E125
+E125.render P125 colors=CV/clear/store
+P125.bundles D124
+P125.end
+finish E125 C125
+encoder E126
+E126.render P126 colors=CV/clear/store
+P126.pipeline RP
+P126.immediates 0 4
+P126.draw 4 1 0 0
+P126.end
+finish E126 C126
+encoder E127
+E127.render P127 colors=CV/clear/store
+P127.immediates 0 4
+P127.pipeline RP
+P127.draw 4 1 0 0
+P127.end
+finish E127 C127
+bundle B128 colors=rgba8unorm-srgb
+B128.pipeline RP
+B128.immediates 0 4
+B128.draw 4 1 0 0
+B128.finish D128
+encoder E129
+E129.render P129 colors=CV/clear/store
+P129.bundles D128
+P129.end
+finish E129 C129
+encoder E130
+E130.render P130 colors=CV/clear/store
+P130.pipeline RP
+P130.immediates 16 16
+P130.draw 4 1 0 0
+P130.end
+finish E130 C130
+encoder E131
+E131.render P131 colors=CV/clear/store
+P131.immediates 16 16
+P131.pipeline RP
+P131.draw 4 1 0 0
+P131.end
+finish E131 C131
+bundle B132 colors=rgba8unorm-srgb
+B132.pipeline RP
+B132.immediates 16 16
+B132.draw 4 1 0 0
+B132.finish D132
+encoder E133
+E133.render P133 colors=CV/clear/store
+P133.bundles D132
+P133.end
+finish E133 C133
+encoder E134
+E134.render P134 colors=CV/clear/store
+P134.pipeline RP
+P134.draw 4 1 0 0
+P134.end
+finish E134 C134
+encoder E135
+E135.render P135 colors=CV/clear/store
+P135.pipeline RP
+P135.draw 4 1 0 0
+P135.end
+finish E135 C135
+bundle B136 colors=rgba8unorm-srgb
+B136.pipeline RP
+B136.draw 4 1 0 0
+B136.finish D136
+encoder E137
+E137.render P137 colors=CV/clear/store
+P137.bundles D136
+P137.end
+finish E137 C137
+encoder E138
+E138.render P138 colors=CV/clear/store
+P138.pipeline RP
+P138.immediates 0 32
+P138.draw 4 1 0 0
+P138.end
+finish E138 C138
+encoder E139
+E139.render P139 colors=CV/clear/store
+P139.immediates 0 32
+P139.pipeline RP
+P139.draw 4 1 0 0
+P139.end
+finish E139 C139
+bundle B140 colors=rgba8unorm-srgb
+B140.pipeline RP
+B140.immediates 0 32
+B140.draw 4 1 0 0
+B140.finish D140
+encoder E141
+E141.render P141 colors=CV/clear/store
+P141.bundles D140
+P141.end
+finish E141 C141
+encoder E142
+E142.render P142 colors=CV/clear/store
+P142.pipeline RP
+P142.immediates 0 4
+P142.immediates 4 4
+P142.immediates 16 16
+P142.draw 4 1 0 0
+P142.end
+finish E142 C142
+encoder E143
+E143.render P143 colors=CV/clear/store
+P143.immediates 0 4
+P143.immediates 4 4
+P143.immediates 16 16
+P143.pipeline RP
+P143.draw 4 1 0 0
+P143.end
+finish E143 C143
+bundle B144 colors=rgba8unorm-srgb
+B144.pipeline RP
+B144.immediates 0 4
+B144.immediates 4 4
+B144.immediates 16 16
+B144.draw 4 1 0 0
+B144.finish D144
+encoder E145
+E145.render P145 colors=CV/clear/store
+P145.bundles D144
+P145.end
+finish E145 C145
+encoder E146
+E146.render P146 colors=CV/clear/store
+P146.pipeline RP
+P146.immediates 0 8
+P146.draw 4 1 0 0
+P146.end
+finish E146 C146
+encoder E147
+E147.render P147 colors=CV/clear/store
+P147.immediates 0 8
+P147.pipeline RP
+P147.draw 4 1 0 0
+P147.end
+finish E147 C147
+bundle B148 colors=rgba8unorm-srgb
+B148.pipeline RP
+B148.immediates 0 8
+B148.draw 4 1 0 0
+B148.finish D148
+encoder E149
+E149.render P149 colors=CV/clear/store
+P149.bundles D148
+P149.end
+finish E149 C149
+encoder E150
+E150.render P150 colors=CV/clear/store
+P150.pipeline RP
+P150.immediates 2 4
+P150.draw 4 1 0 0
+P150.end
+finish E150 C150
+encoder E151
+E151.render P151 colors=CV/clear/store
+P151.immediates 2 4
+P151.pipeline RP
+P151.draw 4 1 0 0
+P151.end
+finish E151 C151
+bundle B152 colors=rgba8unorm-srgb
+B152.pipeline RP
+B152.immediates 2 4
+B152.draw 4 1 0 0
+B152.finish D152
+encoder E153
+E153.render P153 colors=CV/clear/store
+P153.bundles D152
+P153.end
+finish E153 C153
+encoder E154
+E154.render P154 colors=CV/clear/store
+P154.pipeline RP
+P154.immediates 60 8
+P154.draw 4 1 0 0
+P154.end
+finish E154 C154
+encoder E155
+E155.render P155 colors=CV/clear/store
+P155.immediates 60 8
+P155.pipeline RP
+P155.draw 4 1 0 0
+P155.end
+finish E155 C155
+bundle B156 colors=rgba8unorm-srgb
+B156.pipeline RP
+B156.immediates 60 8
+B156.draw 4 1 0 0
+B156.finish D156
+encoder E157
+E157.render P157 colors=CV/clear/store
+P157.bundles D156
+P157.end
+finish E157 C157
+encoder E158
+E158.render P158 colors=CV/clear/store
+P158.pipeline RP
+P158.immediates 64 0
+P158.draw 4 1 0 0
+P158.end
+finish E158 C158
+encoder E159
+E159.render P159 colors=CV/clear/store
+P159.immediates 64 0
+P159.pipeline RP
+P159.draw 4 1 0 0
+P159.end
+finish E159 C159
+bundle B160 colors=rgba8unorm-srgb
+B160.pipeline RP
+B160.immediates 64 0
+B160.draw 4 1 0 0
+B160.finish D160
+encoder E161
+E161.render P161 colors=CV/clear/store
+P161.bundles D160
+P161.end
+finish E161 C161
+encoder E162
+E162.render P162 colors=CV/clear/store
+P162.pipeline RP
+P162.immediates 32 4
+P162.immediates 0 4
+P162.immediates 16 16
+P162.draw 4 1 0 0
+P162.end
+finish E162 C162
+encoder E163
+E163.render P163 colors=CV/clear/store
+P163.immediates 32 4
+P163.immediates 0 4
+P163.immediates 16 16
+P163.pipeline RP
+P163.draw 4 1 0 0
+P163.end
+finish E163 C163
+bundle B164 colors=rgba8unorm-srgb
+B164.pipeline RP
+B164.immediates 32 4
+B164.immediates 0 4
+B164.immediates 16 16
+B164.draw 4 1 0 0
+B164.finish D164
+encoder E165
+E165.render P165 colors=CV/clear/store
+P165.bundles D164
+P165.end
+finish E165 C165
+# texture.rs, transient_invalid_storeop, and the other rules of transient attachments
+instance
+adapter
+device dev
+texture TT size=4x4x1 usage=RENDER_ATTACHMENT|TRANSIENT_ATTACHMENT
+view TV TT
+texture TZ size=4x4x1 format=depth24plus-stencil8 usage=RENDER_ATTACHMENT|TRANSIENT_ATTACHMENT
+view ZV TZ
+encoder E166
+E166.render P166 colors=TV/clear/store
+P166.end
+finish E166 C166
+encoder E167
+E167.render P167 colors=TV/clear/discard
+P167.end
+finish E167 C167
+encoder E168
+E168.render P168 colors=TV/load/store
+P168.end
+finish E168 C168
+encoder E169
+E169.render P169 colors=TV/load/discard
+P169.end
+finish E169 C169
+encoder E170
+E170.render P170 colors=TV/clear:1;0;0;1/store
+P170.end
+finish E170 C170
+encoder E171
+E171.render P171 colors=TV/clear:1;0;0;1/discard
+P171.end
+finish E171 C171
+encoder E172
+E172.render P172 colors= depth=ZV/clear:1/store/rw/clear:0/discard/rw
+P172.end
+finish E172 C172
+encoder E173
+E173.render P173 colors= depth=ZV/clear:1/discard/rw/clear:1/store/rw
+P173.end
+finish E173 C173
+encoder E174
+E174.render P174 colors= depth=ZV/clear:1/store/rw/clear:1/store/rw
+P174.end
+finish E174 C174
+encoder E175
+E175.render P175 colors= depth=ZV/load/discard/rw/clear:0/discard/rw
+P175.end
+finish E175 C175
+encoder E176
+E176.render P176 colors= depth=ZV/clear:1/discard/rw/load/discard/rw
+P176.end
+finish E176 C176
+encoder E177
+E177.render P177 colors= depth=ZV/load/discard/rw/load/discard/rw
+P177.end
+finish E177 C177
+encoder E178
+E178.render P178 colors= depth=ZV/load/store/rw/clear:0/discard/rw
+P178.end
+finish E178 C178
+encoder E179
+E179.render P179 colors= depth=ZV/clear:1/discard/rw/load/store/rw
+P179.end
+finish E179 C179
+encoder E180
+E180.render P180 colors= depth=ZV/load/store/rw/load/store/rw
+P180.end
+finish E180 C180
+encoder E181
+E181.render P181 colors= depth=ZV/-/-/ro/clear:0/discard/rw
+P181.end
+finish E181 C181
+encoder E182
+E182.render P182 colors= depth=ZV/clear:1/discard/rw/-/-/ro
+P182.end
+finish E182 C182
+encoder E183
+E183.render P183 colors= depth=ZV/-/-/ro/-/-/ro
+P183.end
+finish E183 C183
+encoder E184
+E184.render P184 colors= depth=ZV/clear/discard/rw/clear:0/discard/rw
+P184.end
+finish E184 C184
+encoder E185
+E185.render P185 colors= depth=ZV/clear:1/discard/rw/clear/discard/rw
+P185.end
+finish E185 C185
+encoder E186
+E186.render P186 colors= depth=ZV/clear/discard/rw/clear/discard/rw
+P186.end
+finish E186 C186
+encoder E187
+E187.render P187 colors= depth=ZV/clear:1/discard/rw/clear:0/discard/rw
+P187.end
+finish E187 C187
+encoder E188
+E188.render P188 colors= depth=ZV/clear:1/discard/rw/clear:1/discard/rw
+P188.end
+finish E188 C188
+encoder E189
+E189.render P189 colors= depth=ZV/clear:1/discard/rw/clear:1/discard/rw
+P189.end
+finish E189 C189
+# Errors of attachments that no other file reaches
+texture MT size=4x4x1 samples=4 format=rgba8sint usage=RENDER_ATTACHMENT
+view MV MT
+texture RT size=4x4x1 format=rgba8sint usage=RENDER_ATTACHMENT
+view RV RT
+texture OT size=4x4x1 format=rgba16float usage=RENDER_ATTACHMENT
+view OV OT
+encoder E190
+E190.render P190 colors=MV/clear/store/>RV
+P190.end
+finish E190 C190
+encoder E191
+E191.render P191 colors=MV/clear/store/>OV
+P191.end
+finish E191 C191
+encoder E192
+E192.render P192 colors=OV/clear/store/>RV
+P192.end
+finish E192 C192
+texture MT size=4x4x1 samples=4 format=rgba8uint usage=RENDER_ATTACHMENT
+view MV MT
+texture RT size=4x4x1 format=rgba8uint usage=RENDER_ATTACHMENT
+view RV RT
+texture OT size=4x4x1 format=rgba16float usage=RENDER_ATTACHMENT
+view OV OT
+encoder E193
+E193.render P193 colors=MV/clear/store/>RV
+P193.end
+finish E193 C193
+encoder E194
+E194.render P194 colors=MV/clear/store/>OV
+P194.end
+finish E194 C194
+encoder E195
+E195.render P195 colors=OV/clear/store/>RV
+P195.end
+finish E195 C195
+texture MT size=4x4x1 samples=4 format=r32float usage=RENDER_ATTACHMENT
+view MV MT
+texture RT size=4x4x1 format=r32float usage=RENDER_ATTACHMENT
+view RV RT
+texture OT size=4x4x1 format=rgba16float usage=RENDER_ATTACHMENT
+view OV OT
+encoder E196
+E196.render P196 colors=MV/clear/store/>RV
+P196.end
+finish E196 C196
+encoder E197
+E197.render P197 colors=MV/clear/store/>OV
+P197.end
+finish E197 C197
+encoder E198
+E198.render P198 colors=OV/clear/store/>RV
+P198.end
+finish E198 C198
+texture MT size=4x4x1 samples=4 format=rg16float usage=RENDER_ATTACHMENT
+view MV MT
+texture RT size=4x4x1 format=rg16float usage=RENDER_ATTACHMENT
+view RV RT
+texture OT size=4x4x1 format=rgba16float usage=RENDER_ATTACHMENT
+view OV OT
+encoder E199
+E199.render P199 colors=MV/clear/store/>RV
+P199.end
+finish E199 C199
+encoder E200
+E200.render P200 colors=MV/clear/store/>OV
+P200.end
+finish E200 C200
+encoder E201
+E201.render P201 colors=OV/clear/store/>RV
+P201.end
+finish E201 C201
+texture MT size=4x4x1 samples=4 format=rgba8unorm usage=RENDER_ATTACHMENT
+view MV MT
+texture RT size=4x4x1 format=rgba8unorm usage=RENDER_ATTACHMENT
+view RV RT
+texture OT size=4x4x1 format=rgba16float usage=RENDER_ATTACHMENT
+view OV OT
+encoder E202
+E202.render P202 colors=MV/clear/store/>RV
+P202.end
+finish E202 C202
+encoder E203
+E203.render P203 colors=MV/clear/store/>OV
+P203.end
+finish E203 C203
+encoder E204
+E204.render P204 colors=OV/clear/store/>RV
+P204.end
+finish E204 C204
+texture MT size=4x4x1 samples=4 format=bgra8unorm usage=RENDER_ATTACHMENT
+view MV MT
+texture RT size=4x4x1 format=bgra8unorm usage=RENDER_ATTACHMENT
+view RV RT
+texture OT size=4x4x1 format=rgba16float usage=RENDER_ATTACHMENT
+view OV OT
+encoder E205
+E205.render P205 colors=MV/clear/store/>RV
+P205.end
+finish E205 C205
+encoder E206
+E206.render P206 colors=MV/clear/store/>OV
+P206.end
+finish E206 C206
+encoder E207
+E207.render P207 colors=OV/clear/store/>RV
+P207.end
+finish E207 C207
+encoder E208
+E208.render P208 colors=
+P208.end
+finish E208 C208
+encoder E209
+E209.render P209 colors=-
+P209.end
+finish E209 C209
+encoder E210
+E210.render P210 colors=-,-,-
+P210.end
+finish E210 C210
+# Multiview
+device many features=MULTIVIEW|SELECTIVE_MULTIVIEW limits=max_multiview_view_count:2
+device some features=MULTIVIEW limits=max_multiview_view_count:4
+device none
+use many
+texture LT size=4x4x1 usage=RENDER_ATTACHMENT
+view LV LT dim=D2Array
+view LS LT dim=D2 layers=0+1
+texture KT size=4x4x1 format=depth32float usage=RENDER_ATTACHMENT
+view KV KT dim=D2Array
+encoder E211
+E211.render P211 colors=LV/clear/store multiview=1
+P211.end
+finish E211 C211
+encoder E212
+E212.render P212 colors=LV/clear/store multiview=2
+P212.end
+finish E212 C212
+encoder E213
+E213.render P213 colors=LV/clear/store multiview=3
+P213.end
+finish E213 C213
+encoder E214
+E214.render P214 colors=LV/clear/store multiview=5
+P214.end
+finish E214 C214
+encoder E215
+E215.render P215 colors=LV/clear/store multiview=7
+P215.end
+finish E215 C215
+encoder E216
+E216.render P216 colors=LV/clear/store multiview=15
+P216.end
+finish E216 C216
+encoder E217
+E217.render P217 colors=LV/clear/store multiview=16
+P217.end
+finish E217 C217
+encoder E218
+E218.render P218 colors=LV/clear/store
+P218.end
+finish E218 C218
+encoder E219
+E219.render P219 colors=LS/clear/store multiview=1
+P219.end
+finish E219 C219
+encoder E220
+E220.render P220 colors=LV/clear/store depth=KV/clear:1/store/rw/-/-/rw multiview=3
+P220.end
+finish E220 C220
+encoder E221
+E221.render P221 colors=LS/clear/store depth=KV/clear:1/store/rw/-/-/rw multiview=3
+P221.end
+finish E221 C221
+texture LT size=4x4x2 usage=RENDER_ATTACHMENT
+view LV LT dim=D2Array
+view LS LT dim=D2 layers=0+1
+texture KT size=4x4x2 format=depth32float usage=RENDER_ATTACHMENT
+view KV KT dim=D2Array
+encoder E222
+E222.render P222 colors=LV/clear/store multiview=1
+P222.end
+finish E222 C222
+encoder E223
+E223.render P223 colors=LV/clear/store multiview=2
+P223.end
+finish E223 C223
+encoder E224
+E224.render P224 colors=LV/clear/store multiview=3
+P224.end
+finish E224 C224
+encoder E225
+E225.render P225 colors=LV/clear/store multiview=5
+P225.end
+finish E225 C225
+encoder E226
+E226.render P226 colors=LV/clear/store multiview=7
+P226.end
+finish E226 C226
+encoder E227
+E227.render P227 colors=LV/clear/store multiview=15
+P227.end
+finish E227 C227
+encoder E228
+E228.render P228 colors=LV/clear/store multiview=16
+P228.end
+finish E228 C228
+encoder E229
+E229.render P229 colors=LV/clear/store
+P229.end
+finish E229 C229
+encoder E230
+E230.render P230 colors=LS/clear/store multiview=1
+P230.end
+finish E230 C230
+encoder E231
+E231.render P231 colors=LV/clear/store depth=KV/clear:1/store/rw/-/-/rw multiview=3
+P231.end
+finish E231 C231
+encoder E232
+E232.render P232 colors=LS/clear/store depth=KV/clear:1/store/rw/-/-/rw multiview=3
+P232.end
+finish E232 C232
+texture LT size=4x4x3 usage=RENDER_ATTACHMENT
+view LV LT dim=D2Array
+view LS LT dim=D2 layers=0+1
+texture KT size=4x4x3 format=depth32float usage=RENDER_ATTACHMENT
+view KV KT dim=D2Array
+encoder E233
+E233.render P233 colors=LV/clear/store multiview=1
+P233.end
+finish E233 C233
+encoder E234
+E234.render P234 colors=LV/clear/store multiview=2
+P234.end
+finish E234 C234
+encoder E235
+E235.render P235 colors=LV/clear/store multiview=3
+P235.end
+finish E235 C235
+encoder E236
+E236.render P236 colors=LV/clear/store multiview=5
+P236.end
+finish E236 C236
+encoder E237
+E237.render P237 colors=LV/clear/store multiview=7
+P237.end
+finish E237 C237
+encoder E238
+E238.render P238 colors=LV/clear/store multiview=15
+P238.end
+finish E238 C238
+encoder E239
+E239.render P239 colors=LV/clear/store multiview=16
+P239.end
+finish E239 C239
+encoder E240
+E240.render P240 colors=LV/clear/store
+P240.end
+finish E240 C240
+encoder E241
+E241.render P241 colors=LS/clear/store multiview=1
+P241.end
+finish E241 C241
+encoder E242
+E242.render P242 colors=LV/clear/store depth=KV/clear:1/store/rw/-/-/rw multiview=3
+P242.end
+finish E242 C242
+encoder E243
+E243.render P243 colors=LS/clear/store depth=KV/clear:1/store/rw/-/-/rw multiview=3
+P243.end
+finish E243 C243
+texture LT size=4x4x4 usage=RENDER_ATTACHMENT
+view LV LT dim=D2Array
+view LS LT dim=D2 layers=0+1
+texture KT size=4x4x4 format=depth32float usage=RENDER_ATTACHMENT
+view KV KT dim=D2Array
+encoder E244
+E244.render P244 colors=LV/clear/store multiview=1
+P244.end
+finish E244 C244
+encoder E245
+E245.render P245 colors=LV/clear/store multiview=2
+P245.end
+finish E245 C245
+encoder E246
+E246.render P246 colors=LV/clear/store multiview=3
+P246.end
+finish E246 C246
+encoder E247
+E247.render P247 colors=LV/clear/store multiview=5
+P247.end
+finish E247 C247
+encoder E248
+E248.render P248 colors=LV/clear/store multiview=7
+P248.end
+finish E248 C248
+encoder E249
+E249.render P249 colors=LV/clear/store multiview=15
+P249.end
+finish E249 C249
+encoder E250
+E250.render P250 colors=LV/clear/store multiview=16
+P250.end
+finish E250 C250
+encoder E251
+E251.render P251 colors=LV/clear/store
+P251.end
+finish E251 C251
+encoder E252
+E252.render P252 colors=LS/clear/store multiview=1
+P252.end
+finish E252 C252
+encoder E253
+E253.render P253 colors=LV/clear/store depth=KV/clear:1/store/rw/-/-/rw multiview=3
+P253.end
+finish E253 C253
+encoder E254
+E254.render P254 colors=LS/clear/store depth=KV/clear:1/store/rw/-/-/rw multiview=3
+P254.end
+finish E254 C254
+use some
+texture LT size=4x4x1 usage=RENDER_ATTACHMENT
+view LV LT dim=D2Array
+view LS LT dim=D2 layers=0+1
+texture KT size=4x4x1 format=depth32float usage=RENDER_ATTACHMENT
+view KV KT dim=D2Array
+encoder E255
+E255.render P255 colors=LV/clear/store multiview=1
+P255.end
+finish E255 C255
+encoder E256
+E256.render P256 colors=LV/clear/store multiview=2
+P256.end
+finish E256 C256
+encoder E257
+E257.render P257 colors=LV/clear/store multiview=3
+P257.end
+finish E257 C257
+encoder E258
+E258.render P258 colors=LV/clear/store multiview=5
+P258.end
+finish E258 C258
+encoder E259
+E259.render P259 colors=LV/clear/store multiview=7
+P259.end
+finish E259 C259
+encoder E260
+E260.render P260 colors=LV/clear/store multiview=15
+P260.end
+finish E260 C260
+encoder E261
+E261.render P261 colors=LV/clear/store multiview=16
+P261.end
+finish E261 C261
+encoder E262
+E262.render P262 colors=LV/clear/store
+P262.end
+finish E262 C262
+encoder E263
+E263.render P263 colors=LS/clear/store multiview=1
+P263.end
+finish E263 C263
+encoder E264
+E264.render P264 colors=LV/clear/store depth=KV/clear:1/store/rw/-/-/rw multiview=3
+P264.end
+finish E264 C264
+encoder E265
+E265.render P265 colors=LS/clear/store depth=KV/clear:1/store/rw/-/-/rw multiview=3
+P265.end
+finish E265 C265
+texture LT size=4x4x2 usage=RENDER_ATTACHMENT
+view LV LT dim=D2Array
+view LS LT dim=D2 layers=0+1
+texture KT size=4x4x2 format=depth32float usage=RENDER_ATTACHMENT
+view KV KT dim=D2Array
+encoder E266
+E266.render P266 colors=LV/clear/store multiview=1
+P266.end
+finish E266 C266
+encoder E267
+E267.render P267 colors=LV/clear/store multiview=2
+P267.end
+finish E267 C267
+encoder E268
+E268.render P268 colors=LV/clear/store multiview=3
+P268.end
+finish E268 C268
+encoder E269
+E269.render P269 colors=LV/clear/store multiview=5
+P269.end
+finish E269 C269
+encoder E270
+E270.render P270 colors=LV/clear/store multiview=7
+P270.end
+finish E270 C270
+encoder E271
+E271.render P271 colors=LV/clear/store multiview=15
+P271.end
+finish E271 C271
+encoder E272
+E272.render P272 colors=LV/clear/store multiview=16
+P272.end
+finish E272 C272
+encoder E273
+E273.render P273 colors=LV/clear/store
+P273.end
+finish E273 C273
+encoder E274
+E274.render P274 colors=LS/clear/store multiview=1
+P274.end
+finish E274 C274
+encoder E275
+E275.render P275 colors=LV/clear/store depth=KV/clear:1/store/rw/-/-/rw multiview=3
+P275.end
+finish E275 C275
+encoder E276
+E276.render P276 colors=LS/clear/store depth=KV/clear:1/store/rw/-/-/rw multiview=3
+P276.end
+finish E276 C276
+texture LT size=4x4x3 usage=RENDER_ATTACHMENT
+view LV LT dim=D2Array
+view LS LT dim=D2 layers=0+1
+texture KT size=4x4x3 format=depth32float usage=RENDER_ATTACHMENT
+view KV KT dim=D2Array
+encoder E277
+E277.render P277 colors=LV/clear/store multiview=1
+P277.end
+finish E277 C277
+encoder E278
+E278.render P278 colors=LV/clear/store multiview=2
+P278.end
+finish E278 C278
+encoder E279
+E279.render P279 colors=LV/clear/store multiview=3
+P279.end
+finish E279 C279
+encoder E280
+E280.render P280 colors=LV/clear/store multiview=5
+P280.end
+finish E280 C280
+encoder E281
+E281.render P281 colors=LV/clear/store multiview=7
+P281.end
+finish E281 C281
+encoder E282
+E282.render P282 colors=LV/clear/store multiview=15
+P282.end
+finish E282 C282
+encoder E283
+E283.render P283 colors=LV/clear/store multiview=16
+P283.end
+finish E283 C283
+encoder E284
+E284.render P284 colors=LV/clear/store
+P284.end
+finish E284 C284
+encoder E285
+E285.render P285 colors=LS/clear/store multiview=1
+P285.end
+finish E285 C285
+encoder E286
+E286.render P286 colors=LV/clear/store depth=KV/clear:1/store/rw/-/-/rw multiview=3
+P286.end
+finish E286 C286
+encoder E287
+E287.render P287 colors=LS/clear/store depth=KV/clear:1/store/rw/-/-/rw multiview=3
+P287.end
+finish E287 C287
+texture LT size=4x4x4 usage=RENDER_ATTACHMENT
+view LV LT dim=D2Array
+view LS LT dim=D2 layers=0+1
+texture KT size=4x4x4 format=depth32float usage=RENDER_ATTACHMENT
+view KV KT dim=D2Array
+encoder E288
+E288.render P288 colors=LV/clear/store multiview=1
+P288.end
+finish E288 C288
+encoder E289
+E289.render P289 colors=LV/clear/store multiview=2
+P289.end
+finish E289 C289
+encoder E290
+E290.render P290 colors=LV/clear/store multiview=3
+P290.end
+finish E290 C290
+encoder E291
+E291.render P291 colors=LV/clear/store multiview=5
+P291.end
+finish E291 C291
+encoder E292
+E292.render P292 colors=LV/clear/store multiview=7
+P292.end
+finish E292 C292
+encoder E293
+E293.render P293 colors=LV/clear/store multiview=15
+P293.end
+finish E293 C293
+encoder E294
+E294.render P294 colors=LV/clear/store multiview=16
+P294.end
+finish E294 C294
+encoder E295
+E295.render P295 colors=LV/clear/store
+P295.end
+finish E295 C295
+encoder E296
+E296.render P296 colors=LS/clear/store multiview=1
+P296.end
+finish E296 C296
+encoder E297
+E297.render P297 colors=LV/clear/store depth=KV/clear:1/store/rw/-/-/rw multiview=3
+P297.end
+finish E297 C297
+encoder E298
+E298.render P298 colors=LS/clear/store depth=KV/clear:1/store/rw/-/-/rw multiview=3
+P298.end
+finish E298 C298
+use none
+texture LT size=4x4x1 usage=RENDER_ATTACHMENT
+view LV LT dim=D2Array
+view LS LT dim=D2 layers=0+1
+texture KT size=4x4x1 format=depth32float usage=RENDER_ATTACHMENT
+view KV KT dim=D2Array
+encoder E299
+E299.render P299 colors=LV/clear/store multiview=1
+P299.end
+finish E299 C299
+encoder E300
+E300.render P300 colors=LV/clear/store multiview=2
+P300.end
+finish E300 C300
+encoder E301
+E301.render P301 colors=LV/clear/store multiview=3
+P301.end
+finish E301 C301
+encoder E302
+E302.render P302 colors=LV/clear/store multiview=5
+P302.end
+finish E302 C302
+encoder E303
+E303.render P303 colors=LV/clear/store multiview=7
+P303.end
+finish E303 C303
+encoder E304
+E304.render P304 colors=LV/clear/store multiview=15
+P304.end
+finish E304 C304
+encoder E305
+E305.render P305 colors=LV/clear/store multiview=16
+P305.end
+finish E305 C305
+encoder E306
+E306.render P306 colors=LV/clear/store
+P306.end
+finish E306 C306
+encoder E307
+E307.render P307 colors=LS/clear/store multiview=1
+P307.end
+finish E307 C307
+encoder E308
+E308.render P308 colors=LV/clear/store depth=KV/clear:1/store/rw/-/-/rw multiview=3
+P308.end
+finish E308 C308
+encoder E309
+E309.render P309 colors=LS/clear/store depth=KV/clear:1/store/rw/-/-/rw multiview=3
+P309.end
+finish E309 C309
+texture LT size=4x4x2 usage=RENDER_ATTACHMENT
+view LV LT dim=D2Array
+view LS LT dim=D2 layers=0+1
+texture KT size=4x4x2 format=depth32float usage=RENDER_ATTACHMENT
+view KV KT dim=D2Array
+encoder E310
+E310.render P310 colors=LV/clear/store multiview=1
+P310.end
+finish E310 C310
+encoder E311
+E311.render P311 colors=LV/clear/store multiview=2
+P311.end
+finish E311 C311
+encoder E312
+E312.render P312 colors=LV/clear/store multiview=3
+P312.end
+finish E312 C312
+encoder E313
+E313.render P313 colors=LV/clear/store multiview=5
+P313.end
+finish E313 C313
+encoder E314
+E314.render P314 colors=LV/clear/store multiview=7
+P314.end
+finish E314 C314
+encoder E315
+E315.render P315 colors=LV/clear/store multiview=15
+P315.end
+finish E315 C315
+encoder E316
+E316.render P316 colors=LV/clear/store multiview=16
+P316.end
+finish E316 C316
+encoder E317
+E317.render P317 colors=LV/clear/store
+P317.end
+finish E317 C317
+encoder E318
+E318.render P318 colors=LS/clear/store multiview=1
+P318.end
+finish E318 C318
+encoder E319
+E319.render P319 colors=LV/clear/store depth=KV/clear:1/store/rw/-/-/rw multiview=3
+P319.end
+finish E319 C319
+encoder E320
+E320.render P320 colors=LS/clear/store depth=KV/clear:1/store/rw/-/-/rw multiview=3
+P320.end
+finish E320 C320
+texture LT size=4x4x3 usage=RENDER_ATTACHMENT
+view LV LT dim=D2Array
+view LS LT dim=D2 layers=0+1
+texture KT size=4x4x3 format=depth32float usage=RENDER_ATTACHMENT
+view KV KT dim=D2Array
+encoder E321
+E321.render P321 colors=LV/clear/store multiview=1
+P321.end
+finish E321 C321
+encoder E322
+E322.render P322 colors=LV/clear/store multiview=2
+P322.end
+finish E322 C322
+encoder E323
+E323.render P323 colors=LV/clear/store multiview=3
+P323.end
+finish E323 C323
+encoder E324
+E324.render P324 colors=LV/clear/store multiview=5
+P324.end
+finish E324 C324
+encoder E325
+E325.render P325 colors=LV/clear/store multiview=7
+P325.end
+finish E325 C325
+encoder E326
+E326.render P326 colors=LV/clear/store multiview=15
+P326.end
+finish E326 C326
+encoder E327
+E327.render P327 colors=LV/clear/store multiview=16
+P327.end
+finish E327 C327
+encoder E328
+E328.render P328 colors=LV/clear/store
+P328.end
+finish E328 C328
+encoder E329
+E329.render P329 colors=LS/clear/store multiview=1
+P329.end
+finish E329 C329
+encoder E330
+E330.render P330 colors=LV/clear/store depth=KV/clear:1/store/rw/-/-/rw multiview=3
+P330.end
+finish E330 C330
+encoder E331
+E331.render P331 colors=LS/clear/store depth=KV/clear:1/store/rw/-/-/rw multiview=3
+P331.end
+finish E331 C331
+texture LT size=4x4x4 usage=RENDER_ATTACHMENT
+view LV LT dim=D2Array
+view LS LT dim=D2 layers=0+1
+texture KT size=4x4x4 format=depth32float usage=RENDER_ATTACHMENT
+view KV KT dim=D2Array
+encoder E332
+E332.render P332 colors=LV/clear/store multiview=1
+P332.end
+finish E332 C332
+encoder E333
+E333.render P333 colors=LV/clear/store multiview=2
+P333.end
+finish E333 C333
+encoder E334
+E334.render P334 colors=LV/clear/store multiview=3
+P334.end
+finish E334 C334
+encoder E335
+E335.render P335 colors=LV/clear/store multiview=5
+P335.end
+finish E335 C335
+encoder E336
+E336.render P336 colors=LV/clear/store multiview=7
+P336.end
+finish E336 C336
+encoder E337
+E337.render P337 colors=LV/clear/store multiview=15
+P337.end
+finish E337 C337
+encoder E338
+E338.render P338 colors=LV/clear/store multiview=16
+P338.end
+finish E338 C338
+encoder E339
+E339.render P339 colors=LV/clear/store
+P339.end
+finish E339 C339
+encoder E340
+E340.render P340 colors=LS/clear/store multiview=1
+P340.end
+finish E340 C340
+encoder E341
+E341.render P341 colors=LV/clear/store depth=KV/clear:1/store/rw/-/-/rw multiview=3
+P341.end
+finish E341 C341
+encoder E342
+E342.render P342 colors=LS/clear/store depth=KV/clear:1/store/rw/-/-/rw multiview=3
+P342.end
+finish E342 C342
