@@ -1,0 +1,16 @@
+# Prints what Rust and the Objective-C runtime make of what `pkg/bgpu-metal` binds. `check.sh` runs it, on a Mac.
+[package]
+name = "bgpu-metal-layout"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+objc2 = "=0.6.5"
+objc2-metal = "=0.3.2"
+objc2-quartz-core = { version = "=0.3.2", features = ["CALayer", "CAMetalLayer"] }
+objc2-foundation = "=0.3.2"
+objc2-core-foundation = "=0.3.2"
+objc2-app-kit = { version = "=0.3.2", features = ["NSWindow", "NSView", "NSScreen", "NSResponder"] }
