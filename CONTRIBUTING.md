@@ -4,14 +4,15 @@ Issues and pull requests are welcome. For a large change, please open an issue f
 
 ## Build and test
 
-You need [Blood 0.0.21](https://github.com/anomalyco/blood#get-started).
+You need [Blood 0.0.21](https://github.com/anomalyco/blood#get-started) or later.
 
 ```sh
 blood test --release      # while you work
 blood check && blood lint # before you commit
 ```
 
-On Linux, Blood links with Clang 16 or later: `sudo apt install clang lld` on Debian and Ubuntu.
+On Linux, Blood links with Clang 16 or later: `sudo apt install clang lld` on Debian and Ubuntu. On Windows it needs
+Clang and the Visual Studio Build Tools, as [its guide](https://github.com/anomalyco/blood/blob/HEAD/docs/windows-bootstrap.md#install-it) says.
 
 ## Compare with naga
 
@@ -56,7 +57,7 @@ Mesa 25.2.8 none fails, with Vulkan or OpenGL.
 ## Guidelines
 
 - Write code, comments, commits and documentation in English.
-- Follow the [Blood style guide](https://github.com/anomalyco/blood/blob/main/docs/blood-style.md).
+- Follow the [Blood style guide](https://github.com/anomalyco/blood/blob/HEAD/docs/blood-style.md).
 - Add a test for each behavior you add or fix.
 - When you port code or tests, say where they come from.
 

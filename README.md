@@ -49,7 +49,8 @@ it all.
 
 ## Getting started
 
-You need [Blood 0.0.21](https://github.com/anomalyco/blood#get-started) or later.
+You need [Blood 0.0.21](https://github.com/anomalyco/blood#get-started) or later. On Windows, install it as
+[its guide](https://github.com/anomalyco/blood/blob/HEAD/docs/windows-bootstrap.md#install-it) says.
 
 ```sh
 git clone https://github.com/Joseluk/bgpu && cd bgpu
