@@ -1,8 +1,46 @@
-diff --git a/wgpu-hal/src/noop/buffer.rs b/wgpu-hal/src/noop/buffer.rs
-index bad0440..83411f2 100644
+--- a/wgpu-core/src/command/memory_init.rs
++++ b/wgpu-core/src/command/memory_init.rs
+@@ -275,6 +275,8 @@
+         }
+ 
+         for (buffer, mut ranges) in uninitialized_ranges_per_buffer.into_values() {
++            // For core-oracle of bgpu: nothing to clear needs no barrier.
++            if ranges.is_empty() { continue; }
+             // Collapse touching ranges.
+             ranges.sort_by_key(|r| r.start);
+             for i in (1..ranges.len()).rev() {
+--- a/wgpu-core/src/device/queue.rs
++++ b/wgpu-core/src/device/queue.rs
+@@ -1057,6 +1057,13 @@
+     ) -> Result<(), QueueWriteError> {
+         self.device.check_is_valid()?;
+ 
++        let dst_raw = buffer.try_raw(snatch_guard)?;
++
++        self.same_device_as(buffer.as_ref())?;
++
++        self.validate_write_buffer_impl(&buffer, buffer_offset, staging_buffer.size.into())?;
++
++        // For core-oracle of bgpu: a write that fails must not change the state, which no barrier would then reach.
+         let transition = {
+             let mut trackers = self.device.trackers.lock();
+             trackers
+@@ -1064,12 +1071,6 @@
+                 .set_single(&buffer, wgt::BufferUses::COPY_DST)
+         };
+ 
+-        let dst_raw = buffer.try_raw(snatch_guard)?;
+-
+-        self.same_device_as(buffer.as_ref())?;
+-
+-        self.validate_write_buffer_impl(&buffer, buffer_offset, staging_buffer.size.into())?;
+-
+         let region = hal::BufferCopy {
+             src_offset: 0,
+             dst_offset: buffer_offset,
 --- a/wgpu-hal/src/noop/buffer.rs
 +++ b/wgpu-hal/src/noop/buffer.rs
-@@ -5,6 +5,7 @@ use wgpu_sync::Arc;
+@@ -5,6 +5,7 @@
  
  #[derive(Clone, Debug)]
  pub struct Buffer {
@@ -10,7 +48,7 @@ index bad0440..83411f2 100644
      /// This data is potentially accessed mutably in arbitrary non-overlapping slices,
      /// so we must store it in `UnsafeCell` to avoid making any too-strong no-aliasing claims.
      storage: Arc<UnsafeCell<[u8]>>,
-@@ -44,7 +45,7 @@ impl Buffer {
+@@ -44,7 +45,7 @@
          let storage: Arc<UnsafeCell<[u8]>> =
              unsafe { Arc::from_raw(Arc::into_raw(storage) as *mut UnsafeCell<[u8]>) };
  
@@ -19,11 +57,9 @@ index bad0440..83411f2 100644
      }
  
      /// Returns a pointer to the memory owned by this buffer within the given `range`.
-diff --git a/wgpu-hal/src/noop/command.rs b/wgpu-hal/src/noop/command.rs
-index 380d3b1..f0efc26 100644
 --- a/wgpu-hal/src/noop/command.rs
 +++ b/wgpu-hal/src/noop/command.rs
-@@ -2,11 +2,14 @@ use alloc::vec::Vec;
+@@ -2,11 +2,14 @@
  use core::mem;
  use core::ops::Range;
  
@@ -39,7 +75,7 @@ index 380d3b1..f0efc26 100644
      commands: Vec<Command>,
  }
  
-@@ -36,23 +39,39 @@ impl CommandBuffer {
+@@ -36,23 +39,39 @@
  
      pub(crate) fn new() -> Self {
          Self {
@@ -79,7 +115,7 @@ index 380d3b1..f0efc26 100644
              commands: mem::take(&mut self.commands),
          })
      }
-@@ -62,15 +81,20 @@ impl crate::CommandEncoder for CommandBuffer {
+@@ -62,15 +81,20 @@
      where
          T: Iterator<Item = crate::BufferBarrier<'a, Buffer>>,
      {
@@ -100,7 +136,7 @@ index 380d3b1..f0efc26 100644
          self.commands.push(Command::ClearBuffer {
              buffer: buffer.clone(),
              range,
-@@ -81,10 +105,12 @@ impl crate::CommandEncoder for CommandBuffer {
+@@ -81,10 +105,12 @@
      where
          T: Iterator<Item = crate::BufferCopy>,
      {
@@ -114,7 +150,7 @@ index 380d3b1..f0efc26 100644
          });
      }
  
-@@ -106,12 +132,20 @@ impl crate::CommandEncoder for CommandBuffer {
+@@ -106,12 +132,20 @@
          src_usage: wgt::TextureUses,
          dst: &Resource,
          regions: T,
@@ -139,7 +175,7 @@ index 380d3b1..f0efc26 100644
      }
  
      unsafe fn copy_texture_to_buffer<T>(
-@@ -120,20 +154,32 @@ impl crate::CommandEncoder for CommandBuffer {
+@@ -120,20 +154,32 @@
          src_usage: wgt::TextureUses,
          dst: &Buffer,
          regions: T,
@@ -178,7 +214,7 @@ index 380d3b1..f0efc26 100644
      unsafe fn copy_query_results(
          &mut self,
          set: &Resource,
-@@ -142,6 +188,7 @@ impl crate::CommandEncoder for CommandBuffer {
+@@ -142,6 +188,7 @@
          offset: wgt::BufferAddress,
          stride: wgt::BufferSize,
      ) {
@@ -186,7 +222,7 @@ index 380d3b1..f0efc26 100644
      }
  
      // render
-@@ -150,9 +197,17 @@ impl crate::CommandEncoder for CommandBuffer {
+@@ -150,9 +197,17 @@
          &mut self,
          desc: &crate::RenderPassDescriptor<Resource, Resource>,
      ) -> DeviceResult<()> {
@@ -205,7 +241,7 @@ index 380d3b1..f0efc26 100644
  
      unsafe fn set_bind_group(
          &mut self,
-@@ -161,12 +216,21 @@ impl crate::CommandEncoder for CommandBuffer {
+@@ -161,12 +216,21 @@
          group: &Resource,
          dynamic_offsets: &[wgt::DynamicOffset],
      ) {
@@ -231,7 +267,7 @@ index 380d3b1..f0efc26 100644
  
      unsafe fn set_render_pipeline(&mut self, pipeline: &Resource) {}
  
-@@ -262,13 +326,22 @@ impl crate::CommandEncoder for CommandBuffer {
+@@ -262,13 +326,22 @@
  
      // compute
  
@@ -258,11 +294,9 @@ index 380d3b1..f0efc26 100644
      }
  
      unsafe fn build_acceleration_structures<'a, T>(
-diff --git a/wgpu-hal/src/noop/mod.rs b/wgpu-hal/src/noop/mod.rs
-index 6a0e5ff..fe344d4 100644
 --- a/wgpu-hal/src/noop/mod.rs
 +++ b/wgpu-hal/src/noop/mod.rs
-@@ -7,7 +7,63 @@ use wgpu_sync::atomic::AtomicU64;
+@@ -7,7 +7,70 @@
  
  use crate::TlasInstance;
  
@@ -281,6 +315,9 @@ index 6a0e5ff..fe344d4 100644
 +        gone: Vec<String>,
 +        next: BTreeMap<char, u32>,
 +    }
++    /// The same as `on`, to know it without the lock.
++    static ON: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
++    fn is_on() -> bool { ON.load(core::sync::atomic::Ordering::Relaxed) }
 +    static JOURNAL: Mutex<Journal> = Mutex::new(Journal {
 +        on: false,
 +        lines: Vec::new(),
@@ -290,6 +327,7 @@ index 6a0e5ff..fe344d4 100644
 +
 +    /// Starts afresh.
 +    pub fn start() {
++        ON.store(true, core::sync::atomic::Ordering::Relaxed);
 +        *JOURNAL.lock().unwrap() = Journal { on: true, ..Default::default() };
 +    }
 +    /// What was written since the last time.
@@ -303,6 +341,7 @@ index 6a0e5ff..fe344d4 100644
 +        gone
 +    }
 +    pub(super) fn name(kind: char) -> u32 {
++        if !is_on() { return 0; }
 +        let mut j = JOURNAL.lock().unwrap();
 +        if !j.on { return 0; }
 +        let n = j.next.entry(kind).or_insert(0);
@@ -310,10 +349,12 @@ index 6a0e5ff..fe344d4 100644
 +        *n
 +    }
 +    pub(super) fn note(line: impl FnOnce() -> String) {
++        if !is_on() { return; }
 +        let mut j = JOURNAL.lock().unwrap();
 +        if j.on { let l = line(); j.lines.push(l); }
 +    }
 +    pub(super) fn gone(name: impl FnOnce() -> String) {
++        if !is_on() { return; }
 +        let mut j = JOURNAL.lock().unwrap();
 +        if j.on { let l = name(); j.gone.push(l); }
 +    }
@@ -326,7 +367,7 @@ index 6a0e5ff..fe344d4 100644
  pub use buffer::Buffer;
  mod command;
  pub use command::CommandBuffer;
-@@ -22,7 +78,7 @@ pub struct Context {
+@@ -22,7 +85,7 @@
  #[derive(Debug)]
  pub struct Encoder;
  #[derive(Debug)]
@@ -335,7 +376,7 @@ index 6a0e5ff..fe344d4 100644
  
  #[derive(Debug)]
  pub struct Fence {
-@@ -317,6 +373,7 @@ impl crate::Queue for Context {
+@@ -317,6 +380,7 @@
          surface_textures: &[&Resource],
          (fence, fence_value): (&Fence, crate::FenceValue),
      ) -> DeviceResult<()> {
@@ -343,7 +384,7 @@ index 6a0e5ff..fe344d4 100644
          // All commands are executed synchronously.
          for cb in command_buffers {
              // SAFETY: Caller is responsible for ensuring synchronization between commands and
-@@ -353,10 +410,12 @@ impl crate::Device for Context {
+@@ -353,10 +417,12 @@
          &self,
          desc: &crate::BufferDescriptor,
      ) -> DeviceResult<(Buffer, wgt::BufferAddress)> {
@@ -358,7 +399,7 @@ index 6a0e5ff..fe344d4 100644
      unsafe fn add_raw_buffer(&self, _buffer: &Buffer) {}
  
      unsafe fn map_buffer(
-@@ -367,6 +426,7 @@ impl crate::Device for Context {
+@@ -367,6 +433,7 @@
          // Safety: the `wgpu-core` validation layer will prevent any user-accessible aliasing
          // mappings from being created, so we don’t need to perform any checks here, except for
          // bounds checks on the range which are built into `get_slice_ptr()`.
@@ -366,7 +407,7 @@ index 6a0e5ff..fe344d4 100644
          Ok(crate::BufferMapping {
              ptr: ptr::NonNull::new(buffer.get_slice_ptr(range).cast::<u8>()).unwrap(),
              is_coherent: true,
-@@ -377,9 +437,11 @@ impl crate::Device for Context {
+@@ -377,9 +444,11 @@
      unsafe fn invalidate_mapped_ranges<I>(&self, buffer: &Buffer, ranges: I) {}
  
      unsafe fn create_texture(&self, desc: &crate::TextureDescriptor) -> DeviceResult<Resource> {
@@ -380,7 +421,7 @@ index 6a0e5ff..fe344d4 100644
      unsafe fn add_raw_texture(&self, _texture: &Resource) {}
  
      unsafe fn create_texture_view(
-@@ -387,13 +449,17 @@ impl crate::Device for Context {
+@@ -387,13 +456,17 @@
          texture: &Resource,
          desc: &crate::TextureViewDescriptor,
      ) -> DeviceResult<Resource> {
@@ -402,7 +443,7 @@ index 6a0e5ff..fe344d4 100644
  
      unsafe fn create_command_encoder(
          &self,
-@@ -406,51 +472,65 @@ impl crate::Device for Context {
+@@ -406,51 +479,65 @@
          &self,
          desc: &crate::BindGroupLayoutDescriptor,
      ) -> DeviceResult<Resource> {
@@ -481,7 +522,7 @@ index 6a0e5ff..fe344d4 100644
      }
      unsafe fn destroy_ray_tracing_pipeline(&self, pipeline: Resource) {}
      unsafe fn get_raytracing_pipeline_group_data(
-@@ -464,17 +544,21 @@ impl crate::Device for Context {
+@@ -464,17 +551,21 @@
          &self,
          desc: &crate::PipelineCacheDescriptor<'_>,
      ) -> Result<Resource, crate::PipelineCacheError> {
@@ -507,7 +548,7 @@ index 6a0e5ff..fe344d4 100644
      unsafe fn create_fence(&self) -> DeviceResult<Fence> {
          Ok(Fence {
              value: AtomicU64::new(0),
-@@ -508,7 +592,9 @@ impl crate::Device for Context {
+@@ -508,7 +599,9 @@
          &self,
          desc: &crate::AccelerationStructureDescriptor,
      ) -> DeviceResult<Resource> {
@@ -518,10 +559,7 @@ index 6a0e5ff..fe344d4 100644
      }
      unsafe fn get_acceleration_structure_build_sizes<'a>(
          &self,
-diff --git a/wgpu-hal/src/noop/pipeline.rs b/wgpu-hal/src/noop/pipeline.rs
-new file mode 100644
-index 0000000..303c142
---- /dev/null
+--- a/wgpu-hal/src/noop/pipeline.rs
 +++ b/wgpu-hal/src/noop/pipeline.rs
 @@ -0,0 +1,53 @@
 +//! How the journal writes pipelines: all of their state, so that nothing is lost on the way to the back end.
