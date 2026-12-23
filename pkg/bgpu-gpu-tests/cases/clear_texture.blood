@@ -1,0 +1,72 @@
+/// Clearing textures of every format, kind and size.
+namespace bgpu_gpu_tests
+
+fn clear_texture(mut t: Tests) needs { Test } {
+    let clears = bgpu_types.Features.CLEAR_TEXTURE
+    if t.picks("clear_texture::clear_texture_uncompressed_gles", Params { features: clears }) { clear_all(t.c(), COMMON_FORMATS) }
+    let on_gl = on(GL).panic("Rg8Snorm was not").panic("Rgb9e5Ufloat was not").validation("GL_INVALID_FRAMEBUFFER_OPERATION").validation("GL_INVALID_OPERATION")
+    if t.picks("clear_texture::clear_texture_uncompressed", Params { features: clears, failures: [on_gl] }) { clear_all(t.c(), OTHER_FORMATS) }
+    let virtual_apple = Case { adapter: "Apple Paravirtual device" }
+    let depth = bgpu_types.DownlevelFlags.DEPTH_TEXTURE_AND_BUFFER_COPIES
+    if t.picks("clear_texture::clear_texture_depth", Params { features: clears, downlevel: depth | bgpu_types.DownlevelFlags.COMPUTE_SHADERS, limits: bgpu_types.Limits.downlevel_defaults(), skips: [virtual_apple.clone()] }) { clear_all(t.c(), DEPTH_FORMATS) }
+    if t.picks("clear_texture::clear_texture_depth32_stencil8", Params { features: clears.union(bgpu_types.Features.DEPTH32FLOAT_STENCIL8), downlevel: depth, skips: [virtual_apple] }) { clear_all(t.c(), [bgpu_types.TextureFormat.Depth32FloatStencil8]) }
+    let limits = bgpu_types.Limits.downlevel_defaults()
+    limits.max_texture_dimension_3d = 1024
+    let bc = clears.union(bgpu_types.Features.TEXTURE_COMPRESSION_BC).union(bgpu_types.Features.TEXTURE_COMPRESSION_BC_SLICED_3D)
+    if t.picks("clear_texture::clear_texture_compressed_bcn", Params { features: bc, limits: limits.clone(), failures: gl_cannot() }) { clear_all(t.c(), BC_FORMATS) }
+    limits.max_texture_dimension_2d = 256 * 12
+    limits.max_texture_dimension_3d = 256 * 12
+    let astc = clears.union(bgpu_types.Features.TEXTURE_COMPRESSION_ASTC).union(bgpu_types.Features.TEXTURE_COMPRESSION_ASTC_SLICED_3D)
+    if t.picks("clear_texture::clear_texture_compressed_astc", Params { features: astc, limits, failures: gl_cannot() }) { clear_all(t.c(), astc_formats()) }
+    if t.picks("clear_texture::clear_texture_compressed_etc2", Params { features: clears.union(bgpu_types.Features.TEXTURE_COMPRESSION_ETC2), failures: gl_cannot() }) { clear_all(t.c(), ETC2_FORMATS) }
+}
+
+/// Compressed textures cannot be copied to buffers there.
+priv fn gl_cannot() -> Vec<Case> { [on(GL)] }
+
+priv const COMMON_FORMATS: [bgpu_types.TextureFormat; 32] = [
+    .R8Unorm, .R8Snorm, .R8Uint, .R8Sint, .R16Uint, .R16Sint, .R16Float, .R32Uint, .R32Sint, .R32Float, .Rg16Uint, .Rg16Sint, .Rg16Float,
+    .Rgba8Unorm, .Rgba8UnormSrgb, .Rgba8Snorm, .Rgba8Uint, .Rgba8Sint, .Bgra8Unorm, .Bgra8UnormSrgb, .Rgb10a2Uint, .Rgb10a2Unorm, .Rg11b10Ufloat,
+    .Rg32Uint, .Rg32Sint, .Rg32Float, .Rgba16Uint, .Rgba16Sint, .Rgba16Float, .Rgba32Uint, .Rgba32Sint, .Rgba32Float,
+]
+priv const OTHER_FORMATS: [bgpu_types.TextureFormat; 5] = [.Rg8Unorm, .Rg8Snorm, .Rg8Uint, .Rg8Sint, .Rgb9e5Ufloat]
+priv const DEPTH_FORMATS: [bgpu_types.TextureFormat; 5] = [.Stencil8, .Depth16Unorm, .Depth24Plus, .Depth24PlusStencil8, .Depth32Float]
+priv const BC_FORMATS: [bgpu_types.TextureFormat; 14] = [
+    .Bc1RgbaUnorm, .Bc1RgbaUnormSrgb, .Bc2RgbaUnorm, .Bc2RgbaUnormSrgb, .Bc3RgbaUnorm, .Bc3RgbaUnormSrgb, .Bc4RUnorm, .Bc4RSnorm, .Bc5RgUnorm, .Bc5RgSnorm,
+    .Bc6hRgbUfloat, .Bc6hRgbFloat, .Bc7RgbaUnorm, .Bc7RgbaUnormSrgb,
+]
+priv const ETC2_FORMATS: [bgpu_types.TextureFormat; 10] = [
+    .Etc2Rgb8Unorm, .Etc2Rgb8UnormSrgb, .Etc2Rgb8A1Unorm, .Etc2Rgb8A1UnormSrgb, .Etc2Rgba8Unorm, .Etc2Rgba8UnormSrgb, .EacR11Unorm, .EacR11Snorm, .EacRg11Unorm, .EacRg11Snorm,
+]
+priv fn astc_formats() -> Vec<bgpu_types.TextureFormat> {
+    let out: Vec<bgpu_types.TextureFormat> = []
+    let blocks: [bgpu_types.AstcBlock; 14] = [.B4x4, .B5x4, .B5x5, .B6x5, .B6x6, .B8x5, .B8x6, .B8x8, .B10x5, .B10x6, .B10x8, .B10x10, .B12x10, .B12x12]
+    let channels: [bgpu_types.AstcChannel; 2] = [.Unorm, .UnormSrgb]
+    for channel in channels { for block in blocks { out.push(.Astc { block, channel }) } }
+    out
+}
+
+/// Clears one, and reads all of it.
+priv fn clear_one(c: Context, format: bgpu_types.TextureFormat, size: bgpu_types.Extent3d, dimension: bgpu_types.TextureDimension) needs { Test } {
+    // These are read with a shader.
+    let more = if format is .Depth24Plus | .Depth24PlusStencil8 { bgpu_types.TextureUsages.TEXTURE_BINDING } else { 0 }
+    let texture = c.device.create_texture(size: size, mip_level_count: if dimension is .D1 { 1 } else { 3 }, dimension: dimension, format: format, usage: bgpu_types.TextureUsages.COPY_SRC | more)
+    let readback = Readback.new(c, texture)
+    let e = c.device.create_command_encoder()
+    e.clear_texture(texture)
+    readback.copy_from(c, mut e, texture)
+    c.device.submit([e.finish()])
+    if !readback.is_zero(c) { give_up("a texture of ${size.text()} of format ${format.name()} was not all cleared") }
+}
+
+priv fn clear_all(c: Context, formats: [bgpu_types.TextureFormat]) needs { Test } {
+    for format in formats {
+        let (block_width, block_height) = format.block_dimensions()
+        let (width, height) = (block_width * 256, block_height * 4)
+        let is_plain = !format.is_compressed() && !format.is_depth_stencil_format()
+        if is_plain { clear_one(c, format, .{ width: width }, .D1) }
+        clear_one(c, format, .{ width: width, height: height }, .D2)
+        clear_one(c, format, .{ width: width, height: height, depth_or_array_layers: 4 }, .D2)
+        if is_plain || format.is_bcn() { clear_one(c, format, .{ width: width, height: height, depth_or_array_layers: 16 }, .D3) }
+    }
+}

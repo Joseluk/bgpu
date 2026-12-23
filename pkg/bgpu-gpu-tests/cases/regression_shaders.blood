@@ -1,0 +1,270 @@
+/// What went wrong once in wgpu, by the number of its issue: shaders, pipelines and the states of textures.
+namespace bgpu_gpu_tests
+
+fn regression_shaders(mut t: Tests) needs { Test } {
+    let limits = bgpu_types.Limits.defaults()
+    limits.max_storage_textures_per_shader_stage = 1
+    if t.picks("regression::issue_10199::mip_first_use", Params { limits: limits.clone() }) { write_then_read_level(t.c()) }
+    if t.picks("regression::issue_10199::whole_texture_first_use", Params { limits: limits.clone() }) { write_then_read_all(t.c()) }
+    limits = bgpu_types.Limits.defaults()
+    limits.max_immediate_size = 16
+    if t.picks("regression::issue_3349::multi_stage_data_binding", Params { features: bgpu_types.Features.IMMEDIATES, limits: limits.clone() }) { data_in_both_stages(t.c()) }
+    limits.max_immediate_size = 32
+    if t.picks("regression::issue_9115::immediates_with_uniform_in_single_module", Params { features: bgpu_types.Features.IMMEDIATES, limits }) { immediates_beside_uniform(t.c()) }
+    if t.picks("regression::issue_3457::pass_reset_vertex_buffer", Params {}) { forget_second_buffer(t.c()) }
+    // Both draw the same in wgpu too.
+    if t.picks("regression::issue_4485::continue_switch", Params { force_fxc: true }) { draw_switches(t.c()) }
+    if t.picks("regression::issue_4514::degenerate_switch", Params { force_fxc: true }) { draw_switches(t.c()) }
+    let read_only = bgpu_types.DownlevelFlags.READ_ONLY_DEPTH_STENCIL
+    if t.picks("regression::issue_5231_9343::read_only_depth_without_texture_binding", Params { downlevel: read_only }) { depth_only_read(t.c(), false) }
+    if t.picks("regression::issue_5231_9343::read_only_depth_with_sampled_binding", Params { downlevel: read_only }) { depth_only_read(t.c(), true) }
+    if t.picks("regression::issue_5553::allow_input_not_consumed", Params {}) { unused_outputs(t.c()) }
+}
+
+priv const COPY_TEXEL: str = "
+@group(0) @binding(0) var input: texture_2d<f32>;
+@group(0) @binding(1) var output: texture_storage_2d<rgba8unorm, write>;
+@compute @workgroup_size(1)
+fn main() {
+    textureStore(output, vec2u(0u), textureLoad(input, vec2u(0u), 0));
+}
+"
+
+/// The second pass writes a level and then reads it, and nothing before it says what state the level was in.
+priv fn write_then_read_level(c: Context) needs { Test } {
+    let texture = c.device.create_texture(label: "test image", size: .{ width: 16, height: 16 }, mip_level_count: 4, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.TEXTURE_BINDING | bgpu_types.TextureUsages.STORAGE_BINDING)
+    let layout = c.device.create_bind_group_layout(entries: [
+        .{ binding: 0, visibility: bgpu_types.ShaderStages.COMPUTE, ty: .Texture { sample_type: .Float { filterable: false }, view_dimension: .D2, multisampled: false } },
+        .{ binding: 1, visibility: bgpu_types.ShaderStages.COMPUTE, ty: .StorageTexture { access: .WriteOnly, format: .Rgba8Unorm, view_dimension: .D2 } },
+    ])
+    let pipeline = compute_pipeline(c, COPY_TEXEL, "", .Some(c.device.create_pipeline_layout(bind_group_layouts: [.Some(layout)])))
+    let levels: Vec<bgpu.TextureView> = [c.device.create_view(texture, .{ label: "mip $m", base_mip_level: m, mip_level_count: .Some(1) }) for m in 0u32..4]
+    let groups: Vec<bgpu.BindGroup> = []
+    let pairs: [(u64, u64); 3] = [(1, 0), (1, 2), (2, 3)]
+    for p in pairs { groups.push(c.device.create_bind_group(layout: layout, entries: [.{ binding: 0, resource: .TextureView(levels[p.0]) }, .{ binding: 1, resource: .TextureView(levels[p.1]) }])) }
+    let e = c.device.create_command_encoder()
+    let first = e.begin_compute_pass()
+    dispatch(mut first, pipeline, groups[0])
+    first.end(mut e)
+    let second = e.begin_compute_pass()
+    dispatch(mut second, pipeline, groups[1])
+    dispatch(mut second, pipeline, groups[2])
+    second.end(mut e)
+    c.device.submit([e.finish()])
+    wait(c)
+}
+
+priv const WRITE_AND_READ_LAYERS: str = "
+@group(0) @binding(0) var layer: texture_storage_2d_array<rgba8unorm, write>;
+@group(0) @binding(1) var all_write: texture_storage_2d_array<rgba8unorm, write>;
+@group(0) @binding(2) var all_read: texture_2d_array<f32>;
+@group(0) @binding(3) var scratch: texture_storage_2d<rgba8unorm, write>;
+
+@compute @workgroup_size(1)
+fn write_layer() {
+    textureStore(layer, vec2u(0u), 0u, vec4f(0.0));
+}
+
+@compute @workgroup_size(1)
+fn write_all() {
+    textureStore(all_write, vec2u(0u), 1u, vec4f(0.0));
+}
+
+@compute @workgroup_size(1)
+fn read_all() {
+    textureStore(scratch, vec2u(0u), textureLoad(all_read, vec2u(0u), 1u, 0));
+}
+"
+
+/// The same for a whole texture, of which only one layer was used before.
+priv fn write_then_read_all(c: Context) needs { Test } {
+    let d = c.device
+    let texture = d.create_texture(label: "test image", size: .{ width: 1, height: 1, depth_or_array_layers: 2 }, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.TEXTURE_BINDING | bgpu_types.TextureUsages.STORAGE_BINDING)
+    let scratch = d.create_view(d.create_texture(label: "scratch", size: .{ width: 1 }, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.STORAGE_BINDING))
+    let layer = d.create_view(texture, .{ dimension: .Some(.D2Array), array_layer_count: .Some(1) })
+    let all = d.create_view(texture, .{ dimension: .Some(.D2Array) })
+    let write_layer = compute_pipeline(c, WRITE_AND_READ_LAYERS, "write_layer")
+    let write_all = compute_pipeline(c, WRITE_AND_READ_LAYERS, "write_all")
+    let read_all = compute_pipeline(c, WRITE_AND_READ_LAYERS, "read_all")
+    let of_layer = d.create_bind_group(layout: d.get_bind_group_layout(write_layer, 0), entries: [.{ binding: 0, resource: .TextureView(layer) }])
+    let to_write = d.create_bind_group(layout: d.get_bind_group_layout(write_all, 0), entries: [.{ binding: 1, resource: .TextureView(all) }])
+    let to_read = d.create_bind_group(layout: d.get_bind_group_layout(read_all, 0), entries: [.{ binding: 2, resource: .TextureView(all) }, .{ binding: 3, resource: .TextureView(scratch) }])
+    let e = d.create_command_encoder()
+    let first = e.begin_compute_pass()
+    dispatch(mut first, write_layer, of_layer)
+    first.end(mut e)
+    let second = e.begin_compute_pass()
+    dispatch(mut second, write_all, to_write)
+    dispatch(mut second, read_all, to_read)
+    second.end(mut e)
+    d.submit([e.finish()])
+    wait(c)
+}
+
+/// Draws three vertices with a uniform buffer and immediates, and requires these texels.
+priv fn draw_with_data(c: Context, vertex: str, fragment: str, uniform: [f32], immediates: Vec<f32>, size: u32, wanted: [u8]) needs { Test } {
+    let d = c.device
+    let layout = d.create_bind_group_layout(label: "bgl", entries: [.{ binding: 0, visibility: bgpu_types.ShaderStages.VERTEX | bgpu_types.ShaderStages.FRAGMENT, ty: .Buffer { ty: .Uniform, has_dynamic_offset: false, min_binding_size: .None } }])
+    let buffer = d.create_buffer_init(label: "buffer", contents: bgpu.bytes_of(uniform), usage: bgpu_types.BufferUsages.UNIFORM | bgpu_types.BufferUsages.COPY_DST)
+    let group = d.create_bind_group(label: "bg", layout: layout, entries: [.{ binding: 0, resource: buffer.as_entire_binding() }])
+    let pipeline = d.create_render_pipeline(
+        label: "pipeline",
+        layout: .Some(d.create_pipeline_layout(label: "pll", bind_group_layouts: [.Some(layout)], immediate_size: immediates.len().to_u32() * 4)),
+        vertex: .{ module: d.create_shader_module(source: .Wgsl(vertex.clone())), entry_point: "vs_main" },
+        fragment: .Some(.{ module: d.create_shader_module(source: .Wgsl(fragment.clone())), entry_point: "fs_main", targets: [.Some(.{ format: .Rgba8Unorm })] }),
+    )
+    let texture = drawable_texture(c, size, size, .Rgba8Unorm)
+    let readback = Readback.new(c, texture)
+    let e = d.create_command_encoder("encoder")
+    let pass = e.begin_render_pass(label: "rpass", color_attachments: [.Some(.{ view: d.create_view(texture), ops: .{ load: .Clear(bgpu_types.Color.BLACK) } })])
+    pass.set_pipeline(pipeline)
+    pass.set_bind_group(0, group)
+    pass.set_immediates(0, bgpu.bytes_of(immediates))
+    pass.draw(0..3)
+    pass.end(mut e)
+    readback.copy_from(c, mut e, texture)
+    d.submit([e.finish()])
+    readback.expect(c, wanted)
+}
+
+/// Each of four texels comes from another place: a uniform or immediates, in the vertex or in the fragment shader.
+priv fn data_in_both_stages(c: Context) needs { Test } {
+    let bytes: [u8; 4] = [25, 50, 75, 100]
+    let input: Vec<f32> = [b.to_f32() / 255.0 for b in bytes]
+    let wanted: Vec<u8> = [bytes[i % 4] for i in 0..16]
+    draw_with_data(c, ISSUE_3349_VS, ISSUE_3349_FS, input, input, 2, wanted)
+}
+
+/// A position, a size, and a color that is green.
+priv fn immediates_beside_uniform(c: Context) needs { Test } {
+    let globals: [f32; 2] = [1.0, 1.0]
+    draw_with_data(c, ISSUE_9115, ISSUE_9115, globals, [0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0], 1, [0, 255, 0, 255])
+}
+
+/// A buffer that the pass before used is gone, and this one must not look for it.
+priv fn forget_second_buffer(c: Context) needs { Test } {
+    let d = c.device
+    let module = d.create_shader_module(source: .Wgsl(ISSUE_3457))
+    let first = d.create_buffer(label: "vertex buffer 1", size: 48, usage: bgpu_types.BufferUsages.VERTEX)
+    let second = d.create_buffer(label: "vertex buffer 2", size: 12, usage: bgpu_types.BufferUsages.VERTEX)
+    let none: [Option<bgpu.BindGroupLayout>; 0] = []
+    let layout = d.create_pipeline_layout(label: "Pipeline Layout", bind_group_layouts: none)
+    let position = bgpu.vertex_attributes([(0, .Float32x4)])
+    let value = bgpu.vertex_attributes([(5, .Float32)])
+    let double = d.create_render_pipeline(
+        label: "Double Pipeline", layout: .Some(layout),
+        vertex: .{ module: module, entry_point: "double_buffer_vert", buffers: [.Some(.{ array_stride: 16, attributes: position }), .Some(.{ array_stride: 4, attributes: value })] },
+        fragment: .Some(.{ module: module, entry_point: "double_buffer_frag", targets: [.Some(.{ format: .Rgba8Unorm })] }),
+    )
+    let single = d.create_render_pipeline(
+        label: "Single Pipeline", layout: .Some(layout),
+        vertex: .{ module: module, entry_point: "single_buffer_vert", buffers: [.Some(.{ array_stride: 16, attributes: position })] },
+        fragment: .Some(.{ module: module, entry_point: "single_buffer_frag", targets: [.Some(.{ format: .Rgba8Unorm })] }),
+    )
+    let target = d.create_view(d.create_texture(label: "Render texture", size: .{ width: 4, height: 4 }, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT))
+    let attachment = bgpu.RenderPassColorAttachment { view: target, ops: .{ load: .Clear(bgpu_types.Color.BLACK), store: .Discard } }
+    let e = d.create_command_encoder()
+    let pass = e.begin_render_pass(label: "double renderpass", color_attachments: [.Some(attachment)])
+    pass.set_pipeline(double)
+    pass.set_vertex_buffer(0, first)
+    pass.set_vertex_buffer(1, second)
+    pass.draw(0..3)
+    pass.end(mut e)
+    d.submit([e.finish()])
+    d.drop(second)
+    wait(c)
+    let again = d.create_command_encoder()
+    let last = again.begin_render_pass(label: "single renderpass", color_attachments: [.Some(attachment)])
+    last.set_pipeline(single)
+    last.set_vertex_buffer(0, first)
+    last.draw(0..3)
+    last.end(mut again)
+    submit(c, move again)
+}
+
+/// White comes out of the right branch of every switch. The target is cleared to something else.
+priv fn draw_switches(c: Context) needs { Test } {
+    let module = c.device.create_shader_module(source: .Wgsl(ISSUE_4514))
+    let pipeline = c.device.create_render_pipeline(
+        label: "Pipeline",
+        vertex: .{ module: module, entry_point: "vs_main" },
+        fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: .Rgba8Unorm })] }),
+    )
+    let texture = drawable_texture(c, 2, 2, .Rgba8Unorm)
+    let readback = Readback.new(c, texture)
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_render_pass(label: "Renderpass", color_attachments: [.Some(cleared(c.device.create_view(texture)))])
+    pass.set_pipeline(pipeline)
+    pass.draw(0..3)
+    pass.end(mut e)
+    readback.copy_from(c, mut e, texture)
+    c.device.submit([e.finish()])
+    readback.expect(c, Vec.filled(16, 255u8))
+}
+
+priv const ONE_POINT: str = "
+@vertex fn vs() -> @builtin(position) vec4f {
+    return vec4f(0.0, 0.0, 0.5, 1.0);
+}
+@fragment fn fs() -> @location(0) vec4f {
+    return vec4f(1.0);
+}
+"
+
+priv const ONE_POINT_WITH_DEPTH: str = "
+@group(0) @binding(0) var depth_tex: texture_depth_2d;
+@vertex fn vs() -> @builtin(position) vec4f {
+    return vec4f(0.0, 0.0, 0.5, 1.0);
+}
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    let d = textureLoad(depth_tex, vec2u(pos.xy), 0);
+    return vec4f(d, 0.0, 0.0, 1.0);
+}
+"
+
+/// A depth attachment that is written and then only read, in the second case by the shader at the same time.
+priv fn depth_only_read(c: Context, is_sampled: bool) needs { Test } {
+    let d = c.device
+    let size = bgpu_types.Extent3d { width: 64, height: 64 }
+    let color = d.create_view(d.create_texture(label: "color", size: size, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT))
+    let more = if is_sampled { bgpu_types.TextureUsages.TEXTURE_BINDING } else { 0 }
+    let depth = d.create_view(d.create_texture(label: "depth", size: size, format: .Depth32Float, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | more))
+    let plain = d.create_shader_module(source: .Wgsl(ONE_POINT))
+    let writes = d.create_render_pipeline(
+        label: "depth write pipeline",
+        vertex: .{ module: plain, entry_point: "vs" },
+        fragment: .Some(.{ module: plain, entry_point: "fs", targets: [.Some(.{ format: .Rgba8Unorm })] }),
+        depth_stencil: .Some(.{ format: .Depth32Float, depth_write_enabled: .Some(true), depth_compare: .Some(.Always) }),
+    )
+    let reader = if is_sampled { d.create_shader_module(source: .Wgsl(ONE_POINT_WITH_DEPTH)) } else { plain }
+    let reads = d.create_render_pipeline(
+        label: "depth read pipeline",
+        vertex: .{ module: reader, entry_point: "vs" },
+        fragment: .Some(.{ module: reader, entry_point: "fs", targets: [.Some(.{ format: .Rgba8Unorm })] }),
+        depth_stencil: .Some(.{ format: .Depth32Float, depth_write_enabled: .Some(false) }),
+    )
+    let e = d.create_command_encoder()
+    let write_pass = e.begin_render_pass(label: "depth write pass", color_attachments: [.Some(.{ view: color, ops: .{ load: .Clear(bgpu_types.Color.BLACK) } })], depth_stencil_attachment: .Some(.{ view: depth, depth_ops: .Some(.{ load: .Clear(0.0) }) }))
+    write_pass.set_pipeline(writes)
+    write_pass.draw(0..1)
+    write_pass.end(mut e)
+    let read_pass = e.begin_render_pass(label: "depth read pass", color_attachments: [.Some(.{ view: color, ops: .{ load: .Load } })], depth_stencil_attachment: .Some(.{ view: depth }))
+    read_pass.set_pipeline(reads)
+    if is_sampled {
+        let group = d.create_bind_group(layout: d.get_bind_group_layout(reads, 0), entries: [.{ binding: 0, resource: .TextureView(depth) }])
+        read_pass.set_bind_group(0, group)
+    }
+    read_pass.draw(0..1)
+    read_pass.end(mut e)
+    submit(c, move e)
+}
+
+/// A fragment shader need not take all that the vertex shader gives.
+priv fn unused_outputs(c: Context) needs { Test } {
+    let module = c.device.create_shader_module(source: .Wgsl(ISSUE_5553))
+    let _ = c.device.create_render_pipeline(
+        label: "Pipeline",
+        vertex: .{ module: module, entry_point: "vs_main" },
+        fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: .Rgba8Unorm })] }),
+    )
+}

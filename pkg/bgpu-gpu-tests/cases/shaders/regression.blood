@@ -1,0 +1,245 @@
+/// The shaders of `regression`, from wgpu's tests.
+namespace bgpu_gpu_tests
+
+const ISSUE_3349_FS: str = "
+struct ShaderData {
+    a: f32,
+    b: f32,
+    c: f32,
+    d: f32,
+}
+
+@group(0) @binding(0)
+var<uniform> data1: ShaderData;
+
+var<immediate> data2: ShaderData;
+
+struct FsIn {
+    @builtin(position) position: vec4f,
+    @location(0) data1: vec4f,
+    @location(1) data2: vec4f,
+}
+
+@fragment
+fn fs_main(fs_in: FsIn) -> @location(0) vec4f {
+    let floored = vec2u(floor(fs_in.position.xy));
+    // We're outputting a 2x2 image, each pixel coming from a different source
+    let serial = floored.x + floored.y * 2u;
+
+    switch serial {
+        // (0, 0) - uniform buffer from the vertex shader
+        case 0u: {
+            return fs_in.data1;
+        }
+        // (1, 0) - immediate data from the vertex shader
+        case 1u: {
+            return fs_in.data2;
+        }
+        // (0, 1) - uniform buffer from the fragment shader
+        case 2u: {
+            return vec4f(data1.a, data1.b, data1.c, data1.d);
+        }
+        // (1, 1) - immediate data from the fragment shader
+        case 3u: {
+            return vec4f(data2.a, data2.b, data2.c, data2.d);
+        }
+        default: {
+            return vec4f(0.0);
+        }
+    }
+}
+"
+
+const ISSUE_3349_VS: str = "
+@group(0) @binding(0)
+var<uniform> data1: vec4f;
+
+// D3DCompile requires this to be a struct
+struct Pc {
+    inner: vec4f,
+}
+
+var<immediate> data2: Pc;
+
+struct VsOut {
+    @builtin(position) position: vec4f,
+    @location(0) data1: vec4f,
+    @location(1) data2: vec4f,
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertexIndex: u32) -> VsOut {
+    let uv = vec2f(f32((vertexIndex << 1u) & 2u), f32(vertexIndex & 2u));
+    let position = vec4f(uv * 2.0 - 1.0, 0.0, 1.0);
+    return VsOut(position, data1, data2.inner);
+}
+"
+
+const ISSUE_3457: str = "
+struct DoubleVertexIn {
+    @location(0) position: vec4<f32>,
+    @location(5) value: f32,
+}
+
+struct DoubleVertexOut {
+    @builtin(position) position: vec4<f32>,
+    @location(0) value: f32,
+}
+
+@vertex
+fn double_buffer_vert(v_in: DoubleVertexIn) -> DoubleVertexOut {
+    return DoubleVertexOut(v_in.position, v_in.value);
+}
+
+@fragment
+fn double_buffer_frag(v_out: DoubleVertexOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(v_out.value);
+}
+
+struct SingleVertexIn {
+    @location(0) position: vec4<f32>,
+}
+
+@vertex
+fn single_buffer_vert(v_in: SingleVertexIn) -> @builtin(position) vec4<f32> {
+    return v_in.position;
+}
+
+@fragment
+fn single_buffer_frag() -> @location(0) vec4<f32> {
+    return vec4<f32>(0.0);
+}
+"
+
+const ISSUE_4514: str = "
+// meant to be called with 3 vertex indices: 0, 1, 2
+// draws one large triangle over the clip space like this:
+// (the asterisks represent the clip space bounds)
+//-1,1           1,1
+// ---------------------------------
+// |              *              .
+// |              *           .
+// |              *        .
+// |              *      .
+// |              *    .
+// |              * .
+// |***************
+// |            . 1,-1
+// |          .
+// |       .
+// |     .
+// |   .
+// |.
+@vertex
+fn vs_main(@builtin(vertex_index) vertex_index: u32) ->  @builtin(position) vec4<f32> {
+    let x = i32(vertex_index) / 2;
+    let y = i32(vertex_index) & 1;
+    return vec4<f32>(
+        f32(x) * 4.0 - 1.0,
+        1.0 - f32(y) * 4.0,
+        0.0, 1.0
+    );
+}
+
+
+@fragment
+fn fs_main(@builtin(position) coord_in: vec4<f32>) -> @location(0) vec4<f32> {
+    var x = 0.0;
+    // Succeeds on FXC without workaround.
+    switch i32(coord_in.x) {
+        default {
+            x = 1.0;
+        }
+    }
+    var y = 0.0;
+    // Fails on FXC without workaround.
+    // (even if we adjust switch above to give different x values based on the input coord)
+    switch i32(x * 30.0) {
+        default {
+            y = 1.0;
+        }
+    }
+    var z = 0.0;
+    // Multiple cases with a single body also fails on FXC without a workaround.
+    switch 0 {
+        case 0, 2, default {
+            z = 1.0;
+        }
+    }
+
+    var w = 0.0;
+    // Succeeds on FXC without workaround.
+    switch 0 {
+        case 0 {
+            w = 1.0;
+        }
+        default {
+            w = 1.0;
+        }
+    }
+
+    return vec4<f32>(x, y, z, w);
+}
+"
+
+const ISSUE_5553: str = "
+struct VertexOut {
+    @builtin(position) position: vec4<f32>,
+    @location(0) unused_value: f32,
+    @location(1) value: f32,
+}
+
+struct FragmentIn {
+    @builtin(position) position: vec4<f32>,
+    // @location(0) unused_value: f32,
+    @location(1) value: f32,
+}
+
+@vertex
+fn vs_main() -> VertexOut {
+    return VertexOut(vec4(1.0), 1.0, 1.0);
+}
+
+@fragment
+fn fs_main(v_out: FragmentIn) -> @location(0) vec4<f32> {
+    return vec4<f32>(v_out.value);
+}
+"
+
+const ISSUE_9115: str = "
+// Regression test for https://github.com/gfx-rs/wgpu/issues/9115
+//
+// On the GLES backend, using immediates in both vertex and fragment shaders
+// from a single shader module while also having a uniform buffer causes a panic:
+//   \"Unsupported uniform datatype: Struct { ... }\"
+// The backend confuses the uniform struct type with the immediates struct.
+
+struct Globals {
+    inv_screen_size: vec2f,
+}
+@group(0) @binding(0)
+var<uniform> globals: Globals;
+
+struct Immediates {
+    position: vec2f,
+    size: vec2f,
+    color: vec4f,
+}
+var<immediate> immediates: Immediates;
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertex_index: u32) -> @builtin(position) vec4f {
+    // Reference both globals and immediates in the vertex shader.
+    _ = globals.inv_screen_size;
+    _ = immediates.position + immediates.size;
+
+    let uv = vec2f(f32((vertex_index << 1u) & 2u), f32(vertex_index & 2u));
+    return vec4f(uv * 2.0 - 1.0, 0.0, 1.0);
+}
+
+@fragment
+fn fs_main() -> @location(0) vec4f {
+    // Accessing immediates in the fragment shader is what triggers the GLES panic.
+    return immediates.color;
+}
+"

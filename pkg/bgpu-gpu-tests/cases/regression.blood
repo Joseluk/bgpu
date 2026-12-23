@@ -1,0 +1,223 @@
+/// What went wrong once in wgpu, by the number of its issue: calls, copies and what is kept in memory.
+namespace bgpu_gpu_tests
+
+fn regression(mut t: Tests) needs { Test } {
+    if t.picks("regression::issue_10038::texture_counters_balanced", Params {}) { count_textures(t.c()) }
+    if t.picks("regression::issue_11068::unaligned_buffer_texture_copy_memory_balanced", Params {}) { count_copy_memory(t.c()) }
+    if t.picks("regression::issue_4024::queue_submitted_callback_ordering", Params {}) { map_and_wait(t.c()) }
+    if t.picks("regression::issue_4122::clear_buffer_range_respected", Params {}) { clear_ranges(t.c()) }
+    if t.picks("regression::issue_6317::non_fatal_errors_in_queue_submit", compute_params()) { dispatch_without_group(t.c()) }
+    if t.picks("regression::issue_6467::zero_workgroup_count", Params { limits: bgpu_types.Limits.defaults() }) { dispatch_nothing(t.c()) }
+    if t.picks("regression::issue_6827::test_single_write", Params {}) { write_volume(t.c(), false) }
+    let failures: Vec<Case> = [on_adapter(METAL, "Apple M"), on_adapter(METAL, "Apple Paravirtual device")]
+    if t.picks("regression::issue_6827::test_scatter", Params { failures }) { write_volume(t.c(), true) }
+    let limits = bgpu_types.Limits.downlevel_defaults()
+    limits.max_storage_buffers_per_shader_stage = 1
+    if t.picks("regression::issue_7428::texture_binding_view_dim_d2_array", Params { downlevel: bgpu_types.DownlevelFlags.COMPUTE_SHADERS, limits }) { bind_as_array(t.c()) }
+    if t.picks("regression::issue_9316::dynamic_offset_bounds_with_unordered_entries", Params { limits: bgpu_types.Limits.downlevel_defaults() }) { offsets_out_of_order(t.c()) }
+}
+
+priv fn count_textures(c: Context) needs { Test } {
+    let before = c.device.get_internal_counters()
+    let texture = c.device.create_texture(label: "internal counters test", size: .{ width: 256, height: 256 }, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.TEXTURE_BINDING)
+    check_same(c.device.get_internal_counters().textures.read(), before.textures.read() + 1, "textures while there is one more")
+    c.device.drop(texture)
+    wait(c)
+    let after = c.device.get_internal_counters()
+    check_same(after.textures.read(), before.textures.read(), "textures when it is gone")
+    check_same(after.texture_memory.read(), before.texture_memory.read(), "memory of textures when it is gone")
+}
+
+/// Direct3D 12 copies through another buffer if the offset is not aligned, and that one has to go.
+priv fn count_copy_memory(c: Context) needs { Test } {
+    let buffer = c.device.create_buffer(size: 256, usage: bgpu_types.BufferUsages.COPY_SRC)
+    let texture = c.device.create_texture(size: .{ width: 4 }, format: .R16Uint, usage: bgpu_types.TextureUsages.COPY_DST)
+    copy_unaligned(c, buffer, texture)
+    // What the first copy makes may stay.
+    wait(c)
+    let before = c.device.get_internal_counters().buffer_memory.read()
+    for _ in 0..10 { copy_unaligned(c, buffer, texture) }
+    wait(c)
+    check_same(c.device.get_internal_counters().buffer_memory.read(), before, "memory of buffers after the copies")
+}
+
+priv fn copy_unaligned(c: Context, buffer: bgpu.Buffer, texture: bgpu.Texture) needs { Test } {
+    let e = c.device.create_command_encoder()
+    e.copy_buffer_to_texture(.{ buffer: buffer, layout: .{ offset: 2 } }, .{ texture: texture }, .{ width: 4 })
+    submit(c, move e)
+}
+
+/// Neither is done before a poll, and one that does not wait is enough for both.
+priv fn map_and_wait(c: Context) needs { Test } {
+    let buffer = c.device.create_buffer(label: "mappable buffer", size: 4, usage: bgpu_types.BufferUsages.MAP_READ | bgpu_types.BufferUsages.COPY_DST)
+    let e = c.device.create_command_encoder("encoder")
+    e.clear_buffer(buffer)
+    c.device.submit([e.finish()])
+    wait(c)
+    let _ = c.device.map_async(buffer, .Read)
+    check(c.device.map_status(buffer) is .Pending, "the buffer is not mapped yet")
+    let work = c.device.on_submitted_work_done()
+    check(c.device.map_status(buffer) is .Pending, "the buffer is still not mapped")
+    let _ = try { c.device.poll(.Poll)? } catch { e => {
+        give_up(e.text())
+        return
+    } }
+    check(c.device.map_status(buffer) is .Mapped(_), "the buffer is mapped")
+    if work is .Some(n) { check(c.device.is_done(n), "the work is done") }
+}
+
+/// Clears as much as it is asked to, and only that.
+priv fn clear_ranges(c: Context) needs { Test } {
+    let size: u64 = 65536
+    let filled = Vec.filled(size, 255u8)
+    let buffer = c.device.create_buffer(label: "gpu_buffer", size: size, usage: bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.COPY_SRC)
+    for power in 4u64..14 { for start in 0u64..10 { for more in 0u64..10 {
+        let (first, end) = (start * 4, start * 4 + (1 << power) + more * 4)
+        let out = readable(c, size)
+        c.device.write_buffer(buffer, 0, filled)
+        let e = c.device.create_command_encoder("encoder")
+        e.clear_buffer(buffer, first, .Some(end - first))
+        e.copy_buffer_to_buffer(buffer, 0, out, 0, .Some(size))
+        c.device.submit([e.finish()])
+        let got = bytes_in(c, out)
+        for i in 0..size { if (got[i] == 0) != (i >= first && i < end) { give_up("byte $i is ${got[i]} after $first to $end were cleared") } }
+        c.device.destroy(out)
+    } } }
+}
+
+priv fn dispatch_without_group(c: Context) needs { Test } {
+    let pipeline = compute_pipeline(c, "@group(0) @binding(0) var<storage, read_write> stuff: u32;\n\n@compute @workgroup_size(1) fn main() { stuff = 2u; }\n")
+    let errors = catch_errors(c)
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_compute_pass()
+    pass.set_pipeline(pipeline)
+    pass.dispatch_workgroups(1)
+    pass.end(mut e)
+    c.device.submit([e.finish()])
+    expect_error(move errors, c, "The current set ComputePipeline with '' label expects a BindGroup to be set at index 0")
+}
+
+priv const MULTIPLY: str = "
+@group(0)
+@binding(0)
+var<storage, read_write> vals: array<i32>;
+
+@compute
+@workgroup_size(1)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+    vals[id.x] = vals[id.x] * i32(id.x);
+}
+"
+
+/// No workgroups are fine, and do nothing.
+priv fn dispatch_nothing(c: Context) needs { Test } {
+    let pipeline = compute_pipeline(c, MULTIPLY, "main")
+    let buffer = c.device.create_buffer_init(contents: [1, 1, 1, 1, 1, 1, 1, 1], usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.COPY_SRC)
+    let group = c.device.create_bind_group(layout: c.device.get_bind_group_layout(pipeline, 0), entries: [.{ binding: 0, resource: buffer.as_entire_binding() }])
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_compute_pass()
+    pass.set_pipeline(pipeline)
+    pass.set_bind_group(0, group)
+    pass.dispatch_workgroups(1, 0, 1)
+    pass.end(mut e)
+    submit(c, move e)
+}
+
+/// Each side is of another length, so that no two can be taken for each other. Each texel says where it is.
+priv fn write_volume(c: Context, by_texel: bool) needs { Test } {
+    let size = bgpu_types.Extent3d { width: 4, height: 5, depth_or_array_layers: 6 }
+    let usage = bgpu_types.TextureUsages.TEXTURE_BINDING | bgpu_types.TextureUsages.COPY_DST | bgpu_types.TextureUsages.COPY_SRC
+    let texture = c.device.create_texture(size: size, dimension: .D3, format: .Rgba8Uint, usage: usage)
+    let data: Vec<u8> = []
+    for z in 0u8..6 { for y in 0u8..5 { for x in 0u8..4 { for b in [10 + x, 10 + y, 10 + z, 10] { data.push(b) } } } }
+    if by_texel {
+        let buffer = c.device.create_buffer(size: data.len(), usage: bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.COPY_SRC)
+        let e = c.device.create_command_encoder()
+        for i in 0u32..120 {
+            let origin = bgpu_types.Origin3d { x: i % 4, y: i / 4 % 5, z: i / 20 }
+            e.copy_buffer_to_texture(.{ buffer: buffer, layout: .{ offset: i.to_u64() * 4 } }, .{ texture: texture, origin: origin }, .{ width: 1 })
+        }
+        c.device.write_buffer(buffer, 0, data)
+        c.device.submit([e.finish()])
+    } else {
+        c.device.write_texture(.{ texture: texture }, data, .{ bytes_per_row: .Some(16), rows_per_image: .Some(5) }, size)
+    }
+    let readback = Readback.new(c, texture)
+    let e = c.device.create_command_encoder()
+    readback.copy_from(c, mut e, texture)
+    c.device.submit([e.finish()])
+    readback.expect(c, data)
+}
+
+priv const LOAD_FROM_ARRAY: str = "
+@group(0) @binding(0)
+var tex: texture_2d_array<f32>;
+
+@group(0) @binding(1)
+var<storage, read_write> output: array<vec4f>;
+
+@compute @workgroup_size(1)
+fn main() {
+    output[0] = textureLoad(tex, vec2i(0, 0), 0, 0);
+}
+"
+
+/// A texture of one layer, seen as an array of them.
+priv fn bind_as_array(c: Context) needs { Test } {
+    let texture = c.device.create_texture(size: .{ width: 1 }, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.TEXTURE_BINDING | bgpu_types.TextureUsages.COPY_DST, texture_binding_view_dimension: .Some(.D2Array))
+    c.device.write_texture(.{ texture: texture }, [255, 0, 0, 255], .{ bytes_per_row: .Some(4), rows_per_image: .Some(1) }, texture.size())
+    let array = c.device.create_view(texture, .{ dimension: .Some(.D2Array), array_layer_count: .Some(1) })
+    let output = c.device.create_buffer(size: 16, usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)
+    let group_layout = c.device.create_bind_group_layout(entries: [
+        .{ binding: 0, visibility: bgpu_types.ShaderStages.COMPUTE, ty: .Texture { sample_type: .Float { filterable: false }, view_dimension: .D2Array, multisampled: false } },
+        .{ binding: 1, visibility: bgpu_types.ShaderStages.COMPUTE, ty: .Buffer { ty: .Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: .None } },
+    ])
+    let group = c.device.create_bind_group(layout: group_layout, entries: [.{ binding: 0, resource: .TextureView(array) }, .{ binding: 1, resource: output.as_entire_binding() }])
+    let pipeline = compute_pipeline(c, LOAD_FROM_ARRAY, "main", .Some(c.device.create_pipeline_layout(bind_group_layouts: [.Some(group_layout)])))
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_compute_pass()
+    dispatch(mut pass, pipeline, group)
+    pass.end(mut e)
+    c.device.submit([e.finish()])
+    let red: [f32; 4] = [1.0, 0.0, 0.0, 1.0]
+    check_list(bgpu.to_f32s(download(c, output)), red, "the texel")
+}
+
+/// Dynamic offsets go by the number of the binding, however the entries of the group are ordered.
+priv fn offsets_out_of_order(c: Context) needs { Test } {
+    let step = c.device.limits().min_uniform_buffer_offset_alignment
+    let size = step.to_u64()
+    let tight = c.device.create_buffer(label: "tight", size: size, usage: bgpu_types.BufferUsages.UNIFORM)
+    let slack = c.device.create_buffer(label: "slack", size: size * 2, usage: bgpu_types.BufferUsages.UNIFORM)
+    let dynamic: bgpu_types.BindingType = .Buffer { ty: .Uniform, has_dynamic_offset: true, min_binding_size: .None }
+    let layout = c.device.create_bind_group_layout(entries: [
+        .{ binding: 0, visibility: bgpu_types.ShaderStages.COMPUTE, ty: dynamic },
+        .{ binding: 1, visibility: bgpu_types.ShaderStages.COMPUTE, ty: dynamic },
+    ])
+    let group = c.device.create_bind_group(label: "bg", layout: layout, entries: [
+        .{ binding: 1, resource: .Buffer(.{ buffer: slack, size: .Some(size) }) },
+        .{ binding: 0, resource: .Buffer(.{ buffer: tight, size: .Some(size) }) },
+    ])
+    let errors = catch_errors(c)
+    set_with_offsets(c, group, [0, step])
+    expect_valid(move errors, c)
+    let wrong: [(Vec<u32>, str); 4] = [
+        ([step, 0], "Dynamic binding offset index 0 with offset 256 would overrun the buffer bound to BindGroup with 'bg' label 0 -> binding 0."),
+        ([1, 0], "Dynamic binding index 0 (targeting BindGroup with 'bg' label 0, binding 0) with value 1, does not respect device's requested `min_uniform_buffer_offset_alignment` limit: 256"),
+        ([0], "BindGroup with 'bg' label at index 0 expects 2 dynamic offsets, but 1 dynamic offset was provided"),
+        ([0, step, 0], "BindGroup with 'bg' label at index 0 expects 2 dynamic offsets, but 3 dynamic offsets were provided"),
+    ]
+    for w in wrong {
+        let errors = catch_errors(c)
+        set_with_offsets(c, group, w.0)
+        expect_error(move errors, c, w.1)
+    }
+}
+
+priv fn set_with_offsets(c: Context, group: bgpu.BindGroup, offsets: Vec<u32>) needs { Test } {
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_compute_pass()
+    pass.set_bind_group(0, group, offsets)
+    pass.end(mut e)
+    let _ = e.finish()
+}

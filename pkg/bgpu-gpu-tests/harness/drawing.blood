@@ -63,3 +63,15 @@ fn readable(c: Context, size: u64) -> bgpu.Buffer needs { Test } { c.device.crea
 fn writable_layout(c: Context, visibility: u64, min_size: u64) -> bgpu.BindGroupLayout needs { Test } {
     c.device.create_bind_group_layout(entries: [.{ binding: 0, visibility: visibility, ty: .Buffer { ty: .Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: .Some(min_size) } }])
 }
+
+fn compute_pipeline(c: Context, source: str, entry_point: str = "", layout: Option<bgpu.PipelineLayout> = .None) -> bgpu.ComputePipeline needs { Test } {
+    c.device.create_compute_pipeline(layout: layout, module: c.device.create_shader_module(source: .Wgsl(source.clone())), entry_point: entry_point.clone())
+}
+
+fn dispatch(mut p: bgpu.ComputePass, pipeline: bgpu.ComputePipeline, group: bgpu.BindGroup, count: u32 = 1) {
+    p.set_pipeline(pipeline)
+    p.set_bind_group(0, group)
+    p.dispatch_workgroups(count)
+}
+
+fn submit(c: Context, move e: bgpu.CommandEncoder) needs { Test } { let _ = c.device.submit([e.finish()]) }

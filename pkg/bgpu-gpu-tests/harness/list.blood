@@ -2,13 +2,17 @@
 namespace bgpu_gpu_tests
 
 fn all_tests(mut t: Tests) needs { Test } {
+    clear_texture(mut t)
     draw_index(mut t)
     draw_indirect(mut t)
     dual_source_blending(mut t)
+    mesh_shader(mut t)
     multi_draw(mut t)
     multiview(mut t)
     occlusion_query(mut t)
     pass_ops(mut t)
+    regression(mut t)
+    regression_shaders(mut t)
     render_pass_ownership(mut t)
     render_target(mut t)
     scissor_tests(mut t)

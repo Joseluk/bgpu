@@ -1,0 +1,82 @@
+/// Mesh and task shaders.
+namespace bgpu_gpu_tests
+
+fn mesh_shader(mut t: Tests) needs { Test } {
+    let nothing = bgpu_types.Features {}
+    if t.picks("mesh_shader::mesh_pipeline_basic_mesh", mesh_params(nothing)) { draw_meshes(t.c(), "ms_no_ts", false, .Direct) }
+    if t.picks("mesh_shader::mesh_pipeline_basic_task_mesh", mesh_params(nothing)) { draw_meshes(t.c(), "ms_main", false, .Direct) }
+    if t.picks("mesh_shader::mesh_pipeline_basic_mesh_frag", mesh_params(nothing)) { draw_meshes(t.c(), "ms_no_ts", true, .Direct) }
+    if t.picks("mesh_shader::mesh_pipeline_basic_task_mesh_frag", mesh_params(nothing)) { draw_meshes(t.c(), "ms_main", true, .Direct) }
+    if t.picks("mesh_shader::mesh_pipeline_basic_mesh_no_draw", mesh_params(nothing)) { draw_meshes(t.c(), "ms_no_ts", false, .Nothing) }
+    if t.picks("mesh_shader::mesh_pipeline_basic_task_mesh_frag_no_draw", mesh_params(nothing)) { draw_meshes(t.c(), "ms_main", true, .Nothing) }
+    if t.picks("mesh_shader::mesh_draw", mesh_params(nothing)) { draw_meshes(t.c(), "ms_main", true, .Direct) }
+    if t.picks("mesh_shader::mesh_draw_no_task", mesh_params(nothing)) { draw_meshes(t.c(), "ms_no_ts", true, .Direct) }
+    // wgpu's has no task shader either, and so it is not the divergent one that runs.
+    if t.picks("mesh_shader::mesh_draw_divergent", mesh_params(nothing)) { draw_meshes(t.c(), "ms_no_ts", true, .Direct) }
+    if t.picks("mesh_shader::mesh_draw_indirect", mesh_params(nothing)) { draw_meshes(t.c(), "ms_main", true, .Indirect) }
+    if t.picks("mesh_shader::mesh_multi_draw_indirect", mesh_params(nothing)) { draw_meshes(t.c(), "ms_main", true, .Multi) }
+    if t.picks("mesh_shader::mesh_multi_draw_indirect_color_readback", mesh_params(nothing)) { see_meshes(t.c()) }
+    if t.picks("mesh_shader::mesh_multi_draw_indirect_count", mesh_params(bgpu_types.Features.MULTI_DRAW_INDIRECT_COUNT)) { draw_meshes(t.c(), "ms_main", true, .Counted) }
+}
+
+priv fn mesh_params(more: bgpu_types.Features) -> Params {
+    Params {
+        features: bgpu_types.Features.EXPERIMENTAL_MESH_SHADER.union(bgpu_types.Features.PASSTHROUGH_SHADERS).union(more),
+        limits: bgpu_types.Limits.defaults().using_recommended_minimum_mesh_shader_values(),
+        instance_flags: bgpu_types.InstanceFlags.GPU_BASED_VALIDATION,
+        // Mesa.
+        skips: [Case { vendor: .Some(0x10005) }],
+    }
+}
+
+@derive(Copy) priv enum MeshDraw { Nothing, Direct, Indirect, Multi, Counted }
+
+priv fn mesh_pipeline(c: Context, entry_point: str, has_fragment: bool, targets: Vec<Option<bgpu_types.ColorTargetState>>, depth: Option<bgpu_types.DepthStencilState>) -> bgpu.RenderPipeline needs { Test } {
+    let module = c.device.create_shader_module(source: .Wgsl(MESHES))
+    let none: [Option<bgpu.BindGroupLayout>; 0] = []
+    c.device.create_mesh_pipeline(
+        layout: .Some(c.device.create_pipeline_layout(bind_group_layouts: none)),
+        task: if entry_point == "ms_no_ts" { .None } else { .Some(.{ module: module, entry_point: "ts_main" }) },
+        mesh: .{ module: module, entry_point: entry_point.clone() },
+        fragment: if has_fragment { .Some(.{ module: module, entry_point: "fs_main", targets: targets.clone() }) } else { .None },
+        primitive: .{ cull_mode: .Some(.Back) },
+        depth_stencil: depth,
+    )
+}
+
+/// Draws a mesh on a depth attachment. The driver must have nothing to say.
+priv fn draw_meshes(c: Context, entry_point: str, has_fragment: bool, how: MeshDraw) needs { Test } {
+    let depth = c.device.create_texture(size: .{ width: 64, height: 64 }, format: .Depth32Float, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.TEXTURE_BINDING)
+    let pipeline = mesh_pipeline(c, entry_point, has_fragment, [], .Some(bgpu_types.DepthStencilState { format: .Depth32Float, depth_write_enabled: .Some(true), depth_compare: .Some(.Less) }))
+    if how is .Nothing { return }
+    let arguments = indirect_buffer(c, [1, 1, 1, 1])
+    let count = indirect_buffer(c, [1])
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_render_pass(color_attachments: [], depth_stencil_attachment: .Some(.{ view: c.device.create_view(depth), depth_ops: .Some(.{ load: .Clear(1.0) }) }))
+    pass.set_pipeline(pipeline)
+    match how {
+        .Indirect => pass.draw_mesh_tasks_indirect(arguments),
+        .Multi => pass.multi_draw_mesh_tasks_indirect(arguments, 0, 1),
+        .Counted => pass.multi_draw_mesh_tasks_indirect_count(arguments, 0, count, 0, 1),
+        _ => pass.draw_mesh_tasks(1, 1, 1),
+    }
+    pass.end(mut e)
+    c.device.submit([e.finish()])
+    wait(c)
+}
+
+/// Many draws, of which something has to be seen.
+priv fn see_meshes(c: Context) needs { Test } {
+    let pipeline = mesh_pipeline(c, "ms_main", true, [.Some(.{ format: .Rgba8Unorm })], .None)
+    let arguments = indirect_buffer(c, Vec.filled(1536, 1u32))
+    let texture = drawable_texture(c, 64, 64, .Rgba8Unorm)
+    let readback = Readback.new(c, texture)
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_render_pass(color_attachments: [.Some(cleared(c.device.create_view(texture)))])
+    pass.set_pipeline(pipeline)
+    pass.multi_draw_mesh_tasks_indirect(arguments, 0, 512)
+    pass.end(mut e)
+    readback.copy_from(c, mut e, texture)
+    c.device.submit([e.finish()])
+    check(!readback.is_zero(c), "something was drawn")
+}
