@@ -171,4 +171,36 @@ oracle errors "$out/errors" all "$out/all.txt"
 "$out/bnaga" --bulk-validate --capabilities multisampled_shading,cube_array_textures "$out"/errors/*.wgsl 2> "$out/core.txt" || true
 oracle errors "$out/errors" core "$out/core.txt"
 
+echo "Ids: bnaga refuses a module whose ids point at nothing, in naga's words."
+mkdir -p "$out/handles"
+"$out/bnaga-parity" handles "$out/handles" 6 "$shaders"/*.wgsl
+oracle handles "$out/handles"
+
+echo "Doc comments: bnaga keeps what naga does, in naga's shaders and in copies with comments put in."
+mkdir -p "$out/docs/out"
+oracle docs-cases "$wgpu/naga" "$out/docs/in" 4
+# Too many files for one command line.
+printf '%s\n' "$out"/docs/in/*.wgsl | xargs "$out/bnaga-parity" docs "$out/docs/out"
+oracle docs "$out/docs/in" "$out/docs/out"
+
+echo "Graphs: bnaga writes the .dot files naga does."
+mkdir -p "$out/dot"
+"$out/bnaga-parity" dot "$out/dot" "$shaders"/*.wgsl
+oracle dot "$shaders" "$out/dot"
+
+echo "Text: bnaga writes modules and what validation found out as naga's .txt."
+mkdir -p "$out/txt/out" "$out/txt/made-out"
+oracle txt-cases "$out/txt/made" 200
+"$out/bnaga-parity" txt "$out/txt/out" "$shaders"/*.wgsl
+oracle txt "$shaders" "$out/txt/out"
+"$out/bnaga-parity" txt "$out/txt/made-out" "$out"/txt/made/*.wgsl
+oracle txt "$out/txt/made" "$out/txt/made-out"
+
+echo "Binary: bnaga reads and writes naga's .bin."
+mkdir -p "$out/bin/out" "$out/bin/docs-out"
+"$out/bnaga-parity" bin "$out/bin/out" "$shaders"/*.wgsl
+oracle bin "$shaders" "$out/bin/out"
+printf '%s\n' "$out"/docs/in/*.wgsl | xargs "$out/bnaga-parity" bin "$out/bin/docs-out"
+oracle bin "$out/docs/in" "$out/bin/docs-out"
+
 fi
