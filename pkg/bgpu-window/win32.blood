@@ -72,10 +72,7 @@ fn open_win32(o: WindowOptions) -> Window needs { User32 } fails { Error } {
         // The arrow. A second window finds the class there already.
         let class = WindowClass { size: std.mem.size_of<WindowClass>().to_u32(), procedure: User32.procedure().raw(), instance, cursor: User32.load_cursor(0, 32512), name: name.as_ptr() }
         let _ = User32.register_class(class)
-        let title: Vec<u8> = []
-        let text: [u8] = o.title
-        for b in text { title.push(b) }
-        title.push(0)
+        let title = ended(o.title)
         let (w, h) = outer_size(o.width, o.height)
         // `CW_USEDEFAULT`.
         let anywhere = (0x8000_0000u32).to_i32()

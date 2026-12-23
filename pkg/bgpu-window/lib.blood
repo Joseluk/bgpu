@@ -13,7 +13,7 @@
 namespace bgpu_window
 
 /// What windows need of the system.
-pub bundle System = { User32, Unix }
+pub bundle System = { User32, Unix, Memory, Dispatcher }
 
 pub struct WindowOptions {
     pub title: str
@@ -22,6 +22,16 @@ pub struct WindowOptions {
     pub height: u32 = 600
     /// Whether the keyboard goes to it from the start.
     pub takes_focus: bool = true
+    /// Which of the two that Linux has.
+    pub display: LinuxDisplay = .Any
+}
+
+@derive(Copy, Eq, Show) pub enum LinuxDisplay {
+    /// Wayland if the compositor draws the frame of the window, with its title and buttons. If not X11, which most Wayland
+    /// systems have too, and as a last resort Wayland without a frame.
+    Any,
+    X11,
+    Wayland,
 }
 
 /// There is no window, because the system is not known or refused.
@@ -55,23 +65,46 @@ pub linear struct Window {
     priv instance: u64 = 0
     priv display: u64 = 0
     priv x11: X11 = X11 {}
+    priv wayland: Wayland = Wayland {}
     priv width: u32
     priv height: u32
     priv asked_to_close: bool = false
 }
-@derive(Copy) priv enum Kind { Win32, X11 }
+@derive(Copy) priv enum Kind { Win32, X11, Wayland }
 
 pub fn Window.open(options: WindowOptions) -> Window needs { System } fails { Error } {
     if std.os.target() is std.os.Os.Windows { return open_win32(options)? }
-    if std.os.target() is std.os.Os.Linux { return open_x11(options)? }
+    if std.os.target() is std.os.Os.Linux { return open_linux(options)? }
     fail Error { message: "bgpu_window knows no windows on this system" }
 }
 
+priv fn open_linux(options: WindowOptions) -> Window needs { System } fails { Error } {
+    if options.display is .X11 { return open_x11(options)? }
+    match try { open_wayland(options)? } {
+        .Ok(w) => {
+            if options.display is .Wayland || w.wayland.decoration != 0 { return move w }
+            // One with a frame is better, if there can be.
+            match try { open_x11(options)? } {
+                .Ok(framed) => {
+                    w.close()
+                    move framed
+                }
+                .Err(_) => move w
+            }
+        }
+        .Err(e) => {
+            if options.display is .Wayland { fail e }
+            open_x11(options)?
+        }
+    }
+}
+
 pub fn Window.close(move w: Window) needs { System } {
-    let Window { kind, id, display, x11, .. } = move w
+    let Window { kind, id, display, x11, wayland, .. } = move w
     match kind {
         .Win32 => close_win32(id),
         .X11 => x11.close(display, id),
+        .Wayland => wayland.close(),
     }
 }
 
@@ -86,6 +119,7 @@ pub fn Window.next_event(mut w: Window) -> Option<Event> needs { System } {
     let e = match w.kind {
         .Win32 => next_win32_event(w.id),
         .X11 => w.x11.next_event(w.display, w.width, w.height),
+        .Wayland => w.wayland.next_event(w.width, w.height),
     }
     match e {
         .Some(.CloseRequested) => w.asked_to_close = true,
@@ -103,6 +137,7 @@ pub fn Window.resize(mut w: Window, width: u32, height: u32) needs { System } {
     match w.kind {
         .Win32 => resize_win32(w.id, width, height),
         .X11 => w.x11.resize(w.display, w.id, width, height),
+        .Wayland => w.wayland.resize(width, height),
     }
 }
 
@@ -111,5 +146,6 @@ pub fn Window.handle(w: Window) -> bgpu_core.WindowHandle {
     match w.kind {
         .Win32 => bgpu_core.WindowHandle { display: .Windows, window: .Win32 { hwnd: w.id, hinstance: w.instance } },
         .X11 => bgpu_core.WindowHandle { display: .Xlib { display: w.display, screen: 0 }, window: .Xlib { window: w.id } },
+        .Wayland => bgpu_core.WindowHandle { display: .Wayland { display: w.display }, window: .Wayland { surface: w.id } },
     }
 }

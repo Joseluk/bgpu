@@ -15,12 +15,19 @@ pub extern service Unix {
     @indirect fn set_protocols(f: u64, display: u64, window: u64, @ptr mut atoms: [u64], count: i32) -> i32
     @indirect fn next(f: u64, display: u64, @ptr mut event: [u32]) -> i32
     @indirect fn keysym(f: u64, @ptr mut event: [u32], index: i32) -> u64
+    // For Wayland.
+    @indirect fn status(f: u64, display: u64) -> i32
+    @indirect fn marshal(f: u64, object: u64, opcode: u32, @ptr args: [u64]) -> u64
+    @indirect fn marshal_new(f: u64, object: u64, opcode: u32, @ptr args: [u64], interface: u64, version: u32) -> u64
+    @indirect fn add_dispatcher(f: u64, object: u64, dispatcher: u64, implementation: u64, data: u64) -> i32
+    @indirect fn keymap(f: u64, context: u64, text: u64, format: u32, flags: u32) -> u64
+    @indirect fn key_symbols(f: u64, keymap: u64, code: u32, layout: u32, level: u32, @ptr mut found: [u64]) -> i32
 }
 
 /// The functions that are called again and again.
 @derive(Copy) struct X11 { library: u64 = 0, pending: u64 = 0, next: u64 = 0, keysym: u64 = 0, delete_atom: u64 = 0 }
 
-priv fn symbol(library: u64, name: std.ffi.CStr) -> u64 needs { Unix } {
+fn symbol(library: u64, name: std.ffi.CStr) -> u64 needs { Unix } {
     if std.os.target() is std.os.Os.Linux { return Unix.dlsym(library, name) }
     0
 }
@@ -33,10 +40,7 @@ fn open_x11(o: WindowOptions) -> Window needs { Unix } fails { Error } {
     if display == 0 { fail Error { message: "there is no X11 display" } }
     let root = Unix.call(symbol(library, c"XDefaultRootWindow"), display)
     let id = Unix.create_window(symbol(library, c"XCreateSimpleWindow"), display, root, 80, 80, o.width, o.height, 0, 0, 0)
-    let title: Vec<u8> = []
-    let text: [u8] = o.title
-    for b in text { title.push(b) }
-    title.push(0)
+    let title = ended(o.title)
     let _ = Unix.store_name(symbol(library, c"XStoreName"), display, id, title)
     // Keys, buttons and moves of the mouse, and changes of the window.
     let _ = Unix.select(symbol(library, c"XSelectInput"), display, id, 0x2004F)
@@ -86,7 +90,7 @@ fn X11.next_event(x: X11, display: u64, width: u32, height: u32) -> Option<Event
     .None
 }
 
-priv fn x11_key(sym: u32) -> Key {
+fn x11_key(sym: u32) -> Key {
     if sym >= 0x61 && sym <= 0x7A { return .Char((sym - 0x20).to_u8()) }
     if sym >= 0x30 && sym <= 0x39 { return .Char(sym.to_u8()) }
     match sym {
