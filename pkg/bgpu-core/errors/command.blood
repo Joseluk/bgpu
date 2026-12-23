@@ -40,6 +40,7 @@ pub enum CommandEncoderError {
     Query(QueryError),
     TransitionResources(TransitionResourcesError),
     ComputePass(ComputePassError),
+    RenderPass(RenderPassError),
 }
 
 pub fn CommandEncoderError.text(e: CommandEncoderError) -> str {
@@ -62,6 +63,7 @@ fn CommandEncoderError.report(e: CommandEncoderError, mut r: Report) {
         .Query(x) => x.report(mut r),
         .TransitionResources(x) => x.report(mut r),
         .ComputePass(x) => x.report(mut r),
+        .RenderPass(x) => x.report(mut r),
     }
 }
 
@@ -75,6 +77,7 @@ pub fn CommandEncoderError.error_type(e: CommandEncoderError) -> bgpu_types.Erro
         .Query(x) => x.error_type(),
         .TransitionResources(x) => x.error_type(),
         .ComputePass(x) => x.error_type(),
+        .RenderPass(x) => x.error_type(),
         _ => .Validation,
     }
 }

@@ -21,27 +21,37 @@ namespace bgpu_core
 /// `sizes` are those of the buffers that are set, by slot, and `steps` what the pipeline wants there. Without a buffer
 /// that it wants, nothing can be drawn.
 pub fn VertexLimits.new(sizes: [Option<u64>], steps: [Option<VertexStep>]) -> VertexLimits {
-    let out = VertexLimits { vertex_limit: 0xFFFF_FFFF_FFFF_FFFF, instance_limit: 0xFFFF_FFFF_FFFF_FFFF }
+    let out = VertexLimits.none()
     for i in 0..std.num.min(sizes.len(), steps.len()) {
         let .Some(step) = steps[i] else { continue }
         let .Some(size) = sizes[i] else { return VertexLimits {} }
-        let limit: u64 = 0
-        if size >= step.last_stride {
-            // The same vertex, again and again.
-            if step.stride == 0 { continue }
-            limit = (size - step.last_stride) / step.stride + 1
-        }
-        if step.mode is .Vertex {
-            if limit < out.vertex_limit {
-                out.vertex_limit = limit
-                out.vertex_slot = i.to_u32()
-            }
-        } else if limit < out.instance_limit {
-            out.instance_limit = limit
-            out.instance_slot = i.to_u32()
-        }
+        out.narrow(i.to_u32(), step, size)
     }
     out
+}
+
+/// Those of a pipeline without vertex buffers.
+@inline
+pub fn VertexLimits.none() -> VertexLimits { VertexLimits { vertex_limit: 0xFFFF_FFFF_FFFF_FFFF, instance_limit: 0xFFFF_FFFF_FFFF_FFFF } }
+
+/// Adds the buffer of a slot, of `size` bytes, that the pipeline steps through like that.
+@inline
+pub fn VertexLimits.narrow(mut l: VertexLimits, slot: u32, step: VertexStep, size: u64) {
+    let limit: u64 = 0
+    if size >= step.last_stride {
+        // The same vertex, again and again.
+        if step.stride == 0 { return }
+        limit = (size - step.last_stride) / step.stride + 1
+    }
+    if step.mode is .Vertex {
+        if limit < l.vertex_limit {
+            l.vertex_limit = limit
+            l.vertex_slot = slot
+        }
+    } else if limit < l.instance_limit {
+        l.instance_limit = limit
+        l.instance_slot = slot
+    }
 }
 
 @derive(Copy, Eq, Show) pub enum DrawLimitError {

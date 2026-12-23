@@ -79,6 +79,11 @@ struct State {
     /// The number of the last command buffer that was made: see [[Table.mark]].
     mark: u64 = 0
     caches: Table<PipelineCache> = Table {}
+    bundles: Table<RenderBundle> = Table {}
+    /// The number of the last render pass or bundle that was recorded.
+    pass_number: u64 = 0
+    /// How many buffers and textures were ever destroyed.
+    destroys: u64 = 0
     buffer_uses: DeviceBufferTracker
     texture_uses: DeviceTextureTracker
 }

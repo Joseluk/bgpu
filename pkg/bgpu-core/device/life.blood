@@ -8,6 +8,8 @@ enum Temp {
     Buffer { raw: bgpu_hal.Buffer, normalization: Option<bgpu_hal.BindGroup>, validation: Option<ValidationGroups>, groups: Vec<WeakRef> },
     Texture { raw: bgpu_hal.Texture, clear_views: Vec<bgpu_hal.TextureView>, views: Vec<WeakRef>, groups: Vec<WeakRef> },
     QuerySet(bgpu_hal.QuerySet),
+    /// It goes back to the device.
+    Draws(DrawBuffer),
 }
 
 /// An encoder whose command buffers were submitted, and what they use.
@@ -101,5 +103,6 @@ fn Temp.destroy(move t: Temp, mut s: State, mut g: Gear) needs { bgpu_hal.Gpu } 
             g.hal.destroy_texture(raw)
         }
         .QuerySet(q) => g.hal.destroy_query_set(q),
+        .Draws(b) => s.keep_draw_buffer(b),
     }
 }

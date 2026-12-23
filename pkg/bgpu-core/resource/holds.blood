@@ -8,6 +8,10 @@ struct Held {
     groups: Vec<u32> = []
     compute_pipelines: Vec<u32> = []
     query_sets: Vec<u32> = []
+    render_pipelines: Vec<u32> = []
+    /// Those that are drawn on.
+    views: Vec<u32> = []
+    bundles: Vec<u32> = []
 }
 
 fn Held.clear(mut h: Held) {
@@ -16,6 +20,9 @@ fn Held.clear(mut h: Held) {
     h.groups.clear()
     h.compute_pipelines.clear()
     h.query_sets.clear()
+    h.render_pipelines.clear()
+    h.views.clear()
+    h.bundles.clear()
 }
 
 /// Gives up a hold on a resource. If that was all it had, it goes.
@@ -35,6 +42,7 @@ fn release(mut s: State, mut g: Gear, kind: ResourceKind, i: u32) needs { bgpu_h
         .CommandBuffer => s.command_buffers.let_go(i),
         .RenderPipeline => s.render_pipelines.let_go(i),
         .PipelineCache => s.caches.let_go(i),
+        .RenderBundle => s.bundles.let_go(i),
         _ => false,
     }
     if is_loose { retire(mut s, mut g, kind, i) }
@@ -68,6 +76,7 @@ fn State.slot(mut s: State, kind: ResourceKind, i: u32, f: |mut Slot| -> u64 fro
         .CommandBuffer => .Some(f(mut s.command_buffers.slots[i.to_u64()])),
         .RenderPipeline => .Some(f(mut s.render_pipelines.slots[i.to_u64()])),
         .PipelineCache => .Some(f(mut s.caches.slots[i.to_u64()])),
+        .RenderBundle => .Some(f(mut s.bundles.slots[i.to_u64()])),
         _ => .None,
     }
 }
@@ -88,6 +97,7 @@ priv fn free_resource(mut s: State, mut g: Gear, kind: ResourceKind, i: u32) nee
         .CommandBuffer => free_command_buffer(mut s, mut g, i),
         .RenderPipeline => free_render_pipeline(mut s, mut g, i),
         .PipelineCache => free_cache(mut s, g, i),
+        .RenderBundle => free_bundle(mut s, mut g, i),
         _ => (),
     }
 }
@@ -106,6 +116,9 @@ fn unpark(mut s: State, mut g: Gear) needs { bgpu_hal.Gpu } {
 fn Held.release(move h: Held, mut s: State, mut g: Gear) needs { bgpu_hal.Gpu } {
     for i in h.groups { if s.groups.let_go(i) { retire(mut s, mut g, .BindGroup, i) } }
     for i in h.compute_pipelines { if s.compute_pipelines.let_go(i) { retire(mut s, mut g, .ComputePipeline, i) } }
+    for i in h.render_pipelines { if s.render_pipelines.let_go(i) { retire(mut s, mut g, .RenderPipeline, i) } }
+    for i in h.views { if s.views.let_go(i) { retire(mut s, mut g, .TextureView, i) } }
+    for i in h.bundles { if s.bundles.let_go(i) { retire(mut s, mut g, .RenderBundle, i) } }
     for i in h.buffers { if s.buffers.let_go(i) { retire(mut s, mut g, .Buffer, i) } }
     for i in h.textures { if s.textures.let_go(i) { retire(mut s, mut g, .Texture, i) } }
     for i in h.query_sets { if s.query_sets.let_go(i) { retire(mut s, mut g, .QuerySet, i) } }
@@ -141,6 +154,7 @@ fn State.find_at(s: State, kind: ResourceKind, at: Ref, now: u64) -> Option<u32>
         .CommandBuffer => s.command_buffers.find(at, tag, now),
         .RenderPipeline => s.render_pipelines.find(at, tag, now),
         .PipelineCache => s.caches.find(at, tag, now),
+        .RenderBundle => s.bundles.find(at, tag, now),
         _ => .None,
     }
 }
@@ -232,6 +246,7 @@ priv fn State.describe(s: State, kind: ResourceKind, at: Ref) -> Option<Foreign>
         .CommandBuffer => .Some(Foreign { device, label: s.command_buffers.items[i.to_u64()].label.clone(), valid: true }),
         .RenderPipeline => .Some(Foreign { device, label: s.render_pipelines.items[i.to_u64()].label.clone(), valid: s.render_pipelines.is_valid(i) }),
         .PipelineCache => .Some(Foreign { device, label: s.caches.items[i.to_u64()].label.clone(), valid: s.caches.is_valid(i) }),
+        .RenderBundle => .Some(Foreign { device, label: s.bundles.items[i.to_u64()].label.clone(), valid: s.bundles.is_valid(i) }),
         _ => .None,
     }
 }
@@ -239,7 +254,7 @@ priv fn State.describe(s: State, kind: ResourceKind, at: Ref) -> Option<Foreign>
 /// Destroys every resource, whoever needs it. The GPU must be idle.
 fn free_all(mut s: State, mut g: Gear) needs { bgpu_hal.Gpu } {
     // What is made of others goes first, so that nothing is freed by letting go of it.
-    let kinds: [ResourceKind; 14] = [.CommandBuffer, .BindGroup, .RenderPipeline, .ComputePipeline, .PipelineCache, .PipelineLayout, .BindGroupLayout, .ShaderModule, .ExternalTexture, .TextureView, .Buffer, .Texture, .Sampler, .QuerySet]
+    let kinds: [ResourceKind; 15] = [.CommandBuffer, .RenderBundle, .BindGroup, .RenderPipeline, .ComputePipeline, .PipelineCache, .PipelineLayout, .BindGroupLayout, .ShaderModule, .ExternalTexture, .TextureView, .Buffer, .Texture, .Sampler, .QuerySet]
     for k in 0..kinds.len() {
         for i in 0..s.size_of(kinds[k]) {
             // Whoever still has a hold does not get to give it up.
@@ -265,6 +280,7 @@ priv fn State.size_of(s: State, kind: ResourceKind) -> u32 {
         .CommandBuffer => s.command_buffers.size(),
         .RenderPipeline => s.render_pipelines.size(),
         .PipelineCache => s.caches.size(),
+        .RenderBundle => s.bundles.size(),
         _ => 0,
     }
 }
@@ -280,6 +296,7 @@ fn State.ident(s: State, kind: ResourceKind, i: u32) -> ResourceIdent {
         .ComputePipeline => s.compute_pipeline_ident(i),
         .RenderPipeline => s.render_pipeline_ident(i),
         .PipelineCache => s.cache_ident(i),
+        .RenderBundle => s.bundle_ident(i),
         _ => ResourceIdent { kind, label: "" },
     }
 }

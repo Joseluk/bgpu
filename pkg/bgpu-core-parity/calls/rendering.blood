@@ -1,0 +1,277 @@
+/// Calls about render passes and bundles. `run/render.rs` of `core-oracle` says how they are written.
+namespace bgpu_core_parity.calls
+
+/// The last with a name counts.
+fn last_named(all: Vec<str>, name: str) -> Option<u64> {
+    let i = all.len()
+    while i > 0 {
+        i -= 1
+        if all[i] == name { return .Some(i) }
+    }
+    .None
+}
+
+priv fn load_of(s: str) -> (str, Option<str>) {
+    let p = s.split(":")
+    (p[0].clone(), if p.len() > 1 { .Some(p[1].clone()) } else { .None })
+}
+
+priv fn store_of(s: str) -> Option<bgpu_types.StoreOp> { match s { "-" => .None, "store" => .Some(.Store), _ => .Some(.Discard) } }
+
+priv fn color_of(s: Option<str>) -> bgpu_types.Color {
+    let v = (s ?? "0;0;0;0").split(";")
+    bgpu_types.Color { r: std.num.parse_f64(v[0]) ?? 0.0, g: std.num.parse_f64(v[1]) ?? 0.0, b: std.num.parse_f64(v[2]) ?? 0.0, a: std.num.parse_f64(v[3]) ?? 0.0 }
+}
+
+priv fn depth_channel(load: str, store: str, access: str) -> bgpu_core.PassChannel<f32> {
+    let (kind, value) = load_of(load)
+    let op: Option<bgpu_types.LoadOp<Option<f32>>> = match kind {
+        "load" => .Some(.Load),
+        "clear" => .Some(.Clear(if value is .Some(v) { .Some(float(v)) } else { .None })),
+        "dontcare" => .Some(.DontCare(bgpu_types.LoadOpDontCare.enabled())),
+        _ => .None,
+    }
+    bgpu_core.PassChannel<f32> { load_op: op, store_op: store_of(store), read_only: access == "ro" }
+}
+
+priv fn stencil_channel(load: str, store: str, access: str) -> bgpu_core.PassChannel<u32> {
+    let (kind, value) = load_of(load)
+    let op: Option<bgpu_types.LoadOp<Option<u32>>> = match kind {
+        "load" => .Some(.Load),
+        "clear" => .Some(.Clear(if value is .Some(v) { .Some(number(v).to_u32()) } else { .None })),
+        "dontcare" => .Some(.DontCare(bgpu_types.LoadOpDontCare.enabled())),
+        _ => .None,
+    }
+    bgpu_core.PassChannel<u32> { load_op: op, store_op: store_of(store), read_only: access == "ro" }
+}
+
+fn Run.call_render(mut r: Run, l: Line) -> Option<str> needs { bgpu_hal.Gpu, std.Log } {
+    if l.op == "bundle" { return r.make_bundle_encoder(l) }
+    let dot = l.op.find(".") ?? return .None
+    let who = text_of(l.op[0..dot])
+    let op = text_of(l.op[dot + 1..l.op.len()])
+    if op == "render" && r.names.encoder(who) is .Some(i) { return r.begin_render(i, l) }
+    if r.names.render_pass(who) is .Some(i) { return r.in_render(i, op, l) }
+    let .Some(i) = last_named(r.names.bundle_encoders, who) else { return .None }
+    if op == "finish" {
+        let label = l.label()
+        let _ = try { r.names.bundle_encoders.remove(i)? }
+        // Only the last can be taken out, so those after it wait elsewhere.
+        let after: Vec<bgpu_core.RenderBundleEncoder> = Vec.new_linear()
+        while r.bundle_encoders.len_linear() > i + 1 { if move try { r.bundle_encoders.pop_linear()? } is .Ok(e) { after.push_linear(move e) } }
+        if move try { r.bundle_encoders.pop_linear()? } is .Ok(e) { let _ = r.names.bundles.insert(l.word(0), bgpu_core.RenderBundleEncoder.finish(move e, label)) }
+        while after.len_linear() > 0 { if move try { after.pop_linear()? } is .Ok(e) { r.bundle_encoders.push_linear(move e) } }
+        after.drain_with(|move e: bgpu_core.RenderBundleEncoder| { bgpu_core.RenderBundleEncoder.close(move e) })
+        return .Some(DONE)
+    }
+    r.in_bundle(i, op, l)
+}
+
+priv fn Names.render_pass(n: Names, name: str) -> Option<u64> {
+    let i = n.render_passes.len()
+    while i > 0 {
+        i -= 1
+        if n.render_passes[i].0 == name { return .Some(i) }
+    }
+    .None
+}
+
+priv fn Run.begin_render(mut r: Run, encoder: u64, l: Line) -> Option<str> needs { bgpu_hal.Gpu, std.Log } {
+    let colors: Vec<Option<bgpu_core.RenderPassColorAttachment>> = []
+    for c in l.list("colors") {
+        if c == "-" {
+            colors.push(.None)
+            continue
+        }
+        let p = c.split("/")
+        let .Some(view_) = r.names.views.lookup(p[0]) else { return missing(p[0]) }
+        let (kind, value) = load_of(p[1])
+        let load: bgpu_types.LoadOp<bgpu_types.Color> = match kind { "load" => .Load, "clear" => .Clear(color_of(value)), _ => .DontCare(bgpu_types.LoadOpDontCare.enabled()) }
+        let a = bgpu_core.RenderPassColorAttachment { view: view_, load, store: store_of(p[2]) ?? .Store }
+        for k in 3..p.len() {
+            let rest = text_of(p[k][1..p[k].len()])
+            if p[k].starts_with("#") {
+                a.depth_slice = .Some(number(rest).to_u32())
+                continue
+            }
+            a.resolve_target = r.names.views.lookup(rest)
+            if a.resolve_target.is_none() { return missing(rest) }
+        }
+        colors.push(.Some(a))
+    }
+    let label = l.label()
+    let desc = bgpu_core.RenderPassDescriptor { label, color_attachments: colors, multiview_mask: l.opt32("multiview") }
+    if l.key("depth") is .Some(d) {
+        let p = d.split("/")
+        let .Some(view_) = r.names.views.lookup(p[0]) else { return missing(p[0]) }
+        desc.depth_stencil_attachment = .Some(bgpu_core.RenderPassDepthStencilAttachment { view: view_, depth: depth_channel(p[1], p[2], p[3]), stencil: stencil_channel(p[4], p[5], p[6]) })
+    }
+    if l.key("ts") is .Some(ts) {
+        let p = ts.split(":")
+        let .Some(query_set) = r.names.query_sets.lookup(p[0]) else { return missing(p[0]) }
+        desc.timestamp_writes = .Some(bgpu_core.PassTimestampWrites {
+            query_set, beginning_of_pass_write_index: if p[1] == "-" { .None } else { .Some(number(p[1]).to_u32()) }, end_of_pass_write_index: if p[2] == "-" { .None } else { .Some(number(p[2]).to_u32()) },
+        })
+    }
+    if l.key("occlusion") is .Some(q) {
+        desc.occlusion_query_set = r.names.query_sets.lookup(q)
+        if desc.occlusion_query_set.is_none() { return missing(q) }
+    }
+    let p = r.encoders[encoder].begin_render_pass(desc)
+    r.render_passes.push_linear(move p)
+    r.names.render_passes.push((l.word(0), encoder))
+    .Some(DONE)
+}
+
+/// Calls that passes and bundles have in common, looked up.
+enum Common {
+    Pipeline(bgpu_core.RenderPipelineId),
+    Group { index: u32, group: Option<bgpu_core.BindGroupId>, offsets: Vec<u32> },
+    Vertex { slot: u32, buffer: Option<bgpu_core.BufferId>, offset: u64, size: Option<u64> },
+    Index { buffer: bgpu_core.BufferId, format: bgpu_types.IndexFormat, offset: u64, size: Option<u64> },
+    Immediates { offset: u32, data: Vec<u8> },
+    Draw([u32; 4]),
+    DrawIndexed { n: [u32; 4], base_vertex: i32 },
+    Indirect { family: bgpu_core.DrawCommandFamily, buffer: bgpu_core.BufferId, offset: u64 },
+    Push(str),
+    Pop,
+    Marker(str),
+    Missing(str),
+    Other,
+}
+
+priv fn family_of(s: str) -> bgpu_core.DrawCommandFamily { pick([.Draw, .DrawIndexed, .DrawMeshTasks], s) }
+priv fn signed(s: str) -> i32 { if s.starts_with("-") { -(number(text_of(s[1..s.len()])).to_i32()) } else { number(s).to_i32() } }
+
+priv fn Names.common(n: Names, op: str, l: Line) -> Common {
+    match op {
+        "pipeline" => if n.render.lookup(l.word(0)) is .Some(p) { .Pipeline(p) } else { .Missing(l.word(0)) },
+        "group" => {
+            let group: Option<bgpu_core.BindGroupId> = .None
+            if l.word(1) != "-" {
+                group = n.groups.lookup(l.word(1))
+                if group.is_none() { return Common.Missing(l.word(1)) }
+            }
+            .Group { index: l.num(0).to_u32(), group, offsets: [l.num(k).to_u32() for k in 2..l.words.len()] }
+        }
+        "vertex" => {
+            let buffer: Option<bgpu_core.BufferId> = .None
+            if l.word(1) != "-" {
+                buffer = n.buffers.lookup(l.word(1))
+                if buffer.is_none() { return Common.Missing(l.word(1)) }
+            }
+            let (offset, size) = span(l.word(2))
+            .Vertex { slot: l.num(0).to_u32(), buffer, offset, size }
+        }
+        "index" => {
+            let .Some(buffer) = n.buffers.lookup(l.word(0)) else { return Common.Missing(l.word(0)) }
+            let (offset, size) = span(l.word(2))
+            .Index { buffer, format: if l.word(1) == "Uint16" { .Uint16 } else { .Uint32 }, offset, size }
+        }
+        "immediates" => .Immediates { offset: l.num(0).to_u32(), data: [((k + 1) % 256).to_u8() for k in 0..l.num(1)] },
+        "draw" => .Draw([l.num(0).to_u32(), l.num(1).to_u32(), l.num(2).to_u32(), l.num(3).to_u32()]),
+        "drawindexed" => .DrawIndexed { n: [l.num(0).to_u32(), l.num(1).to_u32(), l.num(2).to_u32(), l.num(4).to_u32()], base_vertex: signed(l.word(3)) },
+        "indirect" => if n.buffers.lookup(l.word(1)) is .Some(buffer) { .Indirect { family: family_of(l.word(0)), buffer, offset: l.num(2) } } else { .Missing(l.word(1)) },
+        "push" => .Push(l.word(0)),
+        "pop" => .Pop,
+        "marker" => .Marker(l.word(0)),
+        _ => .Other,
+    }
+}
+
+priv fn Run.in_render(mut r: Run, i: u64, op: str, l: Line) -> Option<str> needs { bgpu_hal.Gpu, std.Log } {
+    match r.names.common(op, l) {
+        .Pipeline(p) => r.render_passes[i].set_pipeline(p),
+        .Group { index, group, offsets } => r.render_passes[i].set_bind_group(index, group, offsets),
+        .Vertex { slot, buffer, offset, size } => r.render_passes[i].set_vertex_buffer(slot, buffer, offset, size),
+        .Index { buffer, format, offset, size } => r.render_passes[i].set_index_buffer(buffer, format, offset, size),
+        .Immediates { offset, data } => r.render_passes[i].set_immediates(offset, data),
+        .Draw(n) => r.render_passes[i].draw(n[0], n[1], n[2], n[3]),
+        .DrawIndexed { n, base_vertex } => r.render_passes[i].draw_indexed(n[0], n[1], n[2], base_vertex, n[3]),
+        .Indirect { family, buffer, offset } => r.render_passes[i].draw_indirect(family, buffer, offset),
+        .Push(s) => r.render_passes[i].push_debug_group(s),
+        .Pop => r.render_passes[i].pop_debug_group(),
+        .Marker(s) => r.render_passes[i].insert_debug_marker(s),
+        .Missing(n) => return missing(n),
+        .Other => return r.only_in_render(i, op, l),
+    }
+    .Some(DONE)
+}
+
+priv fn Run.only_in_render(mut r: Run, i: u64, op: str, l: Line) -> Option<str> needs { bgpu_hal.Gpu, std.Log } {
+    match op {
+        "blend" => {
+            let text = "${l.word(0)};${l.word(1)};${l.word(2)};${l.word(3)}"
+            r.render_passes[i].set_blend_constant(color_of(.Some(text)))
+        }
+        "stencil" => r.render_passes[i].set_stencil_reference(l.num(0).to_u32()),
+        "viewport" => r.render_passes[i].set_viewport(float(l.word(0)), float(l.word(1)), float(l.word(2)), float(l.word(3)), float(l.word(4)), float(l.word(5))),
+        "scissor" => r.render_passes[i].set_scissor_rect(l.num(0).to_u32(), l.num(1).to_u32(), l.num(2).to_u32(), l.num(3).to_u32()),
+        "drawmesh" => r.render_passes[i].draw_mesh_tasks(l.num(0).to_u32(), l.num(1).to_u32(), l.num(2).to_u32()),
+        "multi" => {
+            let .Some(b) = r.names.buffers.lookup(l.word(1)) else { return missing(l.word(1)) }
+            r.render_passes[i].multi_draw_indirect(family_of(l.word(0)), b, l.num(2), l.num(3).to_u32())
+        }
+        "counted" => {
+            let .Some(b) = r.names.buffers.lookup(l.word(1)) else { return missing(l.word(1)) }
+            let .Some(c) = r.names.buffers.lookup(l.word(3)) else { return missing(l.word(3)) }
+            r.render_passes[i].multi_draw_indirect_count(family_of(l.word(0)), b, l.num(2), c, l.num(4), l.num(5).to_u32())
+        }
+        "timestamp" => {
+            let .Some(q) = r.names.query_sets.lookup(l.word(0)) else { return missing(l.word(0)) }
+            r.render_passes[i].write_timestamp(q, l.num(1).to_u32())
+        }
+        "occlusion" => r.render_passes[i].begin_occlusion_query(l.num(0).to_u32()),
+        "endocclusion" => r.render_passes[i].end_occlusion_query(),
+        "begin" => {
+            let .Some(q) = r.names.query_sets.lookup(l.word(0)) else { return missing(l.word(0)) }
+            r.render_passes[i].begin_pipeline_statistics_query(q, l.num(1).to_u32())
+        }
+        "stop" => r.render_passes[i].end_pipeline_statistics_query(),
+        "bundles" => {
+            let all: Vec<bgpu_core.RenderBundleId> = []
+            for w in l.words {
+                let .Some(b) = r.names.bundles.lookup(w) else { return missing(w) }
+                all.push(b)
+            }
+            r.render_passes[i].execute_bundles(all)
+        }
+        "end" => r.render_passes[i].end(mut r.encoders[r.names.render_passes[i].1]),
+        _ => { let _ = unreadable("a call", op) }
+    }
+    .Some(DONE)
+}
+
+priv fn Run.make_bundle_encoder(mut r: Run, l: Line) -> Option<str> needs { bgpu_hal.Gpu, std.Log } {
+    let formats: Vec<Option<bgpu_types.TextureFormat>> = []
+    for f in l.list("colors") { formats.push(if f == "-" { .None } else { .Some(format(f)) }) }
+    let label = l.label()
+    let desc = bgpu_core.RenderBundleEncoderDescriptor { label, color_formats: formats, sample_count: l.n32("samples", 1), multiview_mask: l.opt32("multiview") }
+    if l.key("depth") is .Some(d) {
+        let p = d.split("/")
+        desc.depth_stencil = .Some(bgpu_types.RenderBundleDepthStencil { format: format(p[0]), depth_read_only: p[1] == "ro", stencil_read_only: p[2] == "ro" })
+    }
+    let e = r.device().create_render_bundle_encoder(desc)
+    r.bundle_encoders.push_linear(move e)
+    r.names.bundle_encoders.push(l.word(0))
+    .Some(DONE)
+}
+
+priv fn Run.in_bundle(mut r: Run, i: u64, op: str, l: Line) -> Option<str> needs { bgpu_hal.Gpu, std.Log } {
+    match r.names.common(op, l) {
+        .Pipeline(p) => r.bundle_encoders[i].set_pipeline(p),
+        .Group { index, group, offsets } => r.bundle_encoders[i].set_bind_group(index, group, offsets),
+        .Vertex { slot, buffer, offset, size } => r.bundle_encoders[i].set_vertex_buffer(slot, buffer, offset, size),
+        .Index { buffer, format, offset, size } => r.bundle_encoders[i].set_index_buffer(buffer, format, offset, size),
+        .Immediates { offset, data } => r.bundle_encoders[i].set_immediates(offset, data),
+        .Draw(n) => r.bundle_encoders[i].draw(n[0], n[1], n[2], n[3]),
+        .DrawIndexed { n, base_vertex } => r.bundle_encoders[i].draw_indexed(n[0], n[1], n[2], base_vertex, n[3]),
+        .Indirect { family, buffer, offset } => if family is .DrawIndexed { r.bundle_encoders[i].draw_indexed_indirect(buffer, offset) } else { r.bundle_encoders[i].draw_indirect(buffer, offset) },
+        .Push(s) => r.bundle_encoders[i].push_debug_group(s),
+        .Pop => r.bundle_encoders[i].pop_debug_group(),
+        .Marker(s) => r.bundle_encoders[i].insert_debug_marker(s),
+        .Missing(n) => return missing(n),
+        .Other => { let _ = unreadable("a call", op) }
+    }
+    .Some(DONE)
+}

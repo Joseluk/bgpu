@@ -168,17 +168,6 @@ fn CommandEncoder.copy_query_results(e: CommandEncoder, set: bgpu_hal.QuerySet, 
     e.note(|mut j: Journal| -> str { "results ${j.live("q", set.raw.to_u32())} ${r.start}..${r.end}>${j.buffer(buffer)}+$offset stride=$stride" })
 }
 
-fn CommandEncoder.begin_render_pass(e: CommandEncoder, desc: bgpu_hal.RenderPassDescriptor) {
-    e.note(|mut j: Journal| -> str {
-        let out = "render ${desc.extent.width}x${desc.extent.height}*${desc.sample_count}"
-        for i in 0..desc.color_attachments.len() {
-            if desc.color_attachments[i] is .Some(c) { out.push(" ${j.live("v", c.target.view.id.to_u32())}:${c.target.usage}:${c.ops}") }
-        }
-        if desc.depth_stencil_attachment is .Some(d) { out.push(" ${j.live("v", d.target.view.id.to_u32())}:${d.target.usage}:${d.depth_ops}:${d.stencil_ops}") }
-        out
-    })
-}
-
 fn CommandEncoder.set_bind_group(e: CommandEncoder, layout: bgpu_hal.PipelineLayout, index: u32, group: bgpu_hal.BindGroup, offsets: [u32]) {
     e.note(|mut j: Journal| -> str { "group $index ${j.live("y", layout.entry)} ${j.live("g", group.pool)} ${numbers(offsets)}" })
 }

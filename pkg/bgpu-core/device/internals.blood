@@ -18,6 +18,9 @@ struct Internals {
     params_buffer: bgpu_hal.Buffer = bgpu_hal.Buffer {}
     /// Set if indirect calls are checked.
     indirect: Option<IndirectValidation> = .None
+    /// What no command buffer uses now.
+    spare_draw_buffers: Vec<DrawBuffer> = []
+    spare_draw_metadata: Vec<DrawBuffer> = []
     /// Set if timestamps have to be turned into nanoseconds.
     normalizer: Option<Normalizer> = .None
 }
@@ -33,6 +36,9 @@ struct Internals {
     /// The layouts of [[ValidationGroups]].
     dispatch_source: bgpu_hal.BindGroupLayout
     draw_source: bgpu_hal.BindGroupLayout
+    /// Those of [[DrawBuffer]].
+    draw_metadata: bgpu_hal.BindGroupLayout
+    draw_destination: bgpu_hal.BindGroupLayout
 }
 
 /// `buffer` is where the arguments go that were checked, and `group` has it.
@@ -109,7 +115,7 @@ priv fn State.make_indirect_validation(mut s: State, g: Gear) needs { bgpu_hal.G
     let draw_source = s.internal_layout(g, d.groups[1])?
     let draw_destination = s.internal_layout(g, d.groups[2])?
     let draw = s.internal_pipeline(g, d, draw_module, [.Some(metadata), .Some(draw_source), .Some(draw_destination)])?
-    s.internals.indirect = .Some(IndirectValidation { dispatch, draw, trace_rays, dispatch_source: source, draw_source })
+    s.internals.indirect = .Some(IndirectValidation { dispatch, draw, trace_rays, dispatch_source: source, draw_source, draw_metadata: metadata, draw_destination })
 }
 
 priv fn State.build_dispatch_check(mut s: State, g: Gear, v: IndirectDispatchValidation, source: bgpu_hal.BindGroupLayout) -> DispatchCheck needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
@@ -181,6 +187,10 @@ fn internal_group(g: Gear, label: Option<view str>, layout: bgpu_hal.BindGroupLa
 }
 
 fn Internals.destroy(i: Internals, g: Gear) needs { bgpu_hal.Gpu } {
+    for all in [i.spare_draw_buffers.view_of(), i.spare_draw_metadata.view_of()] { for b in all {
+        g.hal.destroy_bind_group(b.group)
+        g.hal.destroy_buffer(b.raw)
+    } }
     for x in i.groups { g.hal.destroy_bind_group(x) }
     for x in i.pipelines { g.hal.destroy_compute_pipeline(x) }
     for x in i.pipeline_layouts { g.hal.destroy_pipeline_layout(x) }

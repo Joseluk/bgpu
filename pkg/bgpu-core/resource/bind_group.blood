@@ -37,6 +37,9 @@ struct BindGroup {
     dynamic: Vec<DynamicBinding> = []
     /// The sizes of the buffers whose layout says no least size, by binding.
     late_sizes: Vec<u64> = []
+    /// The last render pass that it was added to the uses of, and the last one that noted what it reads.
+    merged_in: u64 = 0
+    flushed_in: u64 = 0
 }
 
 /// A buffer that each `set_bind_group` gives an offset for.

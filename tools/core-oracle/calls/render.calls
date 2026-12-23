@@ -1,0 +1,110 @@
+# Render passes: a first look at each thing.
+instance
+adapter
+device d label=dev features=TIMESTAMP_QUERY|TIMESTAMP_QUERY_INSIDE_PASSES|PIPELINE_STATISTICS_QUERY|IMMEDIATES|MULTI_DRAW_INDIRECT_COUNT limits=max_immediate_size:64
+texture c size=4x4x1 usage=RENDER_ATTACHMENT|TEXTURE_BINDING|COPY_SRC
+view cv c
+texture c4 size=4x4x1 samples=4 usage=RENDER_ATTACHMENT
+view cv4 c4
+texture z size=4x4x1 format=depth24plus-stencil8 usage=RENDER_ATTACHMENT|TEXTURE_BINDING
+view zv z
+buffer v size=256 usage=VERTEX|INDEX|INDIRECT|COPY_DST|STORAGE
+buffer u size=512 usage=UNIFORM|COPY_DST
+queryset q type=timestamp count=8
+queryset o type=occlusion count=8
+shader s <<
+@group(0) @binding(0) var<uniform> u: vec4f;
+@vertex fn vs(@location(0) p: vec2f) -> @builtin(position) vec4f { return p.xyxy + u; }
+@fragment fn fs() -> @location(0) vec4f { return u; }
+.
+layout l 0:VERTEX|FRAGMENT:uniform:dynamic
+pipelinelayout pl l
+group g l 0:u@0+16
+render r vmodule=s fmodule=s targets=rgba8unorm buffers=8/v/Float32x2@0+0 layout=pl
+render rz vmodule=s fmodule=s targets=rgba8unorm buffers=8/v/Float32x2@0+0 layout=pl depth=depth24plus-stencil8 depthwrite=true depthcompare=Less front=Always-Keep-Keep-Replace
+render r4 vmodule=s fmodule=s targets=rgba8unorm buffers=8/v/Float32x2@0+0 layout=pl samples=4
+render rb vmodule=s fmodule=s targets=rgba8unorm/ALL/Constant-Add-One/One-Add-One buffers=8/v/Float32x2@0+0 layout=pl
+encoder e
+e.render p colors=cv/clear:1;0;0.5;1/store ts=q:0:1 occlusion=o
+p.pipeline r
+p.group 0 g 256
+p.vertex 0 v 0+64
+p.draw 3 1 0 0
+p.draw 8 2 0 1
+p.index v Uint16 64+12
+p.drawindexed 6 1 0 0 0
+p.occlusion 3
+p.draw 3 1 0 0
+p.endocclusion
+p.timestamp q 4
+p.viewport 0 0 4 4 0 1
+p.scissor 1 1 2 2
+p.blend 1 0.5 0 1
+p.stencil 7
+p.push group
+p.marker here
+p.pop
+p.indirect Draw v 128
+p.indirect DrawIndexed v 192
+p.multi Draw v 128 3
+p.counted Draw v 128 v 8 2
+p.end
+finish e c1
+submit c1
+encoder e2
+e2.render p2 colors=cv/load/store depth=zv/clear:1/store/rw/clear:3/discard/rw
+p2.pipeline rz
+p2.stencil 300
+p2.group 0 g 0
+p2.vertex 0 v 0
+p2.draw 3 1 0 0
+p2.end
+e2.render p3 colors=cv4/clear/discard/>cv
+p3.pipeline r4
+p3.group 0 g 0
+p3.vertex 0 v 0
+p3.draw 3 1 0 0
+p3.end
+finish e2 c2
+submit c2
+bundle b colors=rgba8unorm label=bundle
+b.pipeline r
+b.group 0 g 0
+b.vertex 0 v 0
+b.push inner
+b.draw 3 1 0 0
+b.pop
+b.draw 3 1 0 0
+b.index v Uint32 0+32
+b.drawindexed 3 1 0 -1 0
+b.indirect Draw v 128
+b.indirect DrawIndexed v 128
+b.finish bb label=done
+encoder e3
+e3.render p4 colors=cv/load/store
+p4.bundles bb bb
+p4.draw 3 1 0 0
+p4.end
+finish e3 c3
+encoder e4
+e4.render p5 colors=cv/load/store
+p5.bundles bb bb
+p5.end
+finish e4 c4
+submit c4
+poll wait
+drop bb
+drop r
+drop g
+encoder e5
+e5.render p6 colors=cv/load/store
+p6.pipeline rb
+p6.vertex 0 v 0
+p6.draw 3 1 0 0
+p6.end
+finish e5 c5
+encoder e6
+e6.render p7 colors=cv/load/store
+p7.pipeline r
+p7.end
+finish e6 c6

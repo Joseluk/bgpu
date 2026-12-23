@@ -29,6 +29,10 @@ struct RenderPipeline {
     is_mesh: bool = false
     has_task_shader: bool = false
     pass: PassContext = PassContext {}
+    /// A bit for each slot of `vertex_steps` that it has.
+    vertex_needs: u32 = 0
+    /// The last pass whose attachments it was found to fit.
+    fits_in: u64 = 0
     /// By slot.
     vertex_steps: Vec<Option<VertexStep>> = []
     /// For each group, the least sizes of the buffers whose layout says none.
@@ -147,9 +151,11 @@ priv fn build_render_pipeline(mut s: State, mut g: Gear, mut c: StageCompiler, d
     } }
     for m in c.modules { s.shaders.hold(m) }
     let late_sizes = s.late_sizes(minimum, layout)
+    let vertex_needs: u32 = 0
+    for k in 0..fixed.vertex_steps.len() { if fixed.vertex_steps[k].is_some() { vertex_needs = vertex_needs | 1u32 << k.to_u32() } }
     let i = s.render_pipelines.insert(RenderPipeline {
         raw, layout, flags: flags_of(desc, fixed.targets), immediates, topology: desc.primitive.topology, strip_index_format: desc.primitive.strip_index_format,
-        is_mesh: stages.mesh.is_some(), has_task_shader: stages.task.is_some(), pass: pass_context(desc, fixed.targets), vertex_steps: fixed.vertex_steps.clone(),
+        is_mesh: stages.mesh.is_some(), has_task_shader: stages.task.is_some(), pass: pass_context(desc, fixed.targets), vertex_needs, vertex_steps: fixed.vertex_steps.clone(),
         late_sizes, label: desc.label.to_owned(), modules: c.modules.clone(),
     }, true)
     if given.is_none() { s.mark_exclusive(layout, .Render(s.render_pipelines.weak(i))) }

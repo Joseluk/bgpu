@@ -1,6 +1,8 @@
+diff --git a/wgpu-core/src/command/memory_init.rs b/wgpu-core/src/command/memory_init.rs
+index 348ac51..53b5b69 100644
 --- a/wgpu-core/src/command/memory_init.rs
 +++ b/wgpu-core/src/command/memory_init.rs
-@@ -275,6 +275,8 @@
+@@ -275,6 +275,8 @@ impl BakedCommands {
          }
  
          for (buffer, mut ranges) in uninitialized_ranges_per_buffer.into_values() {
@@ -9,9 +11,11 @@
              // Collapse touching ranges.
              ranges.sort_by_key(|r| r.start);
              for i in (1..ranges.len()).rev() {
+diff --git a/wgpu-core/src/device/queue.rs b/wgpu-core/src/device/queue.rs
+index 357a97e..eadb59a 100644
 --- a/wgpu-core/src/device/queue.rs
 +++ b/wgpu-core/src/device/queue.rs
-@@ -1057,6 +1057,13 @@
+@@ -1057,6 +1057,13 @@ impl Queue {
      ) -> Result<(), QueueWriteError> {
          self.device.check_is_valid()?;
  
@@ -25,7 +29,7 @@
          let transition = {
              let mut trackers = self.device.trackers.lock();
              trackers
-@@ -1064,12 +1071,6 @@
+@@ -1064,12 +1071,6 @@ impl Queue {
                  .set_single(&buffer, wgt::BufferUses::COPY_DST)
          };
  
@@ -38,9 +42,11 @@
          let region = hal::BufferCopy {
              src_offset: 0,
              dst_offset: buffer_offset,
+diff --git a/wgpu-hal/src/noop/buffer.rs b/wgpu-hal/src/noop/buffer.rs
+index bad0440..83411f2 100644
 --- a/wgpu-hal/src/noop/buffer.rs
 +++ b/wgpu-hal/src/noop/buffer.rs
-@@ -5,6 +5,7 @@
+@@ -5,6 +5,7 @@ use wgpu_sync::Arc;
  
  #[derive(Clone, Debug)]
  pub struct Buffer {
@@ -48,7 +54,7 @@
      /// This data is potentially accessed mutably in arbitrary non-overlapping slices,
      /// so we must store it in `UnsafeCell` to avoid making any too-strong no-aliasing claims.
      storage: Arc<UnsafeCell<[u8]>>,
-@@ -44,7 +45,7 @@
+@@ -44,7 +45,7 @@ impl Buffer {
          let storage: Arc<UnsafeCell<[u8]>> =
              unsafe { Arc::from_raw(Arc::into_raw(storage) as *mut UnsafeCell<[u8]>) };
  
@@ -57,9 +63,11 @@
      }
  
      /// Returns a pointer to the memory owned by this buffer within the given `range`.
+diff --git a/wgpu-hal/src/noop/command.rs b/wgpu-hal/src/noop/command.rs
+index 380d3b1..25f03ca 100644
 --- a/wgpu-hal/src/noop/command.rs
 +++ b/wgpu-hal/src/noop/command.rs
-@@ -2,11 +2,14 @@
+@@ -2,11 +2,14 @@ use alloc::vec::Vec;
  use core::mem;
  use core::ops::Range;
  
@@ -75,7 +83,7 @@
      commands: Vec<Command>,
  }
  
-@@ -36,23 +39,39 @@
+@@ -36,23 +39,39 @@ impl CommandBuffer {
  
      pub(crate) fn new() -> Self {
          Self {
@@ -115,7 +123,7 @@
              commands: mem::take(&mut self.commands),
          })
      }
-@@ -62,15 +81,20 @@
+@@ -62,15 +81,20 @@ impl crate::CommandEncoder for CommandBuffer {
      where
          T: Iterator<Item = crate::BufferBarrier<'a, Buffer>>,
      {
@@ -136,7 +144,7 @@
          self.commands.push(Command::ClearBuffer {
              buffer: buffer.clone(),
              range,
-@@ -81,10 +105,12 @@
+@@ -81,10 +105,12 @@ impl crate::CommandEncoder for CommandBuffer {
      where
          T: Iterator<Item = crate::BufferCopy>,
      {
@@ -150,7 +158,7 @@
          });
      }
  
-@@ -106,12 +132,20 @@
+@@ -106,12 +132,20 @@ impl crate::CommandEncoder for CommandBuffer {
          src_usage: wgt::TextureUses,
          dst: &Resource,
          regions: T,
@@ -175,7 +183,7 @@
      }
  
      unsafe fn copy_texture_to_buffer<T>(
-@@ -120,20 +154,32 @@
+@@ -120,20 +154,32 @@ impl crate::CommandEncoder for CommandBuffer {
          src_usage: wgt::TextureUses,
          dst: &Buffer,
          regions: T,
@@ -214,7 +222,7 @@
      unsafe fn copy_query_results(
          &mut self,
          set: &Resource,
-@@ -142,6 +188,7 @@
+@@ -142,6 +188,7 @@ impl crate::CommandEncoder for CommandBuffer {
          offset: wgt::BufferAddress,
          stride: wgt::BufferSize,
      ) {
@@ -222,16 +230,11 @@
      }
  
      // render
-@@ -150,9 +197,17 @@
+@@ -150,9 +197,12 @@ impl crate::CommandEncoder for CommandBuffer {
          &mut self,
          desc: &crate::RenderPassDescriptor<Resource, Resource>,
      ) -> DeviceResult<()> {
-+        note(|| {
-+            let mut to = Vec::new();
-+            for c in desc.color_attachments.iter().flatten() { to.push(format!("v{}:{}:{}", c.target.view.0, c.target.usage.bits(), c.ops.bits())); }
-+            if let Some(d) = &desc.depth_stencil_attachment { to.push(format!("v{}:{}:{}:{}", d.target.view.0, d.target.usage.bits(), d.depth_ops.bits(), d.stencil_ops.bits())); }
-+            format!("e{} render {}x{}*{} {}", self.id, desc.extent.width, desc.extent.height, desc.sample_count, to.join(" "))
-+        });
++        note(|| format!("e{} {}", self.id, super::pipeline::pass(desc)));
          Ok(())
      }
 -    unsafe fn end_render_pass(&mut self) {}
@@ -241,7 +244,7 @@
  
      unsafe fn set_bind_group(
          &mut self,
-@@ -161,12 +216,21 @@
+@@ -161,114 +211,91 @@ impl crate::CommandEncoder for CommandBuffer {
          group: &Resource,
          dynamic_offsets: &[wgt::DynamicOffset],
      ) {
@@ -265,9 +268,134 @@
 +        note(|| format!("e{} pop", self.id));
 +    }
  
-     unsafe fn set_render_pipeline(&mut self, pipeline: &Resource) {}
+-    unsafe fn set_render_pipeline(&mut self, pipeline: &Resource) {}
++    unsafe fn set_render_pipeline(&mut self, pipeline: &Resource) {
++        note(|| format!("e{} pipeline r{}", self.id, pipeline.0));
++    }
  
-@@ -262,13 +326,22 @@
+-    unsafe fn set_index_buffer<'a>(
+-        &mut self,
+-        binding: crate::BufferBinding<'a, Buffer, wgt::BufferAddress>,
+-        format: wgt::IndexFormat,
+-    ) {
++    unsafe fn set_index_buffer<'a>(&mut self, binding: crate::BufferBinding<'a, Buffer, wgt::BufferAddress>, format: wgt::IndexFormat) {
++        note(|| format!("e{} index b{}+{}+{} {format:?}", self.id, binding.buffer.id, binding.offset, binding.size));
+     }
+-    unsafe fn set_vertex_buffer<'a>(
+-        &mut self,
+-        index: u32,
+-        binding: crate::BufferBinding<'a, Buffer, wgt::BufferAddress>,
+-    ) {
++    unsafe fn set_vertex_buffer<'a>(&mut self, index: u32, binding: crate::BufferBinding<'a, Buffer, wgt::BufferAddress>) {
++        note(|| format!("e{} vertex {index} b{}+{}+{}", self.id, binding.buffer.id, binding.offset, binding.size));
++    }
++    unsafe fn set_viewport(&mut self, rect: &crate::Rect<f32>, depth_range: Range<f32>) {
++        note(|| format!("e{} viewport {:?} {:?} {:?} {:?} {:?} {:?}", self.id, rect.x, rect.y, rect.w, rect.h, depth_range.start, depth_range.end));
++    }
++    unsafe fn set_scissor_rect(&mut self, rect: &crate::Rect<u32>) {
++        note(|| format!("e{} scissor {} {} {} {}", self.id, rect.x, rect.y, rect.w, rect.h));
++    }
++    unsafe fn set_stencil_reference(&mut self, value: u32) {
++        note(|| format!("e{} stencil {value}", self.id));
++    }
++    unsafe fn set_blend_constants(&mut self, color: &[f32; 4]) {
++        note(|| format!("e{} blend {:?} {:?} {:?} {:?}", self.id, color[0], color[1], color[2], color[3]));
+     }
+-    unsafe fn set_viewport(&mut self, rect: &crate::Rect<f32>, depth_range: Range<f32>) {}
+-    unsafe fn set_scissor_rect(&mut self, rect: &crate::Rect<u32>) {}
+-    unsafe fn set_stencil_reference(&mut self, value: u32) {}
+-    unsafe fn set_blend_constants(&mut self, color: &[f32; 4]) {}
+ 
+-    unsafe fn draw(
+-        &mut self,
+-        first_vertex: u32,
+-        vertex_count: u32,
+-        first_instance: u32,
+-        instance_count: u32,
+-    ) {
++    unsafe fn draw(&mut self, first_vertex: u32, vertex_count: u32, first_instance: u32, instance_count: u32) {
++        note(|| format!("e{} draw {first_vertex}+{vertex_count} {first_instance}+{instance_count}", self.id));
+     }
+-    unsafe fn draw_indexed(
+-        &mut self,
+-        first_index: u32,
+-        index_count: u32,
+-        base_vertex: i32,
+-        first_instance: u32,
+-        instance_count: u32,
+-    ) {
++    unsafe fn draw_indexed(&mut self, first_index: u32, index_count: u32, base_vertex: i32, first_instance: u32, instance_count: u32) {
++        note(|| format!("e{} draw_indexed {first_index}+{index_count} {base_vertex} {first_instance}+{instance_count}", self.id));
+     }
+-    unsafe fn draw_mesh_tasks(
+-        &mut self,
+-        group_count_x: u32,
+-        group_count_y: u32,
+-        group_count_z: u32,
+-    ) {
++    unsafe fn draw_mesh_tasks(&mut self, group_count_x: u32, group_count_y: u32, group_count_z: u32) {
++        note(|| format!("e{} draw_mesh {group_count_x} {group_count_y} {group_count_z}", self.id));
+     }
+-    unsafe fn draw_indirect(
+-        &mut self,
+-        buffer: &Buffer,
+-        offset: wgt::BufferAddress,
+-        draw_count: u32,
+-    ) {
++    unsafe fn draw_indirect(&mut self, buffer: &Buffer, offset: wgt::BufferAddress, draw_count: u32) {
++        note(|| format!("e{} draw_indirect b{}+{offset} {draw_count}", self.id, buffer.id));
+     }
+-    unsafe fn draw_indexed_indirect(
+-        &mut self,
+-        buffer: &Buffer,
+-        offset: wgt::BufferAddress,
+-        draw_count: u32,
+-    ) {
++    unsafe fn draw_indexed_indirect(&mut self, buffer: &Buffer, offset: wgt::BufferAddress, draw_count: u32) {
++        note(|| format!("e{} draw_indexed_indirect b{}+{offset} {draw_count}", self.id, buffer.id));
+     }
+-    unsafe fn draw_mesh_tasks_indirect(
+-        &mut self,
+-        buffer: &<Self::A as crate::Api>::Buffer,
+-        offset: wgt::BufferAddress,
+-        draw_count: u32,
+-    ) {
++    unsafe fn draw_mesh_tasks_indirect(&mut self, buffer: &<Self::A as crate::Api>::Buffer, offset: wgt::BufferAddress, draw_count: u32) {
++        note(|| format!("e{} draw_mesh_indirect b{}+{offset} {draw_count}", self.id, buffer.id));
+     }
+-    unsafe fn draw_indirect_count(
+-        &mut self,
+-        buffer: &Buffer,
+-        offset: wgt::BufferAddress,
+-        count_buffer: &Buffer,
+-        count_offset: wgt::BufferAddress,
+-        max_count: u32,
+-    ) {
++    unsafe fn draw_indirect_count(&mut self, buffer: &Buffer, offset: wgt::BufferAddress, count_buffer: &Buffer, count_offset: wgt::BufferAddress, max_count: u32) {
++        note(|| format!("e{} draw_indirect_count b{}+{offset} b{}+{count_offset} {max_count}", self.id, buffer.id, count_buffer.id));
+     }
+-    unsafe fn draw_indexed_indirect_count(
+-        &mut self,
+-        buffer: &Buffer,
+-        offset: wgt::BufferAddress,
+-        count_buffer: &Buffer,
+-        count_offset: wgt::BufferAddress,
+-        max_count: u32,
+-    ) {
++    unsafe fn draw_indexed_indirect_count(&mut self, buffer: &Buffer, offset: wgt::BufferAddress, count_buffer: &Buffer, count_offset: wgt::BufferAddress, max_count: u32) {
++        note(|| format!("e{} draw_indexed_indirect_count b{}+{offset} b{}+{count_offset} {max_count}", self.id, buffer.id, count_buffer.id));
+     }
+-    unsafe fn draw_mesh_tasks_indirect_count(
+-        &mut self,
+-        buffer: &<Self::A as crate::Api>::Buffer,
+-        offset: wgt::BufferAddress,
+-        count_buffer: &<Self::A as crate::Api>::Buffer,
+-        count_offset: wgt::BufferAddress,
+-        max_count: u32,
+-    ) {
++    unsafe fn draw_mesh_tasks_indirect_count(&mut self, buffer: &<Self::A as crate::Api>::Buffer, offset: wgt::BufferAddress, count_buffer: &<Self::A as crate::Api>::Buffer, count_offset: wgt::BufferAddress, max_count: u32) {
++        note(|| format!("e{} draw_mesh_indirect_count b{}+{offset} b{}+{count_offset} {max_count}", self.id, buffer.id, count_buffer.id));
+     }
  
      // compute
  
@@ -294,9 +422,11 @@
      }
  
      unsafe fn build_acceleration_structures<'a, T>(
+diff --git a/wgpu-hal/src/noop/mod.rs b/wgpu-hal/src/noop/mod.rs
+index 6a0e5ff..bf4e7b1 100644
 --- a/wgpu-hal/src/noop/mod.rs
 +++ b/wgpu-hal/src/noop/mod.rs
-@@ -7,7 +7,70 @@
+@@ -7,7 +7,70 @@ use wgpu_sync::atomic::AtomicU64;
  
  use crate::TlasInstance;
  
@@ -367,7 +497,7 @@
  pub use buffer::Buffer;
  mod command;
  pub use command::CommandBuffer;
-@@ -22,7 +85,7 @@
+@@ -22,7 +85,7 @@ pub struct Context {
  #[derive(Debug)]
  pub struct Encoder;
  #[derive(Debug)]
@@ -376,7 +506,7 @@
  
  #[derive(Debug)]
  pub struct Fence {
-@@ -317,6 +380,7 @@
+@@ -317,6 +380,7 @@ impl crate::Queue for Context {
          surface_textures: &[&Resource],
          (fence, fence_value): (&Fence, crate::FenceValue),
      ) -> DeviceResult<()> {
@@ -384,7 +514,7 @@
          // All commands are executed synchronously.
          for cb in command_buffers {
              // SAFETY: Caller is responsible for ensuring synchronization between commands and
-@@ -353,10 +417,12 @@
+@@ -353,10 +417,12 @@ impl crate::Device for Context {
          &self,
          desc: &crate::BufferDescriptor,
      ) -> DeviceResult<(Buffer, wgt::BufferAddress)> {
@@ -399,7 +529,7 @@
      unsafe fn add_raw_buffer(&self, _buffer: &Buffer) {}
  
      unsafe fn map_buffer(
-@@ -367,6 +433,7 @@
+@@ -367,6 +433,7 @@ impl crate::Device for Context {
          // Safety: the `wgpu-core` validation layer will prevent any user-accessible aliasing
          // mappings from being created, so we don’t need to perform any checks here, except for
          // bounds checks on the range which are built into `get_slice_ptr()`.
@@ -407,7 +537,7 @@
          Ok(crate::BufferMapping {
              ptr: ptr::NonNull::new(buffer.get_slice_ptr(range).cast::<u8>()).unwrap(),
              is_coherent: true,
-@@ -377,9 +444,11 @@
+@@ -377,9 +444,11 @@ impl crate::Device for Context {
      unsafe fn invalidate_mapped_ranges<I>(&self, buffer: &Buffer, ranges: I) {}
  
      unsafe fn create_texture(&self, desc: &crate::TextureDescriptor) -> DeviceResult<Resource> {
@@ -421,7 +551,7 @@
      unsafe fn add_raw_texture(&self, _texture: &Resource) {}
  
      unsafe fn create_texture_view(
-@@ -387,13 +456,17 @@
+@@ -387,13 +456,17 @@ impl crate::Device for Context {
          texture: &Resource,
          desc: &crate::TextureViewDescriptor,
      ) -> DeviceResult<Resource> {
@@ -443,7 +573,7 @@
  
      unsafe fn create_command_encoder(
          &self,
-@@ -406,51 +479,65 @@
+@@ -406,51 +479,65 @@ impl crate::Device for Context {
          &self,
          desc: &crate::BindGroupLayoutDescriptor,
      ) -> DeviceResult<Resource> {
@@ -522,7 +652,7 @@
      }
      unsafe fn destroy_ray_tracing_pipeline(&self, pipeline: Resource) {}
      unsafe fn get_raytracing_pipeline_group_data(
-@@ -464,17 +551,21 @@
+@@ -464,17 +551,21 @@ impl crate::Device for Context {
          &self,
          desc: &crate::PipelineCacheDescriptor<'_>,
      ) -> Result<Resource, crate::PipelineCacheError> {
@@ -548,7 +678,7 @@
      unsafe fn create_fence(&self) -> DeviceResult<Fence> {
          Ok(Fence {
              value: AtomicU64::new(0),
-@@ -508,7 +599,9 @@
+@@ -508,7 +599,9 @@ impl crate::Device for Context {
          &self,
          desc: &crate::AccelerationStructureDescriptor,
      ) -> DeviceResult<Resource> {
@@ -559,10 +689,13 @@
      }
      unsafe fn get_acceleration_structure_build_sizes<'a>(
          &self,
---- a/wgpu-hal/src/noop/pipeline.rs
+diff --git a/wgpu-hal/src/noop/pipeline.rs b/wgpu-hal/src/noop/pipeline.rs
+new file mode 100644
+index 0000000..780b745
+--- /dev/null
 +++ b/wgpu-hal/src/noop/pipeline.rs
-@@ -0,0 +1,53 @@
-+//! How the journal writes pipelines: all of their state, so that nothing is lost on the way to the back end.
+@@ -0,0 +1,72 @@
++//! How the journal writes pipelines and render passes: all of their state, so that nothing is lost on the way to the back end.
 +use super::Resource;
 +use alloc::{format, string::{String, ToString}, vec::Vec};
 +use core::fmt::Debug;
@@ -613,5 +746,24 @@
 +    format!(
 +        "of y{} {vertex} primitive={primitive} depth={} samples={samples} fragment={} targets={} views={} cache={}",
 +        d.layout.0, option(depth), option(d.fragment_stage.as_ref().map(stage)), list(d.color_targets.iter().map(target)), option(d.multiview_mask), cache(d.cache),
++    )
++}
++
++fn attachment(a: &crate::Attachment<Resource>) -> String { format!("v{}:{}", a.view.0, a.usage.bits()) }
++
++fn color(c: &Option<crate::ColorAttachment<Resource>>) -> String {
++    let Some(c) = c else { return "-".into() };
++    let k = c.clear_value;
++    format!("{}:{}:{:?}/{:?}/{:?}/{:?}:{}:{}", attachment(&c.target), c.ops.bits(), k.r, k.g, k.b, k.a, option(c.depth_slice), option(c.resolve_target.as_ref().map(attachment)))
++}
++
++pub(super) fn pass(d: &crate::RenderPassDescriptor<Resource, Resource>) -> String {
++    let depth = d.depth_stencil_attachment.as_ref().map(|a| {
++        format!("{}:{}:{}:{:?}:{}:{}:{}", attachment(&a.target), a.depth_ops.bits(), a.stencil_ops.bits(), a.clear_value.0, a.clear_value.1, a.depth_read_only, a.stencil_read_only)
++    });
++    let times = d.timestamp_writes.as_ref().map(|t| format!("q{}:{}:{}", t.query_set.0, option(t.beginning_of_pass_write_index), option(t.end_of_pass_write_index)));
++    format!(
++        "render {}x{}x{}*{} colors={} depth={} views={} times={} occlusion={}", d.extent.width, d.extent.height, d.extent.depth_or_array_layers, d.sample_count,
++        list(d.color_attachments.iter().map(color)), option(depth), option(d.multiview_mask), option(times), option(d.occlusion_query_set.map(|q| format!("q{}", q.0))),
 +    )
 +}

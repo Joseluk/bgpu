@@ -253,7 +253,7 @@ pub fn CommandEncoder.end_render_pass(mut e: CommandEncoder) needs { Gpu } {
 @inline
 pub fn CommandEncoder.set_render_pipeline(mut e: CommandEncoder, pipeline: RenderPipeline) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.note(|mut j: bgpu_hal.noop.Journal| -> str { "pipeline ${j.live("r", pipeline.raw.to_u32())}" }),
         .Vulkan => e.vulkan.set_render_pipeline(pipeline),
         .Dx12 => e.dx12.set_render_pipeline(pipeline),
     }
@@ -264,7 +264,7 @@ pub fn CommandEncoder.set_render_pipeline(mut e: CommandEncoder, pipeline: Rende
 @inline
 pub fn CommandEncoder.set_index_buffer(mut e: CommandEncoder, binding: BufferBinding, format: bgpu_types.IndexFormat) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.set_index_buffer(binding, format),
         .Vulkan => e.vulkan.set_index_buffer(binding, format),
         .Dx12 => e.dx12.set_index_buffer(binding, format),
     }
@@ -273,7 +273,7 @@ pub fn CommandEncoder.set_index_buffer(mut e: CommandEncoder, binding: BufferBin
 @inline
 pub fn CommandEncoder.set_vertex_buffer(mut e: CommandEncoder, index: u32, binding: BufferBinding) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.set_vertex_buffer(index, binding),
         .Vulkan => e.vulkan.set_vertex_buffer(index, binding),
         .Dx12 => e.dx12.set_vertex_buffer(index, binding),
     }
@@ -282,7 +282,7 @@ pub fn CommandEncoder.set_vertex_buffer(mut e: CommandEncoder, index: u32, bindi
 @inline
 pub fn CommandEncoder.set_viewport(mut e: CommandEncoder, rect: Rect<f32>, min_depth: f32, max_depth: f32) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.set_viewport(rect, min_depth, max_depth),
         .Vulkan => e.vulkan.set_viewport(rect, min_depth, max_depth),
         .Dx12 => e.dx12.set_viewport(rect, min_depth, max_depth),
     }
@@ -291,7 +291,7 @@ pub fn CommandEncoder.set_viewport(mut e: CommandEncoder, rect: Rect<f32>, min_d
 @inline
 pub fn CommandEncoder.set_scissor_rect(mut e: CommandEncoder, rect: Rect<u32>) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.note(|mut _j: bgpu_hal.noop.Journal| -> str { "scissor ${rect.x} ${rect.y} ${rect.w} ${rect.h}" }),
         .Vulkan => e.vulkan.set_scissor_rect(rect),
         .Dx12 => e.dx12.set_scissor_rect(rect),
     }
@@ -300,7 +300,7 @@ pub fn CommandEncoder.set_scissor_rect(mut e: CommandEncoder, rect: Rect<u32>) n
 @inline
 pub fn CommandEncoder.set_stencil_reference(mut e: CommandEncoder, value: u32) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.note(|mut _j: bgpu_hal.noop.Journal| -> str { "stencil $value" }),
         .Vulkan => e.vulkan.set_stencil_reference(value),
         .Dx12 => e.dx12.set_stencil_reference(value),
     }
@@ -309,7 +309,7 @@ pub fn CommandEncoder.set_stencil_reference(mut e: CommandEncoder, value: u32) n
 @inline
 pub fn CommandEncoder.set_blend_constants(mut e: CommandEncoder, color: [f32; 4]) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.note(|mut _j: bgpu_hal.noop.Journal| -> str { "blend ${bnaga.back.f32_debug(color[0])} ${bnaga.back.f32_debug(color[1])} ${bnaga.back.f32_debug(color[2])} ${bnaga.back.f32_debug(color[3])}" }),
         .Vulkan => e.vulkan.set_blend_constants(color),
         .Dx12 => e.dx12.set_blend_constants(color),
     }
@@ -318,7 +318,7 @@ pub fn CommandEncoder.set_blend_constants(mut e: CommandEncoder, color: [f32; 4]
 @inline
 pub fn CommandEncoder.draw(mut e: CommandEncoder, first_vertex: u32, vertex_count: u32, first_instance: u32, instance_count: u32) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.note(|mut _j: bgpu_hal.noop.Journal| -> str { "draw $first_vertex+$vertex_count $first_instance+$instance_count" }),
         .Vulkan => e.vulkan.draw(first_vertex, vertex_count, first_instance, instance_count),
         .Dx12 => e.dx12.draw(first_vertex, vertex_count, first_instance, instance_count),
     }
@@ -327,7 +327,7 @@ pub fn CommandEncoder.draw(mut e: CommandEncoder, first_vertex: u32, vertex_coun
 @inline
 pub fn CommandEncoder.draw_indexed(mut e: CommandEncoder, first_index: u32, index_count: u32, base_vertex: i32, first_instance: u32, instance_count: u32) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.note(|mut _j: bgpu_hal.noop.Journal| -> str { "draw_indexed $first_index+$index_count $base_vertex $first_instance+$instance_count" }),
         .Vulkan => e.vulkan.draw_indexed(first_index, index_count, base_vertex, first_instance, instance_count),
         .Dx12 => e.dx12.draw_indexed(first_index, index_count, base_vertex, first_instance, instance_count),
     }
@@ -336,7 +336,7 @@ pub fn CommandEncoder.draw_indexed(mut e: CommandEncoder, first_index: u32, inde
 /// The buffer must be in `INDIRECT`, here and below. For more than one draw, see `encode_deferred_multi_draws`.
 pub fn CommandEncoder.draw_indirect(mut e: CommandEncoder, buffer: Buffer, offset: u64, draw_count: u32) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.draw_indirect("draw_indirect", buffer, offset, draw_count),
         .Vulkan => e.vulkan.draw_indirect(buffer, offset, draw_count),
         .Dx12 => e.dx12.draw_indirect(buffer, offset, draw_count),
     }
@@ -344,7 +344,7 @@ pub fn CommandEncoder.draw_indirect(mut e: CommandEncoder, buffer: Buffer, offse
 
 pub fn CommandEncoder.draw_indexed_indirect(mut e: CommandEncoder, buffer: Buffer, offset: u64, draw_count: u32) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.draw_indirect("draw_indexed_indirect", buffer, offset, draw_count),
         .Vulkan => e.vulkan.draw_indexed_indirect(buffer, offset, draw_count),
         .Dx12 => e.dx12.draw_indexed_indirect(buffer, offset, draw_count),
     }
@@ -352,7 +352,7 @@ pub fn CommandEncoder.draw_indexed_indirect(mut e: CommandEncoder, buffer: Buffe
 
 pub fn CommandEncoder.draw_indirect_count(mut e: CommandEncoder, buffer: Buffer, offset: u64, count_buffer: Buffer, count_offset: u64, max_count: u32) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.draw_indirect_count("draw_indirect_count", buffer, offset, count_buffer, count_offset, max_count),
         .Vulkan => e.vulkan.draw_indirect_count(buffer, offset, count_buffer, count_offset, max_count),
         .Dx12 => e.dx12.draw_indirect_count(buffer, offset, count_buffer, count_offset, max_count),
     }
@@ -360,7 +360,7 @@ pub fn CommandEncoder.draw_indirect_count(mut e: CommandEncoder, buffer: Buffer,
 
 pub fn CommandEncoder.draw_indexed_indirect_count(mut e: CommandEncoder, buffer: Buffer, offset: u64, count_buffer: Buffer, count_offset: u64, max_count: u32) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.draw_indirect_count("draw_indexed_indirect_count", buffer, offset, count_buffer, count_offset, max_count),
         .Vulkan => e.vulkan.draw_indexed_indirect_count(buffer, offset, count_buffer, count_offset, max_count),
         .Dx12 => e.dx12.draw_indexed_indirect_count(buffer, offset, count_buffer, count_offset, max_count),
     }
@@ -368,7 +368,7 @@ pub fn CommandEncoder.draw_indexed_indirect_count(mut e: CommandEncoder, buffer:
 
 pub fn CommandEncoder.draw_mesh_tasks(mut e: CommandEncoder, group_count_x: u32, group_count_y: u32, group_count_z: u32) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.note(|mut _j: bgpu_hal.noop.Journal| -> str { "draw_mesh $group_count_x $group_count_y $group_count_z" }),
         .Vulkan => e.vulkan.draw_mesh_tasks(group_count_x, group_count_y, group_count_z),
         .Dx12 => e.dx12.draw_mesh_tasks(group_count_x, group_count_y, group_count_z),
     }
@@ -376,7 +376,7 @@ pub fn CommandEncoder.draw_mesh_tasks(mut e: CommandEncoder, group_count_x: u32,
 
 pub fn CommandEncoder.draw_mesh_tasks_indirect(mut e: CommandEncoder, buffer: Buffer, offset: u64, draw_count: u32) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.draw_indirect("draw_mesh_indirect", buffer, offset, draw_count),
         .Vulkan => e.vulkan.draw_mesh_tasks_indirect(buffer, offset, draw_count),
         .Dx12 => e.dx12.draw_mesh_tasks_indirect(buffer, offset, draw_count),
     }
@@ -384,7 +384,7 @@ pub fn CommandEncoder.draw_mesh_tasks_indirect(mut e: CommandEncoder, buffer: Bu
 
 pub fn CommandEncoder.draw_mesh_tasks_indirect_count(mut e: CommandEncoder, buffer: Buffer, offset: u64, count_buffer: Buffer, count_offset: u64, max_count: u32) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.draw_indirect_count("draw_mesh_indirect_count", buffer, offset, count_buffer, count_offset, max_count),
         .Vulkan => e.vulkan.draw_mesh_tasks_indirect_count(buffer, offset, count_buffer, count_offset, max_count),
         .Dx12 => e.dx12.draw_mesh_tasks_indirect_count(buffer, offset, count_buffer, count_offset, max_count),
     }

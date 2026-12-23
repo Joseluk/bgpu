@@ -19,6 +19,11 @@ struct Work {
     resolves: Vec<DeferredResolve> = []
     /// What it needs, each once.
     held: Held = Held {}
+    /// What it needs until it has run.
+    temps: Vec<Temp> = []
+    /// The buffers that the indirect draws of its passes take their arguments from, and those of what to check.
+    draw_buffers: Vec<DrawBuffer> = []
+    draw_metadata: Vec<DrawBuffer> = []
     debug_depth: u32 = 0
     /// Barriers on their way to the hal.
     buffer_barriers: Vec<bgpu_hal.BufferBarrier> = []
@@ -83,9 +88,20 @@ fn discard_work(mut s: State, mut g: Gear, move w: Work) needs { bgpu_hal.Gpu } 
     w.is_open = false
     g.encoders[e].reset_all(w.list)
     s.idle_encoders.push(w.encoder)
+    let temps = w.take_temps()
     let held = std.mem.replace(mut w.held, Held {})
     s.recycle_work(move w)
+    for t in move temps { t.destroy(mut s, mut g) }
     held.release(mut s, mut g)
+}
+
+/// What goes when it has run, or if it never does.
+fn Work.take_temps(mut w: Work) -> Vec<Temp> {
+    for b in w.draw_buffers { w.temps.push(.Draws(b)) }
+    for b in w.draw_metadata { w.temps.push(.Draws(b)) }
+    w.draw_buffers.clear()
+    w.draw_metadata.clear()
+    std.mem.replace(mut w.temps, [])
 }
 
 fn free_command_buffer(mut s: State, mut g: Gear, i: u32) needs { bgpu_hal.Gpu } {

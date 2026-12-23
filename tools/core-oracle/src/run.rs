@@ -21,6 +21,7 @@ use wgpu_types as wgt;
 use wgt::error::{ErrorFilter, WebGpuError};
 
 mod pipelines;
+mod render;
 
 type Status = Arc<Mutex<String>>;
 
@@ -51,6 +52,9 @@ struct Run {
     caches: HashMap<String, Arc<wgc::pipeline::PipelineCache>>,
     encoders: HashMap<String, Arc<wgc::command::CommandEncoder>>,
     passes: HashMap<String, wgc::command::ComputePass>,
+    render_passes: HashMap<String, wgc::command::RenderPass>,
+    bundle_encoders: HashMap<String, wgc::command::RenderBundleEncoder>,
+    bundles: HashMap<String, Arc<wgc::command::RenderBundle>>,
     commands: HashMap<String, Arc<wgc::command::CommandBuffer>>,
 }
 
@@ -316,7 +320,7 @@ impl Run {
                 let had = self.buffers.remove(&name).is_some() | self.textures.remove(&name).is_some() | self.views.remove(&name).is_some() | self.externals.remove(&name).is_some()
                     | self.samplers.remove(&name).is_some() | self.query_sets.remove(&name).is_some() | self.shaders.remove(&name).is_some() | self.layouts.remove(&name).is_some()
                     | self.pipeline_layouts.remove(&name).is_some() | self.groups.remove(&name).is_some() | self.compute.remove(&name).is_some() | self.render.remove(&name).is_some()
-                    | self.caches.remove(&name).is_some() | self.encoders.remove(&name).is_some() | self.commands.remove(&name).is_some();
+                    | self.caches.remove(&name).is_some() | self.encoders.remove(&name).is_some() | self.commands.remove(&name).is_some() | self.bundles.remove(&name).is_some();
                 if had { None } else { Some(format!("no {name}")) }
             }
             "texture" => {
@@ -492,6 +496,7 @@ impl Run {
 
     /// `E.op`, what an encoder or a pass is told.
     fn encode(&mut self, l: &Line) -> Option<String> {
+        if let Some(answer) = self.call_render(l) { return answer; }
         let (who, op) = l.op.split_once('.').unwrap_or_else(|| panic!("no call {}", l.op));
         macro_rules! ok { ($e:expr) => { match $e { Ok(x) => x, Err(n) => return Some(format!("no {n}")) } }; }
         if let Some(e) = self.encoders.get(who).cloned() {

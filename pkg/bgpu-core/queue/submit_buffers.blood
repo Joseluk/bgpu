@@ -106,8 +106,9 @@ priv fn State.run_of(mut s: State, move w: Work) -> Run {
     let list = std.mem.take(mut w.list)
     let held = std.mem.replace(mut w.held, Held {})
     let encoder = w.encoder
+    let temps = w.take_temps()
     s.recycle_work(move w)
-    Run { encoder, list: move list, held: move held }
+    Run { encoder, list: move list, temps: move temps, held: move held }
 }
 
 /// Records what has to come before a command buffer, now that it is known what does: clears and barriers.

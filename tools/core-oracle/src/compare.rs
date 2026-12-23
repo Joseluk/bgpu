@@ -49,6 +49,14 @@ fn normal(text: &str) -> (Vec<String>, usize) {
         }
         out.push(words.join(" "));
     }
+    // The order of resets that follow one another means nothing either.
+    let kind = |l: &String| l.split(' ').nth(4).filter(|w| l.starts_with("  > e") && *w == "reset").map(String::from);
+    let mut i = 0;
+    while i < out.len() {
+        let n = out[i..].iter().take_while(|l| kind(l).is_some() && kind(l) == kind(&out[i])).count();
+        out[i..i + n].sort();
+        i += n.max(1);
+    }
     (sort_clears(out), numbers.len())
 }
 

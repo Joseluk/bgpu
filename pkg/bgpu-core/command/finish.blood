@@ -37,6 +37,7 @@ priv fn CommandEncoderError.is_destroyed_error(e: CommandEncoderError) -> bool {
     match e {
         .DestroyedResource(_) | .Clear(.DestroyedResource(_)) | .Query(.DestroyedResource(_)) => true,
         .ComputePass(x) => x.inner is .DestroyedResource(_),
+        .RenderPass(x) => x.is_destroyed_error(),
         _ => false,
     }
 }
@@ -45,11 +46,18 @@ priv fn CommandEncoderError.is_destroyed_error(e: CommandEncoderError) -> bool {
 priv fn State.hold_all(mut s: State, mut w: Work) {
     w.held.buffers = w.buffers.indices()
     w.held.textures = w.textures.indices()
-    for i in w.held.buffers { s.buffers.hold(i) }
-    for i in w.held.textures { s.textures.hold(i) }
-    for i in w.held.groups { s.groups.hold(i) }
-    for i in w.held.compute_pipelines { s.compute_pipelines.hold(i) }
-    for i in w.held.query_sets { s.query_sets.hold(i) }
+    s.hold_held(w.held)
+}
+
+fn State.hold_held(mut s: State, h: Held) {
+    for i in h.buffers { s.buffers.hold(i) }
+    for i in h.textures { s.textures.hold(i) }
+    for i in h.groups { s.groups.hold(i) }
+    for i in h.compute_pipelines { s.compute_pipelines.hold(i) }
+    for i in h.query_sets { s.query_sets.hold(i) }
+    for i in h.render_pipelines { s.render_pipelines.hold(i) }
+    for i in h.views { s.views.hold(i) }
+    for i in h.bundles { s.bundles.hold(i) }
 }
 
 priv fn encode(mut s: State, mut g: Gear, mut w: Work, t: EncoderTape) needs { bgpu_hal.Gpu, std.Log } fails { CommandEncoderError } {
@@ -68,6 +76,17 @@ priv fn encode(mut s: State, mut g: Gear, mut w: Work, t: EncoderTape) needs { b
                     let PassFailure { error, is_first } = move f
                     if !is_first { check_names_from(s, g, t, k + 1, clock)? }
                     fail CommandEncoderError.ComputePass(move error)
+                }
+            }
+            continue
+        }
+        if t.commands[k] is .Render(i) {
+            match move try { encode_render_pass(mut s, mut g, mut w, t.render_passes[i.to_u64()])? } {
+                .Ok(_) => (),
+                .Err(f) => {
+                    let RenderFailure { error, is_first } = move f
+                    if !is_first { check_names_from(s, g, t, k + 1, clock)? }
+                    fail CommandEncoderError.RenderPass(move error)
                 }
             }
             continue
@@ -112,7 +131,7 @@ fn State.check_name(s: State, g: Gear, t: Tape, kind: ResourceKind, n: Name, clo
     }
 }
 
-priv fn State.is_good(s: State, kind: ResourceKind, n: Name, clock: u64) -> bool {
+fn State.is_good(s: State, kind: ResourceKind, n: Name, clock: u64) -> bool {
     match kind {
         .Buffer => s.buffers.is_good(n, clock),
         .Texture => s.textures.is_good(n, clock),
@@ -120,6 +139,8 @@ priv fn State.is_good(s: State, kind: ResourceKind, n: Name, clock: u64) -> bool
         .QuerySet => s.query_sets.is_good(n, clock),
         .BindGroup => s.groups.is_good(n, clock),
         .ComputePipeline => s.compute_pipelines.is_good(n, clock),
+        .RenderPipeline => s.render_pipelines.is_good(n, clock),
+        .RenderBundle => s.bundles.is_good(n, clock),
         _ => false,
     }
 }
@@ -171,6 +192,7 @@ fn check_names(s: State, g: Gear, t: EncoderTape, c: Command, clock: u64) fails 
             let run = t.compute_passes[i.to_u64()]
             try { check_pass_names(s, g, run, 0, run.clock)? } catch { e => fail CommandEncoderError.ComputePass(move e) }
         }
+        .Render(i) => try { check_render_names(s, g, t.render_passes[i.to_u64()], 0, t.render_passes[i.to_u64()].clock)? } catch { e => fail CommandEncoderError.RenderPass(move e) },
     }
 }
 
@@ -214,7 +236,7 @@ priv fn encode_command(mut s: State, mut g: Gear, mut w: Work, t: EncoderTape, c
             text += n.to_u64()
         }
         .Transition { buffers, textures } => try { transition(mut s, mut g, mut w, t.more, buffers, textures)? } catch { x => fail CommandEncoderError.TransitionResources(move x) },
-        .Clock(_) | .ResolveQueries { .. } | .Compute(_) => (),
+        .Clock(_) | .ResolveQueries { .. } | .Compute(_) | .Render(_) => (),
     }
 }
 

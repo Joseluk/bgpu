@@ -63,7 +63,7 @@ fn State.check_group_index(s: State, index: u32) fails { BindGroupIndexOutOfRang
     if index >= max { fail BindGroupIndexOutOfRange { index, max } }
 }
 
-priv fn State.check_dynamic_offsets(s: State, index: u32, group: u32, offsets: [u32]) fails { BindError } {
+fn State.check_dynamic_offsets(s: State, index: u32, group: u32, offsets: [u32]) fails { BindError } {
     let x = s.groups.items[group.to_u64()]
     if x.dynamic.len() != offsets.len() { fail BindError.MismatchedDynamicOffsetCount { bind_group: s.group_ident(group), group: index, actual: offsets.len(), expected: x.dynamic.len() } }
     for idx in 0..offsets.len() {
