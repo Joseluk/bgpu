@@ -13,7 +13,7 @@ fn core_timestamps(t: Option<PassTimestampWrites>) -> Option<bgpu_core.PassTimes
 pub struct ComputePassDescriptor { pub label: str = "", pub timestamp_writes: Option<PassTimestampWrites> = .None }
 
 /// Takes down dispatches. Its encoder takes nothing else until [[ComputePass.end]].
-pub linear struct ComputePass { priv core: bgpu_core.ComputePass }
+pub linear struct ComputePass { priv core: bgpu_core.ComputePass, priv maps: Vec<DeferredMap> = [] }
 
 /// Starts a pass. End it with [[ComputePass.end]].
 pub fn CommandEncoder.begin_compute_pass(mut e: CommandEncoder, desc: ComputePassDescriptor = ComputePassDescriptor {}) -> ComputePass {
@@ -22,7 +22,8 @@ pub fn CommandEncoder.begin_compute_pass(mut e: CommandEncoder, desc: ComputePas
 
 /// Ends the pass, and lets its encoder go on.
 pub fn ComputePass.end(move p: ComputePass, mut e: CommandEncoder) needs { Gpu, std.Log } {
-    let ComputePass { core } = move p
+    let ComputePass { core, maps } = move p
+    e.defer_maps(maps)
     core.end(mut e.core)
     bgpu_core.ComputePass.close(move core)
 }
@@ -44,6 +45,12 @@ pub fn ComputePass.push_debug_group(mut p: ComputePass, label: str) { p.core.pus
 pub fn ComputePass.pop_debug_group(mut p: ComputePass) { p.core.pop_debug_group() }
 /// Leaves a name at this point for debuggers.
 pub fn ComputePass.insert_debug_marker(mut p: ComputePass, label: str) { p.core.insert_debug_marker(label) }
+/// Puts resources in the states that a call to the native API will find them in.
+pub fn ComputePass.transition_resources(mut p: ComputePass, buffers: [bgpu_types.BufferTransition<Buffer>], textures: [bgpu_types.TextureTransition<TextureView>]) {
+    let b: Vec<bgpu_types.BufferTransition<bgpu_core.BufferId>> = [bgpu_types.BufferTransition { buffer: x.buffer.id, state: x.state } for x in buffers]
+    let t: Vec<bgpu_types.TextureTransition<bgpu_core.TextureViewId>> = [bgpu_types.TextureTransition { texture: x.texture.id, selector: x.selector, state: x.state } for x in textures]
+    p.core.transition_resources(b, t)
+}
 /// Needs `Features.TIMESTAMP_QUERY_INSIDE_PASSES`.
 pub fn ComputePass.write_timestamp(mut p: ComputePass, set: QuerySet, index: u32) { p.core.write_timestamp(set.id, index) }
 /// Counts what `QueryType.PipelineStatistics` says until it ends. Needs `Features.PIPELINE_STATISTICS_QUERY`.

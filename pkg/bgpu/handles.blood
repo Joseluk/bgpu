@@ -16,7 +16,10 @@ pub fn Buffer.usage(b: Buffer) -> u64 { b.usage }
     priv dimension: bgpu_types.TextureDimension
     priv format: bgpu_types.TextureFormat
     priv usage: u32
+    priv binding_dimension: Option<bgpu_types.TextureViewDimension>
 }
+/// What it was made to be bound as, if that was said.
+pub fn Texture.texture_binding_view_dimension(t: Texture) -> Option<bgpu_types.TextureViewDimension> { t.binding_dimension }
 /// The size of the first mip level, with the layers.
 pub fn Texture.size(t: Texture) -> bgpu_types.Extent3d { t.size }
 /// Of the first mip level.

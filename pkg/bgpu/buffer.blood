@@ -28,7 +28,7 @@ pub fn Device.write_buffer(d: Device, buffer: Buffer, offset: u64, data: [u8]) n
 /// Asks for part of a buffer to be mapped, by default all of it. It is when the GPU has finished with the buffer and the
 /// device was polled: [[Device.map_status]] says. The answer is the submission to wait for, or `.None` if it cannot be.
 pub fn Device.map_async(d: Device, buffer: Buffer, mode: bgpu_types.MapMode, offset: u64 = 0, size: Option<u64> = .None) -> Option<u64> needs { Gpu, std.Log } {
-    let index = d.core.map_async(buffer.id, if mode is .Read { bgpu_core.MAP_READ } else { bgpu_core.MAP_WRITE }, offset, size)
+    let index = d.core.map_async(buffer.id, core_mode(mode), offset, size)
     d.check()
     index
 }
@@ -41,6 +41,27 @@ pub fn Device.map_status(d: Device, buffer: Buffer) -> MapStatus {
         .Mapped(mode) => .Mapped(mode),
         .Failed(e) => .Failed(e.text()),
     }
+}
+
+@derive(Copy) struct DeferredMap { buffer: Buffer, mode: bgpu_types.MapMode, offset: u64, size: Option<u64> }
+priv fn core_mode(mode: bgpu_types.MapMode) -> u32 { if mode is .Read { bgpu_core.MAP_READ } else { bgpu_core.MAP_WRITE } }
+fn CommandEncoder.defer_maps(mut e: CommandEncoder, all: [DeferredMap]) { for m in all { e.map_buffer_on_submit(m.buffer, m.mode, m.offset, m.size) } }
+
+/// Asks for a mapping, as [[Device.map_async]] does, when the command buffer of this encoder is submitted. So it can be asked
+/// for next to the commands that write the buffer. [[Device.map_status]] says when it is done.
+pub fn CommandEncoder.map_buffer_on_submit(mut e: CommandEncoder, buffer: Buffer, mode: bgpu_types.MapMode, offset: u64 = 0, size: Option<u64> = .None) { e.core.map_buffer_on_submit(buffer.id, core_mode(mode), offset, size) }
+/// The same from inside a pass.
+pub fn ComputePass.map_buffer_on_submit(mut p: ComputePass, buffer: Buffer, mode: bgpu_types.MapMode, offset: u64 = 0, size: Option<u64> = .None) { p.maps.push(DeferredMap { buffer, mode, offset, size }) }
+/// The same from inside a pass.
+pub fn RenderPass.map_buffer_on_submit(mut p: RenderPass, buffer: Buffer, mode: bgpu_types.MapMode, offset: u64 = 0, size: Option<u64> = .None) { p.maps.push(DeferredMap { buffer, mode, offset, size }) }
+/// The same for a command buffer that is not submitted yet.
+pub fn Device.map_buffer_on_submit(d: Device, commands: CommandBuffer, buffer: Buffer, mode: bgpu_types.MapMode, offset: u64 = 0, size: Option<u64> = .None) { d.core.map_buffer_on_submit(commands.id, buffer.id, core_mode(mode), offset, size) }
+
+/// Lets `fill` write `size` bytes, which start as zeros, and then does as [[Device.write_buffer]] with them.
+pub fn Device.write_buffer_with(d: Device, buffer: Buffer, offset: u64, size: u64, fill: (mut [u8]) -> ()) needs { Gpu, std.Log } {
+    let bytes = Vec.filled(size, 0u8)
+    fill(mut bytes)
+    d.write_buffer(buffer, offset, bytes)
 }
 
 /// Copies part of what is mapped to read, by default up to the end of the buffer.

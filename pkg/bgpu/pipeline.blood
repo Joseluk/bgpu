@@ -5,8 +5,6 @@ namespace bgpu
 pub struct ShaderModuleDescriptor {
     pub label: str = ""
     pub source: ShaderSource
-    /// The checks that keep a shader from reaching what is not its own. Leaving some out is for shaders you trust.
-    pub runtime_checks: bgpu_types.ShaderRuntimeChecks = bgpu_types.ShaderRuntimeChecks {}
 }
 
 /// A shader, in one of the languages that are read.
@@ -17,12 +15,25 @@ pub struct ShaderModuleDescriptor {
 }
 
 /// Reads and validates a shader. If it is wrong, [[Device.get_compilation_info]] says where.
-pub fn Device.create_shader_module(d: Device, desc: ShaderModuleDescriptor) -> ShaderModule needs { Gpu } {
+pub fn Device.create_shader_module(d: Device, desc: ShaderModuleDescriptor) -> ShaderModule needs { Gpu } { d.shader_of(desc, bgpu_types.ShaderRuntimeChecks {}) }
+
+/// The same without some of the checks that keep a shader from reaching what is not its own, or from never ending. The shader
+/// has to do without them: if it does not, anything can happen.
+pub fn Device.create_shader_module_trusted(d: Device, desc: ShaderModuleDescriptor, checks: bgpu_types.ShaderRuntimeChecks) -> ShaderModule needs { Gpu, std.Unsafe } { d.shader_of(desc, checks) }
+
+/// Takes a shader in a form that the driver wants, which nobody checks. Needs `Features.PASSTHROUGH_SHADERS`.
+pub fn Device.create_shader_module_passthrough(d: Device, desc: bgpu_types.CreateShaderModuleDescriptorPassthrough) -> ShaderModule needs { Gpu, std.Log, std.Unsafe } {
+    let id = d.core.create_shader_module_passthrough(desc)
+    d.check()
+    ShaderModule { id }
+}
+
+priv fn Device.shader_of(d: Device, desc: ShaderModuleDescriptor, checks: bgpu_types.ShaderRuntimeChecks) -> ShaderModule needs { Gpu } {
     let source: bgpu_core.ShaderSource = match desc.source {
         .Wgsl(text) => .Wgsl(text.to_owned()),
         .SpirV(words) => .SpirV(words, bnaga.spv_in.Options {}),
     }
-    d.add_shader(desc.label, desc.runtime_checks, move source)
+    d.add_shader(desc.label, checks, move source)
 }
 
 /// The same from a module of `bnaga`.
@@ -126,6 +137,9 @@ pub fn Device.create_compute_pipeline(d: Device, desc: ComputePipelineDescriptor
     d.check()
     ComputePipeline { id }
 }
+
+/// How many invocations are in each of its subgroups, or `.None` if that is not known or may change.
+pub fn Device.get_subgroup_size(d: Device, pipeline: ComputePipeline) -> Option<u32> { d.core.compute_pipeline_subgroup_size(pipeline.id) }
 
 /// Makes a pipeline that draws. The driver compiles it here, which can take long.
 pub fn Device.create_render_pipeline(d: Device, desc: RenderPipelineDescriptor) -> RenderPipeline needs { Gpu, std.Log } {

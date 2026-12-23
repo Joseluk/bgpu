@@ -28,16 +28,43 @@ pub enum MapStatus {
 /// It answers the submission to wait for, or `.None` if it cannot be. [[Device.map_status]] tells when it is done.
 pub fn Device.map_async(d: Device, id: BufferId, mode: u32, offset: u64, size: Option<u64>) -> Option<u64> needs { bgpu_hal.Gpu, std.Log } {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> Option<u64> {
-        let .Some(i) = l.state.slot[0].buffer_at(id) else {
+        if l.state.slot[0].buffer_at(id) is .None {
             l.state.slot[0].report_bad_id(l.gear, .Buffer, id.at, "Buffer::map_async")
             return .None
         }
-        try { .Some(begin_mapping(mut l.state.slot[0], mut l.gear, i, mode, offset, size)?) } catch { e => {
-            let label = l.state.slot[0].buffers.items[i.to_u64()].label.clone()
-            l.state.slot[0].handle_error(ErrorSource.BufferAccess(move e), label, "Buffer::map_async")
-            .None
-        } }
+        map_deferred(mut l, DeferredMap { buffer: id, mode, offset, size })
     })
+}
+
+/// A mapping to be asked for once a command buffer is submitted.
+@derive(Copy) struct DeferredMap { buffer: BufferId, mode: u32, offset: u64, size: Option<u64> }
+
+/// Asks for a mapping, unless the buffer was dropped: then nobody could read it.
+fn map_deferred(mut l: Locked, m: DeferredMap) -> Option<u64> needs { bgpu_hal.Gpu, std.Log } {
+    let i = l.state.slot[0].buffer_at(m.buffer)?
+    try { .Some(begin_mapping(mut l.state.slot[0], mut l.gear, i, m.mode, m.offset, m.size)?) } catch { e => {
+        let label = l.state.slot[0].buffers.items[i.to_u64()].label.clone()
+        l.state.slot[0].handle_error(ErrorSource.BufferAccess(move e), label, "Buffer::map_async")
+        .None
+    } }
+}
+
+/// Does as [[Device.map_async]] once the command buffer of this encoder is submitted, whether or not that goes well.
+pub fn CommandEncoder.map_buffer_on_submit(mut e: CommandEncoder, id: BufferId, mode: u32, offset: u64, size: Option<u64>) { e.maps.push(DeferredMap { buffer: id, mode, offset, size }) }
+
+/// The same for a command buffer that is not submitted yet. It does nothing if it was.
+pub fn Device.map_buffer_on_submit(d: Device, commands: CommandBufferId, id: BufferId, mode: u32, offset: u64, size: Option<u64>) {
+    std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| {
+        let s = l.state.slot[0]
+        let .Some(i) = s.command_buffers.find(commands.at, s.facts.tag, s.clock.now) else { return }
+        l.state.slot[0].command_buffers.items[i.to_u64()].maps.push(DeferredMap { buffer: id, mode, offset, size })
+    })
+}
+
+fn State.take_maps(mut s: State, commands: CommandBufferId, mut all: Vec<DeferredMap>) {
+    let .Some(i) = s.command_buffers.find(commands.at, s.facts.tag, s.clock.now) else { return }
+    if s.command_buffers.items[i.to_u64()].maps.is_empty() { return }
+    all.append_copy(std.mem.take(mut s.command_buffers.items[i.to_u64()].maps))
 }
 
 priv fn begin_mapping(mut s: State, mut g: Gear, i: u32, mode: u32, offset: u64, size: Option<u64>) -> u64 needs { bgpu_hal.Gpu, std.Log } fails { BufferAccessError } {

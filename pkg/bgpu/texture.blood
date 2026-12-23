@@ -5,7 +5,7 @@ namespace bgpu
 pub fn Device.create_texture(d: Device, desc: bgpu_types.TextureDescriptor) -> Texture needs { Gpu, std.Log } {
     let id = d.core.create_texture(desc)
     d.check()
-    Texture { id, size: desc.size, mip_level_count: desc.mip_level_count, sample_count: desc.sample_count, dimension: desc.dimension, format: desc.format, usage: desc.usage }
+    Texture { id, size: desc.size, mip_level_count: desc.mip_level_count, sample_count: desc.sample_count, dimension: desc.dimension, format: desc.format, usage: desc.usage, binding_dimension: desc.texture_binding_view_dimension }
 }
 
 /// Makes a view of part of a texture, or of all of it if nothing is said.
@@ -20,6 +20,9 @@ pub fn Device.write_texture(d: Device, to: bgpu_types.TexelCopyTextureInfo<Textu
     d.core.write_texture(texture_info(to), data, layout, size)
     d.check()
 }
+
+/// All of the first mip level, to copy from or to.
+pub fn Texture.as_image_copy(t: Texture) -> bgpu_types.TexelCopyTextureInfo<Texture> { bgpu_types.TexelCopyTextureInfo { texture: t } }
 
 @inline fn texture_info(t: bgpu_types.TexelCopyTextureInfo<Texture>) -> bgpu_types.TexelCopyTextureInfo<bgpu_core.TextureId> {
     bgpu_types.TexelCopyTextureInfo { texture: t.texture.id, mip_level: t.mip_level, origin: t.origin, aspect: t.aspect }

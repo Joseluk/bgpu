@@ -174,3 +174,59 @@ test "the same code draws in a pass and in a bundle" {
         assert d.submit([e.finish()]) is .Some
     } }
 }
+
+test "a buffer is mapped when what was recorded is submitted" {
+    provide { std.Unsafe } { provide { Gpu, std.Log.Null } {
+        let (i, d) = open_noop()?
+        defer i.close()
+        defer d.close()
+        let usage = bgpu_types.BufferUsages.MAP_READ | bgpu_types.BufferUsages.COPY_DST
+        let all: Vec<Buffer> = [d.create_buffer(size: 16, usage: usage) for _ in 0..4]
+        let dropped = d.create_buffer(size: 16, usage: usage)
+        let target = d.create_view(d.create_texture(size: .{ width: 4, height: 4 }, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT))
+        let e = d.create_command_encoder()
+        for b in all { e.clear_buffer(b) }
+        e.clear_buffer(dropped)
+        e.map_buffer_on_submit(all[0], .Read, 8, .Some(8))
+        e.map_buffer_on_submit(dropped, .Read)
+        let compute = e.begin_compute_pass()
+        compute.map_buffer_on_submit(all[1], .Read)
+        compute.end(mut e)
+        let render = e.begin_render_pass(color_attachments: [.Some(.{ view: target, ops: .{ load: .Clear(bgpu_types.Color.BLACK) } })])
+        render.map_buffer_on_submit(all[2], .Read)
+        render.end(mut e)
+        let c = e.finish()
+        d.map_buffer_on_submit(c, all[3], .Read)
+        d.drop(dropped)
+        for b in all { assert d.map_status(b) == .Unmapped }
+        assert d.submit([c]) is .Some
+        let _ = try d.poll()
+        for b in all { assert d.map_status(b) == .Mapped(.Read) }
+        assert (d.read_mapped(all[0], 8)?).len() == 8
+
+        // One that cannot be mapped is an error of the submission.
+        let scope = d.push_error_scope(.Validation)
+        let e2 = d.create_command_encoder()
+        e2.map_buffer_on_submit(all[0], .Read)
+        let _ = d.submit([e2.finish()])
+        assert scope.pop(d) is .Some
+    } }
+}
+
+test "the belt gets its memory back on its own" {
+    provide { std.Unsafe } { provide { Gpu, std.Log.Null } {
+        let d = Device.noop()?
+        defer d.close()
+        let belt = StagingBelt.new(64)
+        let to = d.create_buffer(size: 64, usage: bgpu_types.BufferUsages.COPY_DST)
+        for _ in 0..3 {
+            let e = d.create_command_encoder()
+            belt.write_buffer(d, mut e, to, 0, bytes_of([1u32, 2]))
+            belt.finish_and_recall_on_submit(d, mut e)
+            let _ = d.submit([e.finish()])
+            let _ = try d.poll()
+        }
+        assert belt.recalled.len() == 1 && belt.free.is_empty()
+        d.write_buffer_with(to, 0, 8, |mut b: [u8]| { b[0] = 1 })
+    } }
+}

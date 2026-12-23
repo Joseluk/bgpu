@@ -77,6 +77,15 @@ pub fn StagingBelt.finish(mut b: StagingBelt, d: Device) needs { Gpu, std.Log } 
     b.closed.append_move(std.mem.take(mut b.active))
 }
 
+/// Does as [[StagingBelt.finish]], and asks for the memory back when the command buffer of `e` is submitted, so that
+/// [[StagingBelt.recall]] is not needed. All that uses the memory has to be in `e`, or in what is submitted before.
+pub fn StagingBelt.finish_and_recall_on_submit(mut b: StagingBelt, d: Device, mut e: CommandEncoder) needs { Gpu, std.Log } {
+    b.finish(d)
+    b.receive(d)
+    for c in b.closed { e.map_buffer_on_submit(c.buffer, .Write) }
+    b.recalled.append_move(std.mem.take(mut b.closed))
+}
+
 /// Asks for the memory back. To be done after those encoders are submitted.
 pub fn StagingBelt.recall(mut b: StagingBelt, d: Device) needs { Gpu, std.Log } {
     b.receive(d)

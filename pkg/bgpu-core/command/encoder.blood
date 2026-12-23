@@ -26,6 +26,8 @@ pub linear struct CommandEncoder {
     /// The time of the last command.
     priv seen: u64
     priv tape: EncoderTape
+    /// What to map once its command buffer is submitted.
+    priv maps: Vec<DeferredMap> = []
 }
 
 /// What an encoder starts with.
@@ -229,7 +231,8 @@ pub fn CommandEncoder.finish(mut e: CommandEncoder, label: str) -> CommandBuffer
     let was = e.state
     e.state = .Consumed
     let tape = std.mem.take(mut e.tape)
-    let request = FinishRequest { number: e.number, raw: e.raw, is_open: !(was is .Consumed), label: label.clone(), encoder_label: e.label.clone(), error: move error }
+    let maps = std.mem.take(mut e.maps)
+    let request = FinishRequest { maps: move maps, number: e.number, raw: e.raw, is_open: !(was is .Consumed), label: label.clone(), encoder_label: e.label.clone(), error: move error }
     let tag = e.link.tag
     std.sync.Shared.with_mutex(e.link.locked, |mut l: Locked| -> CommandBufferId {
         let i = finish_encoder(mut l.state.slot[0], mut l.gear, move request, move tape)
@@ -239,6 +242,6 @@ pub fn CommandEncoder.finish(mut e: CommandEncoder, label: str) -> CommandBuffer
 
 /// What `finish` needs to know of an encoder beside its tape. `is_open` says whether it still has something of the
 /// device's.
-struct FinishRequest { number: u64, raw: Option<u32>, is_open: bool, label: str, encoder_label: str, error: Option<CommandEncoderError> }
+struct FinishRequest { maps: Vec<DeferredMap>, number: u64, raw: Option<u32>, is_open: bool, label: str, encoder_label: str, error: Option<CommandEncoderError> }
 
 pub fn Device.drop_command_buffer(d: Device, id: CommandBufferId) needs { bgpu_hal.Gpu } { d.drop_resource(.CommandBuffer, id.at) }

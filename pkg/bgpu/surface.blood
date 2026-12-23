@@ -74,7 +74,7 @@ pub fn Surface.get_current_texture(s: Surface, d: Device) -> SurfaceTexture need
     }
     let .Some(c) = s.core.get_configuration() else { fail NoFrame.Lost }
     let size = bgpu_types.Extent3d { width: c.width, height: c.height, depth_or_array_layers: 1 }
-    SurfaceTexture { texture: Texture { id, size, mip_level_count: 1, sample_count: 1, dimension: .D2, format: c.format, usage: c.usage }, is_suboptimal: out.status is .Suboptimal }
+    SurfaceTexture { texture: Texture { id, size, mip_level_count: 1, sample_count: 1, dimension: .D2, format: c.format, usage: c.usage, binding_dimension: .None }, is_suboptimal: out.status is .Suboptimal }
 }
 
 /// Shows the texture. It is gone after this, with every view of it. `damage` says which parts are not as in the last

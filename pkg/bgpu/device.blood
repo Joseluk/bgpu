@@ -4,6 +4,17 @@ namespace bgpu
 /// An open connection to a GPU, with its queue. Several threads can use it, each with a handle of its own ([[Device.share]]).
 pub linear struct Device { priv core: bgpu_core.Device }
 
+/// A device that does nothing, and checks everything as others do. For tests.
+pub fn Device.noop(desc: bgpu_types.DeviceDescriptor = bgpu_types.DeviceDescriptor {}) -> Device needs { Gpu, std.Log } fails { Error } {
+    let which = bgpu_types.InstanceDescriptor { backends: bgpu_types.Backends.NOOP }
+    which.backend_options.noop.enable = true
+    let i = Instance.new(which)
+    defer i.close()
+    let a = i.request_adapter()?
+    defer a.close()
+    a.request_device(desc)?
+}
+
 /// Another handle to the same device.
 pub fn Device.share(d: Device) -> Device { Device { core: d.core.share() } }
 

@@ -65,3 +65,9 @@ pub fn RenderBundleEncoder.draw_indexed(mut e: RenderBundleEncoder, indices: std
 pub fn RenderBundleEncoder.draw_indirect(mut e: RenderBundleEncoder, buffer: Buffer, offset: u64 = 0) { e.core.draw_indirect(buffer.id, offset) }
 /// See [[RenderPass.draw_indexed_indirect]].
 pub fn RenderBundleEncoder.draw_indexed_indirect(mut e: RenderBundleEncoder, buffer: Buffer, offset: u64 = 0) { e.core.draw_indexed_indirect(buffer.id, offset) }
+/// See [[RenderPass.push_debug_group]].
+pub fn RenderBundleEncoder.push_debug_group(mut e: RenderBundleEncoder, label: str) { e.core.push_debug_group(label) }
+/// See [[RenderPass.pop_debug_group]].
+pub fn RenderBundleEncoder.pop_debug_group(mut e: RenderBundleEncoder) { e.core.pop_debug_group() }
+/// See [[RenderPass.insert_debug_marker]].
+pub fn RenderBundleEncoder.insert_debug_marker(mut e: RenderBundleEncoder, label: str) { e.core.insert_debug_marker(label) }

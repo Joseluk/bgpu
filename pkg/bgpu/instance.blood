@@ -34,11 +34,47 @@ pub fn Instance.close(move i: Instance) needs { Gpu, std.Log } {
 
 /// The best adapter that will do.
 pub fn Instance.request_adapter(i: Instance, options: RequestAdapterOptions = RequestAdapterOptions {}) -> Adapter needs { Gpu, std.Log } fails { Error } {
-    let request = bgpu_core.AdapterRequest { power_preference: options.power_preference, force_fallback_adapter: options.force_fallback_adapter, apply_limit_buckets: options.apply_limit_buckets }
-    if options.compatible_surface is .Some(s) { request.compatible_surface = .Some(s.core) }
-    let core = try { i.core.request_adapter(request, options.backends)? } catch { e => fail Error { kind: .Unavailable, message: e.text() } }
+    let core = try { i.core.request_adapter(core_request(options), options.backends)? } catch { e => fail Error { kind: .Unavailable, message: e.text() } }
     Adapter { core: move core }
 }
+
+/// All the adapters that will do, the best one first. There is at least one. Close each.
+pub fn Instance.request_adapters(i: Instance, options: RequestAdapterOptions = RequestAdapterOptions {}) -> Vec<Adapter> needs { Gpu, std.Log } fails { Error } {
+    let found = try { i.core.request_adapters(core_request(options), options.backends)? } catch { e => fail Error { kind: .Unavailable, message: e.text() } }
+    let out: Vec<Adapter> = Vec.new_linear()
+    found.drain_with(|move core: bgpu_core.Adapter| { out.push_linear(move Adapter { core: move core }) })
+    out
+}
+
+priv fn core_request(options: RequestAdapterOptions) -> bgpu_core.AdapterRequest from { options } {
+    let request = bgpu_core.AdapterRequest { power_preference: options.power_preference, force_fallback_adapter: options.force_fallback_adapter, apply_limit_buckets: options.apply_limit_buckets }
+    if options.compatible_surface is .Some(s) { request.compatible_surface = .Some(s.core) }
+    request
+}
+
+/// The `Backends` bits of those that this build has, whether or not this machine does.
+pub fn Instance.enabled_backend_features() -> u32 {
+    let gpu = if std.os.target() is std.os.Os.Windows { bgpu_types.Backends.VULKAN | bgpu_types.Backends.DX12 } else { bgpu_types.Backends.VULKAN }
+    gpu | bgpu_types.Backends.NOOP
+}
+
+/// The language extensions of WGSL that shaders can use, `WgslLanguageFeatures` bits.
+pub fn Instance.wgsl_language_features(i: Instance) -> u32 {
+    let _ = i
+    WgslLanguageFeatures.READ_ONLY_AND_READ_WRITE_STORAGE_TEXTURES | WgslLanguageFeatures.PACKED_4X8_INTEGER_DOT_PRODUCT | WgslLanguageFeatures.POINTER_COMPOSITE_ACCESS | WgslLanguageFeatures.IMMEDIATE_ADDRESS_SPACE | WgslLanguageFeatures.TEXTURE_AND_SAMPLER_LET
+}
+/// The bits of [[Instance.wgsl_language_features]]. The names are those of the extensions: https://www.w3.org/TR/WGSL/#language-extensions-sec
+pub const WgslLanguageFeatures.READ_ONLY_AND_READ_WRITE_STORAGE_TEXTURES: u32 = 1
+/// `packed_4x8_integer_dot_product`
+pub const WgslLanguageFeatures.PACKED_4X8_INTEGER_DOT_PRODUCT: u32 = 2
+/// `unrestricted_pointer_parameters`
+pub const WgslLanguageFeatures.UNRESTRICTED_POINTER_PARAMETERS: u32 = 4
+/// `pointer_composite_access`
+pub const WgslLanguageFeatures.POINTER_COMPOSITE_ACCESS: u32 = 8
+/// `immediate_address_space`
+pub const WgslLanguageFeatures.IMMEDIATE_ADDRESS_SPACE: u32 = 16
+/// `texture_and_sampler_let`
+pub const WgslLanguageFeatures.TEXTURE_AND_SAMPLER_LET: u32 = 32
 
 /// Every adapter of `backends`, `Backends` bits, in no order. Close each.
 pub fn Instance.enumerate_adapters(i: Instance, backends: u32 = bgpu_types.Backends.ALL_BITS) -> Vec<Adapter> needs { Gpu, std.Log } {
@@ -75,6 +111,9 @@ pub fn Adapter.cooperative_matrix_properties(a: Adapter) -> [bgpu_types.Cooperat
 pub fn Adapter.get_presentation_timestamp(a: Adapter) -> bgpu_types.PresentationTimestamp needs { Gpu } { a.core.get_presentation_timestamp() }
 /// Whether it can show something there.
 pub fn Adapter.is_surface_supported(a: Adapter, s: Surface) -> bool needs { Gpu, std.Log } { a.core.is_surface_supported(s.core) }
+
+/// Whether the adapter puts invocations in another order when a shader asks it to, with `Features.EXPERIMENTAL_RAY_TRACING_INVOCATION_REORDER`.
+pub fn Adapter.ray_tracing_invocation_reorder_mode(a: Adapter) -> bgpu_types.RayTracingInvocationReorderMode { a.core.ray_tracing_invocation_reorder_mode() }
 
 /// Opens a device, with the features and limits asked for and no more: by default those that every WebGPU has.
 pub fn Adapter.request_device(a: Adapter, desc: bgpu_types.DeviceDescriptor = bgpu_types.DeviceDescriptor {}) -> Device needs { Gpu, std.Log } fails { Error } {

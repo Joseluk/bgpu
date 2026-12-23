@@ -31,7 +31,7 @@ pub struct RenderPassDescriptor {
 }
 
 /// Takes down draws. Its encoder takes nothing else until [[RenderPass.end]].
-pub linear struct RenderPass { priv core: bgpu_core.RenderPass }
+pub linear struct RenderPass { priv core: bgpu_core.RenderPass, priv maps: Vec<DeferredMap> = [] }
 
 priv fn depth_channel(o: Option<bgpu_types.Operations<f32>>) -> bgpu_core.PassChannel<f32> {
     let .Some(x) = o else { return bgpu_core.PassChannel { read_only: true } }
@@ -75,7 +75,8 @@ pub fn CommandEncoder.begin_render_pass(mut e: CommandEncoder, desc: RenderPassD
 
 /// Ends the pass, and lets its encoder go on.
 pub fn RenderPass.end(move p: RenderPass, mut e: CommandEncoder) needs { Gpu, std.Log } {
-    let RenderPass { core } = move p
+    let RenderPass { core, maps } = move p
+    e.defer_maps(maps)
     core.end(mut e.core)
     bgpu_core.RenderPass.close(move core)
 }
