@@ -38,9 +38,9 @@ test "strings, pools, errors and what a call passes and gives" {
                 let library = device.new_library(c, source, MTLCompileOptions {}, mut error_)
                 assert library.is_null() && error_.text(c).contains("error")
                 let buffer = device.new_buffer_with_length_options(c, 16, MTLResourceOptions.StorageModeShared)
-                buffer.contents(c).write_u64([1, 2])
+                buffer.contents(c).write_words([1, 2])
                 let back: [u64; 2] = [0; 2]
-                buffer.contents(c).read_u64(mut back)
+                buffer.contents(c).read_words(mut back)
                 assert back[1] == 2 && buffer.length(c) == 16
                 c.release(source.raw)
                 c.release(buffer.raw)

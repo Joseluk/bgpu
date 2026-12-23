@@ -173,7 +173,7 @@ priv fn put_last_index(mut w: Writer, c: Ctx, g: bnaga.GlobalId, at: bnaga.ExprI
     w.out.push(" - ")
     number(mut w.out, offset)
     w.out.push(" - ")
-    number(mut w.out, byte_size(c.m, t.inner(base)))
+    number(mut w.out, c.m.type_size(t.inner(base)))
     w.out.push(") / ")
     number(mut w.out, stride)
 }

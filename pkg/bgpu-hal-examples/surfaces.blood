@@ -49,7 +49,7 @@ priv fn hdr_text(mut out: std.text.Builder, tag: str, hdr: bgpu_types.DisplayHdr
     }
 }
 
-pub fn print_surfaces(choice: Choice) needs { bgpu_hal.Gpu, std.Log, std.sys.Stdio, User32, Unix } fails { Failed } {
+pub fn print_surfaces(choice: Choice) needs { bgpu_hal.Gpu, std.Log, std.sys.Stdio, User32, Unix, Mac } fails { Failed } {
     let .Some(w) = Window.open(.Win32, 640, 480) else { fail .Surface("this is for Windows") }
     defer w.close()
     let (display, handle) = w.handles()

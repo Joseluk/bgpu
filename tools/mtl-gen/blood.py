@@ -46,7 +46,7 @@ class Types:
             text = (inner or result)[1].rstrip(",")
         if text in SCALARS:
             return SCALARS[text]
-        if text.startswith(("NonNull<", "*", "&mut")):
+        if text.startswith(("NonNull<", "*", "&mut", "block2::")):
             return "Ptr"
         text = re.sub(r"<.*", "", text)
         if text == "Self":

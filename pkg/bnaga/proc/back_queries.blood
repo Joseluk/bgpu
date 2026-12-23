@@ -34,6 +34,24 @@ pub fn Module.array_len(m: Module, size: ArraySize) -> ArrayLen {
     }
 }
 
+/// How many bytes a type takes. A runtime array counts as one element.
+pub fn Module.type_size(m: Module, i: TypeInner) -> u32 {
+    match i {
+        .Scalar(s) => s.width.to_u32()
+        .Atomic(s) => s.width.to_u32()
+        .Vector { size, scalar } => size.count() * scalar.width.to_u32()
+        .Matrix { columns, rows, scalar } => (if rows is .Bi { 2 } else { 4 }) * scalar.width.to_u32() * columns.count()
+        .CooperativeMatrix { columns, rows, scalar, .. } => columns.count() * rows.count() * scalar.width.to_u32()
+        .Pointer { .. } | .ValuePointer { .. } => 4
+        .Array { size, stride, .. } => {
+            let n: u32 = if size is .Dynamic { 1 } else { m.array_length(size) ?? 0 }
+            n * stride
+        }
+        .Struct { span, .. } => span
+        _ => 0
+    }
+}
+
 test "array lengths, layouts and texts of types" {
     let m = Module {}
     let f = m.types.insert(.None, .Scalar(F32), Span {})

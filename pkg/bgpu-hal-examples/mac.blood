@@ -1,0 +1,73 @@
+/// What a window takes on macOS. It only works on the main thread.
+namespace bgpu_hal_examples
+
+/// Messages, through the address of `objc_msgSend`, that `bgpu-metal` has no use for.
+extern service Mac {
+    @indirect fn mac_look_up(fp: u64, name: std.ffi.CStr) -> u64
+    @indirect fn mac_get(fp: u64, to: u64, selector: u64) -> u64
+    @indirect fn mac_scale(fp: u64, to: u64, selector: u64) -> f64
+    @indirect fn mac_set(fp: u64, to: u64, selector: u64, x: u64)
+    @indirect fn mac_new_window(fp: u64, to: u64, selector: u64, x: f64, y: f64, w: f64, h: f64, style: u64, backing: u64, later: bool) -> u64
+    @indirect fn mac_set_size(fp: u64, to: u64, selector: u64, w: f64, h: f64)
+    @indirect fn mac_next_event(fp: u64, to: u64, selector: u64, mask: u64, until: u64, mode: u64, remove: bool) -> u64
+}
+
+priv fn class_of(name: std.ffi.CStr) -> u64 needs { bgpu_hal.Gpu, Mac } { Mac.mac_look_up(bgpu_metal.symbol(c"objc_getClass"), name) }
+priv fn selector(name: std.ffi.CStr) -> u64 needs { bgpu_hal.Gpu, Mac } { Mac.mac_look_up(bgpu_metal.symbol(c"sel_registerName"), name) }
+priv fn get(to: u64, name: std.ffi.CStr) -> u64 needs { bgpu_hal.Gpu, Mac } { Mac.mac_get(bgpu_metal.symbol(c"objc_msgSend"), to, selector(name)) }
+priv fn set(to: u64, name: std.ffi.CStr, x: u64) needs { bgpu_hal.Gpu, Mac } { Mac.mac_set(bgpu_metal.symbol(c"objc_msgSend"), to, selector(name), x) }
+
+/// `NSWindowStyleMaskTitled`, closable and resizable, and `NSBackingStoreBuffered`.
+priv const STYLE: u64 = 1 | 2 | 8
+priv const BUFFERED: u64 = 2
+/// `NSApplicationActivationPolicyAccessory`: it has windows and takes no place in the Dock.
+priv const ACCESSORY: u64 = 1
+
+fn open_appkit(width: u32, height: u32) -> Option<Window> needs { bgpu_hal.Gpu, Mac } {
+    if !bgpu_metal.is_main_thread() { return .None }
+    let c = try { bgpu_metal.Objc.load()? } catch { bgpu_metal.LoadError { .. } => return .None }
+    let pool = c.open_pool()
+    let app = get(class_of(c"NSApplication"), c"sharedApplication")
+    set(app, c"setActivationPolicy:", ACCESSORY)
+    let _ = get(app, c"finishLaunching")
+    let id = Mac.mac_new_window(bgpu_metal.symbol(c"objc_msgSend"), get(class_of(c"NSWindow"), c"alloc"), selector(c"initWithContentRect:styleMask:backing:defer:"), 80.0, 80.0, width.to_f64(), height.to_f64(), STYLE, BUFFERED, false)
+    set(id, c"setReleasedWhenClosed:", 0)
+    set(id, c"orderFrontRegardless", 0)
+    let view_ = get(id, c"contentView")
+    c.close_pool(move pool)
+    let w = Window { kind: .AppKit, id, display: view_, width, height }
+    w.pump_appkit()
+    .Some(w)
+}
+
+/// Answers all that the system has sent.
+fn Window.pump_appkit(_w: Window) needs { bgpu_hal.Gpu, Mac } {
+    let c = try { bgpu_metal.Objc.load()? } catch { bgpu_metal.LoadError { .. } => return }
+    let pool = c.open_pool()
+    let app = get(class_of(c"NSApplication"), c"sharedApplication")
+    let mode = bgpu_metal.NSString.of(c, "kCFRunLoopDefaultMode")
+    loop {
+        let event = Mac.mac_next_event(bgpu_metal.symbol(c"objc_msgSend"), app, selector(c"nextEventMatchingMask:untilDate:inMode:dequeue:"), u64.MAX, 0, mode.raw, true)
+        if event == 0 { break () }
+        set(app, c"sendEvent:", event)
+    }
+    c.release(mode.raw)
+    c.close_pool(move pool)
+}
+
+fn Window.resize_appkit(mut w: Window, width: u32, height: u32) needs { bgpu_hal.Gpu, Mac } {
+    Mac.mac_set_size(bgpu_metal.symbol(c"objc_msgSend"), w.id, selector(c"setContentSize:"), width.to_f64(), height.to_f64())
+    w.width = width
+    w.height = height
+}
+
+/// In pixels, of which a point may be more than one.
+fn Window.size_appkit(w: Window) -> (u32, u32) needs { bgpu_hal.Gpu, Mac } {
+    let scale = Mac.mac_scale(bgpu_metal.symbol(c"objc_msgSend"), w.id, selector(c"backingScaleFactor"))
+    ((w.width.to_f64() * scale).to_u32(), (w.height.to_f64() * scale).to_u32())
+}
+
+fn Window.close_appkit(w: Window) needs { bgpu_hal.Gpu, Mac } {
+    set(w.id, c"close", 0)
+    let _ = get(w.id, c"release")
+}

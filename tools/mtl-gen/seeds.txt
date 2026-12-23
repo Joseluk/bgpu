@@ -46,6 +46,7 @@ MTLSharedEvent signaledValue waitUntilSignaledValue:timeoutMS:
 MTLResidencySetDescriptor +new setLabel:
 MTLResidencySet addAllocation: commit
 MTLLogStateDescriptor +new setLevel:
+MTLLogState addLogHandler:
 MTLCaptureManager +sharedCaptureManager newCaptureScopeWithDevice: setDefaultCaptureScope: defaultCaptureScope startCaptureWithScope: stopCapture
 MTLCaptureScope beginScope endScope
 

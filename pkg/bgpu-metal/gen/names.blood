@@ -4,13 +4,14 @@
 namespace bgpu_metal
 
 /// The selectors, in the order `Objc.selectors` has them.
-const SELECTORS: u64 = 337
-fn selector_names() -> [std.ffi.CStr; 337] {
+const SELECTORS: u64 = 338
+fn selector_names() -> [std.ffi.CStr; 338] {
     [
         c"UTF8String",
         c"accelerationStructureCommandEncoder",
         c"accelerationStructureSizesWithDescriptor:",
         c"addAllocation:",
+        c"addLogHandler:",
         c"addSublayer:",
         c"alloc",
         c"allocatedSize",
@@ -383,7 +384,7 @@ fn class_names() -> [std.ffi.CStr; 26] {
 /// Functions of the Objective-C runtime, and what it calls the messages and classes used here. The same for the whole process.
 pub struct Objc {
     priv send: u64 = 0
-    priv selectors: [u64; 337] = [0; 337]
+    priv selectors: [u64; 338] = [0; 338]
     priv classes: [u64; 26] = [0; 26]
     priv retain: u64 = 0
     priv release: u64 = 0
@@ -391,13 +392,15 @@ pub struct Objc {
     priv pool_pop: u64 = 0
 }
 
-@inline fn Objc.alloc_selector(c: Objc) -> u64 { c.selectors[5] }
+@inline fn Objc.alloc_selector(c: Objc) -> u64 { c.selectors[6] }
 
-@inline fn Objc.kind_selector(c: Objc) -> u64 { c.selectors[68] }
+@inline fn Objc.kind_selector(c: Objc) -> u64 { c.selectors[69] }
 
-@inline fn Objc.responds_selector(c: Objc) -> u64 { c.selectors[128] }
+@inline fn Objc.responds_selector(c: Objc) -> u64 { c.selectors[129] }
 
-@inline fn Objc.data_selector(c: Objc) -> u64 { c.selectors[97] }
+@inline fn Objc.data_selector(c: Objc) -> u64 { c.selectors[98] }
+
+@inline fn Objc.text_selector(c: Objc) -> u64 { c.selectors[0] }
 
 /// The class itself.
 @inline pub fn NSString.class_(c: Objc) -> u64 { c.classes[25] }

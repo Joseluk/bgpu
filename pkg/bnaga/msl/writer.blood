@@ -146,7 +146,7 @@ priv fn is_mesh_binding(b: Option<bnaga.Binding>) -> bool {
 }
 
 /// Whether shaders need to be told how many bytes a buffer of type `ty` has.
-priv fn needs_size(t: bnaga.Types, ty: bnaga.TypeId) -> bool {
+pub fn needs_size(t: bnaga.Types, ty: bnaga.TypeId) -> bool {
     match t.inner(ty) {
         .Struct { members, .. } => members.len > 0 && t.inner(t.member(members, members.len - 1).ty) is .Array { size: .Dynamic, .. }
         .Array { size: .Dynamic, .. } => true

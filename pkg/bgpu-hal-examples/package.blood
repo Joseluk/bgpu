@@ -8,6 +8,7 @@ Package {
         Dep { name: "bgpu_types", caps: [.Env] }
         Dep { name: "bgpu_vk", allow_ffi: true }
         Dep { name: "bgpu_gl", allow_ffi: true }
+        Dep { name: "bgpu_metal", allow_ffi: true }
         Dep { name: "bnaga" }
     ]
     caps: [.Stdio, .Env, .Fs, .Clock]

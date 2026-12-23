@@ -102,7 +102,11 @@ pub fn NSString.of(c: Objc, s: str) -> NSString needs { Driver } {
 /// Copies the text. Null is empty.
 pub fn NSString.to_str(s: NSString, c: Objc) -> str needs { Driver } {
     let p = s.utf8_string(c)
-    if p.is_null() { return "" }
+    if p.is_null() { "" } else { p.read_text() }
+}
+
+/// The text at an address, which must end in a zero.
+priv fn Ptr.read_text(p: Ptr) -> str needs { Runtime } {
     let bytes = Vec.filled(Runtime.length_of(p), 0u8)
     let n = bytes.len()
     if n != 0 { let _ = Runtime.get_u8(mut bytes, p, n) }
@@ -121,8 +125,8 @@ pub fn Objc.responds(c: Objc, object: u64, selector: std.ffi.CStr) -> bool needs
 pub fn Objc.is_kind(c: Objc, object: u64, class_: u64) -> bool needs { Msg } { object != 0 && Msg.send_u_to_b(c.send, object, c.kind_selector(), class_) }
 
 /// Copies words from or to memory that holds as many.
-pub fn Ptr.read_u64(p: Ptr, mut xs: [u64]) needs { Runtime } { let n = xs.len() * 8; let _ = Runtime.get_u64(mut xs, p, n) }
-pub fn Ptr.write_u64(p: Ptr, xs: [u64]) needs { Runtime } { let _ = Runtime.put_u64(p, xs, xs.len() * 8) }
+pub fn Ptr.read_words(p: Ptr, mut xs: [u64]) needs { Runtime } { let n = xs.len() * 8; let _ = Runtime.get_u64(mut xs, p, n) }
+pub fn Ptr.write_words(p: Ptr, xs: [u64]) needs { Runtime } { let _ = Runtime.put_u64(p, xs, xs.len() * 8) }
 
 /// The first GPU, with a reference, or null.
 pub fn MTLDevice.system_default() -> MTLDevice needs { Runtime } {
@@ -143,7 +147,7 @@ pub fn color_space(name: std.ffi.CStr) -> Ptr needs { Runtime } {
     let make = symbol(c"CGColorSpaceCreateWithName")
     if constant == 0 || make == 0 { return Ptr {} }
     let value: [u64; 1] = [0]
-    Ptr { addr: constant }.read_u64(mut value)
+    Ptr { addr: constant }.read_words(mut value)
     if value[0] == 0 { Ptr {} } else { Ptr { addr: Runtime.call_with(make, value[0]) } }
 }
 
@@ -173,4 +177,29 @@ pub fn MTLDevice.new_library_with_data(d: MTLDevice, c: Objc, file: [u8], mut er
     let library = MTLLibrary { raw: Msg.send_u_mNSError_to_u(c.send, d.raw, c.data_selector(), data, mut error_) }
     c.release(data)
     library
+}
+
+/// Waits until an event reaches `value`, for `milliseconds` at most. Before macOS 12 there is no way to, and it only sleeps
+/// for a moment.
+pub fn MTLSharedEvent.wait_slice(e: MTLSharedEvent, c: Objc, value: u64, milliseconds: u64) needs { Driver } {
+    if c.responds(e.raw, c"waitUntilSignaledValue:timeoutMS:") {
+        let _ = e.wait_until_signaled_value_timeout_ms(c, value, milliseconds)
+    } else {
+        Runtime.drop_one(symbol(c"usleep"), 200)
+    }
+}
+
+/// Whether this is the thread that windows belong to.
+pub fn is_main_thread() -> bool needs { Runtime } {
+    let f = symbol(c"pthread_main_np")
+    f != 0 && Runtime.call(f) & 0xFFFF_FFFF != 0
+}
+
+/// Lets a program call Metal's log handler with a block that captured nothing: what `text_with` needs, `objc_msgSend` and the
+/// number of `UTF8String`.
+pub fn Objc.text_call(c: Objc) -> (u64, u64) { (c.send, c.text_selector()) }
+/// The text of a string, for callbacks, which have no `Objc`.
+pub fn text_with(send: u64, selector: u64, s: u64) -> str needs { Driver } {
+    let p = Ptr { addr: Msg.send_to_u(send, s, selector) }
+    if p.is_null() { "" } else { p.read_text() }
 }

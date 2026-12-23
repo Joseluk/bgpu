@@ -19,7 +19,7 @@ from crate import Crates
 HERE = Path(__file__).resolve().parent
 OUT = HERE.parents[1] / "pkg" / "bgpu-metal" / "gen"
 # Messages that the crates do not have as such, and what gives their numbers in `support.blood`.
-EXTRA = {"alloc": "alloc", "isKindOfClass:": "kind", "respondsToSelector:": "responds", "newLibraryWithData:error:": "data"}
+EXTRA = {"alloc": "alloc", "isKindOfClass:": "kind", "respondsToSelector:": "responds", "newLibraryWithData:error:": "data", "UTF8String": "text"}
 LETTERS = {"u64": "u", "i64": "i", "u32": "w", "i32": "n", "u8": "c", "bool": "b", "f32": "f", "f64": "d", "Ptr": "p"}
 
 

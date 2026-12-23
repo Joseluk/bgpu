@@ -1,9 +1,9 @@
 /// Programs that use a GPU through `bgpu-hal`. See `USAGE`.
 namespace bgpu_hal_examples
 
-priv const USAGE: str = "usage: bgpu-hal-examples COMMAND [--dx12 | --gl | --egl] [--adapter=N] [--validate]
+priv const USAGE: str = "usage: bgpu-hal-examples COMMAND [--dx12 | --metal | --gl | --egl] [--adapter=N] [--validate]
 
-  It uses Vulkan, or Direct3D 12 or OpenGL if asked, and reads the options that wgpu reads from the environment.
+  It uses Vulkan, or Direct3D 12, Metal or OpenGL if asked, and reads the options that wgpu reads from the environment.
   OpenGL goes through WGL on Windows, unless EGL is asked for: that is ANGLE, whose libraries must be beside this.
   With --without=A,B it does as if the context lacked those of the capabilities that `adapters` prints last.
 
@@ -44,8 +44,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
     let gl = args.contains("--gl") || args.contains("--egl")
     let command = if args.len() > 0 { args[0].clone() } else { "" }
     let file = if args.len() > 1 { args[1].clone() } else { "" }
-    provide { std.Unsafe } { provide { bgpu_hal.Gpu, User32, Unix, LogToStderr } {
-        let choice = Choice { backend: if args.contains("--dx12") { .Dx12 } else if gl { .Gles } else { .Vulkan }, uses_egl: args.contains("--egl"), without: move without, adapter, validate: args.contains("--validate"), options: bgpu_types.BackendOptions.from_env_or_default() }
+    provide { std.Unsafe } { provide { bgpu_hal.Gpu, User32, Unix, Mac, LogToStderr } {
+        let choice = Choice { backend: if args.contains("--dx12") { .Dx12 } else if args.contains("--metal") { .Metal } else if gl { .Gles } else { .Vulkan }, uses_egl: args.contains("--egl"), without: move without, adapter, validate: args.contains("--validate"), options: bgpu_types.BackendOptions.from_env_or_default() }
         try { run(command, file, choice)? } catch {
             e => {
                 say("bgpu-hal-examples: ${e.text()}")
@@ -71,7 +71,7 @@ priv fn shader(name: str) -> str needs { std.sys.Fs } fails { Failed } {
 
 priv fn write(file: str, pixels: Vec<u8>) needs { std.sys.Fs } fails { Failed } { try { std.sys.Fs.write(file, pixels)? } catch { _ => fail .Output } }
 
-priv fn run(command: str, file: str, choice: Choice) -> u8 needs { bgpu_hal.Gpu, std.Log, std.sys.Stdio, std.sys.Fs, std.sys.Clock, User32, Unix } fails { Failed } {
+priv fn run(command: str, file: str, choice: Choice) -> u8 needs { bgpu_hal.Gpu, std.Log, std.sys.Stdio, std.sys.Fs, std.sys.Clock, User32, Unix, Mac } fails { Failed } {
     match command {
         "adapters" => print_adapters(choice)?
         "compute" => {
@@ -132,7 +132,7 @@ priv fn run(command: str, file: str, choice: Choice) -> u8 needs { bgpu_hal.Gpu,
             let c = choice.clone()
             c.options.vulkan.swapchain_kind = match file { "dxgi" => .DxgiFromHwnd, "visual" => .DxgiFromVisual, _ => .Native }
             if file == "visual" { c.options.dx12.presentation_system = .DxgiFromVisual }
-            for kind in [WindowKind.Win32, WindowKind.Xlib, WindowKind.Xcb, WindowKind.Wayland] {
+            for kind in [WindowKind.Win32, WindowKind.Xlib, WindowKind.Xcb, WindowKind.Wayland, WindowKind.AppKit] {
                 for mode in [bgpu_types.PresentMode.Fifo, bgpu_types.PresentMode.Mailbox, bgpu_types.PresentMode.Immediate] {
                     // Nobody sees the window of Wayland, so it is never told that a frame was shown. OpenGL has only this
                     // mode there: Mesa does not wait with vblank_mode=0.

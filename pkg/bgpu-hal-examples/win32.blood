@@ -29,7 +29,7 @@ extern service User32 {
 
 /// A window of one of the systems. Only some use every field.
 @derive(Copy) struct Window { kind: WindowKind, id: u64, display: u64 = 0, connection: u64 = 0, library: u64 = 0, instance: u64 = 0, width: u32, height: u32 }
-@derive(Copy, Eq, Show) enum WindowKind { Win32, Xlib, Xcb, Wayland }
+@derive(Copy, Eq, Show) enum WindowKind { Win32, Xlib, Xcb, Wayland, AppKit }
 
 priv const OVERLAPPED_WINDOW: u32 = 0x00CF_0000
 /// It appears without taking the keyboard from what the person is doing.
@@ -37,7 +37,7 @@ priv const SHOW_NO_ACTIVATE: i32 = 4
 priv const NO_ACTIVATE_OR_Z_ORDER: u32 = 0x14
 
 /// `.None` where there is no such system, or it refuses.
-fn Window.open(kind: WindowKind, width: u32, height: u32) -> Option<Window> needs { User32, Unix } {
+fn Window.open(kind: WindowKind, width: u32, height: u32) -> Option<Window> needs { bgpu_hal.Gpu, User32, Unix, Mac } {
     if std.os.target() is std.os.Os.Windows {
         if kind != WindowKind.Win32 { return .None }
         let instance = User32.module_handle(0)
@@ -46,9 +46,11 @@ fn Window.open(kind: WindowKind, width: u32, height: u32) -> Option<Window> need
         if id == 0 { return .None }
         let _ = User32.show_window(id, SHOW_NO_ACTIVATE)
         .Some(Window { kind, id, instance, width, height })
+    } else if std.os.target() is std.os.Os.MacOs {
+        if kind is .AppKit { open_appkit(width, height) } else { .None }
     } else {
         match kind {
-            .Win32 => .None
+            .Win32 | .AppKit => .None
             .Xlib => open_x11(width, height, false)
             .Xcb => open_x11(width, height, true)
             .Wayland => open_wayland(width, height)
@@ -63,30 +65,36 @@ fn Window.handles(w: Window) -> (bgpu_types.RawDisplayHandle, bgpu_types.RawWind
         .Xlib => (.Xlib { display: w.display, screen: 0 }, .Xlib { window: w.id })
         .Xcb => (.Xcb { connection: w.connection, screen: 0 }, .Xcb { window: w.id.to_u32() })
         .Wayland => (.Wayland { display: w.display }, .Wayland { surface: w.id })
+        .AppKit => (.AppKit, .AppKit { ns_view: w.display })
     }
 }
 
-fn Window.resize(mut w: Window, width: u32, height: u32) needs { User32, Unix } {
+fn Window.resize(mut w: Window, width: u32, height: u32) needs { bgpu_hal.Gpu, User32, Unix, Mac } {
     if std.os.target() is std.os.Os.Windows {
         let _ = User32.set_window_pos(w.id, 0, 80, 80, width.to_i32(), height.to_i32(), NO_ACTIVATE_OR_Z_ORDER)
+    } else if w.kind is .AppKit {
+        w.resize_appkit(width, height)
     } else {
         w.resize_unix(width, height)
     }
 }
 
 /// The part to draw on.
-fn Window.size(w: Window) -> (u32, u32) needs { User32 } {
+fn Window.size(w: Window) -> (u32, u32) needs { bgpu_hal.Gpu, User32, Mac } {
     if std.os.target() is std.os.Os.Windows {
         let r = WindowRect {}
         let _ = User32.client_rect(w.id, mut r)
         ((r.right - r.left).to_u32(), (r.bottom - r.top).to_u32())
+    } else if w.kind is .AppKit {
+        w.size_appkit()
     } else {
         (w.width, w.height)
     }
 }
 
-/// Lets the window answer what Windows asks of it. The others only send what this example does not listen to.
-fn Window.pump(_w: Window) needs { User32 } {
+/// Lets the window answer what Windows or macOS ask of it. The others only send what this example does not listen to.
+fn Window.pump(w: Window) needs { bgpu_hal.Gpu, User32, Mac } {
+    if w.kind is .AppKit { w.pump_appkit() }
     if std.os.target() is std.os.Os.Windows {
         let m = Message {}
         while User32.peek_message(mut m, 0, 0, 0, 1) != 0 { let _ = User32.dispatch_message(m) }
@@ -97,7 +105,7 @@ fn Window.pump(_w: Window) needs { User32 } {
 priv const CLIENT_ONLY_FULL_CONTENT: u32 = 3
 
 /// What the window shows, in rows of blue, green, red and a byte of nothing. Empty where the system does not tell.
-fn Window.pixels(w: Window) -> Vec<u8> needs { bgpu_hal.Gpu, User32, Unix } {
+fn Window.pixels(w: Window) -> Vec<u8> needs { bgpu_hal.Gpu, User32, Unix, Mac } {
     let (width, height) = w.size()
     if std.os.target() is std.os.Os.Windows {
         let screen = User32.get_dc(0)
@@ -114,11 +122,14 @@ fn Window.pixels(w: Window) -> Vec<u8> needs { bgpu_hal.Gpu, User32, Unix } {
         let _ = User32.delete_dc(dc)
         let _ = User32.release_dc(0, screen)
         if ok && lines == height.to_i32() { pixels } else { [] }
+    } else if w.kind is .AppKit {
+        // Another program may not look at the screen without the person's leave.
+        []
     } else {
         w.pixels_unix()
     }
 }
 
-fn Window.close(w: Window) needs { User32, Unix } {
-    if std.os.target() is std.os.Os.Windows { let _ = User32.destroy_window(w.id) } else { w.close_unix() }
+fn Window.close(w: Window) needs { bgpu_hal.Gpu, User32, Unix, Mac } {
+    if w.kind is .AppKit { w.close_appkit() } else if std.os.target() is std.os.Os.Windows { let _ = User32.destroy_window(w.id) } else { w.close_unix() }
 }

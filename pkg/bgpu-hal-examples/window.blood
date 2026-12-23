@@ -148,7 +148,7 @@ priv fn differences(a: Vec<u8>, b: Vec<u8>, is_bgra: bool) -> u64 {
 pub struct Shown { pub frames: u64, pub sizes: str, pub wrong: u64, pub compared: u64 }
 
 /// Draws until `nanoseconds` have gone by, then checks a frame.
-priv fn show(mut s: Session, surface: bgpu_hal.Surface, w: Window, wgsl: str, adapter: bgpu_hal.Adapter, mode: bgpu_types.PresentMode, nanoseconds: u64, mut shown: Shown) needs { bgpu_hal.Gpu, std.Log, std.sys.Clock, User32, Unix } fails { Failed } {
+priv fn show(mut s: Session, surface: bgpu_hal.Surface, w: Window, wgsl: str, adapter: bgpu_hal.Adapter, mode: bgpu_types.PresentMode, nanoseconds: u64, mut shown: Shown) needs { bgpu_hal.Gpu, std.Log, std.sys.Clock, User32, Unix, Mac } fails { Failed } {
     let .Some(caps) = adapter.surface_capabilities(surface) else { fail .Surface("the adapter cannot present to the window") }
     if !caps.present_modes.contains(mode) { return }
     let (width, height) = w.size()
@@ -195,7 +195,7 @@ priv fn show(mut s: Session, surface: bgpu_hal.Surface, w: Window, wgsl: str, ad
 }
 
 /// Draws in a window for a second, resizes it and draws again. The session must know the window's display.
-fn window(mut s: Session, wgsl: str, adapter: bgpu_hal.Adapter, opened: Window, mode: bgpu_types.PresentMode) -> Shown needs { bgpu_hal.Gpu, std.Log, std.sys.Clock, User32, Unix } fails { Failed } {
+fn window(mut s: Session, wgsl: str, adapter: bgpu_hal.Adapter, opened: Window, mode: bgpu_types.PresentMode) -> Shown needs { bgpu_hal.Gpu, std.Log, std.sys.Clock, User32, Unix, Mac } fails { Failed } {
     let w = opened
     let (display, handle) = w.handles()
     let surface = try { s.instance.create_surface(display, handle)? } catch { bgpu_hal.InstanceError { message } => fail .Surface(message) }

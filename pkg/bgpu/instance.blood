@@ -62,7 +62,11 @@ priv fn core_request(options: RequestAdapterOptions) -> bgpu_core.AdapterRequest
 /// The `Backends` bits of those that this build has, whether or not this machine does.
 pub fn Instance.enabled_backend_features() -> u32 {
     let all = bgpu_types.Backends.VULKAN | bgpu_types.Backends.GL | bgpu_types.Backends.NOOP
-    if std.os.target() is std.os.Os.Windows { all | bgpu_types.Backends.DX12 } else { all }
+    match std.os.target() {
+        std.os.Os.Windows => all | bgpu_types.Backends.DX12,
+        std.os.Os.MacOs => all | bgpu_types.Backends.METAL,
+        _ => all,
+    }
 }
 
 /// The language extensions of WGSL that shaders can use, `WgslLanguageFeatures` bits.
