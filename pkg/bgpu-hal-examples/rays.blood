@@ -1,0 +1,156 @@
+/// Three triangles seen with rays: through a query, through a ray tracing pipeline, and through a query after one moved.
+/// The structure of the triangle is compacted first.
+namespace bgpu_hal_examples
+
+priv const ACCELERATION: bgpu_types.BindingType = .AccelerationStructure { vertex_return: false }
+priv const BUILT: u8 = bgpu_hal.AccelerationStructureUses.BUILD_OUTPUT
+
+priv fn Session.structure_barrier(mut s: Session, from_: u8, to: u8) needs { bgpu_hal.Gpu } {
+    s.encoder.place_acceleration_structure_barrier(bgpu_hal.AccelerationStructureBarrier { usage: bgpu_hal.StateTransition { from: from_, to } })
+}
+
+priv fn Session.structure(s: Session, size: u64, format: bgpu_hal.AccelerationStructureFormat, allow_compaction: bool) -> bgpu_hal.AccelerationStructure needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    try { s.device.create_acceleration_structure(bgpu_hal.AccelerationStructureDescriptor { label: .Some("structure"), size, format, allow_compaction })? } catch { e => fail .Device(e) }
+}
+
+priv fn Session.build(mut s: Session, entries: bgpu_hal.AccelerationStructureEntries, flags: u8, mode: bgpu_hal.AccelerationStructureBuildMode, destination: bgpu_hal.AccelerationStructure, scratch: bgpu_hal.Buffer) needs { bgpu_hal.Gpu } {
+    let all: [bgpu_hal.BuildAccelerationStructureDescriptor; 1] = [bgpu_hal.BuildAccelerationStructureDescriptor { entries, mode, flags, destination_acceleration_structure: destination, scratch_buffer: scratch }]
+    s.encoder.build_acceleration_structures(all)
+}
+
+/// Where a triangle goes: its corner, its size, its number, and which rays see it.
+@derive(Copy) priv struct Placed { x: f32, y: f32, scale: f32, data: u32, mask: u8 }
+
+/// Puts the three triangles in their places, with the second one moved.
+priv fn place_instances(s: Session, buffer: bgpu_hal.Buffer, blas_address: u64, moved: f32) needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let bytes: Vec<u8> = []
+    let all: [Placed; 3] = [
+        Placed { x: -0.6, y: 0.5, scale: 0.6, data: 250, mask: 0xFF }, Placed { x: 0.6, y: 0.4 + moved, scale: 0.9, data: 120, mask: 0x01 },
+        Placed { x: 0.0, y: -0.7, scale: 0.7, data: 60, mask: 0xFF },
+    ]
+    for p in all {
+        let transform: [f32; 12] = [p.scale, 0.0, 0.0, p.x, 0.0, p.scale, 0.0, p.y, 0.0, 0.0, 1.0, 0.0]
+        s.device.tlas_instance_to_bytes(bgpu_hal.TlasInstance { transform, custom_data: p.data, mask: p.mask, blas_address }, mut bytes)
+    }
+    s.map(buffer, 192)?.write(0, bytes)
+}
+
+priv fn size_text(x: bgpu_hal.AccelerationStructureBuildSizes) -> str { "${x.acceleration_structure_size} ${x.build_scratch_size} ${x.update_scratch_size}" }
+
+/// Traces with a pipeline: one shader makes the rays, and the others say what each one meets.
+priv fn trace(mut s: Session, wgsl: str, bound: Bound, target: bgpu_hal.Texture) needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let module = s.shader(wgsl)?
+    let none: Vec<bnaga.PipelineConstant> = []
+    let hits: [bgpu_hal.RayObjectIntersectionState; 1] = [bgpu_hal.RayObjectIntersectionState { closest_hit: stage(module, "closest_hit", none) }]
+    let pipeline = try {
+        s.device.create_ray_tracing_pipeline(bgpu_hal.RayTracingPipelineDescriptor {
+            label: .Some("trace"), layout: bound.layout, ray_generation: stage(module, "generate", none), miss: stage(module, "miss", none), intersection: hits, max_recursion_depth: 1,
+        })?
+    } catch { e => fail .Pipeline(e.text()) }
+    let handles = try { s.device.get_raytracing_pipeline_group_data(pipeline, bgpu_hal.IndexRange { start: 0, end: 3 })? } catch { e => fail .Device(e) }
+    let size = handles.len() / 3
+    let table = s.buffer("table", 768, bgpu_types.BufferUses.MAP_WRITE | bgpu_types.BufferUses.RAY_TRACING_PIPELINE_SHADER_DATA)?
+    let m = s.map(table, 768)?
+    for i in 0..3 { m.write(i * 256, handles[i * size..(i + 1) * size]) }
+    s.begin("trace")?
+    s.change(target, bgpu_types.TextureUses.UNINITIALIZED, STORAGE)
+    s.encoder.begin_ray_tracing_pass(bgpu_hal.RayTracingPassDescriptor { label: .Some("trace") })
+    s.encoder.set_ray_tracing_pipeline(pipeline)
+    let no_offsets: [u32; 0] = []
+    s.encoder.set_bind_group(bound.layout, 0, bound.group, no_offsets)
+    s.encoder.trace_rays(
+        [SIZE, SIZE, 1], bgpu_hal.PipelineGroupData { buffer: table, stride: 256, count: 1 }, bgpu_hal.PipelineGroupData { buffer: table, offset: 256, stride: 256, count: 1 },
+        bgpu_hal.PipelineGroupData { buffer: table, offset: 512, stride: 256, count: 1 },
+    )
+    s.encoder.end_ray_tracing_pass()
+    s.run()?
+    s.device.destroy_buffer(table)
+    s.device.destroy_ray_tracing_pipeline(pipeline)
+    s.device.destroy_shader_module(module)
+}
+
+/// Three pictures, one below the other, and what the device said of sizes. Without ray tracing pipelines, the second
+/// picture is left out.
+pub fn rays(mut s: Session, query: str, pipeline: str) -> (Vec<u8>, str) needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let input = bgpu_types.BufferUses.MAP_WRITE | bgpu_types.BufferUses.BOTTOM_LEVEL_ACCELERATION_STRUCTURE_INPUT
+    let vertices = s.buffer("vertices", 36, input)?
+    let corners: [f32; 9] = [0.0, 0.8, 0.0, -0.7, -0.6, 0.0, 0.9, -0.4, 0.0]
+    s.map(vertices, 36)?.write_f32(0, corners)
+    let indices = s.buffer("indices", 12, input)?
+    let order: [u32; 3] = [0, 1, 2]
+    s.map(indices, 12)?.write_u32(0, order)
+    let instances = s.buffer("instances", 192, bgpu_types.BufferUses.MAP_WRITE | bgpu_types.BufferUses.TOP_LEVEL_ACCELERATION_STRUCTURE_INPUT)?
+    let compact_size = s.buffer("size", 8, bgpu_types.BufferUses.MAP_READ | bgpu_types.BufferUses.COPY_DST | bgpu_types.BufferUses.ACCELERATION_STRUCTURE_QUERY)?
+    let scratch = s.buffer("scratch", 1 << 20, bgpu_types.BufferUses.ACCELERATION_STRUCTURE_SCRATCH)?
+
+    let opaque = bgpu_types.AccelerationStructureGeometryFlags.OPAQUE
+    let triangles: [bgpu_hal.AccelerationStructureTriangles; 1] = [bgpu_hal.AccelerationStructureTriangles {
+        vertex_buffer: .Some(vertices), vertex_format: .Float32x3, vertex_count: 3, vertex_stride: 12,
+        indices: .Some(bgpu_hal.AccelerationStructureTriangleIndices { format: .Uint32, buffer: .Some(indices), count: 3 }), flags: opaque,
+    }]
+    let boxes: [bgpu_hal.AccelerationStructureAABBs; 1] = [bgpu_hal.AccelerationStructureAABBs { count: 5, stride: 24, flags: opaque }]
+    let bottom: bgpu_hal.AccelerationStructureEntries = .Triangles(triangles)
+    let top: bgpu_hal.AccelerationStructureEntries = .Instances(bgpu_hal.AccelerationStructureInstances { buffer: .Some(instances), count: 3 })
+    let bottom_flags = bgpu_types.AccelerationStructureFlags.ALLOW_COMPACTION | bgpu_types.AccelerationStructureFlags.PREFER_FAST_TRACE
+    let top_flags = bgpu_types.AccelerationStructureFlags.ALLOW_UPDATE | bgpu_types.AccelerationStructureFlags.PREFER_FAST_BUILD
+    let a = s.device.get_acceleration_structure_build_sizes(bgpu_hal.GetAccelerationStructureBuildSizesDescriptor { entries: bottom, flags: bottom_flags })
+    let b = s.device.get_acceleration_structure_build_sizes(bgpu_hal.GetAccelerationStructureBuildSizesDescriptor { entries: top, flags: top_flags })
+    let c = s.device.get_acceleration_structure_build_sizes(bgpu_hal.GetAccelerationStructureBuildSizesDescriptor { entries: .AABBs(boxes), flags: bottom_flags })
+    let large = s.structure(a.acceleration_structure_size, .BottomLevel, true)?
+    let tlas = s.structure(b.acceleration_structure_size, .TopLevel, false)?
+
+    s.begin("build")?
+    s.structure_barrier(0, BUILT)
+    s.build(bottom, bottom_flags, .Build, large, scratch)
+    s.structure_barrier(BUILT, bgpu_hal.AccelerationStructureUses.QUERY_INPUT)
+    s.encoder.read_acceleration_structure_compact_size(large, compact_size)
+    s.change_buffer(compact_size, bgpu_types.BufferUses.ACCELERATION_STRUCTURE_QUERY, bgpu_types.BufferUses.MAP_READ)
+    s.run()?
+    let words: [u32; 2] = [0; 2]
+    s.map(compact_size, 8)?.read_u32(0, mut words)
+    let compacted = words[0].to_u64() | words[1].to_u64() << 32
+    let blas = s.structure(compacted, .BottomLevel, false)?
+    let address = s.device.get_acceleration_structure_device_address(blas)
+    place_instances(s, instances, address, 0.0)?
+    s.begin("compact")?
+    s.encoder.copy_acceleration_structure_to_acceleration_structure(large, blas, .Compact)
+    s.structure_barrier(bgpu_hal.AccelerationStructureUses.COPY_DST, bgpu_hal.AccelerationStructureUses.BUILD_INPUT)
+    s.structure_barrier(0, BUILT)
+    s.build(top, top_flags, .Build, tlas, scratch)
+    s.structure_barrier(BUILT, bgpu_hal.AccelerationStructureUses.SHADER_INPUT)
+    s.run()?
+
+    let (target, v) = s.target("rays", .Rgba8Unorm, SIZE, SIZE, 1, STORAGE | bgpu_types.TextureUses.COPY_SRC)?
+    let r = Resources { visibility: bgpu_types.ShaderStages.COMPUTE, types: [(OUTPUT, .None), (ACCELERATION, .None)], counts: [(0, 1), (0, 1)] }
+    r.textures.push(bgpu_hal.TextureBinding { view: v, usage: STORAGE })
+    r.structures.push(tlas)
+    let seen = s.bind(r)?
+    let module = s.shader(query)?
+    s.compute(module, seen, target, SIZE, SIZE)?
+    let pixels = s.read_pixels(target, STORAGE, SIZE, SIZE)?
+
+    if s.has(bgpu_types.Features.EXPERIMENTAL_RAY_TRACING_PIPELINES) {
+        r.visibility = bgpu_types.ShaderStages.RAY_GENERATION
+        let traced = s.bind(r)?
+        trace(mut s, pipeline, traced, target)?
+        pixels.append_copy(s.read_pixels(target, STORAGE, SIZE, SIZE)?)
+        traced.destroy(s)
+    }
+
+    place_instances(s, instances, address, -0.9)?
+    s.begin("update")?
+    s.structure_barrier(bgpu_hal.AccelerationStructureUses.SHADER_INPUT, BUILT)
+    s.build(top, top_flags, .Update, tlas, scratch)
+    s.structure_barrier(BUILT, bgpu_hal.AccelerationStructureUses.SHADER_INPUT)
+    s.run()?
+    s.compute(module, seen, target, SIZE, SIZE)?
+    pixels.append_copy(s.read_pixels(target, STORAGE, SIZE, SIZE)?)
+
+    s.device.destroy_shader_module(module)
+    seen.destroy(s)
+    s.device.destroy_texture_view(v)
+    s.device.destroy_texture(target)
+    for x in [large, blas, tlas] { s.device.destroy_acceleration_structure(x) }
+    for x in [vertices, indices, instances, compact_size, scratch] { s.device.destroy_buffer(x) }
+    (move pixels, "sizes ${size_text(a)} / ${size_text(b)} / ${size_text(c)}, compacted $compacted")
+}

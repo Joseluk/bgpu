@@ -59,9 +59,9 @@ priv fn Buffers.destroy(b: Buffers, s: Session) needs { bgpu_hal.Gpu } {
     for x in [b.vertices, b.shifts, b.indices, b.indirect, b.tints, b.texels, b.results] { s.device.destroy_buffer(x) }
 }
 
-@derive(Copy) priv struct Bound { texture: bgpu_hal.Texture, v: bgpu_hal.TextureView, sampler: bgpu_hal.Sampler, group_layout: bgpu_hal.BindGroupLayout, group: bgpu_hal.BindGroup, layout: bgpu_hal.PipelineLayout }
+@derive(Copy) priv struct SceneBound { texture: bgpu_hal.Texture, v: bgpu_hal.TextureView, sampler: bgpu_hal.Sampler, group_layout: bgpu_hal.BindGroupLayout, group: bgpu_hal.BindGroup, layout: bgpu_hal.PipelineLayout }
 
-priv fn Bound.new(s: Session, tints: bgpu_hal.Buffer) -> Bound needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
+priv fn SceneBound.new(s: Session, tints: bgpu_hal.Buffer) -> SceneBound needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
     let d = s.device
     let none: [bgpu_types.TextureFormat; 0] = []
     let texture = d.create_texture(bgpu_hal.TextureDescriptor {
@@ -90,10 +90,10 @@ priv fn Bound.new(s: Session, tints: bgpu_hal.Buffer) -> Bound needs { bgpu_hal.
     })?
     let layouts: [Option<bgpu_hal.BindGroupLayout>; 1] = [.Some(group_layout)]
     let layout = d.create_pipeline_layout(bgpu_hal.PipelineLayoutDescriptor { bind_group_layouts: layouts, immediate_size: 16 })?
-    Bound { texture, v, sampler, group_layout, group, layout }
+    SceneBound { texture, v, sampler, group_layout, group, layout }
 }
 
-priv fn Bound.destroy(b: Bound, s: Session) needs { bgpu_hal.Gpu } {
+priv fn SceneBound.destroy(b: SceneBound, s: Session) needs { bgpu_hal.Gpu } {
     s.device.destroy_pipeline_layout(b.layout)
     s.device.destroy_bind_group(b.group)
     s.device.destroy_bind_group_layout(b.group_layout)
@@ -145,7 +145,7 @@ priv fn place(mut s: Session, layout: bgpu_hal.PipelineLayout, x: f32, y: f32, s
     s.encoder.set_immediates(layout, 0, data)
 }
 
-priv fn draw_scene(mut s: Session, b: Buffers, x: Bound, solid: bgpu_hal.RenderPipeline, glass: bgpu_hal.RenderPipeline, queries: bgpu_hal.QuerySet) needs { bgpu_hal.Gpu } {
+priv fn draw_scene(mut s: Session, b: Buffers, x: SceneBound, solid: bgpu_hal.RenderPipeline, glass: bgpu_hal.RenderPipeline, queries: bgpu_hal.QuerySet) needs { bgpu_hal.Gpu } {
     let first: [u32; 1] = [0]
     let second: [u32; 1] = [256]
     s.encoder.set_vertex_buffer(0, bgpu_hal.BufferBinding { buffer: b.vertices, size: 64 })
@@ -183,7 +183,7 @@ pub fn scene(mut s: Session, wgsl: str) -> (Vec<u8>, [u64; 2]) needs { bgpu_hal.
     let (depth, depth_view) = s.target("depth", DEPTH_FORMAT, SIZE, SIZE, 4, DEPTH)?
     let module = s.shader(wgsl)?
     let b = Buffers.new(s)?
-    let x = try { Bound.new(s, b.tints)? } catch { e => fail .Device(e) }
+    let x = try { SceneBound.new(s, b.tints)? } catch { e => fail .Device(e) }
     let none: Vec<bnaga.PipelineConstant> = []
     let bias: Vec<bnaga.PipelineConstant> = []
     bias.push(bnaga.PipelineConstant { key: "BIAS", value: 0.05 })

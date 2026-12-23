@@ -2,8 +2,8 @@
 namespace bgpu_hal_examples
 
 pub const SIZE: u32 = 256
-priv const FORMAT: bgpu_types.TextureFormat = .Rgba8Unorm
-priv const COLOR: u32 = bgpu_types.TextureUses.COLOR_TARGET
+const FORMAT: bgpu_types.TextureFormat = .Rgba8Unorm
+const COLOR: u32 = bgpu_types.TextureUses.COLOR_TARGET
 
 pub fn stage(module: bgpu_hal.ShaderModule, entry_point: str, constants: Vec<bnaga.PipelineConstant>) -> bgpu_hal.ProgrammableStage from { entry_point, constants } {
     bgpu_hal.ProgrammableStage { module, entry_point, constants }

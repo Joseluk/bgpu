@@ -40,6 +40,7 @@ layer LogToStderr: std.Log needs { std.sys.Stdio } {
 pub linear struct Session {
     pub instance: bgpu_hal.Instance
     pub adapter: bgpu_hal.Adapter
+    pub features: bgpu_types.Features
     pub device: bgpu_hal.Device
     pub queue: bgpu_hal.Queue
     pub encoder: bgpu_hal.CommandEncoder
@@ -75,8 +76,11 @@ pub fn Session.open(validate: bool, kind: bgpu_types.VulkanSwapchainKind) -> Ses
             fail .Device(e)
         }
     }
-    Session { instance: move instance, adapter: first.adapter, device: move d, queue: move queue, encoder: move encoder, fence, last: 0 }
+    Session { instance: move instance, adapter: first.adapter, features: first.features, device: move d, queue: move queue, encoder: move encoder, fence, last: 0 }
 }
+
+/// Whether the device has a feature.
+pub fn Session.has(s: Session, f: bgpu_types.Features) -> bool { s.features.contains(f) }
 
 /// Everything made with the device must have been destroyed.
 pub fn Session.close(move s: Session) needs { bgpu_hal.Gpu } {
@@ -104,9 +108,14 @@ pub fn Session.begin(mut s: Session, label: str) needs { bgpu_hal.Gpu, std.Log }
     try { s.encoder.begin_encoding(.Some(label))? } catch { e => fail .Device(e) }
 }
 
-pub fn Session.shader(s: Session, wgsl: str) -> bgpu_hal.ShaderModule needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+fn parse(wgsl: str) -> (bnaga.Module, bnaga.ModuleInfo) fails { Failed } {
     let module = try { bnaga.lower(bnaga.wgsl.parse(wgsl, bnaga.wgsl.Options { capabilities: bnaga.CAP_ALL })?)? } catch { e => fail .Shader(e.render(wgsl, "example.wgsl")) }
     let info = try { bnaga.validate(module, bnaga.ValidationOptions { capabilities: bnaga.CAP_ALL })? } catch { e => fail .Shader(std.text.join(e.chain, ": ")) }
+    (move module, move info)
+}
+
+pub fn Session.shader(s: Session, wgsl: str) -> bgpu_hal.ShaderModule needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let (module, info) = parse(wgsl)?
     let input: bgpu_hal.ShaderInput = .Naga(bgpu_hal.NagaShader { module: move module, info: move info })
     try { s.device.create_shader_module(bgpu_hal.ShaderModuleDescriptor {}, move input)? } catch { e => fail .Shader(e.text()) }
 }

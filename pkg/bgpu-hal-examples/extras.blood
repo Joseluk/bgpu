@@ -1,0 +1,201 @@
+/// Mesh shaders, the bindings of external textures, arrays of textures, several views in one pass, and slices of 3D
+/// textures.
+namespace bgpu_hal_examples
+
+/// A pipeline without bindings, for one target.
+priv fn plain_pipeline(s: Session, processor: bgpu_hal.VertexProcessor, fragment: bgpu_hal.ProgrammableStage, layout: bgpu_hal.PipelineLayout, multiview_mask: Option<u32>) -> bgpu_hal.RenderPipeline needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let targets: [Option<bgpu_types.ColorTargetState>; 1] = [.Some(bgpu_types.ColorTargetState { format: FORMAT })]
+    try {
+        s.device.create_render_pipeline(bgpu_hal.RenderPipelineDescriptor { layout, vertex_processor: processor, fragment_stage: .Some(fragment), color_targets: targets, multiview_mask })?
+    } catch { e => fail .Pipeline(e.text()) }
+}
+
+priv fn empty_layout(s: Session) -> bgpu_hal.PipelineLayout needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let none: [Option<bgpu_hal.BindGroupLayout>; 0] = []
+    try { s.device.create_pipeline_layout(bgpu_hal.PipelineLayoutDescriptor { bind_group_layouts: none })? } catch { e => fail .Device(e) }
+}
+
+priv fn begin_plain_pass(mut s: Session, v: bgpu_hal.TextureView, depth_slice: Option<u32>, multiview_mask: Option<u32>, red: f64) needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let a = whole_target(v, bgpu_types.Color { r: red, g: 0.2, b: 0.3, a: 1.0 })
+    a.depth_slice = depth_slice
+    let attachments: [Option<bgpu_hal.ColorAttachment>; 1] = [.Some(a)]
+    let extent = bgpu_types.Extent3d { width: SIZE, height: SIZE, depth_or_array_layers: 1 }
+    try { s.encoder.begin_render_pass(bgpu_hal.RenderPassDescriptor { extent, color_attachments: attachments, multiview_mask })? } catch { e => fail .Device(e) }
+}
+
+/// Three draws of mesh shaders: direct, indirect, and indirect with a count.
+pub fn mesh(mut s: Session, wgsl: str) -> Vec<u8> needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let (target, v) = s.target("mesh", FORMAT, SIZE, SIZE, 1, COLOR | bgpu_types.TextureUses.COPY_SRC)?
+    let module = s.shader(wgsl)?
+    let none: Vec<bnaga.PipelineConstant> = []
+    let layout = empty_layout(s)?
+    let processor: bgpu_hal.VertexProcessor = .Mesh { task_stage: .Some(stage(module, "ts_main", none)), mesh_stage: stage(module, "ms_main", none) }
+    let pipeline = plain_pipeline(s, processor, stage(module, "fs_main", none), layout, .None)?
+    let indirect = s.buffer("indirect", 16, bgpu_types.BufferUses.MAP_WRITE | bgpu_types.BufferUses.INDIRECT)?
+    let ones: [u32; 4] = [1; 4]
+    s.map(indirect, 16)?.write_u32(0, ones)
+    s.begin("mesh")?
+    s.change(target, bgpu_types.TextureUses.UNINITIALIZED, COLOR)
+    begin_plain_pass(mut s, v, .None, .None, 0.1)?
+    s.encoder.set_render_pipeline(pipeline)
+    s.encoder.set_viewport(bgpu_hal.Rect { x: 0.0f32, y: 0.0f32, w: 128.0f32, h: 128.0f32 }, 0.0, 1.0)
+    s.encoder.draw_mesh_tasks(1, 1, 1)
+    s.encoder.set_viewport(bgpu_hal.Rect { x: 128.0f32, y: 0.0f32, w: 128.0f32, h: 128.0f32 }, 0.0, 1.0)
+    s.encoder.draw_mesh_tasks_indirect(indirect, 0, 1)
+    s.encoder.set_viewport(bgpu_hal.Rect { x: 64.0f32, y: 128.0f32, w: 128.0f32, h: 128.0f32 }, 0.0, 1.0)
+    s.encoder.draw_mesh_tasks_indirect_count(indirect, 0, indirect, 12, 1)
+    s.encoder.end_render_pass()
+    s.run()?
+    let pixels = s.read_pixels(target, COLOR, SIZE, SIZE)?
+    s.device.destroy_buffer(indirect)
+    s.device.destroy_render_pipeline(pipeline)
+    s.device.destroy_pipeline_layout(layout)
+    s.device.destroy_shader_module(module)
+    s.device.destroy_texture_view(v)
+    s.device.destroy_texture(target)
+    pixels
+}
+
+/// The numbers a shader gets with an external texture: two planes of BT.601, linear light, nothing turned.
+priv fn external_params() -> [u32; 52] {
+    let words: [u32; 52] = [0; 52]
+    let numbers: [f32; 48] = [
+        1.1643, 1.1643, 1.1643, 0.0, 0.0, -0.3917, 2.0172, 0.0, 1.5960, -0.8129, 0.0, 0.0, -0.8742, 0.5317, -1.0856, 1.0,
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0,
+        1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+        1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0,
+    ]
+    for i in 0..48 { words[i] = numbers[i].to_bits() }
+    words[48] = 64
+    words[49] = 64
+    words[50] = 2
+    words
+}
+
+/// A video frame through the bindings of an external texture, and three textures out of an array of four.
+pub fn external(mut s: Session, frame_wgsl: str, array_wgsl: str) -> Vec<u8> needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let read = bgpu_types.TextureUses.RESOURCE
+    let (luma, luma_view) = s.filled("luma", .R8Unorm, 1, 64, 64, [(16 + i % 64 * 3 + i / 64 / 4).to_u8() for i in 0u32..4096])?
+    let pairs: Vec<u8> = []
+    for i in 0u32..1024 {
+        pairs.push((i % 32 * 8).to_u8())
+        pairs.push((i / 32 * 8).to_u8())
+    }
+    let (chroma, chroma_view) = s.filled("chroma", .Rg8Unorm, 2, 32, 32, pairs)?
+    let params = s.buffer("params", 208, bgpu_types.BufferUses.MAP_WRITE | bgpu_types.BufferUses.UNIFORM)?
+    s.map(params, 208)?.write_u32(0, external_params())
+    let sampler = try { s.device.create_sampler(bgpu_hal.SamplerDescriptor { mag_filter: .Linear, min_filter: .Linear })? } catch { e => fail .Device(e) }
+    let (target, v) = s.target("output", FORMAT, SIZE, SIZE, 1, STORAGE | bgpu_types.TextureUses.COPY_SRC)?
+    let output = bgpu_hal.TextureBinding { view: v, usage: STORAGE }
+    let r = Resources { visibility: bgpu_types.ShaderStages.COMPUTE, types: [(OUTPUT, .None), (.ExternalTexture, .None), (.Sampler(.Filtering), .None)], counts: [(0, 1), (0, 1), (0, 1)] }
+    r.samplers.push(sampler)
+    r.textures.push(output)
+    let chroma_plane = bgpu_hal.TextureBinding { view: chroma_view, usage: read }
+    r.external.push(bgpu_hal.ExternalTextureBinding { planes: [bgpu_hal.TextureBinding { view: luma_view, usage: read }, chroma_plane, chroma_plane], params: bgpu_hal.BufferBinding { buffer: params, size: 208 } })
+    let frame = s.bind(r)?
+    let module = s.spirv(frame_wgsl)?
+    s.compute(module, frame, target, SIZE, SIZE)?
+    let pixels = s.read_pixels(target, STORAGE, SIZE, SIZE)?
+    s.device.destroy_shader_module(module)
+    frame.destroy(s)
+
+    let sampled: bgpu_types.BindingType = .Texture { sample_type: .Float { filterable: true }, view_dimension: .D2, multisampled: false }
+    let tiles = Resources { visibility: bgpu_types.ShaderStages.COMPUTE, types: [(OUTPUT, .None), (sampled, .Some(4))], counts: [(0, 1), (1, 3)] }
+    tiles.textures.push(output)
+    let made: Vec<(bgpu_hal.Texture, bgpu_hal.TextureView)> = []
+    let colors: [[u8; 4]; 3] = [[255, 0, 0, 255], [0, 200, 0, 255], [0, 0, 150, 255]]
+    for k in 0..3 {
+        let (t, tv) = s.filled("tile", FORMAT, 4, 1, 1, [b for b in colors[k]])?
+        made.push((t, tv))
+        tiles.textures.push(bgpu_hal.TextureBinding { view: tv, usage: read })
+    }
+    let array = s.bind(tiles)?
+    let other = s.shader(array_wgsl)?
+    s.compute(other, array, target, SIZE, SIZE)?
+    pixels.append_copy(s.read_pixels(target, STORAGE, SIZE, SIZE)?)
+    s.device.destroy_shader_module(other)
+    array.destroy(s)
+    made.push((luma, luma_view))
+    made.push((chroma, chroma_view))
+    made.push((target, v))
+    for (t, tv) in made {
+        s.device.destroy_texture_view(tv)
+        s.device.destroy_texture(t)
+    }
+    s.device.destroy_sampler(sampler)
+    s.device.destroy_buffer(params)
+    pixels
+}
+
+/// A texture with `count` layers or slices to draw on.
+priv fn stacked(s: Session, count: u32, dimension: bgpu_types.TextureDimension, view_dimension: bgpu_types.TextureViewDimension) -> (bgpu_hal.Texture, bgpu_hal.TextureView) needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let none: [bgpu_types.TextureFormat; 0] = []
+    let size = bgpu_types.Extent3d { width: SIZE, height: SIZE, depth_or_array_layers: count }
+    try {
+        let t = s.device.create_texture(bgpu_hal.TextureDescriptor { label: .Some("stacked"), size, dimension, format: FORMAT, usage: COLOR | bgpu_types.TextureUses.COPY_SRC, view_formats: none })?
+        (t, s.device.create_texture_view(t, bgpu_hal.TextureViewDescriptor { format: FORMAT, dimension: view_dimension, usage: COLOR })?)
+    } catch { e => fail .Device(e) }
+}
+
+/// All the layers or slices of such a texture.
+priv fn read_layers(mut s: Session, t: bgpu_hal.Texture, count: u32, is_volume: bool) -> Vec<u8> needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let layer_size: u64 = 256 * 1024
+    let size = layer_size * count.to_u64()
+    let out = s.buffer("layers", size, bgpu_types.BufferUses.MAP_READ | bgpu_types.BufferUses.COPY_DST)?
+    s.begin("read")?
+    s.change(t, COLOR, bgpu_types.TextureUses.COPY_SRC)
+    let regions: Vec<bgpu_hal.BufferTextureCopy> = []
+    for k in 0..if is_volume { 1u32 } else { count } {
+        regions.push(bgpu_hal.BufferTextureCopy {
+            buffer_layout: bgpu_types.TexelCopyBufferLayout { offset: k.to_u64() * layer_size, bytes_per_row: .Some(1024), rows_per_image: .Some(256) },
+            texture_base: bgpu_hal.TextureCopyBase { array_layer: k, aspect: bgpu_hal.FormatAspects.COLOR },
+            size: bgpu_hal.CopyExtent { width: SIZE, height: SIZE, depth: if is_volume { count } else { 1 } },
+        })
+    }
+    s.encoder.copy_texture_to_buffer(t, bgpu_types.TextureUses.COPY_SRC, out, regions)
+    s.change_buffer(out, bgpu_types.BufferUses.COPY_DST, bgpu_types.BufferUses.MAP_READ)
+    s.run()?
+    let pixels: Vec<u8> = Vec.filled(size, 0)
+    s.map(out, size)?.read(0, mut pixels)
+    s.device.destroy_buffer(out)
+    pixels
+}
+
+/// Both views of a pass with multiview, then three slices of a 3D texture, of which the middle one is drawn on.
+pub fn layers(mut s: Session, views_wgsl: str, triangle_wgsl: str) -> Vec<u8> needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let none: Vec<bnaga.PipelineConstant> = []
+    let no_buffers: [Option<bgpu_hal.VertexBufferLayout>; 0] = []
+    let layout = empty_layout(s)?
+    let (two, two_view) = stacked(s, 2, .D2, .D2Array)?
+    let views = s.shader(views_wgsl)?
+    let stereo = plain_pipeline(s, .Standard { vertex_buffers: no_buffers, vertex_stage: stage(views, "vs_main", none) }, stage(views, "fs_main", none), layout, .Some(3))?
+    s.begin("views")?
+    s.change(two, bgpu_types.TextureUses.UNINITIALIZED, COLOR)
+    begin_plain_pass(mut s, two_view, .None, .Some(3), 0.1)?
+    s.encoder.set_render_pipeline(stereo)
+    s.encoder.draw(0, 3, 0, 1)
+    s.encoder.end_render_pass()
+    s.run()?
+    let pixels = read_layers(mut s, two, 2, false)?
+
+    let (volume, volume_view) = stacked(s, 3, .D3, .D3)?
+    let flat_module = s.shader(triangle_wgsl)?
+    let flat = plain_pipeline(s, .Standard { vertex_buffers: no_buffers, vertex_stage: stage(flat_module, "vs_main", none) }, stage(flat_module, "fs_main", none), layout, .None)?
+    s.begin("slices")?
+    s.change(volume, bgpu_types.TextureUses.UNINITIALIZED, COLOR)
+    for slice in 0u32..3 {
+        begin_plain_pass(mut s, volume_view, .Some(slice), .None, slice.to_f64() / 4.0)?
+        s.encoder.set_render_pipeline(flat)
+        if slice == 1 { s.encoder.draw(0, 3, 0, 1) }
+        s.encoder.end_render_pass()
+    }
+    s.run()?
+    pixels.append_copy(read_layers(mut s, volume, 3, true)?)
+
+    for p in [stereo, flat] { s.device.destroy_render_pipeline(p) }
+    s.device.destroy_pipeline_layout(layout)
+    for m in [views, flat_module] { s.device.destroy_shader_module(m) }
+    for v in [two_view, volume_view] { s.device.destroy_texture_view(v) }
+    for t in [two, volume] { s.device.destroy_texture(t) }
+    pixels
+}

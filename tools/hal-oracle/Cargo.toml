@@ -22,7 +22,7 @@ features = ["serde"]
 [dependencies.naga]
 git = "https://github.com/gfx-rs/wgpu"
 rev = "33b2d00cee3e58fe2b210d24bb84b57aae3c8036"
-features = ["wgsl-in"]
+features = ["spv-out", "wgsl-in"]
 
 [profile.release]
 debug-assertions = false

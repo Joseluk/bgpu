@@ -1,0 +1,90 @@
+/// What a compute or ray tracing shader binds, all in one group: a storage texture first, and then the rest.
+namespace bgpu_hal_examples
+
+pub const OUTPUT: bgpu_types.BindingType = .StorageTexture { access: .WriteOnly, format: .Rgba8Unorm, view_dimension: .D2 }
+pub const STORAGE: u32 = bgpu_types.TextureUses.STORAGE_WRITE_ONLY
+
+@derive(Copy) pub struct Bound { pub layout: bgpu_hal.PipelineLayout, pub group: bgpu_hal.BindGroup, group_layout: bgpu_hal.BindGroupLayout }
+
+/// `types` has what each binding is, and how many if it is an array. `counts` has which resource of its kind each one
+/// starts at, and how many it has.
+pub struct Resources {
+    pub visibility: u64
+    pub types: Vec<(bgpu_types.BindingType, Option<u32>)> = []
+    pub samplers: Vec<bgpu_hal.Sampler> = []
+    pub textures: Vec<bgpu_hal.TextureBinding> = []
+    pub structures: Vec<bgpu_hal.AccelerationStructure> = []
+    pub external: Vec<bgpu_hal.ExternalTextureBinding> = []
+    pub counts: Vec<(u32, u32)> = []
+}
+
+pub fn Session.bind(s: Session, r: Resources) -> Bound needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let entries: Vec<bgpu_types.BindGroupLayoutEntry> = []
+    let bound: Vec<bgpu_hal.BindGroupEntry> = []
+    for i in 0..r.types.len() {
+        let (ty, count) = r.types[i]
+        entries.push(bgpu_types.BindGroupLayoutEntry { binding: i.to_u32(), visibility: r.visibility, ty, count })
+        let (resource_index, n) = r.counts[i]
+        bound.push(bgpu_hal.BindGroupEntry { binding: i.to_u32(), resource_index, count: n })
+    }
+    let buffers: [bgpu_hal.BufferBinding; 0] = []
+    try {
+        let group_layout = s.device.create_bind_group_layout(bgpu_hal.BindGroupLayoutDescriptor { flags: bgpu_hal.BindGroupLayoutFlags.PARTIALLY_BOUND, entries })?
+        let group = s.device.create_bind_group(bgpu_hal.BindGroupDescriptor {
+            layout: group_layout, buffers, samplers: r.samplers, textures: r.textures, entries: bound, acceleration_structures: r.structures, external_textures: r.external,
+        })?
+        let layouts: [Option<bgpu_hal.BindGroupLayout>; 1] = [.Some(group_layout)]
+        Bound { layout: s.device.create_pipeline_layout(bgpu_hal.PipelineLayoutDescriptor { bind_group_layouts: layouts })?, group, group_layout }
+    } catch { e => fail .Device(e) }
+}
+
+pub fn Bound.destroy(b: Bound, s: Session) needs { bgpu_hal.Gpu } {
+    s.device.destroy_pipeline_layout(b.layout)
+    s.device.destroy_bind_group(b.group)
+    s.device.destroy_bind_group_layout(b.group_layout)
+}
+
+/// The same shader as SPIR-V, whose bindings are the ones in the text.
+pub fn Session.spirv(s: Session, wgsl: str) -> bgpu_hal.ShaderModule needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let (module, info) = parse(wgsl)?
+    let words = try { bnaga.spv.write(module, info, bnaga.spv.Options { minor: 3 }, .None)? } catch { e => fail .Shader(e.text()) }
+    try { s.device.create_shader_module(bgpu_hal.ShaderModuleDescriptor {}, .SpirV(words))? } catch { e => fail .Shader(e.text()) }
+}
+
+/// Runs a compute shader in groups of 8 by 8 over a texture of this size, as commands of their own.
+pub fn Session.compute(mut s: Session, module: bgpu_hal.ShaderModule, bound: Bound, target: bgpu_hal.Texture, width: u32, height: u32) needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let none: Vec<bnaga.PipelineConstant> = []
+    let pipeline = try { s.device.create_compute_pipeline(bgpu_hal.ComputePipelineDescriptor { layout: bound.layout, stage: stage(module, "main", none) })? } catch { e => fail .Pipeline(e.text()) }
+    s.begin("compute")?
+    s.change(target, bgpu_types.TextureUses.UNINITIALIZED, STORAGE)
+    s.encoder.begin_compute_pass(bgpu_hal.ComputePassDescriptor {})
+    s.encoder.set_compute_pipeline(pipeline)
+    let no_offsets: [u32; 0] = []
+    s.encoder.set_bind_group(bound.layout, 0, bound.group, no_offsets)
+    s.encoder.dispatch_workgroups(width / 8, height / 8, 1)
+    s.encoder.end_compute_pass()
+    s.run()?
+    s.device.destroy_compute_pipeline(pipeline)
+}
+
+/// A texture that holds `data`, ready to be read by shaders.
+pub fn Session.filled(mut s: Session, label: str, format: bgpu_types.TextureFormat, texel_size: u32, width: u32, height: u32, data: Vec<u8>) -> (bgpu_hal.Texture, bgpu_hal.TextureView) needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let (texture, v) = s.target(label, format, width, height, 1, bgpu_types.TextureUses.COPY_DST | bgpu_types.TextureUses.RESOURCE)?
+    let row = (width * texel_size).to_u64()
+    let pitch = (width * texel_size + 255) & ~255u32
+    let size = pitch.to_u64() * height.to_u64()
+    let staging = s.buffer("staging", size, bgpu_types.BufferUses.MAP_WRITE | bgpu_types.BufferUses.COPY_SRC)?
+    let m = s.map(staging, size)?
+    for y in 0..height.to_u64() { m.write(y * pitch.to_u64(), data[y * row..(y + 1) * row]) }
+    s.begin("write")?
+    s.change(texture, bgpu_types.TextureUses.UNINITIALIZED, bgpu_types.TextureUses.COPY_DST)
+    let all: [bgpu_hal.BufferTextureCopy; 1] = [bgpu_hal.BufferTextureCopy {
+        buffer_layout: bgpu_types.TexelCopyBufferLayout { offset: 0, bytes_per_row: .Some(pitch), rows_per_image: .None },
+        texture_base: bgpu_hal.TextureCopyBase { aspect: bgpu_hal.FormatAspects.COLOR }, size: bgpu_hal.CopyExtent { width, height, depth: 1 },
+    }]
+    s.encoder.copy_buffer_to_texture(staging, texture, all)
+    s.change(texture, bgpu_types.TextureUses.COPY_DST, bgpu_types.TextureUses.RESOURCE)
+    s.run()?
+    s.device.destroy_buffer(staging)
+    (texture, v)
+}

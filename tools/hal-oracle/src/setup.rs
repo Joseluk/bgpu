@@ -257,3 +257,211 @@ pub fn stage<'a>(
         zero_initialize_workgroup_memory: true,
     }
 }
+
+/// What a compute or ray tracing shader binds, all in one group: first a storage texture, then the rest.
+pub struct Bound {
+    pub layout: vk::PipelineLayout,
+    pub group: vk::BindGroup,
+    _group_layout: vk::BindGroupLayout,
+}
+
+pub struct Resources<'a> {
+    pub visibility: wgt::ShaderStages,
+    pub types: &'a [(wgt::BindingType, Option<u32>)],
+    pub samplers: &'a [&'a vk::Sampler],
+    pub textures: &'a [wgpu_hal::TextureBinding<'a, vk::TextureView>],
+    pub structures: &'a [&'a vk::AccelerationStructure],
+    pub external: &'a [wgpu_hal::ExternalTextureBinding<'a, vk::Buffer, vk::TextureView>],
+    /// Which resource of its kind each binding starts at, and how many it has.
+    pub entries: &'a [(u32, u32)],
+}
+
+impl Resources<'_> {
+    /// Nothing, for a stage.
+    pub const fn none(visibility: wgt::ShaderStages) -> Self {
+        Resources {
+            visibility,
+            types: &[],
+            samplers: &[],
+            textures: &[],
+            structures: &[],
+            external: &[],
+            entries: &[],
+        }
+    }
+}
+
+pub const OUTPUT: wgt::BindingType = wgt::BindingType::StorageTexture {
+    access: wgt::StorageTextureAccess::WriteOnly,
+    format: wgt::TextureFormat::Rgba8Unorm,
+    view_dimension: wgt::TextureViewDimension::D2,
+};
+
+impl Session {
+    pub fn bind(&self, r: &Resources) -> Bound {
+        let count = |c: Option<u32>| c.map(|c| c.try_into().unwrap());
+        let entries: Vec<_> = r
+            .types
+            .iter()
+            .zip(0..)
+            .map(|(&(ty, c), binding)| wgt::BindGroupLayoutEntry {
+                binding,
+                visibility: r.visibility,
+                ty,
+                count: count(c),
+            })
+            .collect();
+        let bound: Vec<_> = r
+            .entries
+            .iter()
+            .zip(0..)
+            .map(
+                |(&(resource_index, count), binding)| wgpu_hal::BindGroupEntry {
+                    binding,
+                    resource_index,
+                    count,
+                },
+            )
+            .collect();
+        unsafe {
+            let group_layout = self
+                .device
+                .create_bind_group_layout(&wgpu_hal::BindGroupLayoutDescriptor {
+                    label: None,
+                    flags: wgpu_hal::BindGroupLayoutFlags::PARTIALLY_BOUND,
+                    entries: &entries,
+                })
+                .unwrap();
+            let group = self
+                .device
+                .create_bind_group(&wgpu_hal::BindGroupDescriptor {
+                    label: None,
+                    layout: &group_layout,
+                    buffers: &[],
+                    samplers: r.samplers,
+                    textures: r.textures,
+                    entries: &bound,
+                    acceleration_structures: r.structures,
+                    external_textures: r.external,
+                })
+                .unwrap();
+            let layout = self
+                .device
+                .create_pipeline_layout(&wgpu_hal::PipelineLayoutDescriptor {
+                    label: None,
+                    flags: wgpu_hal::PipelineLayoutFlags::empty(),
+                    bind_group_layouts: &[Some(&group_layout)],
+                    immediate_size: 0,
+                })
+                .unwrap();
+            Bound {
+                layout,
+                group,
+                _group_layout: group_layout,
+            }
+        }
+    }
+
+    /// The same shader as SPIR-V, whose bindings are the ones in the text.
+    pub fn spirv(&self, wgsl: &str) -> vk::ShaderModule {
+        let module = naga::front::wgsl::Frontend::new().parse(wgsl).unwrap();
+        let info = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap();
+        let options = naga::back::spv::Options {
+            lang_version: (1, 3),
+            ..Default::default()
+        };
+        let words = naga::back::spv::write_vec(&module, &info, &options, None).unwrap();
+        let desc = wgpu_hal::ShaderModuleDescriptor {
+            label: None,
+            runtime_checks: wgt::ShaderRuntimeChecks::checked(),
+        };
+        unsafe {
+            self.device
+                .create_shader_module(&desc, wgpu_hal::ShaderInput::SpirV(&words))
+                .unwrap()
+        }
+    }
+
+    /// Runs a compute shader in groups of 8 by 8 over a texture of `size`.
+    pub fn compute(&mut self, module: &vk::ShaderModule, bound: &Bound, size: [u32; 2]) {
+        let none = naga::back::PipelineConstants::default();
+        unsafe {
+            let desc = wgpu_hal::ComputePipelineDescriptor {
+                label: None,
+                layout: &bound.layout,
+                stage: stage(module, "main", &none),
+                cache: None,
+            };
+            let pipeline = self.device.create_compute_pipeline(&desc).unwrap();
+            self.encoder
+                .begin_compute_pass(&wgpu_hal::ComputePassDescriptor {
+                    label: None,
+                    timestamp_writes: None,
+                });
+            self.encoder.set_compute_pipeline(&pipeline);
+            self.encoder
+                .set_bind_group(&bound.layout, 0, &bound.group, &[]);
+            self.encoder
+                .dispatch_workgroups([size[0] / 8, size[1] / 8, 1]);
+            self.encoder.end_compute_pass();
+        }
+    }
+
+    pub fn write_texture(
+        &mut self,
+        texture: &vk::Texture,
+        format_size: u32,
+        size: [u32; 2],
+        data: &[u8],
+    ) {
+        let pitch = (size[0] * format_size + 255) & !255;
+        let staging = self.buffer(
+            "staging",
+            u64::from(pitch * size[1]),
+            wgt::BufferUses::MAP_WRITE | wgt::BufferUses::COPY_SRC,
+        );
+        let mut rows = vec![0u8; (pitch * size[1]) as usize];
+        for (row, bytes) in rows
+            .chunks_mut(pitch as usize)
+            .zip(data.chunks((size[0] * format_size) as usize))
+        {
+            row[..bytes.len()].copy_from_slice(bytes);
+        }
+        self.write(&staging, &rows);
+        self.begin("write");
+        self.change(
+            texture,
+            wgt::TextureUses::UNINITIALIZED,
+            wgt::TextureUses::COPY_DST,
+        );
+        let region = wgpu_hal::BufferTextureCopy {
+            buffer_layout: wgt::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(pitch),
+                rows_per_image: None,
+            },
+            texture_base: base(0),
+            size: wgpu_hal::CopyExtent {
+                width: size[0],
+                height: size[1],
+                depth: 1,
+            },
+        };
+        unsafe {
+            self.encoder
+                .copy_buffer_to_texture(&staging, texture, std::iter::once(region))
+        };
+        self.change(
+            texture,
+            wgt::TextureUses::COPY_DST,
+            wgt::TextureUses::RESOURCE,
+        );
+        self.run();
+        unsafe { self.device.destroy_buffer(staging) };
+    }
+}

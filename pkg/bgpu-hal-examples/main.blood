@@ -9,6 +9,9 @@ priv const USAGE: str = "usage: bgpu-hal-examples COMMAND [--validate]
              draw off screen and write the pixels, to compare with tools/hal-oracle
   halmark FILE
              the same for 60 frames of 4096 bouncing bunnies
+  rays FILE, mesh FILE, external FILE, layers FILE
+             the same with ray tracing, mesh shaders, the planes of a video, and textures
+             with layers and slices
   window [dxgi | visual]
              draw in a window for a second, resize it, and check what it showed; on
              Windows, through a swapchain of DXGI if asked
@@ -70,6 +73,28 @@ priv fn run(command: str, file: str, validate: bool) -> u8 needs { bgpu_hal.Gpu,
             let (pixels, frame) = halmark(mut s, shader("halmark")?, 4096, 60)?
             write(file, pixels)?
             say("halmark: ${frame / 1000} us a frame")
+        }
+        "rays" => {
+            let s = Session.open(validate, .Native)?
+            defer Session.close(move s)
+            let (pixels, sizes) = rays(mut s, shader("ray_query")?, shader("ray_pipeline")?)?
+            write(file, pixels)?
+            say("rays: $sizes")
+        }
+        "mesh" => {
+            let s = Session.open(validate, .Native)?
+            defer Session.close(move s)
+            write(file, mesh(mut s, shader("mesh")?)?)?
+        }
+        "external" => {
+            let s = Session.open(validate, .Native)?
+            defer Session.close(move s)
+            write(file, external(mut s, shader("external")?, shader("bindless")?)?)?
+        }
+        "layers" => {
+            let s = Session.open(validate, .Native)?
+            defer Session.close(move s)
+            write(file, layers(mut s, shader("views")?, shader("triangle")?)?)?
         }
         "window" => {
             let through: bgpu_types.VulkanSwapchainKind = match file { "dxgi" => .DxgiFromHwnd, "visual" => .DxgiFromVisual, _ => .Native }
