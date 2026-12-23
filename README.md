@@ -16,7 +16,7 @@ bgpu is a port of [wgpu](https://github.com/gfx-rs/wgpu) from Rust to
 at every step. Only the packages that call a graphics driver use `unsafe`.
 
 > [!NOTE]
-> bgpu is new and moves fast. It draws with Vulkan and Direct3D 12, and its API may still change.
+> bgpu is new and moves fast. It draws with Vulkan, Direct3D 12 and OpenGL, and its API may still change.
 
 ## Status
 
@@ -28,10 +28,10 @@ those comparisons, except the ones that need a GPU.
   others, and so are the errors. So is what the command line does.
 - **Types, done:** features, limits, formats and descriptors.
 - **Core, in progress:** devices, resources, pipelines, copies, compute passes, render passes, bundles and ray
-  tracing give the same errors as wgpu's and make the same calls on the back end. Of wgpu's own GPU tests,
-  the first 108 give the same results.
+  tracing give the same errors as wgpu's and make the same calls on the back end. More than 150 of
+  wgpu's own GPU tests are here, and give the same results.
 - **Back ends, in progress:** Vulkan and Direct3D 12 report what wgpu's do and draw the same pixels, with ray
-  tracing and mesh shaders too. OpenGL ES is being written, and Metal comes later.
+  tracing and mesh shaders too. So does OpenGL, on Windows and Linux. Metal is being written.
 - **API, in progress:** what wgpu's users know, and windows on Windows, X11 and Wayland. wgpu's
   examples are here, those with ray tracing too, and draw the same pixels as in Rust.
 
@@ -62,7 +62,33 @@ blood build bgpu_examples.main -o examples
 ./examples cube
 ```
 
-[`pkg/bgpu`](pkg/bgpu/) shows how to write a program of your own.
+### In your own project
+
+Blood gives no fetched package access to raw memory, which every graphics driver needs, so `blood pkg add` cannot
+be used. Put bgpu in your workspace instead:
+
+```sh
+git submodule add https://github.com/Joseluk/bgpu vendor/bgpu
+```
+
+```blood
+// workspace.blood
+Workspace { members: ["app", "vendor/bgpu/pkg/*"] }
+
+// app/package.blood
+Package {
+    name: "app"
+    src: "."
+    deps: [
+        Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu_types", caps: [.Env] }
+    ]
+    caps: [.Env]
+    ffi: Ffi {}
+}
+```
+
+[`pkg/bgpu`](pkg/bgpu/) shows how to write the program.
 
 `bnaga` takes the same arguments as naga's command line. It translates the first file to the others, or
 only validates it:
@@ -85,8 +111,8 @@ triangle.wgsl:3:23: error: expected `;`, found "}"
 - [`bgpu-types`](pkg/bgpu-types/) has the types that every layer shares, the counterpart of wgpu-types.
 - [`bgpu-core`](pkg/bgpu-core/) validates, tracks and keeps resources alive, the counterpart of wgpu-core.
 - [`bgpu-hal`](pkg/bgpu-hal/) is the interface to each graphics API, the counterpart of wgpu-hal.
-- [`bgpu-vk`](pkg/bgpu-vk/) has the Vulkan bindings and loader, the counterpart of ash, and
-  [`bgpu-d3d12`](pkg/bgpu-d3d12/) those of Direct3D 12.
+- [`bgpu-vk`](pkg/bgpu-vk/) has the Vulkan bindings and loader, the counterpart of ash,
+  [`bgpu-d3d12`](pkg/bgpu-d3d12/) those of Direct3D 12, and [`bgpu-gl`](pkg/bgpu-gl/) those of OpenGL.
 - [`bgpu-hal-examples`](pkg/bgpu-hal-examples/) draws with the back ends directly.
 - [`bnaga-parity`](pkg/bnaga-parity/), [`bgpu-types-parity`](pkg/bgpu-types-parity/) and
   [`bgpu-core-parity`](pkg/bgpu-core-parity/) write what bgpu makes of each input, to compare it with
