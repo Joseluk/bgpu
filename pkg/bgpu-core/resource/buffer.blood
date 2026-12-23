@@ -37,6 +37,7 @@ fn State.check_buffer_usage(s: State, i: u32, expected: u64) fails { MissingBuff
 pub fn Device.create_buffer(d: Device, desc: bgpu_types.BufferDescriptor) -> BufferId needs { bgpu_hal.Gpu, std.Log } {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> BufferId {
         let i = add_buffer(mut l.state[0], mut l.gear[0], desc)
+        if l.state[0].trace.is_on { l.state[0].trace_buffer(i, desc) }
         BufferId { at: l.state[0].buffers.ref_to(i, l.state[0].facts.tag) }
     })
 }
@@ -220,6 +221,8 @@ pub fn Device.destroy_buffer(d: Device, id: BufferId) needs { bgpu_hal.Gpu, std.
             return
         }
         discard_buffer(mut l.state[0], mut l.gear[0], i)
+        // If it was mapped, what was written to it comes first.
+        if l.state[0].trace.is_on { l.state[0].trace_one("DestroyBuffer", id.at) }
     })
 }
 

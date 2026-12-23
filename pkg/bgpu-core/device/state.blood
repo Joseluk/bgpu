@@ -46,6 +46,7 @@ struct State {
     valid: bool = true
     lost: Option<DeviceLost> = .None
     errors: ErrorSink = ErrorSink {}
+    trace: TraceLog = TraceLog {}
     clock: Clock = Clock {}
     fence: bgpu_hal.Fence
     /// Textures of surfaces that the next submission draws on, each once.

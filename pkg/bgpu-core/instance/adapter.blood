@@ -154,6 +154,7 @@ fn Adapter.device_of(a: Adapter, move open: bgpu_hal.OpenDevice, desc: bgpu_type
     }
     let device = open_device(move open, move facts, a.instance)?
     a.consumed.store(true, .SeqCst)
+    if !(desc.trace is .Off) { std.sync.Shared.with_mutex(device.link.locked, |mut l: Locked| { l.state[0].start_trace(desc) }) }
     device
 }
 

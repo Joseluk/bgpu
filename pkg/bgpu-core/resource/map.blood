@@ -268,6 +268,7 @@ fn end_mapping(mut s: State, mut g: Gear, i: u32) needs { bgpu_hal.Gpu, std.Log 
                 staging.dispose(g)
                 return
             }
+            if s.trace.is_on { s.trace_mapped(i, staging.mapping, 0, s.buffers.items[i.to_u64()].size, true) }
             staging.flush(g)
             // Nothing used the buffer while it was mapped, so this copy can come first. Its barrier is its own.
             let e = try { activate(mut s, mut g)? } catch { DeviceError.Lost | DeviceError.OutOfMemory | DeviceError.DeviceMismatch(_) => {
@@ -282,6 +283,7 @@ fn end_mapping(mut s: State, mut g: Gear, i: u32) needs { bgpu_hal.Gpu, std.Log 
         }
         .Active { mapping, range, mode } => {
             if range.end == range.start { return }
+            if s.valid && mode is .Write && s.trace.is_on { s.trace_mapped(i, mapping, range.start, range.end - range.start, false) }
             if s.valid && mode is .Write && !mapping.is_coherent { g.hal.flush_mapped_ranges(raw, [range]) }
             g.hal.unmap_buffer(raw)
         }

@@ -66,6 +66,7 @@ fn State.blas_ident(s: State, i: u32) -> ResourceIdent { ResourceIdent { kind: .
 pub fn Device.create_blas(d: Device, desc: bgpu_types.CreateBlasDescriptor, sizes: bgpu_types.BlasGeometrySizeDescriptors) -> BlasId needs { bgpu_hal.Gpu, std.Log } {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> BlasId {
         let i = add_blas(mut l.state[0], l.gear[0], desc, sizes)
+        if l.state[0].trace.is_on { l.state[0].trace_blas(i, desc, sizes) }
         BlasId { at: l.state[0].blases.ref_to(i, l.state[0].facts.tag) }
     })
 }
@@ -164,7 +165,12 @@ fn free_blas(mut s: State, g: Gear, i: u32) needs { bgpu_hal.Gpu } {
 fn release_blases(mut s: State, mut g: Gear, all: [u32]) needs { bgpu_hal.Gpu } {
     for i in all {
         if !s.blases.let_go(i) { continue }
+        if s.clock.is_awaited(s.blases.slots[i.to_u64()].dropped_at) {
+            retire(mut s, mut g, .Blas, i)
+            continue
+        }
         // The usual case, without going through the kinds of resources.
-        if s.clock.is_awaited(s.blases.slots[i.to_u64()].dropped_at) { retire(mut s, mut g, .Blas, i) } else { free_blas(mut s, g, i) }
+        if s.trace.is_on { s.trace_gone(.Blas, i) }
+        free_blas(mut s, g, i)
     }
 }

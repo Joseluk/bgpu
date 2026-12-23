@@ -68,6 +68,8 @@ priv fn take_works(mut s: State, mut g: Gear, commands: [CommandBufferId]) -> Ve
     let failed: Option<QueueSubmitError> = .None
     let undo = std.mem.take(mut s.ray_undo)
     for id in commands {
+        let text = if s.trace.is_on { s.traced_commands(id) } else { "" }
+        let is_first = failed.is_none()
         match move try { take_work(mut s, g, id)? } {
             .Ok(w) => {
                 if failed.is_none() { failed = s.why_not_ready(w[0]) }
@@ -78,6 +80,7 @@ priv fn take_works(mut s: State, mut g: Gear, commands: [CommandBufferId]) -> Ve
             }
             .Err(e) => if failed.is_none() { failed = .Some(move e) },
         }
+        if s.trace.is_on && is_first { s.trace_taken(text, failed) }
     }
     let .Some(e) = move failed else {
         settle_rays(mut s, mut g, mut undo)

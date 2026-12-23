@@ -157,6 +157,7 @@ pub fn RenderBundleEncoder.finish(move e: RenderBundleEncoder, label: str) -> Re
     let RenderRecorder { tape, .. } = move r
     let id = std.sync.Shared.with_mutex(link.locked, |mut l: Locked| -> RenderBundleId {
         let i = add_bundle(mut l.state[0], l.gear[0], label, encoder_label, target, tape, error, is_dead)
+        if l.state[0].trace.is_on { l.state[0].trace_bundle(i, target) }
         close_bundle_encoder(mut l.state[0], mut l.gear[0], number, move tape)
         RenderBundleId { at: l.state[0].bundles.ref_to(i, l.state[0].facts.tag) }
     })

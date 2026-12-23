@@ -90,7 +90,10 @@ fn SurfaceState.configure(mut x: SurfaceState, d: Device, config: bgpu_types.Sur
     let adapter = std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> bgpu_hal.Adapter { l.state[0].facts.adapter.clone() })
     let .Some(raw) = x.raw_of(adapter.backend()) else { fail ConfigureSurfaceError.UnsupportedQueueFamily }
     let .Some(caps) = adapter.surface_capabilities(x.raws[raw]) else { fail ConfigureSurfaceError.UnsupportedQueueFamily }
-    let hal_config = std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> bgpu_hal.SurfaceConfiguration { hal_configuration(l.state[0], caps, config)? })
+    let hal_config = std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> bgpu_hal.SurfaceConfiguration {
+        if l.state[0].trace.is_on { l.state[0].trace_configure(x.number, config) }
+        hal_configuration(l.state[0], caps, config)?
+    })
 
     x.unconfigure()
     std.mem.replace(mut x.device, Vec.new_linear()).drain_with(|move old: DeviceLink| { DeviceLink.close(move old) })

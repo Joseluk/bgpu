@@ -104,6 +104,7 @@ priv fn read_compact_size(s: State, g: Gear, i: u32) -> Compaction needs { bgpu_
 /// the first one can be dropped.
 pub fn Device.compact_blas(d: Device, id: BlasId) -> BlasId needs { bgpu_hal.Gpu, std.Log } {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> BlasId {
+        if l.state[0].trace.is_on { std.Log.warn("A trace has no way to say that an acceleration structure was compacted, so this one cannot be played further than here") }
         let i = add_compacted(mut l.state[0], mut l.gear[0], id)
         BlasId { at: l.state[0].blases.ref_to(i, l.state[0].facts.tag) }
     })

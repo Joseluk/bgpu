@@ -118,6 +118,7 @@ fn stop_mixing() needs { std.Log } {
 pub fn Device.create_buffer_from_hal(d: Device, raw: bgpu_hal.Buffer, desc: bgpu_types.BufferDescriptor) -> BufferId needs { bgpu_hal.Gpu, std.Log, std.Unsafe } {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> BufferId {
         let i = adopt_buffer(mut l.state[0], l.gear[0], raw, desc)
+        if l.state[0].trace.is_on { l.state[0].trace_buffer(i, desc) }
         BufferId { at: l.state[0].buffers.ref_to(i, l.state[0].facts.tag) }
     })
 }
@@ -127,6 +128,7 @@ pub fn Device.create_buffer_from_hal(d: Device, raw: bgpu_hal.Buffer, desc: bgpu
 pub fn Device.create_texture_from_hal(d: Device, raw: bgpu_hal.Texture, desc: bgpu_types.TextureDescriptor, initial_state: u32, is_written: bool) -> TextureId needs { bgpu_hal.Gpu, std.Unsafe } {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> TextureId {
         let i = adopt_texture(mut l.state[0], l.gear[0], raw, desc, initial_state, is_written)
+        if l.state[0].trace.is_on { l.state[0].trace_texture(i, desc) }
         TextureId { at: l.state[0].textures.ref_to(i, l.state[0].facts.tag) }
     })
 }

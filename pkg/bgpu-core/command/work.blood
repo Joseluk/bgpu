@@ -57,6 +57,8 @@ struct CommandBuffer {
     error: Option<CommandEncoderError> = .None
     /// What to map once it is submitted.
     maps: Vec<DeferredMap> = []
+    /// The commands, for a trace: see [[State.trace_tape]].
+    trace: str = ""
 }
 
 fn State.new_work(mut s: State, encoder: u32, move label: str) -> Vec<Work> {

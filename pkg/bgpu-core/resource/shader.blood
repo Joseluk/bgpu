@@ -55,13 +55,18 @@ priv fn matrix_scalar(t: bgpu_types.CooperativeScalarType) -> bnaga.Scalar {
 }
 
 /// Reads and validates a shader. If that fails, [[Device.compilation_info]] says why.
-pub fn Device.create_shader_module(d: Device, desc: ShaderModuleDescriptor, move source: ShaderSource) -> ShaderModuleId {
-    let rules = std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> ShaderRules { l.state[0].shader_rules() })
+pub fn Device.create_shader_module(d: Device, desc: ShaderModuleDescriptor, move source: ShaderSource) -> ShaderModuleId needs { bgpu_hal.Gpu } {
+    let traced: Option<str> = .None
+    let rules = std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> ShaderRules {
+        if l.state[0].trace.is_on { traced = .Some(l.state[0].trace_code(source)) }
+        l.state[0].shader_rules()
+    })
     // It can take long, so others can use the device meanwhile.
     let info = bgpu_types.CompilationInfo {}
     let made = move try { read_shader(rules, desc.label, move source, mut info)? }
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> ShaderModuleId {
         let i = l.state[0].add_shader(desc, move made, move info)
+        if traced is .Some(code) { l.state[0].trace_shader(i, desc, code) }
         ShaderModuleId { at: l.state[0].shaders.ref_to(i, l.state[0].facts.tag) }
     })
 }
@@ -132,6 +137,7 @@ priv fn of_bnaga(at: Option<bnaga.SourceLocation>) -> Option<bgpu_types.SourceLo
 pub fn Device.create_shader_module_passthrough(d: Device, desc: bgpu_types.CreateShaderModuleDescriptorPassthrough) -> ShaderModuleId needs { bgpu_hal.Gpu, std.Log, std.Unsafe } {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> ShaderModuleId {
         let i = add_passthrough(mut l.state[0], l.gear[0], desc)
+        if l.state[0].trace.is_on { l.state[0].trace_passthrough(i, desc) }
         ShaderModuleId { at: l.state[0].shaders.ref_to(i, l.state[0].facts.tag) }
     })
 }

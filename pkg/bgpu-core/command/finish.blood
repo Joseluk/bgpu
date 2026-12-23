@@ -7,7 +7,7 @@ namespace bgpu_core
 
 fn finish_encoder(mut s: State, mut g: Gear, move r: FinishRequest, mut tape: EncoderTape) -> u32 needs { bgpu_hal.Gpu, std.Log } {
     let FinishRequest { maps, number, raw, is_native, is_open, label, encoder_label, error } = move r
-    let out = CommandBuffer { label: move label, maps: move maps }
+    let out = CommandBuffer { label: move label, maps: move maps, trace: if s.trace.is_on { s.trace_tape(tape) } else { "" } }
     let idle = raw
     if error is .None && raw is .Some(encoder) {
         idle = .None
@@ -26,6 +26,7 @@ fn finish_encoder(mut s: State, mut g: Gear, move r: FinishRequest, mut tape: En
         }
     }
     if move error is .Some(e) {
+        if s.trace.is_on { s.trace_failure(s.trace_failed_tape(g, tape, e), .None, e.text()) }
         if !e.is_destroyed_error() { s.handle_error(.CommandEncoder(e.clone()), encoder_label, "CommandEncoder::finish") }
         out.error = .Some(move e)
     }

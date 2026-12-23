@@ -15,6 +15,8 @@ pub linear struct SurfaceState {
     pub raws: Vec<bgpu_hal.Surface>
     /// The device it is configured for, or none.
     device: Vec<DeviceLink>
+    /// What traces call it.
+    number: u64
     config: Option<bgpu_types.SurfaceConfiguration> = .None
     /// The texture it gave that was neither shown nor given back. It is held.
     acquired: Option<u32> = .None
@@ -50,14 +52,14 @@ pub fn Instance.create_surface(i: Instance, target: WindowHandle) -> Surface nee
         raws.drain_with(|move r: bgpu_hal.Surface| { bgpu_hal.Surface.close(move r) })
         fail .FailedForAnyBackend(move errors)
     }
-    Surface { locked: std.sync.Shared.new_mutex(move SurfaceState { raws: move raws, device: Vec.new_linear() }), instance: i.link.share() }
+    Surface { locked: std.sync.Shared.new_mutex(move SurfaceState { raws: move raws, device: Vec.new_linear(), number: std.sync.next_unique_id() }), instance: i.link.share() }
 }
 
 /// A surface of one API, which was made by other means: see `bgpu_hal.dx12.create_surface_from_visual`.
 pub fn Instance.create_surface_from_hal(i: Instance, move raw: bgpu_hal.Surface) -> Surface {
     let raws: Vec<bgpu_hal.Surface> = Vec.new_linear()
     raws.push_linear(move raw)
-    Surface { locked: std.sync.Shared.new_mutex(move SurfaceState { raws: move raws, device: Vec.new_linear() }), instance: i.link.share() }
+    Surface { locked: std.sync.Shared.new_mutex(move SurfaceState { raws: move raws, device: Vec.new_linear(), number: std.sync.next_unique_id() }), instance: i.link.share() }
 }
 
 pub fn Surface.share(s: Surface) -> Surface { Surface { locked: s.locked.share(), instance: s.instance.share() } }

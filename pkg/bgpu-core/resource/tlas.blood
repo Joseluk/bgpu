@@ -40,6 +40,7 @@ fn State.tlas_ident(s: State, i: u32) -> ResourceIdent { ResourceIdent { kind: .
 pub fn Device.create_tlas(d: Device, desc: bgpu_types.CreateTlasDescriptor) -> TlasId needs { bgpu_hal.Gpu, std.Log } {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> TlasId {
         let i = add_tlas(mut l.state[0], l.gear[0], desc)
+        if l.state[0].trace.is_on { l.state[0].trace_tlas(i, desc) }
         TlasId { at: l.state[0].tlases.ref_to(i, l.state[0].facts.tag) }
     })
 }

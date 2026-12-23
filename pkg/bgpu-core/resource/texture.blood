@@ -63,6 +63,7 @@ fn State.sample_counts(s: State, format: bgpu_types.TextureFormat) -> (Vec<u32>,
 pub fn Device.create_texture(d: Device, desc: bgpu_types.TextureDescriptor) -> TextureId needs { bgpu_hal.Gpu, std.Log } {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> TextureId {
         let i = add_texture(mut l.state[0], mut l.gear[0], desc)
+        if l.state[0].trace.is_on { l.state[0].trace_texture(i, desc) }
         TextureId { at: l.state[0].textures.ref_to(i, l.state[0].facts.tag) }
     })
 }
@@ -193,6 +194,7 @@ pub fn Device.destroy_texture(d: Device, id: TextureId) needs { bgpu_hal.Gpu } {
             l.state[0].report_bad_id(l.gear[0], .Texture, id.at, "Texture::destroy")
             return
         }
+        if l.state[0].trace.is_on { l.state[0].trace_one("DestroyTexture", id.at) }
         discard_texture(mut l.state[0], mut l.gear[0], i)
     })
 }

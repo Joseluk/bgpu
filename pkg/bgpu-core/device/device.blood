@@ -133,6 +133,7 @@ priv fn tear_down(mut s: State, mut g: Gear) needs { bgpu_hal.Gpu, std.Log } {
     for b in s.pending.staging { g.hal.destroy_buffer(b) }
     free_all(mut s, mut g)
     s.internals.destroy(g)
+    s.trace.finish()
     g.hal.destroy_fence(s.fence)
 }
 

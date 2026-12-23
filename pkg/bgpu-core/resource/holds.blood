@@ -98,6 +98,7 @@ fn State.slot(mut s: State, kind: ResourceKind, i: u32, f: |mut Slot| -> u64 fro
 
 @inline(always)
 priv fn free_resource(mut s: State, mut g: Gear, kind: ResourceKind, i: u32) needs { bgpu_hal.Gpu } {
+    if s.trace.is_on { s.trace_gone(kind, i) }
     match kind {
         .Buffer => free_buffer(mut s, mut g, i),
         .Texture => free_texture(mut s, mut g, i),
