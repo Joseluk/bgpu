@@ -7,7 +7,7 @@
 //!     core-oracle compare-traces WGPU_DIR BGPU_DIR    compares them with those of `bgpu-core-parity trace`
 //!     core-oracle make pipelines OUT_DIR SEED FILES   writes files of random calls
 //!     core-oracle make core|resources|pipelines|render|rays DIR SEED N    makes N files
-//!     core-oracle bench [render|rays]                   times it
+//!     core-oracle bench [render|rays|threads]           times it
 //!
 //! `run.rs` says what a file can hold.
 mod args;
@@ -35,10 +35,11 @@ fn main() {
         ["make", "resources", to, seed, files] => make_resources::all(to.as_ref(), seed.parse().unwrap(), files.parse().unwrap()),
         ["make", what, to, seed, files] => make::all(what, to.as_ref(), args::number(seed), args::number(files)),
         ["bench"] => bench::all(),
-        ["bench", "render"] => bench::render::render(),
+        ["bench", "render"] => bench::render::render(false),
+        ["bench", "threads"] => bench::render::render(true),
         ["bench", "rays"] => bench::rays::rays(),
         _ => {
-            eprintln!("usage: core-oracle run|run-made|compare IN_DIR OUT_DIR\n       core-oracle make core|resources|pipelines|render|rays DIR SEED N\n       core-oracle bench [render|rays]");
+            eprintln!("usage: core-oracle run|run-made|compare IN_DIR OUT_DIR\n       core-oracle make core|resources|pipelines|render|rays DIR SEED N\n       core-oracle bench [render|rays|threads]");
             std::process::exit(2);
         }
     }

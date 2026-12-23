@@ -8,6 +8,7 @@ use wgpu_types as wgt;
 
 pub mod rays;
 pub mod render;
+pub mod spread;
 
 const ROUNDS: u32 = 5;
 
@@ -50,8 +51,9 @@ pub fn all() {
     resources();
     compute();
     submissions();
-    render::render();
+    render::render(false);
     rays::rays();
+    spread::textures();
 }
 
 fn resources() {

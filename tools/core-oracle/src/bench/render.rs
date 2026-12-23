@@ -5,7 +5,8 @@ use wgc::{command as cmd, pipeline as pipe};
 const DRAWS: u64 = 100_000;
 const SOURCE: &str = "@group(0) @binding(0) var<uniform> u: vec4f; @vertex fn vs(@location(0) p: vec2f) -> @builtin(position) vec4f { return p.xyxy + u; } @fragment fn fs() -> @location(0) vec4f { return u; }";
 
-pub fn render() {
+/// `on_threads` is for four threads that share the draws, and only that.
+pub fn render(on_threads: bool) {
     let (d, q) = open();
     let module = d.create_shader_module(&pipe::ShaderModuleDescriptor { label: None, runtime_checks: Default::default() }, pipe::ShaderModuleSource::Wgsl(Cow::Borrowed(SOURCE)));
     let uniform = wgt::BindingType::Buffer { ty: wgt::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None };
@@ -41,6 +42,29 @@ pub fn render() {
         $p.set_vertex_buffer(0, Some(vertices[i % 1000].clone()), 0, None);
         $p.draw(3, 1, 0, 0);
     } } }
+    if on_threads {
+        super::best("100,000 draws on 4 threads, a pass each, recorded and finished", DRAWS, || {
+            let mut all = vec![];
+            let ns = time(|| std::thread::scope(|s| {
+                let parts: Vec<_> = (0..4usize).map(|t| { let (d, begin, pipelines, groups, vertices) = (&d, &begin, &pipelines, &groups, &vertices); s.spawn(move || {
+                    let e = d.create_command_encoder(&wgt::CommandEncoderDescriptor { label: None });
+                    let mut p = begin(&e);
+                    for i in t * DRAWS as usize / 4..(t + 1) * DRAWS as usize / 4 {
+                        p.set_pipeline(pipelines[i % 100].clone());
+                        p.set_bind_group(0, Some(groups[i % 1000].clone()), &[]);
+                        p.set_vertex_buffer(0, Some(vertices[i % 1000].clone()), 0, None);
+                        p.draw(3, 1, 0, 0);
+                    }
+                    p.end();
+                    e.finish(&wgt::CommandBufferDescriptor { label: None })
+                }) }).collect();
+                all = parts.into_iter().map(|p| p.join().unwrap()).collect();
+            }));
+            q.submit(&all).unwrap();
+            ns
+        });
+        return;
+    }
     let mut parts = [u64::MAX; 7];
     let mut keep = |i: usize, ns: u64| parts[i] = parts[i].min(ns);
     for _ in 0..ROUNDS {

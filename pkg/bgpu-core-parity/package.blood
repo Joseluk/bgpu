@@ -9,6 +9,6 @@ Package {
         Dep { name: "bgpu_types", caps: [.Env] }
         Dep { name: "bnaga" }
     ]
-    caps: [.Clock, .Env, .Fs, .Stdio]
+    caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
     ffi: Ffi {}
 }

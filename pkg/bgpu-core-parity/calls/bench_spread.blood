@@ -1,0 +1,69 @@
+/// Times what large programs do: bind groups with a great many textures, and passes recorded on several threads at once.
+namespace bgpu_core_parity.calls
+
+priv const TEXTURES: u32 = 50000
+
+/// The device can have arrays that large.
+fn bench_textures() -> str needs { bgpu_hal.Gpu, std.Log } fails { bgpu_types.RequestAdapterError, bgpu_core.RequestDeviceError } {
+    let limits = bgpu_types.Limits { max_binding_array_elements_per_shader_stage: TEXTURES, ..bgpu_types.Limits.defaults() }
+    let b = open_bench_with(bgpu_types.DeviceDescriptor { required_features: bgpu_types.Features.TEXTURE_BINDING_ARRAY, required_limits: limits })?
+    let out = time_textures(b.device)
+    Bench.close(move b)
+    out
+}
+
+priv fn time_textures(d: bgpu_core.Device) -> str needs { bgpu_hal.Gpu, std.Log } {
+    let ty = bgpu_types.BindingType.Texture { sample_type: .Float { filterable: true }, view_dimension: .D2, multisampled: false }
+    let entry = bgpu_types.BindGroupLayoutEntry { binding: 0, visibility: bgpu_types.ShaderStages.FRAGMENT, ty, count: .Some(TEXTURES) }
+    let layout = d.create_bind_group_layout(bgpu_core.BindGroupLayoutDescriptor { label: "", entries: [entry] })
+    let desc = bgpu_types.TextureDescriptor { size: bgpu_types.Extent3d {}, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.TEXTURE_BINDING }
+    let made: Vec<bgpu_core.TextureViewId> = []
+    for _ in 0..TEXTURES { made.push(d.create_view(d.create_texture(desc), bgpu_types.TextureViewDescriptor {})) }
+    // Programs seldom make them in the order they bind them. 7919 is a prime, so this goes through all of them.
+    let n = TEXTURES.to_u64()
+    let views: Vec<bgpu_core.TextureViewId> = []
+    for i in 0..n { views.push(made[i * 7919 % n]) }
+    let best: u64 = u64.MAX
+    for _ in 0..ROUNDS {
+        let start = std.perf.now_ns()
+        d.drop_bind_group(d.create_bind_group(bgpu_core.BindGroupDescriptor { label: "", layout, entries: [bgpu_core.BindGroupEntry { binding: 0, resource: .TextureViewArray(views) }] }))
+        best = std.num.min(best, std.perf.now_ns() - start)
+    }
+    assert d.take_uncaptured_errors().is_empty()
+    line("a bind group of 50,000 textures, made and dropped", best, n)
+}
+
+priv const THREADS: u64 = 4
+
+/// The draws of a pass, but by four threads, each with an encoder of its own.
+fn bench_threads(d: bgpu_core.Device) -> str needs { bgpu_hal.Gpu, std.Log, std.tasks.Tasks } {
+    let x = new_scene(d)
+    let .Some(target) = x.target else { return "" }
+    let who: Vec<u64> = [t for t in 0..THREADS]
+    let best: u64 = u64.MAX
+    for _ in 0..ROUNDS {
+        let start = std.perf.now_ns()
+        let all = std.tasks.par_map(who, { (t: u64) -> bgpu_core.CommandBufferId => record_part(d, x, target, t) })
+        best = std.num.min(best, std.perf.now_ns() - start)
+        let done = d.submit(all)
+        for c in all { d.drop_command_buffer(c) }
+        assert done.is_some()
+    }
+    line("100,000 draws on 4 threads, a pass each, recorded and finished", best, DRAWS)
+}
+
+priv fn record_part(d: bgpu_core.Device, x: Scene, target: bgpu_core.TextureViewId, t: u64) -> bgpu_core.CommandBufferId needs { bgpu_hal.Gpu, std.Log } {
+    let e = d.create_command_encoder("")
+    let p = begin_bench_pass(mut e, target)
+    for i in t * (DRAWS / THREADS)..(t + 1) * (DRAWS / THREADS) {
+        p.set_pipeline(x.pipelines[i % 100])
+        p.set_bind_group(0, .Some(x.groups[i % 1000]), [])
+        p.set_vertex_buffer(0, .Some(x.vertices[i % 1000]), 0, .None)
+        p.draw(3, 1, 0, 0)
+    }
+    p.end(mut e)
+    let c = e.finish("")
+    bgpu_core.RenderPass.close(move p)
+    bgpu_core.CommandEncoder.close(move e)
+    c
+}

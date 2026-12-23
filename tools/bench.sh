@@ -70,19 +70,31 @@ ours() {
       "$out/api.exe"
       "$out/driver.exe" record; } 2>&1 | grep -v ": left out: "
 }
-# From here on all runs on one processor, on both sides: to be moved from one to another costs more than some of what is timed.
-case $(uname -s) in
-    MINGW* | MSYS*) powershell.exe -NoProfile -Command "(Get-Process -Id $(cat /proc/$$/winpid)).ProcessorAffinity = 0x400" ;;
-    Linux) taskset -pc 2 $$ > /dev/null ;;
-esac
-
+# All runs on the same processors, on both sides: to be moved from one to another costs more than some of what is timed.
+# keep_on MASK LIST: the same ones, for Windows and for Linux.
+keep_on() {
+    case $(uname -s) in
+        MINGW* | MSYS*) powershell.exe -NoProfile -Command "(Get-Process -Id $(cat /proc/$$/winpid)).ProcessorAffinity = $1" ;;
+        Linux) taskset -pc "$2" $$ > /dev/null ;;
+    esac
+}
+# What four threads do at once goes on four cores, of which each may be two processors.
+keep_on 0x5500 0-3
+n=0
+while [ $n -lt "$runs" ]; do
+    n=$((n + 1))
+    "$theirs/core-oracle" bench threads > "$out/theirs.$n.txt"
+    "$out/core.exe" bench-calls threads > "$out/ours.$n.txt" 2>&1
+done
+# And all else on one.
+keep_on 0x400 2
 n=0
 while [ $n -lt "$runs" ]; do
     n=$((n + 1))
     echo "run $n of $runs" >&2
     # Who goes first changes, so that what the first one leaves behind does not always help the same side.
     if [ $((n % 2)) = 0 ]; then sides="theirs ours"; else sides="ours theirs"; fi
-    for side in $sides; do "$side" > "$out/$side.$n.txt"; done
+    for side in $sides; do "$side" >> "$out/$side.$n.txt"; done
 done
 
 # Both print the same lines in the same order: a name, a time, and how much work it was, which must be the same.

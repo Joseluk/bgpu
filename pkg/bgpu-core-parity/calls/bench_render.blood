@@ -1,13 +1,13 @@
 /// Times render passes and bundles: 100,000 draws, each with another pipeline, bind group and vertex buffer.
 namespace bgpu_core_parity.calls
 
-priv const DRAWS: u64 = 100_000
+const DRAWS: u64 = 100_000
 priv const DRAWN: str = "@group(0) @binding(0) var<uniform> u: vec4f; @vertex fn vs(@location(0) p: vec2f) -> @builtin(position) vec4f { return p.xyxy + u; } @fragment fn fs() -> @location(0) vec4f { return u; }"
 
 /// What the draws use.
 struct Scene { pipelines: Vec<bgpu_core.RenderPipelineId> = [], groups: Vec<bgpu_core.BindGroupId> = [], vertices: Vec<bgpu_core.BufferId> = [], target: Option<bgpu_core.TextureViewId> = .None }
 
-priv fn make_scene(d: bgpu_core.Device) -> Scene needs { bgpu_hal.Gpu, std.Log } {
+fn new_scene(d: bgpu_core.Device) -> Scene needs { bgpu_hal.Gpu, std.Log } {
     let out = Scene {}
     let module = d.create_shader_module(bgpu_core.ShaderModuleDescriptor { label: "" }, .Wgsl(DRAWN.clone()))
     let ty = bgpu_types.BindingType.Buffer { ty: .Uniform, has_dynamic_offset: false, min_binding_size: .None }
@@ -33,13 +33,13 @@ priv fn make_scene(d: bgpu_core.Device) -> Scene needs { bgpu_hal.Gpu, std.Log }
     out
 }
 
-priv fn begin_bench_pass(mut e: bgpu_core.CommandEncoder, target: bgpu_core.TextureViewId) -> bgpu_core.RenderPass {
+fn begin_bench_pass(mut e: bgpu_core.CommandEncoder, target: bgpu_core.TextureViewId) -> bgpu_core.RenderPass {
     let color = bgpu_core.RenderPassColorAttachment { view: target, load: .Clear(bgpu_types.Color { a: 1.0 }) }
     e.begin_render_pass(bgpu_core.RenderPassDescriptor { label: "", color_attachments: [.Some(color)] })
 }
 
-priv fn bench_render(d: bgpu_core.Device) -> str needs { bgpu_hal.Gpu, std.Log } {
-    let x = make_scene(d)
+fn bench_render(d: bgpu_core.Device) -> str needs { bgpu_hal.Gpu, std.Log } {
+    let x = new_scene(d)
     let .Some(target) = x.target else { return "" }
     let parts: Vec<u64> = Vec.filled(7, u64.MAX)
     for _ in 0..ROUNDS {

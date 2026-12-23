@@ -34,12 +34,18 @@ fn open_bench_with(asked: bgpu_types.DeviceDescriptor) -> Bench needs { bgpu_hal
 
 priv fn line(name: str, ns: u64, count: u64) -> str { "$name: ${ns / 1000000} ms, ${ns / count} ns each\n" }
 
-/// `only` is `render` for render passes alone, `rays` for ray tracing alone, or empty for all.
+/// `only` is `render` for render passes alone, `rays` for ray tracing alone, `threads` for what several threads do at once, or
+/// empty for all but the last.
 ///
 /// The figures, one on each line, each of the fastest of some rounds.
-pub fn run_bench_calls(only: str) -> str needs { bgpu_hal.Gpu, std.Log } fails { bgpu_types.RequestAdapterError, bgpu_core.RequestDeviceError } {
+pub fn run_bench_calls(only: str) -> str needs { bgpu_hal.Gpu, std.Log, std.tasks.Tasks } fails { bgpu_types.RequestAdapterError, bgpu_core.RequestDeviceError } {
     if only == "rays" { return bench_rays()? }
     let b = open_bench()?
+    if only == "threads" {
+        let out = bench_threads(b.device)
+        Bench.close(move b)
+        return out
+    }
     let out = ""
     if only.is_empty() {
         out.push(bench_resources(b.device))
@@ -48,7 +54,10 @@ pub fn run_bench_calls(only: str) -> str needs { bgpu_hal.Gpu, std.Log } fails {
     }
     out.push(bench_render(b.device))
     Bench.close(move b)
-    if only.is_empty() { out.push(bench_rays()?) }
+    if only.is_empty() {
+        out.push(bench_rays()?)
+        out.push(bench_textures()?)
+    }
     out
 }
 
