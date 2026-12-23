@@ -1,0 +1,150 @@
+/// Ray queries in compute shaders.
+namespace bgpu_gpu_tests
+
+fn ray_queries(mut t: Tests) needs { Test } {
+    if t.picks("ray_tracing::ray_query::basic", Params { features: bgpu_types.Features.EXPERIMENTAL_RAY_QUERY, limits: structure_limits(), failures: [on(METAL).flaky()] }) { query_the_triangle(t.c(), BASIC_QUERY) }
+    // A query can start again after it is over.
+    if t.picks("ray_tracing::ray_query::reinitialize", Params { features: bgpu_types.Features.EXPERIMENTAL_RAY_QUERY, limits: structure_limits(), failures: [on(METAL).flaky()] }) { query_the_triangle(t.c(), QUERY_AGAIN) }
+    // This one is not wgpu's.
+    if t.picks("ray_tracing::ray_query::fragment_sees_build", query_params()) { draw_what_was_just_built(t.c()) }
+    if t.picks("ray_tracing::shader::access_all_struct_members", query_params()) {
+        let c = t.c()
+        run_queries(c, "all_of_struct", c.device.create_buffer(size: 176, usage: bgpu_types.BufferUsages.STORAGE))
+    }
+    // The validation of the GPU sees what the shader does in the end.
+    let watched = query_params()
+    watched.instance_flags = bgpu_types.InstanceFlags.GPU_BASED_VALIDATION
+    if t.picks("ray_tracing::shader::prevent_invalid_ray_query_calls", move watched) {
+        let c = t.c()
+        // Not a number, and infinity.
+        run_queries(c, "invalid_usages", c.device.create_buffer_init(label: "invalid values buffer", contents: bgpu.bytes_of([0x7FC0_0000u32, 0x7F80_0000]), usage: bgpu_types.BufferUsages.STORAGE))
+    }
+}
+
+/// Requires that a shader finds all as it should be, which it says with a 1.
+priv fn query_the_triangle(c: Context, source: str) needs { Test } {
+    let r = Rays.new(c, 0, 0, Z_TRIANGLE)
+    r.built(c)
+    check_list(read_u32s(c, run_and_read(c, compute_pipeline(c, source, "main"), r.tlas, 4)), [1], "what the shader found")
+}
+
+priv fn run_queries(c: Context, entry_point: str, buffer: bgpu.Buffer) needs { Test } {
+    let r = Rays.new(c)
+    r.built(c)
+    let pipeline = compute_pipeline(c, RAY_QUERIES, entry_point)
+    run_once(c, pipeline, structure_and_buffer(c, c.device.get_bind_group_layout(pipeline, 0), r.tlas, buffer))
+}
+
+priv const DRAW_WHAT_IS_HIT: str = "
+enable wgpu_ray_query;
+
+@group(0) @binding(0) var acc_struct: acceleration_structure;
+
+@vertex
+fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+    return vec4f(f32(i / 2) * 4.0 - 1.0, f32(i & 1) * 4.0 - 1.0, 0.0, 1.0);
+}
+
+@fragment
+fn fs() -> @location(0) vec4f {
+    var rq: ray_query;
+    rayQueryInitialize(&rq, acc_struct, RayDesc(0u, 0xFFu, 0.001, 100.0, vec3f(0.0), vec3f(0.0, 0.0, 1.0)));
+    while rayQueryProceed(&rq) { rayQueryConfirmIntersection(&rq); }
+    return vec4f(f32(rayQueryGetCommittedIntersection(&rq).kind));
+}
+"
+
+/// The structures are built by the same command buffer that draws, and a hit makes all white.
+priv fn draw_what_was_just_built(c: Context) needs { Test } {
+    let r = Rays.new(c, 0, 0, Z_TRIANGLE)
+    let module = c.device.create_shader_module(source: .Wgsl(DRAW_WHAT_IS_HIT))
+    let pipeline = c.device.create_render_pipeline(vertex: .{ module: module }, fragment: .Some(.{ module: module, targets: [.Some(.{ format: .Rgba8Unorm })] }))
+    let target = c.device.create_texture(size: .{ width: 2, height: 2 }, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.COPY_SRC | bgpu_types.TextureUsages.RENDER_ATTACHMENT)
+    let readback = Readback.new(c, target)
+    let e = c.device.create_command_encoder()
+    r.build_both(mut e, r.instance())
+    let pass = e.begin_render_pass(color_attachments: [.Some(cleared(c.device.create_view(target)))])
+    pass.set_pipeline(pipeline)
+    pass.set_bind_group(0, structure_group(c, c.device.get_bind_group_layout(pipeline, 0), r.tlas))
+    pass.draw(0..3)
+    pass.end(mut e)
+    readback.copy_from(c, mut e, target)
+    submit(c, move e)
+    readback.expect(c, Vec.filled(16, 255u8))
+}
+
+priv const BASIC_QUERY: str = "
+enable wgpu_ray_query;
+
+@group(0) @binding(0)
+var acc_struct: acceleration_structure;
+
+@group(0) @binding(1)
+var<storage, read_write> out: u32;
+
+fn near(f: f32, desired: f32, max_delta: f32) -> bool {
+    let delta = f - desired;
+
+    return (delta >= -max_delta) && (delta <= max_delta);
+}
+
+@compute
+@workgroup_size(1)
+fn main() {
+    // First, test positive z which should hit.
+    var rq_1: ray_query;
+
+    rayQueryInitialize(&rq_1, acc_struct, RayDesc(0u, 0xFFu, 0.001, 100000.0, vec3f(0.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0)));
+    while rayQueryProceed(&rq_1) {
+        rayQueryConfirmIntersection(&rq_1);
+    }
+    let intersection_1 = rayQueryGetCommittedIntersection(&rq_1);
+    // Check that it hits a triangle and that the hit is roughly at one
+    // Note: at 1.0, the next valid f32 number is + 1e-7
+    let intersection_1_valid = intersection_1.kind == 1 && near(intersection_1.t, 1.0, 1.0e-5f);
+
+    // Then test negative z which should miss.
+    var rq_2: ray_query;
+
+    rayQueryInitialize(&rq_2, acc_struct, RayDesc(0u, 0xFFu, 0.001, 100000.0, vec3f(0.0, 0.0, 0.0), vec3f(0.0, 0.0, -1.0)));
+    while rayQueryProceed(&rq_2) {
+        rayQueryConfirmIntersection(&rq_2);
+    }
+    let intersection_2 = rayQueryGetCommittedIntersection(&rq_2);
+    let intersection_2_valid = intersection_2.kind == 0;
+
+    out = u32(intersection_1_valid && intersection_2_valid);
+}
+"
+
+priv const QUERY_AGAIN: str = "
+enable wgpu_ray_query;
+
+@group(0) @binding(0)
+var acc_struct: acceleration_structure;
+
+@group(0) @binding(1)
+var<storage, read_write> out: u32;
+
+@compute
+@workgroup_size(1)
+fn main() {
+    var rq: ray_query;
+
+    // First, trace negative z, which misses, so that the traversal finishes.
+    rayQueryInitialize(&rq, acc_struct, RayDesc(0u, 0xFFu, 0.001, 100000.0, vec3f(0.0, 0.0, 0.0), vec3f(0.0, 0.0, -1.0)));
+    while rayQueryProceed(&rq) {
+        rayQueryConfirmIntersection(&rq);
+    }
+    let miss_valid = rayQueryGetCommittedIntersection(&rq).kind == 0;
+
+    // Then trace positive z with the same query, which should hit.
+    rayQueryInitialize(&rq, acc_struct, RayDesc(0u, 0xFFu, 0.001, 100000.0, vec3f(0.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0)));
+    while rayQueryProceed(&rq) {
+        rayQueryConfirmIntersection(&rq);
+    }
+    let hit_valid = rayQueryGetCommittedIntersection(&rq).kind == 1;
+
+    out = u32(miss_valid && hit_valid);
+}
+"

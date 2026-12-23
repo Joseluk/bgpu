@@ -1,0 +1,252 @@
+/// Ray tracing pipelines and passes.
+namespace bgpu_gpu_tests
+
+fn ray_pipelines(mut t: Tests) needs { Test } {
+    if t.picks("ray_tracing::pipelines::pipeline_create_use", pipeline_params()) { use_pipeline(t.c()) }
+    if t.picks("ray_tracing::pipelines::ray_tracing_pass_no_feature", Params {}) {
+        let c = t.c()
+        let e = c.device.create_command_encoder()
+        let p = e.begin_ray_tracing_pass()
+        p.end(mut e)
+        let s = catch_errors(c)
+        let _ = e.finish()
+        expect_error(move s, c)
+    }
+    if t.picks("ray_tracing::pipelines::pipeline_output", pipeline_params()) { pipeline_output(t.c()) }
+    if t.picks("ray_tracing::pipelines::invocation_reorder_output", pipeline_params(bgpu_types.Features.EXPERIMENTAL_RAY_TRACING_INVOCATION_REORDER)) { reorder_output(t.c()) }
+    if t.picks("ray_tracing::pipelines::pipeline_swap", pipeline_params()) { swap_pipelines(t.c()) }
+    if t.picks("ray_tracing::pipelines::mismatched_intersection_types", pipeline_params()) { mismatched_intersections(t.c()) }
+    if t.picks("ray_tracing::pipelines::empty_pipeline_use", pipeline_params()) { use_without_intersections(t.c()) }
+    if t.picks("ray_tracing::pipelines::intersection_index_bounds", pipeline_params()) { intersection_out_of_bounds(t.c()) }
+    if t.picks("ray_tracing::pipelines::intersection_index_no_feature", Params { features: bgpu_types.Features.EXPERIMENTAL_RAY_QUERY, limits: structure_limits() }) { index_without_the_feature(t.c()) }
+}
+
+fn ray_pipeline_limits() -> bgpu_types.Limits { structure_limits().using_minimum_supported_ray_tracing_pipeline_values() }
+
+fn pipeline_params(more: bgpu_types.Features = bgpu_types.Features {}) -> Params { Params { features: bgpu_types.Features.EXPERIMENTAL_RAY_TRACING_PIPELINES.union(more), limits: ray_pipeline_limits() } }
+
+priv const TRACE_ONE: str = "
+enable wgpu_ray_tracing_pipeline;
+
+@group(0) @binding(0) var acc_struct: acceleration_structure;
+
+var<ray_payload> payload: u32;
+
+@ray_generation
+fn gen() {
+    traceRay(acc_struct, RayDesc(0u, 0xFFu, 0.001, 100.0, vec3f(0.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0)), &payload);
+}
+"
+
+/// A module with one shader of a stage, such as `miss`, which does `body` with its payload.
+fn hit_stage(c: Context, stage_: str, body: str = "") -> bgpu.RayTracingStage needs { Test } {
+    let source = "
+enable wgpu_ray_tracing_pipeline;
+
+var<incoming_ray_payload> payload: u32;
+
+@$stage_
+@incoming_payload(payload)
+fn main() { $body }
+"
+    bgpu.RayTracingStage { module: c.device.create_shader_module(label: "ray $stage_ shader", source: .Wgsl(source)) }
+}
+
+fn generation_stage(c: Context, source: str) -> bgpu.RayTracingStage needs { Test } {
+    bgpu.RayTracingStage { module: c.device.create_shader_module(label: "ray generation shader", source: .Wgsl(source.clone())) }
+}
+
+/// A pipeline that traces one ray, with this many intersections alike.
+priv fn tracing_pipeline(c: Context, intersections: u64, layout: Option<bgpu.PipelineLayout> = .None) -> bgpu.RayTracingPipeline needs { Test } {
+    let (closest, any) = (hit_stage(c, "closest_hit"), hit_stage(c, "any_hit"))
+    let all: Vec<bgpu.RayTracingIntersection> = []
+    for _ in 0..intersections { all.push(.Triangle { closest_hit: closest.clone(), any_hit: .Some(any.clone()) }) }
+    c.device.create_ray_tracing_pipeline(layout: layout, ray_generation: generation_stage(c, TRACE_ONE), miss: hit_stage(c, "miss"), intersections: move all)
+}
+
+priv fn trace(mut e: bgpu.CommandEncoder, pipeline: bgpu.RayTracingPipeline, group: bgpu.BindGroup, x: u32, y: u32, z: u32) needs { Test } {
+    let p = e.begin_ray_tracing_pass()
+    p.set_pipeline(pipeline)
+    p.set_bind_group(0, group)
+    p.trace_rays(x, y, z)
+    p.end(mut e)
+}
+
+priv fn use_pipeline(c: Context) needs { Test } {
+    let r = Rays.new(c)
+    r.built(c)
+    let pipeline = tracing_pipeline(c, 2)
+    let group = structure_group(c, c.device.get_bind_group_layout(pipeline, 0), r.tlas)
+    let instance = r.instance()
+
+    // With the first intersection, and then with the other.
+    let e = c.device.create_command_encoder()
+    trace(mut e, pipeline, group, 1, 1, 2)
+    instance.intersection_index = 1
+    build_top(mut e, r.tlas, .Some(instance))
+    trace(mut e, pipeline, group, 1, 1, 2)
+    submit(c, move e)
+
+    // There is no third.
+    let e2 = c.device.create_command_encoder()
+    instance.intersection_index = 2
+    build_top(mut e2, r.tlas, .Some(instance))
+    trace(mut e2, pipeline, group, 1, 1, 2)
+    let s = catch_errors(c)
+    submit(c, move e2)
+    expect_error(move s, c)
+
+    // Without instances there is nothing to look for.
+    let e3 = c.device.create_command_encoder()
+    build_top(mut e3, r.tlas, .None)
+    trace(mut e3, pipeline, group, 1, 1, 2)
+    submit(c, move e3)
+}
+
+priv fn pipeline_output(c: Context) needs { Test } {
+    let generation = generation_stage(c, "
+enable wgpu_ray_tracing_pipeline;
+
+var<ray_payload> payload: u32;
+
+@group(0) @binding(0)
+var<storage, read_write> out: u32;
+
+@ray_generation
+fn gen() {
+    out = 1;
+}
+")
+    let pipeline = c.device.create_ray_tracing_pipeline(ray_generation: move generation, miss: hit_stage(c, "miss"), intersections: [])
+    let out = c.device.create_buffer(size: 4, usage: bgpu_types.BufferUsages.COPY_SRC | bgpu_types.BufferUsages.STORAGE)
+    let copy = readable(c, 4)
+    let group = c.device.create_bind_group(label: "ray tracing pipeline bind group", layout: c.device.get_bind_group_layout(pipeline, 0), entries: [.{ binding: 0, resource: out.as_entire_binding() }])
+    let e = c.device.create_command_encoder()
+    trace(mut e, pipeline, group, 1, 1, 1)
+    e.copy_buffer_to_buffer(out, 0, copy, 0)
+    submit(c, move e)
+    check_list(read_u32s(c, copy), [1], "what the shader wrote")
+}
+
+priv const REORDER: str = "
+enable wgpu_ray_tracing_pipeline;
+enable wgpu_ray_tracing_invocation_reorder;
+
+var<ray_payload> payload: u32;
+
+@group(0) @binding(0) var acc_struct: acceleration_structure;
+@group(0) @binding(1) var<storage, read_write> out: array<u32, 2>;
+
+@ray_generation
+fn gen(@builtin(ray_invocation_id) id: vec3<u32>) {
+    var ho: hit_object;
+    payload = 0u;
+
+    let dir = select(vec3f(0.0, 0.0, -1.0), vec3f(0.0, 0.0, 1.0), id.x == 1u);
+    hitObjectTraceRay(&ho, acc_struct, RayDesc(0u, 0xFFu, 0.001, 100.0, vec3f(0.0, 0.0, 0.0), dir), &payload);
+    reorderThread(&ho);
+    hitObjectExecuteShader(&ho, &payload);
+
+    out[id.x] = payload + select(0u, 2u, hitObjectIsMiss(&ho)) + select(0u, 4u, hitObjectIsHit(&ho));
+}
+"
+
+/// The first ray goes away from the triangle, and the second into it.
+priv fn reorder_output(c: Context) needs { Test } {
+    let r = Rays.new(c, 0, 0, [-1.0, -1.0, 1.0, 1.0, -1.0, 1.0, 0.0, 1.0, 1.0])
+    r.built(c)
+    let pipeline = c.device.create_ray_tracing_pipeline(
+        ray_generation: generation_stage(c, REORDER), miss: hit_stage(c, "miss", "payload = 1u;"),
+        intersections: [.Triangle { closest_hit: hit_stage(c, "closest_hit", "payload = 8u;"), any_hit: .None }],
+    )
+    let out = c.device.create_buffer(size: 8, usage: bgpu_types.BufferUsages.COPY_SRC | bgpu_types.BufferUsages.STORAGE)
+    let copy = readable(c, 8)
+    let group = structure_and_buffer(c, c.device.get_bind_group_layout(pipeline, 0), r.tlas, out)
+    let e = c.device.create_command_encoder()
+    trace(mut e, pipeline, group, 2, 1, 1)
+    e.copy_buffer_to_buffer(out, 0, copy, 0)
+    submit(c, move e)
+    // 1 and 8 are from the shaders, 2 and 4 from what the hit object says.
+    check_list(read_u32s(c, copy), [3, 12], "what the shaders wrote")
+}
+
+/// What counts is the pipeline that traces, and not one that was set before.
+priv fn swap_pipelines(c: Context) needs { Test } {
+    let r = Rays.new(c)
+    r.built(c)
+    let layout = c.device.create_bind_group_layout(entries: [.{ binding: 0, visibility: bgpu_types.ShaderStages.RAY_GENERATION, ty: .AccelerationStructure { vertex_return: false } }])
+    let pipeline_layout = c.device.create_pipeline_layout(bind_group_layouts: [.Some(layout)])
+    let good = tracing_pipeline(c, 1, .Some(pipeline_layout))
+    let empty = c.device.create_ray_tracing_pipeline(layout: .Some(pipeline_layout), ray_generation: generation_stage(c, TRACE_ONE), miss: hit_stage(c, "miss"), intersections: [])
+    let group = structure_group(c, layout, r.tlas)
+    let e = c.device.create_command_encoder()
+    let p = e.begin_ray_tracing_pass()
+    p.set_pipeline(good)
+    p.set_pipeline(empty)
+    p.set_bind_group(0, group)
+    p.trace_rays(1, 1, 2)
+    p.end(mut e)
+    let s = catch_errors(c)
+    submit(c, move e)
+    expect_error(move s, c)
+}
+
+/// Boxes cannot be traced with intersections for triangles.
+priv fn mismatched_intersections(c: Context) needs { Test } {
+    let tlas = build_boxes(c, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    let pipeline = tracing_pipeline(c, 2)
+    let e = c.device.create_command_encoder()
+    trace(mut e, pipeline, structure_group(c, c.device.get_bind_group_layout(pipeline, 0), tlas), 1, 1, 1)
+    let s = catch_errors(c)
+    submit(c, move e)
+    expect_error(move s, c)
+}
+
+priv fn use_without_intersections(c: Context) needs { Test } {
+    let r = Rays.new(c)
+    r.built(c)
+    let pipeline = c.device.create_ray_tracing_pipeline(ray_generation: generation_stage(c, TRACE_ONE), miss: hit_stage(c, "miss"), intersections: [])
+    let e = c.device.create_command_encoder()
+    build_top(mut e, r.tlas, .None)
+    trace(mut e, pipeline, structure_group(c, c.device.get_bind_group_layout(pipeline, 0), r.tlas), 1, 1, 2)
+    submit(c, move e)
+}
+
+/// An instance with index 1 needs two intersections.
+priv fn intersection_out_of_bounds(c: Context) needs { Test } {
+    let r = Rays.new(c)
+    let instance = r.instance()
+    instance.intersection_index = 1
+    let builder = c.device.create_command_encoder()
+    r.build_both(mut builder, instance)
+    submit(c, move builder)
+
+    // All the shaders are in one module.
+    let source = TRACE_ONE.replace("var<ray_payload> payload: u32;", "var<ray_payload> payload: u32;\nvar<incoming_ray_payload> incoming: u32;")
+    let stage_ = generation_stage(c, "$source
+@closest_hit @incoming_payload(incoming) fn closest() {}
+@miss @incoming_payload(incoming) fn miss() {}
+")
+    for count in [2u64, 1] {
+        let all: Vec<bgpu.RayTracingIntersection> = []
+        for _ in 0..count { all.push(.Triangle { closest_hit: stage_.clone(), any_hit: .None }) }
+        let pipeline = c.device.create_ray_tracing_pipeline(ray_generation: stage_.clone(), miss: stage_.clone(), intersections: move all)
+        let e = c.device.create_command_encoder()
+        trace(mut e, pipeline, structure_group(c, c.device.get_bind_group_layout(pipeline, 0), r.tlas), 1, 1, 1)
+        let s = catch_errors(c)
+        submit(c, move e)
+        expect_error_if(count == 1, move s, c, "out of bounds of the length of the intersection array")
+    }
+}
+
+/// Ray queries have no intersections to choose from.
+priv fn index_without_the_feature(c: Context) needs { Test } {
+    let r = Rays.new(c)
+    let instance = r.instance()
+    instance.intersection_index = 1
+    let e = c.device.create_command_encoder()
+    r.build_both(mut e, instance)
+    let s = catch_errors(c)
+    submit(c, move e)
+    expect_error(move s, c, "EXPERIMENTAL_RAY_TRACING_PIPELINES")
+}

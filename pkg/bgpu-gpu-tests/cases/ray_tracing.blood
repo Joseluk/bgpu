@@ -1,0 +1,96 @@
+/// What the tests of rays share: a triangle, and a scene with an instance of it.
+namespace bgpu_gpu_tests
+
+fn ray_tracing(mut t: Tests) needs { Test } {
+    ray_builds(mut t)
+    ray_boxes(mut t)
+    ray_queries(mut t)
+    ray_pipelines(mut t)
+    ray_indirect(mut t)
+}
+
+fn structure_limits() -> bgpu_types.Limits { bgpu_types.Limits.defaults().using_minimum_supported_acceleration_structure_values() }
+
+/// What most of the tests need.
+fn query_params(more: bgpu_types.Features = bgpu_types.Features {}) -> Params {
+    Params { features: bgpu_types.Features.EXPERIMENTAL_RAY_QUERY.union(more), downlevel: bgpu_types.DownlevelFlags.COMPUTE_SHADERS, limits: structure_limits() }
+}
+
+const FAST: u8 = bgpu_types.AccelerationStructureFlags.PREFER_FAST_TRACE
+
+/// One triangle without indices.
+const ONE_TRIANGLE: bgpu_types.BlasTriangleGeometrySizeDescriptor = bgpu_types.BlasTriangleGeometrySizeDescriptor { vertex_format: .Float32x3, vertex_count: 3, index_format: .None, index_count: .None, flags: 0 }
+
+/// A triangle that has no area, and one that faces the origin from z = 1.
+const NOTHING: [f32; 9] = [0.0; 9]
+const Z_TRIANGLE: [f32; 9] = [1.0, 0.0, 1.0, -1.0, -1.0, 1.0, -1.0, 1.0, 1.0]
+
+/// A triangle, and room for an instance of it. Nothing is built yet.
+@derive(Copy) struct Rays { vertices: bgpu.Buffer, blas: bgpu.Blas, tlas: bgpu.Tlas }
+
+fn blas_input(c: Context, bytes: [u8]) -> bgpu.Buffer needs { Test } { c.device.create_buffer_init(contents: bytes, usage: bgpu_types.BufferUsages.BLAS_INPUT) }
+
+fn Rays.new(c: Context, blas_flags: u8 = 0, tlas_flags: u8 = 0, triangle: [f32; 9] = NOTHING) -> Rays needs { Test } {
+    Rays {
+        vertices: blas_input(c, bgpu.bytes_of(triangle)),
+        blas: c.device.create_blas(label: "BLAS", flags: FAST | blas_flags, sizes: .Triangles { descriptors: [ONE_TRIANGLE] }),
+        tlas: c.device.create_tlas(label: "TLAS", max_instances: 1, flags: FAST | tlas_flags),
+    }
+}
+
+fn Rays.instance(r: Rays) -> bgpu.TlasInstance { bgpu.TlasInstance { blas: r.blas } }
+
+fn Rays.build_blas(r: Rays, mut e: bgpu.CommandEncoder) { build_triangle(mut e, r.blas, r.vertices) }
+fn Rays.build_tlas(r: Rays, mut e: bgpu.CommandEncoder) { build_top(mut e, r.tlas, .Some(r.instance())) }
+
+/// Both in one call, whatever the instance.
+fn Rays.build_both(r: Rays, mut e: bgpu.CommandEncoder, instance: bgpu.TlasInstance) {
+    let geometry = bgpu.BlasTriangleGeometry { size: ONE_TRIANGLE, vertex_buffer: r.vertices, vertex_stride: 12 }
+    e.build_acceleration_structures([.{ blas: r.blas, geometry: .Triangles([geometry]) }], [.{ tlas: r.tlas, instances: [Option.Some(instance)] }])
+}
+
+/// Builds both, and has it done.
+fn Rays.built(r: Rays, c: Context) needs { Test } {
+    let e = c.device.create_command_encoder()
+    r.build_both(mut e, r.instance())
+    submit(c, move e)
+}
+
+fn build_triangle(mut e: bgpu.CommandEncoder, blas: bgpu.Blas, vertices: bgpu.Buffer) {
+    let geometry = bgpu.BlasTriangleGeometry { size: ONE_TRIANGLE, vertex_buffer: vertices, vertex_stride: 12 }
+    e.build_acceleration_structures([.{ blas: blas, geometry: .Triangles([geometry]) }], [])
+}
+
+fn build_top(mut e: bgpu.CommandEncoder, tlas: bgpu.Tlas, instance: Option<bgpu.TlasInstance>) { e.build_acceleration_structures([], [.{ tlas: tlas, instances: [instance] }]) }
+
+fn structure_group(c: Context, layout: bgpu.BindGroupLayout, tlas: bgpu.Tlas) -> bgpu.BindGroup needs { Test } {
+    c.device.create_bind_group(layout: layout, entries: [.{ binding: 0, resource: tlas.as_binding() }])
+}
+
+/// A group with a structure, and the buffer after it.
+fn structure_and_buffer(c: Context, layout: bgpu.BindGroupLayout, tlas: bgpu.Tlas, buffer: bgpu.Buffer) -> bgpu.BindGroup needs { Test } {
+    c.device.create_bind_group(layout: layout, entries: [.{ binding: 0, resource: tlas.as_binding() }, .{ binding: 1, resource: buffer.as_entire_binding() }])
+}
+
+/// Runs a compute shader once.
+fn run_once(c: Context, pipeline: bgpu.ComputePipeline, group: bgpu.BindGroup) needs { Test } {
+    let e = c.device.create_command_encoder()
+    let p = e.begin_compute_pass()
+    dispatch(mut p, pipeline, group)
+    p.end(mut e)
+    submit(c, move e)
+}
+
+/// Runs a compute shader that writes to the buffer at binding 1, and reads what it wrote.
+fn run_and_read(c: Context, pipeline: bgpu.ComputePipeline, tlas: bgpu.Tlas, size: u64) -> bgpu.Buffer needs { Test } {
+    let out = c.device.create_buffer(size: size, usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)
+    let copy = readable(c, size)
+    let group = structure_and_buffer(c, c.device.get_bind_group_layout(pipeline, 0), tlas, out)
+    let e = c.device.create_command_encoder()
+    let p = e.begin_compute_pass()
+    dispatch(mut p, pipeline, group)
+    p.end(mut e)
+    e.copy_buffer_to_buffer(out, 0, copy, 0)
+    submit(c, move e)
+    copy
+}

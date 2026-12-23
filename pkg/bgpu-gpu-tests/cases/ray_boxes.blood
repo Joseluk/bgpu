@@ -1,0 +1,81 @@
+/// Structures of boxes, and what a ray query does with them.
+namespace bgpu_gpu_tests
+
+fn ray_boxes(mut t: Tests) needs { Test } {
+    if t.picks("ray_tracing::as_aabb::aabb_blas_build_and_trace", query_params()) {
+        let c = t.c()
+        let tlas = build_boxes(c, [-1.0, -1.0, 2.0, 1.0, 1.0, 4.0])
+        let out = c.device.create_buffer(size: 176, usage: bgpu_types.BufferUsages.STORAGE)
+        let pipeline = compute_pipeline(c, RAY_QUERIES, "all_of_struct")
+        run_once(c, pipeline, structure_and_buffer(c, c.device.get_bind_group_layout(pipeline, 0), tlas, out))
+    }
+    let opaque = bgpu_types.AccelerationStructureGeometryFlags.OPAQUE
+    let once = bgpu_types.AccelerationStructureGeometryFlags.NO_DUPLICATE_ANY_HIT_INVOCATION
+    // The offset has to be a multiple of 8.
+    if t.picks("ray_tracing::as_aabb::aabb_unaligned_primitive_offset", query_params()) { refuse_boxes(t.c(), BadBoxes { bytes: 28, offset: 4 }) }
+    // And so has the stride, which is no less than a box.
+    if t.picks("ray_tracing::as_aabb::aabb_invalid_stride", query_params()) { refuse_boxes(t.c(), BadBoxes { stride: 25 }) }
+    if t.picks("ray_tracing::as_aabb::aabb_geometry_kind_mismatch", query_params()) { mix_kinds(t.c()) }
+    if t.picks("ray_tracing::as_aabb::aabb_insufficient_buffer", query_params()) { refuse_boxes(t.c(), BadBoxes { bytes: 16 }) }
+    if t.picks("ray_tracing::as_aabb::aabb_primitive_count_exceeds_creation", query_params()) { refuse_boxes(t.c(), BadBoxes { bytes: 48, count: 2 }) }
+    if t.picks("ray_tracing::as_aabb::aabb_flags_mismatch", query_params()) { refuse_boxes(t.c(), BadBoxes { made_flags: opaque, flags: once }) }
+
+    if t.picks("ray_tracing::current_t_max::current_t_max_tracks_generated_hit", query_params()) {
+        // Before the hit, after it, after one further away, after the query, and how many boxes there were.
+        check_list(trace_boxes(t.c(), [-1.0, -1.0, 2.0, 1.0, 1.0, 4.0], "single_hit"), [100.0, 3.0, 3.0, 3.0, 1.0], "what the shader saw")
+    }
+    if t.picks("ray_tracing::current_t_max::current_t_max_keeps_nearest_of_two_hits", query_params()) {
+        // Before the first hit, after the query, and how many boxes there were.
+        check_list(trace_boxes(t.c(), [-1.0, -1.0, 2.0, 1.0, 1.0, 4.0, -1.0, -1.0, 6.0, 1.0, 1.0, 8.0], "nearest_of_two")[0..3], [100.0, 2.0, 2.0], "what the shader saw")
+    }
+}
+
+priv fn box_size(count: u32, flags: u8 = 0) -> bgpu_types.BlasAABBGeometrySizeDescriptor { bgpu_types.BlasAABBGeometrySizeDescriptor { primitive_count: count, flags } }
+
+/// Builds a structure of boxes, each of its least corner and its greatest, and one with an instance of it.
+fn build_boxes(c: Context, corners: [f32]) -> bgpu.Tlas needs { Test } {
+    let size = box_size((corners.len() / 6).to_u32())
+    let boxes = blas_input(c, bgpu.bytes_of(corners))
+    let blas = c.device.create_blas(label: "AABB BLAS", flags: FAST, sizes: .AABBs { descriptors: [size] })
+    let tlas = c.device.create_tlas(label: "TLAS", max_instances: 1, flags: FAST)
+    let e = c.device.create_command_encoder("build")
+    e.build_acceleration_structures([.{ blas: blas, geometry: .Aabbs([.{ size: size, aabb_buffer: boxes }]) }], [.{ tlas: tlas, instances: [Option.Some(.{ blas: blas })] }])
+    submit(c, move e)
+    tlas
+}
+
+/// A build of boxes with something wrong. What is not said is right for one box.
+@derive(Copy) struct BadBoxes { bytes: u64 = 24, stride: u64 = 24, offset: u32 = 0, count: u32 = 1, made_flags: u8 = 0, flags: u8 = 0 }
+
+priv fn refuse_boxes(c: Context, b: BadBoxes) needs { Test } {
+    let boxes = c.device.create_buffer(size: b.bytes, usage: bgpu_types.BufferUsages.BLAS_INPUT)
+    let blas = c.device.create_blas(label: "BLAS", flags: FAST, sizes: .AABBs { descriptors: [box_size(1, b.made_flags)] })
+    let e = c.device.create_command_encoder()
+    e.build_acceleration_structures([.{ blas: blas, geometry: .Aabbs([.{ size: box_size(b.count, b.flags), stride: b.stride, aabb_buffer: boxes, primitive_offset: b.offset }]) }], [])
+    let s = catch_errors(c)
+    let _ = e.finish()
+    expect_error(move s, c)
+}
+
+/// A structure takes what it was made for.
+priv fn mix_kinds(c: Context) needs { Test } {
+    let r = Rays.new(c)
+    let of_boxes = c.device.create_blas(label: "AABB BLAS", flags: FAST, sizes: .AABBs { descriptors: [box_size(1)] })
+    let e = c.device.create_command_encoder()
+    build_triangle(mut e, of_boxes, r.vertices)
+    let s = catch_errors(c)
+    let _ = e.finish()
+    expect_error(move s, c)
+
+    let boxes = c.device.create_buffer(size: 24, usage: bgpu_types.BufferUsages.BLAS_INPUT)
+    let e2 = c.device.create_command_encoder()
+    e2.build_acceleration_structures([.{ blas: r.blas, geometry: .Aabbs([.{ size: box_size(1), aabb_buffer: boxes }]) }], [])
+    let s2 = catch_errors(c)
+    let _ = e2.finish()
+    expect_error(move s2, c)
+}
+
+priv fn trace_boxes(c: Context, corners: [f32], entry_point: str) -> Vec<f32> needs { Test } {
+    let tlas = build_boxes(c, corners)
+    read_f32s(c, run_and_read(c, compute_pipeline(c, CURRENT_T_MAX, entry_point), tlas, 20))
+}

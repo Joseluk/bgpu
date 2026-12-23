@@ -11,6 +11,7 @@ fn all_tests(mut t: Tests) needs { Test } {
     multiview(mut t)
     occlusion_query(mut t)
     pass_ops(mut t)
+    ray_tracing(mut t)
     regression(mut t)
     regression_shaders(mut t)
     render_pass_ownership(mut t)

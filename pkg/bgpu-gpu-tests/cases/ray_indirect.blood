@@ -1,0 +1,139 @@
+/// Tracing rays by the numbers in a buffer, which are checked on the GPU.
+namespace bgpu_gpu_tests
+
+fn ray_indirect(mut t: Tests) needs { Test } {
+    if t.picks("ray_tracing::trace_rays_indirect::trace_rays_indirect", ray_indirect_params(true)) {
+        // Those of 65536 are within the limit of each number, but multiplied they are not in 32 bits.
+        let counts = trace_indirect(t.c(), [[2, 3, 1], [0, 5, 5], [1, 1, 1], [65536, 65536, 1], [65536, 65536, 16], [4, 4, 4]])
+        // The last has one more, of a call that is not indirect.
+        check_list(counts, [6, 0, 1, 0, 0, 65], "how many rays there were")
+    }
+    let low = ray_indirect_params(true)
+    // At most 8 by 8 by 8.
+    low.limits.max_compute_workgroup_size_x = 4
+    low.limits.max_compute_workgroup_size_y = 4
+    low.limits.max_compute_workgroup_size_z = 4
+    low.limits.max_compute_invocations_per_workgroup = 64
+    low.limits.max_compute_workgroups_per_dimension = 2
+    low.limits.max_ray_dispatch_count = 100
+    if t.picks("ray_tracing::trace_rays_indirect::trace_rays_indirect_discard", move low) {
+        let counts = trace_indirect(t.c(), [[8, 8, 1], [9, 1, 1], [1, 9, 1], [1, 1, 9], [5, 5, 4], [8, 8, 2], [8, 8, 8], [1, 1, 1]])
+        check_list(counts, [64, 0, 0, 0, 100, 0, 0, 2], "how many rays there were")
+    }
+    if t.picks("ray_tracing::trace_rays_indirect::trace_rays_indirect_no_validation", ray_indirect_params(false)) { check_list(trace_indirect(t.c(), [[2, 3, 1], [3, 1, 2]]), [6, 7], "how many rays there were") }
+    let with_immediates = ray_indirect_params(true)
+    with_immediates.features = with_immediates.features.union(bgpu_types.Features.IMMEDIATES)
+    with_immediates.limits.max_immediate_size = 4
+    if t.picks("ray_tracing::trace_rays_indirect::trace_rays_indirect_state_restore", move with_immediates) { restore_state(t.c()) }
+    if t.picks("ray_tracing::trace_rays_indirect::trace_rays_indirect_uninitialized", ray_indirect_params(false)) {
+        let c = t.c()
+        let sizes = c.device.create_buffer(label: "indirect buffer", size: 12, usage: bgpu_types.BufferUsages.INDIRECT)
+        check_list(trace_and_count(c, c.device.create_command_encoder(), sizes, [0]), [1], "how many rays there were")
+    }
+}
+
+priv fn ray_indirect_params(is_checked: bool) -> Params {
+    let flag = bgpu_types.InstanceFlags.VALIDATION_INDIRECT_CALL
+    let p = pipeline_params(bgpu_types.Features.EXPERIMENTAL_RAY_TRACING_PIPELINES_INDIRECT)
+    if is_checked { p.instance_flags = flag } else { p.no_instance_flags = flag }
+    p
+}
+
+/// A pipeline that adds something to a counter for each ray.
+priv fn counting_pipeline(c: Context, amount: str, declaration: str = "", layout: Option<bgpu.PipelineLayout> = .None) -> bgpu.RayTracingPipeline needs { Test } {
+    let generation = generation_stage(c, "
+enable wgpu_ray_tracing_pipeline;
+
+var<ray_payload> payload: u32;
+$declaration
+
+@group(0) @binding(0)
+var<storage, read_write> count: atomic<u32>;
+
+@ray_generation
+fn gen() {
+    atomicAdd(&count, $amount);
+}
+")
+    c.device.create_ray_tracing_pipeline(layout: layout, ray_generation: move generation, miss: hit_stage(c, "miss"), intersections: [])
+}
+
+/// Traces once for each of `sizes`. How many rays there were of each.
+priv fn trace_indirect(c: Context, sizes: [[u32; 3]]) -> Vec<u32> needs { Test } {
+    // The check binds 256 bytes from a multiple of 256, but no further than fits. With this stride some of the numbers
+    // are at the start of the buffer, some after it, and some at the end.
+    let offsets: Vec<u64> = [4 + 200 * i for i in 0..sizes.len()]
+    let words: Vec<u32> = [0u32 for _ in 0..(offsets[offsets.len() - 1] + 12) / 4]
+    for i in 0..sizes.len() { for k in 0..3 { words[offsets[i] / 4 + k] = sizes[i][k] } }
+    let e = c.device.create_command_encoder()
+    let buffer = written_on_the_gpu(c, mut e, words)
+    trace_and_count(c, move e, buffer, offsets)
+}
+
+/// An indirect buffer that `e` copies something to, which tracing has to wait for.
+priv fn written_on_the_gpu(c: Context, mut e: bgpu.CommandEncoder, words: [u32]) -> bgpu.Buffer needs { Test } {
+    let source = c.device.create_buffer_init(label: "indirect staging buffer", contents: bgpu.bytes_of(words), usage: bgpu_types.BufferUsages.COPY_SRC)
+    let out = c.device.create_buffer(label: "indirect buffer", size: source.size(), usage: bgpu_types.BufferUsages.INDIRECT | bgpu_types.BufferUsages.COPY_DST)
+    e.copy_buffer_to_buffer(source, 0, out, 0)
+    out
+}
+
+/// How far apart counters are, so that each can be bound.
+priv fn counter_stride(c: Context) -> u64 { c.device.limits().min_storage_buffer_offset_alignment.to_u64() }
+
+priv fn new_counters(c: Context, count: u64) -> bgpu.Buffer needs { Test } {
+    c.device.create_buffer(label: "counters", size: counter_stride(c) * count, usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)
+}
+
+/// Copies the counters, submits, and reads them.
+priv fn read_counters(c: Context, move e: bgpu.CommandEncoder, counters: bgpu.Buffer) -> Vec<u32> needs { Test } {
+    let copy = readable(c, counters.size())
+    e.copy_buffer_to_buffer(counters, 0, copy, 0)
+    submit(c, move e)
+    let words = read_u32s(c, copy)
+    let stride = counter_stride(c)
+    [words[i * stride / 4] for i in 0..counters.size() / stride]
+}
+
+/// Traces by the numbers at each offset, each time with a counter of its own, and one ray more with the last.
+priv fn trace_and_count(c: Context, move e: bgpu.CommandEncoder, sizes: bgpu.Buffer, offsets: [u64]) -> Vec<u32> needs { Test } {
+    let pipeline = counting_pipeline(c, "1u")
+    let counters = new_counters(c, offsets.len())
+    let layout = c.device.get_bind_group_layout(pipeline, 0)
+    let groups: Vec<bgpu.BindGroup> = []
+    for i in 0..offsets.len() { groups.push(c.device.create_bind_group(layout: layout, entries: [.{ binding: 0, resource: .Buffer(.{ buffer: counters, offset: counter_stride(c) * i, size: .Some(4) }) }])) }
+    let p = e.begin_ray_tracing_pass("indirect pass")
+    p.push_debug_group("indirect trace rays")
+    p.set_pipeline(pipeline)
+    for i in 0..offsets.len() {
+        p.set_bind_group(0, groups[i])
+        p.trace_rays_indirect(sizes, offsets[i])
+    }
+    p.trace_rays(1, 1, 1)
+    p.pop_debug_group()
+    p.end(mut e)
+    read_counters(c, move e, counters)
+}
+
+/// The check before each call leaves the pipeline, the groups with their offsets and the immediates as they were.
+priv fn restore_state(c: Context) needs { Test } {
+    let ty: bgpu_types.BindingType = .Buffer { ty: .Storage { read_only: false }, has_dynamic_offset: true, min_binding_size: .Some(4) }
+    let layout = c.device.create_bind_group_layout(entries: [.{ binding: 0, visibility: bgpu_types.ShaderStages.RAY_GENERATION, ty: ty }])
+    let pipeline = counting_pipeline(c, "amount", "var<immediate> amount: u32;", .Some(c.device.create_pipeline_layout(bind_group_layouts: [.Some(layout)], immediate_size: 4)))
+    let counters = new_counters(c, 2)
+    let group = c.device.create_bind_group(layout: layout, entries: [.{ binding: 0, resource: .Buffer(.{ buffer: counters, size: .Some(4) }) }])
+    let e = c.device.create_command_encoder()
+    let sizes = written_on_the_gpu(c, mut e, [1, 1, 1])
+    let p = e.begin_ray_tracing_pass()
+    p.set_pipeline(pipeline)
+    p.set_immediates(0, bgpu.bytes_of([3u32]))
+    p.set_bind_group(0, group, [0])
+    p.trace_rays_indirect(sizes)
+    p.trace_rays_indirect(sizes)
+    p.set_bind_group(0, group, [counter_stride(c).to_u32()])
+    p.trace_rays_indirect(sizes)
+    p.trace_rays_indirect(sizes)
+    p.trace_rays(1, 1, 1)
+    p.end(mut e)
+    check_list(read_counters(c, move e, counters), [6, 9], "what was counted")
+}
