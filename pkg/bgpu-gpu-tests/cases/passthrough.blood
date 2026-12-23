@@ -9,7 +9,7 @@ fn passthrough(mut t: Tests) needs { Test } {
     if t.picks("passthrough::glsl_passthrough_shader", only_on(params.clone(), GL)) { pass_through(t.c(), .{ glsl: .Some(glsl(t.c(), PASS_GLSL_VERTEX)) }, .{ glsl: .Some(glsl(t.c(), PASS_GLSL_FRAGMENT)) }, true) }
     if t.picks("passthrough::metal_passthrough_shader", only_on(params.clone(), METAL)) { pass_through(t.c(), .{ msl: .Some(PASS_MSL) }, .{ msl: .Some(PASS_MSL) }, true) }
     if t.picks("passthrough::all_passthrough_shaders_binary", params.clone()) {
-        let both = bgpu_types.CreateShaderModuleDescriptorPassthrough { spirv: .Some(pass_words()), wgsl: .Some(PASS_WGSL) }
+        let both = bgpu_types.CreateShaderModuleDescriptorPassthrough { spirv: .Some(pass_words()), metallib: .Some(from_hex(PASS_METALLIB)), wgsl: .Some(PASS_WGSL) }
         let fragment = both.clone()
         both.dxil = .Some(from_hex(PASS_DXIL_VERTEX))
         both.glsl = .Some(glsl(t.c(), PASS_GLSL_VERTEX))
