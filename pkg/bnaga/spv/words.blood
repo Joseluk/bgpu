@@ -4,16 +4,24 @@ namespace bnaga.spv
 @inline
 priv fn add(mut out: Vec<u32>, words: [u32]) { for x in words { out.push(x) } }
 
+/// The first word of an instruction of `len` words. Traps, as naga panics, on one too long for the
+/// length to fit, which would make the module unreadable.
+@inline
+priv fn first_word(op: u32, len: u64) -> u32 {
+    assert len <= 0xFFFF
+    len.to_u32() << 16 | op
+}
+
 /// Appends an instruction. Its first word is its length and `op`.
 @inline
 priv fn put(mut out: Vec<u32>, op: u32, words: [u32]) {
-    out.push((words.len().to_u32() + 1) << 16 | op)
+    out.push(first_word(op, words.len() + 1))
     add(mut out, words)
 }
 
 /// Appends an instruction whose operands are `head`, then `tail`.
 priv fn put2(mut out: Vec<u32>, op: u32, head: [u32], tail: [u32]) {
-    out.push((head.len() + tail.len()).to_u32() + 1 << 16 | op)
+    out.push(first_word(op, head.len() + tail.len() + 1))
     add(mut out, head)
     add(mut out, tail)
 }
@@ -25,7 +33,7 @@ priv fn put_text(mut out: Vec<u32>, op: u32, head: [u32], text: str, tail: [u32]
     add(mut out, head)
     put_bytes(mut out, text)
     add(mut out, tail)
-    out[at] = (out.len() - at).to_u32() << 16 | op
+    out[at] = first_word(op, out.len() - at)
 }
 
 /// Four bytes to a word, ending in at least one zero. A zero inside becomes a question mark.
