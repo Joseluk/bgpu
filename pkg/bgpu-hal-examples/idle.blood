@@ -1,0 +1,48 @@
+/// OpenGL whose draws and bindings do nothing, to time what the back end does by itself.
+namespace bgpu_hal_examples
+
+@c_fn("bgpu_hal_examples_nothing")
+pub fn nothing() {}
+
+/// What a draw and a bind group need.
+priv const IDLE: [str; 3] = ["glDrawArraysInstancedBaseInstance", "glDrawArraysInstanced", "glBindBufferRange"]
+
+/// Finds the functions of the current context.
+@derive(Copy) priv struct Finder { library: bgpu_gl.DynamicLibrary, wgl: bgpu_gl.Wgl, egl: bgpu_gl.Egl }
+
+priv fn Finder.new() -> Option<Finder> needs { bgpu_hal.Gpu } {
+    let library = bgpu_gl.DynamicLibrary.open(if std.os.target() is std.os.Os.Windows { "opengl32.dll" } else { "libEGL.so.1" })?
+    .Some(Finder {
+        library, wgl: bgpu_gl.Wgl.load(|name: std.ffi.CStr| -> u64 { library.symbol(name) }), egl: bgpu_gl.Egl.load(|name: std.ffi.CStr| -> u64 { library.symbol(name) }),
+    })
+}
+
+priv fn Finder.find(f: Finder, name: std.ffi.CStr) -> u64 needs { bgpu_hal.Gpu, Unix } {
+    let text = name.to_str() ?? ""
+    for idle in IDLE { if idle == text { return Unix.nothing_symbol().raw() } }
+    let own = bgpu_gl.CStrPtr.of(name)
+    let found = if std.os.target() is std.os.Os.Windows { f.wgl.get_proc_address(own).addr } else { f.egl.get_proc_address(own).addr }
+    if found == 0 { f.library.symbol(name) } else { found }
+}
+
+/// How long `submit` takes on such a context, without and with bind groups. It borrows the context of `s`, whose back end must
+/// be that of OpenGL.
+pub fn walk(s: Session, wgsl: str, count: u32, rounds: u64) -> (u64, u64) needs { bgpu_hal.Gpu, std.Log, std.sys.Clock, Unix } fails { Failed } {
+    let result = bgpu_hal.gles.with_context(s.device, |_gl: bgpu_gl.Gl| -> Result<(u64, u64), Failed> { try { (idle_submit(wgsl, count, rounds, false)?, idle_submit(wgsl, count, rounds, true)?) } })
+    let .Some(r) = move result else { fail .NoAdapter }
+    (move r)?
+}
+
+priv fn idle_submit(wgsl: str, count: u32, rounds: u64, rebinds: bool) -> u64 needs { bgpu_hal.Gpu, std.Log, std.sys.Clock, Unix } fails { Failed } {
+    let f = Finder.new() ?? fail .NoAdapter
+    let .Some(x) = bgpu_hal.gles.new_external(|name: std.ffi.CStr| -> u64 { f.find(name) }, bgpu_types.GlBackendOptions {}) else { fail .NoAdapter }
+    let options = bgpu_types.BackendOptions { noop: bgpu_types.NoopBackendOptions { enable: true } }
+    // The session closes its instance, and this adapter has none.
+    let none = try { bgpu_hal.Instance.init(.Noop, instance_desc(options, false))? } catch { bgpu_hal.InstanceError { message } => fail .Instance(message) }
+    let opened = try { x.adapter.open(x.features, x.capabilities.limits, .MemoryUsage, 0)? } catch { e => fail .Device(e) }
+    let s = Session.over(move none, x.adapter.clone(), x.features, 0, move opened)?
+    let time = try submit(mut s, wgsl, count, rounds, rebinds)
+    Session.close(move s)
+    bgpu_hal.gles.close_external(x.adapter)
+    (move time)?
+}

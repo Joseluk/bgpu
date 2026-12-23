@@ -31,3 +31,9 @@ fn take_at<T: std.Copy>(mut v: Vec<T>, at: u64) {
 }
 
 fn Slab.len<T>(s: Slab<T>) -> u64 { s.items.len() - s.free.len() }
+
+/// What is at `at`, if it copies.
+fn Slab.at<T: std.Copy>(s: Slab<T>, at: u32) -> Option<T> { if at == 0 || at.to_u64() > s.items.len() { .None } else { s.items.get_cloned(at.to_u64() - 1) ?? .None } }
+
+/// Puts something else at `at`, which must have something.
+fn Slab.set<T: std.Copy>(mut s: Slab<T>, at: u32, x: T) { if at != 0 { s.items[at.to_u64() - 1] = .Some(x) } }

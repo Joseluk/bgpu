@@ -12,22 +12,33 @@ pub const IS_DX12: bool = matches!(
     wgt::Backend::Dx12
 );
 
+/// Not every context of OpenGL has coherent memory, and none needs it to read what is done.
+const IS_GL: bool = matches!(<crate::vk::Api as wgpu_hal::Api>::VARIANT, wgt::Backend::Gl);
+
 pub struct Session {
     pub encoder: vk::CommandEncoder,
     pub fence: vk::Fence,
     pub last: u64,
     pub queue: vk::Queue,
     pub device: vk::Device,
-    pub _instance: vk::Instance,
+    pub _instance: Option<vk::Instance>,
+    /// How many layers one pass can draw on.
+    pub views: u32,
 }
 
 impl Session {
     pub fn open() -> Self {
         let instance = crate::adapters::instance();
+        let exposed = unsafe { instance.enumerate_adapters(None, None) }
+            .swap_remove(crate::commands::adapter());
+        Self::over(Some(instance), exposed)
+    }
+
+    pub fn over(
+        instance: Option<vk::Instance>,
+        exposed: wgpu_hal::ExposedAdapter<vk::Api>,
+    ) -> Self {
         unsafe {
-            let exposed = instance
-                .enumerate_adapters(None, None)
-                .swap_remove(crate::commands::adapter());
             let limits = exposed.capabilities.limits.clone();
             let open = exposed
                 .adapter
@@ -48,6 +59,7 @@ impl Session {
                 queue: open.queue,
                 device: open.device,
                 _instance: instance,
+                views: limits.max_multiview_view_count,
             }
         }
     }
@@ -97,7 +109,11 @@ impl Session {
             label: Some(label),
             size,
             usage,
-            memory_flags: wgpu_hal::MemoryFlags::PREFER_COHERENT,
+            memory_flags: if IS_GL && usage.contains(wgt::BufferUses::MAP_READ) {
+                wgpu_hal::MemoryFlags::empty()
+            } else {
+                wgpu_hal::MemoryFlags::PREFER_COHERENT
+            },
         };
         unsafe { self.device.create_buffer(&desc).unwrap().0 }
     }
@@ -145,7 +161,7 @@ impl Session {
                     format,
                     usage,
                     memory_flags: wgpu_hal::MemoryFlags::empty(),
-                    texture_binding_view_dimension: None,
+                    texture_binding_view_dimension: Some(wgt::TextureViewDimension::D2),
                     view_formats: vec![],
                 })
                 .unwrap();

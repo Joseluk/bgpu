@@ -7,13 +7,17 @@ extern service Unix {
     @target(os: "linux") fn dlsym(library: u64, name: std.ffi.CStr) -> u64 = "dlsym"
     @indirect fn call(f: u64, a: u64) -> u64
     @indirect fn call2(f: u64, a: u64, b: u64) -> u64
-    @indirect fn resize(f: u64, display: u64, window: u64, w: u32, h: u32) -> i32
+    @indirect fn resize(f: u64, display: u64, window: u64, x: i32, y: i32, w: u32, h: u32) -> i32
+    @indirect fn get_image(f: u64, display: u64, window: u64, x: i32, y: i32, w: u32, h: u32, planes: u64, format: i32) -> u64
+    @indirect fn change_attributes(f: u64, display: u64, window: u64, which: u64, @ptr attributes: [u64]) -> i32
     @indirect fn sync(f: u64, display: u64, discard: i32) -> i32
     @indirect fn create_window(f: u64, display: u64, parent: u64, x: i32, y: i32, w: u32, h: u32, border_width: u32, border: u64, background: u64) -> u64
     @indirect fn marshal(f: u64, proxy: u64, opcode: u32, @ptr args: [u64], interface: u64) -> u64
     @indirect fn marshal_versioned(f: u64, proxy: u64, opcode: u32, @ptr args: [u64], interface: u64, version: u32) -> u64
     @indirect fn listen(f: u64, proxy: u64, @ptr mut functions: [u64], @ptr mut data: [u32]) -> i32
     @c_symbol("bgpu_hal_examples_global") fn global_symbol() -> std.ffi.CFn<fn(Option<std.ffi.MutPtr<u32>>, u64, u32, Option<std.ffi.Ptr<u8>>, u32)>
+    @c_symbol("bgpu_hal_examples_x_error") fn x_error_symbol() -> std.ffi.CFn<fn(u64, u64) -> i32>
+    @c_symbol("bgpu_hal_examples_nothing") fn nothing_symbol() -> std.ffi.CFn<fn()>
     @c_symbol("bgpu_hal_examples_gone") fn gone_symbol() -> std.ffi.CFn<fn(u64, u64, u32)>
 }
 
@@ -31,6 +35,10 @@ pub fn wayland_global(data: Option<std.ffi.MutPtr<u32>>, _registry: u64, name: u
 
 @c_fn("bgpu_hal_examples_gone")
 pub fn wayland_gone(_data: u64, _registry: u64, _name: u32) {}
+
+/// Without this Xlib ends the program when a window cannot be copied, as before it is on the screen.
+@c_fn("bgpu_hal_examples_x_error")
+pub fn x_error(_display: u64, _event: u64) -> i32 { 0 }
 
 /// A loaded library. Asking for a function it lacks stops the program: the example knows what it asks.
 @derive(Copy) struct Library { handle: u64 }
@@ -55,14 +63,42 @@ fn open_x11(width: u32, height: u32, with_xcb: bool) -> Option<Window> needs { U
     let .Some(x) = Library.open(c"libX11.so.6") else { return .None }
     let display = Unix.call(x.get(c"XOpenDisplay"), 0)
     if display == 0 { return .None }
+    let _ = Unix.call(x.get(c"XSetErrorHandler"), Unix.x_error_symbol().raw())
     let root = Unix.call(x.get(c"XDefaultRootWindow"), display)
     let id = Unix.create_window(x.get(c"XCreateSimpleWindow"), display, root, 80, 80, width, height, 0, 0, 0)
-    let _ = Unix.call2(x.get(c"XMapWindow"), display, id)
+    // No window manager moves it, waits to show it or puts others over it: what it shows can be read. This is the field
+    // `override_redirect` of `XSetWindowAttributes`, at byte 88.
+    let attributes: [u64; 14] = [0; 14]
+    attributes[11] = 1
+    let _ = Unix.change_attributes(x.get(c"XChangeWindowAttributes"), display, id, 1 << 9, attributes)
+    let _ = Unix.call2(x.get(c"XMapRaised"), display, id)
     let _ = Unix.sync(x.get(c"XSync"), display, 0)
     if !with_xcb { return .Some(Window { kind: .Xlib, id, display, library: x.handle, width, height }) }
     let .Some(bridge) = Library.open(c"libX11-xcb.so.1") else { return .None }
     let connection = Unix.call(bridge.get(c"XGetXCBConnection"), display)
     .Some(Window { kind: .Xcb, id, display, connection, library: x.handle, width, height })
+}
+
+/// What a window of X11 shows. `XImage` has the address of its texels at byte 16 and the bytes of a row at 44.
+fn Window.pixels_unix(w: Window) -> Vec<u8> needs { bgpu_hal.Gpu, Unix } {
+    if w.kind == WindowKind.Wayland { return [] }
+    let x = Library { handle: w.library }
+    let _ = Unix.sync(x.get(c"XSync"), w.display, 0)
+    let image = Unix.get_image(x.get(c"XGetImage"), w.display, w.id, 0, 0, w.width, w.height, u64.MAX, 2)
+    if image == 0 { return [] }
+    let words: Vec<u32> = Vec.filled(13, 0)
+    bgpu_vk.Ptr { addr: image }.download_u32(mut words)
+    let data = bgpu_vk.Ptr { addr: words[4].to_u64() | (words[5].to_u64() << 32) }
+    let pixels: Vec<u8> = []
+    let row: Vec<u8> = Vec.filled(w.width.to_u64() * 4, 0)
+    if words[12] == 32 {
+        for y in 0..w.height.to_u64() {
+            data.add(y * words[11].to_u64()).download_u8(mut row)
+            pixels.append_copy(row)
+        }
+    }
+    let _ = Unix.call(x.get(c"XDestroyImage"), image)
+    pixels
 }
 
 /// A surface of Wayland without a role: Vulkan can draw on it, and nobody sees it.
@@ -90,7 +126,8 @@ fn open_wayland(width: u32, height: u32) -> Option<Window> needs { Unix } {
 fn Window.resize_unix(mut w: Window, width: u32, height: u32) needs { Unix } {
     if w.kind is .Xlib | .Xcb {
         let x = Library { handle: w.library }
-        let _ = Unix.resize(x.get(c"XResizeWindow"), w.display, w.id, width, height)
+        // Also where it is: nobody can copy the part of a window that is not on the screen.
+        let _ = Unix.resize(x.get(c"XMoveResizeWindow"), w.display, w.id, 80, 80, width, height)
         let _ = Unix.sync(x.get(c"XSync"), w.display, 0)
     }
     w.width = width

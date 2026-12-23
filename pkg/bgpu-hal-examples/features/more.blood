@@ -1,0 +1,140 @@
+/// Vertex buffers by instance, immediates that outlive a pipeline, holes among the targets, blocks with room between their
+/// rows, and the faces of a cube.
+namespace bgpu_hal_examples.features
+
+/// Draws one pixel for each instance, from the third vertex on and with other first instances. The shader gives what the buffer
+/// has for the instance, which one it is, and an immediate that is set once for two pipelines.
+fn check_instances(mut s: bgpu_hal_examples.Session, mut t: Things) -> Vec<u32> needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
+    let x = t.texture(s, bgpu_hal.TextureDescriptor { size: bgpu_types.Extent3d { width: 64, height: 1, depth_or_array_layers: 1 }, format: .Rgba8Unorm, usage: TARGET | bgpu_types.TextureUses.COPY_SRC, view_formats: NO_FORMATS })?
+    let v = t.view_of(s, x, bgpu_hal.TextureViewDescriptor { format: .Rgba8Unorm, usage: TARGET })?
+    let out = t.buffer(s, 256, READ_BACK)?
+    // Two vertices that would spoil the drawing, and then a triangle over one pixel.
+    let numbers: [f32; 10] = [9.0, 9.0, -9.0, 9.0, 0.0, -1.0, 1.5, -1.0, 0.0, 3.0]
+    let words: Vec<u32> = [n.to_bits() for n in numbers]
+    let corners = t.filled(s, words, bgpu_types.BufferUses.VERTEX)?
+    let tags = t.filled(s, [10, 20, 30, 40, 50, 60, 70, 80], bgpu_types.BufferUses.VERTEX)?
+    let indices = t.filled(s, [7, 0, 1, 2], bgpu_types.BufferUses.INDEX)?
+    let (layout, _) = t.bind(s, bgpu_types.ShaderStages.VERTEX | bgpu_types.ShaderStages.FRAGMENT, [], Resources {}, 8)?
+    let corner: [bgpu_types.VertexAttribute; 1] = [bgpu_types.VertexAttribute { format: .Float32x2, offset: 0, shader_location: 0 }]
+    let tag: [bgpu_types.VertexAttribute; 1] = [bgpu_types.VertexAttribute { format: .Uint32, offset: 0, shader_location: 1 }]
+    let buffers: [Option<bgpu_hal.VertexBufferLayout>; 2] = [
+        .Some(bgpu_hal.VertexBufferLayout { array_stride: 8, attributes: corner }), .Some(bgpu_hal.VertexBufferLayout { array_stride: 4, step_mode: .Instance, attributes: tag }),
+    ]
+    let targets: [Option<bgpu_types.ColorTargetState>; 1] = [.Some(bgpu_types.ColorTargetState { format: .Rgba8Unorm })]
+    let wgsl = "
+        var<immediate> add: vec2<f32>;
+        struct Out { @builtin(position) at: vec4<f32>, @location(0) @interpolate(flat) seen: vec2<u32> }
+        @vertex fn vs_main(@location(0) corner: vec2<f32>, @location(1) tag: u32, @builtin(instance_index) n: u32) -> Out {
+            return Out(vec4((f32(n) + corner.x) / 32.0 - 1.0 + add.x, corner.y, 0.0, 1.0), vec2(tag, n));
+        }
+        @fragment fn fs_main(o: Out) -> @location(0) vec4<f32> { return vec4(f32(o.seen.x) / 255.0, f32(o.seen.y) / 255.0, add.y, "
+    let p = t.render_to(s, "${wgsl}1.0); }", layout, buffers, targets)?
+    let q = t.render_to(s, "${wgsl}0.0); }", layout, buffers, targets)?
+    s.begin("instances")?
+    s.change(x, UNTOUCHED, TARGET)
+    color_pass(mut s, bgpu_hal_examples.whole_target(v, bgpu_types.Color {}), 64, 1, 1, .None)?
+    s.encoder.set_render_pipeline(p)
+    s.encoder.set_immediates(layout, 0, [0.0f32.to_bits(), 1.0f32.to_bits()])
+    s.encoder.set_vertex_buffer(0, bgpu_hal.BufferBinding { buffer: corners, size: 40 })
+    s.encoder.set_vertex_buffer(1, bgpu_hal.BufferBinding { buffer: tags, size: 32 })
+    s.encoder.draw(2, 3, 2, 2)
+    s.encoder.set_index_buffer(bgpu_hal.BufferBinding { buffer: indices, size: 16 }, .Uint32)
+    s.encoder.draw_indexed(1, 3, 2, 5, 1)
+    s.encoder.set_render_pipeline(q)
+    s.encoder.draw(2, 3, 0, 1)
+    // The same buffer from its third tag on.
+    s.encoder.set_vertex_buffer(1, bgpu_hal.BufferBinding { buffer: tags, offset: 8, size: 24 })
+    s.encoder.draw(2, 3, 1, 1)
+    s.encoder.end_render_pass()
+    s.change(x, TARGET, bgpu_types.TextureUses.COPY_SRC)
+    s.encoder.copy_texture_to_buffer(x, bgpu_types.TextureUses.COPY_SRC, out, [texels(0, 256, 0, [0, 0, 0], [64, 1, 1])])
+    let w = t.finish(mut s, out, bgpu_types.BufferUses.COPY_DST, 64)?
+    [w[0], w[1], w[2], w[3], w[4], w[5], w[6]]
+}
+
+/// A pass whose first target is missing. The second is cleared, and then half of what is drawn is mixed with it.
+fn check_holes(mut s: bgpu_hal_examples.Session, mut t: Things) -> Vec<u32> needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
+    let x = t.texture(s, bgpu_hal.TextureDescriptor { size: bgpu_types.Extent3d { width: 64, height: 1, depth_or_array_layers: 1 }, format: .Rgba8Unorm, usage: TARGET | bgpu_types.TextureUses.COPY_SRC, view_formats: NO_FORMATS })?
+    let v = t.view_of(s, x, bgpu_hal.TextureViewDescriptor { format: .Rgba8Unorm, usage: TARGET })?
+    let out = t.buffer(s, 256, READ_BACK)?
+    let (layout, _) = t.bind(s, COMPUTE, [], Resources {}, 0)?
+    let sum = bgpu_types.BlendComponent { src_factor: .One, dst_factor: .One, operation: .Add }
+    let targets: [Option<bgpu_types.ColorTargetState>; 2] = [
+        .None, .Some(bgpu_types.ColorTargetState { format: .Rgba8Unorm, blend: .Some(bgpu_types.BlendState { color: sum, alpha: sum }), write_mask: bgpu_types.ColorWrites.RED | bgpu_types.ColorWrites.BLUE }),
+    ]
+    let p = t.render_to(s, "
+        @vertex fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> { return vec4(f32(i % 2u) * 2.0 - 1.0, f32(i / 2u) * 8.0 - 1.0, 0.0, 1.0); }
+        @fragment fn fs_main() -> @location(1) vec4<f32> { return vec4(0.4, 0.4, 0.4, 0.4); }", layout, [], targets)?
+    s.begin("holes")?
+    s.change(x, UNTOUCHED, TARGET)
+    let attachments: [Option<bgpu_hal.ColorAttachment>; 2] = [.None, .Some(bgpu_hal_examples.whole_target(v, bgpu_types.Color { r: 0.2, g: 0.2, b: 0.6, a: 1.0 }))]
+    let extent = bgpu_types.Extent3d { width: 64, height: 1, depth_or_array_layers: 1 }
+    try { s.encoder.begin_render_pass(bgpu_hal.RenderPassDescriptor { extent, color_attachments: attachments })? } catch { e => fail .Device(e) }
+    s.encoder.set_render_pipeline(p)
+    s.encoder.set_scissor_rect(bgpu_hal.Rect { x: 0, y: 0, w: 20, h: 1 })
+    s.encoder.draw(0, 3, 0, 1)
+    s.encoder.end_render_pass()
+    s.change(x, TARGET, bgpu_types.TextureUses.COPY_SRC)
+    s.encoder.copy_texture_to_buffer(x, bgpu_types.TextureUses.COPY_SRC, out, [texels(0, 256, 0, [0, 0, 0], [64, 1, 1])])
+    let w = t.finish(mut s, out, bgpu_types.BufferUses.COPY_DST, 64)?
+    [w[0], w[19], w[20], w[63]]
+}
+
+/// Two layers of two by two blocks of BC1, each of one color, in rows of 256 bytes of which 16 count.
+fn check_blocks(mut s: bgpu_hal_examples.Session, mut t: Things) -> Vec<u32> needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
+    let words: Vec<u32> = Vec.filled(256, 0)
+    // Both ends of a block's colors, in 5, 6 and 5 bits: red, green, blue and white, and then the other way round.
+    let colors: [u32; 8] = [0xF800, 0x07E0, 0x001F, 0xFFFF, 0xFFFF, 0x001F, 0x07E0, 0xF800]
+    for i in 0..8u64 { words[i / 2 * 64 + i % 2 * 2] = colors[i] * 0x10001 }
+    let from_ = t.filled(s, words, bgpu_types.BufferUses.COPY_SRC)?
+    let out = t.buffer(s, 32, RESULT)?
+    let usage = bgpu_types.TextureUses.COPY_DST | bgpu_types.TextureUses.RESOURCE
+    let x = t.texture(s, bgpu_hal.TextureDescriptor { size: bgpu_types.Extent3d { width: 8, height: 8, depth_or_array_layers: 2 }, format: .Bc1RgbaUnorm, usage, view_formats: NO_FORMATS })?
+    let v = t.view_of(s, x, bgpu_hal.TextureViewDescriptor { format: .Bc1RgbaUnorm, dimension: .D2Array, usage: bgpu_types.TextureUses.RESOURCE })?
+    let r = Resources { textures: [bgpu_hal.TextureBinding { view: v, usage: bgpu_types.TextureUses.RESOURCE }], buffers: [bgpu_hal.BufferBinding { buffer: out, size: 32 }] }
+    let (layout, group) = t.bind(s, COMPUTE, [(.None, .Texture { sample_type: .Float { filterable: true }, view_dimension: .D2Array, multisampled: false }), (.None, WRITABLE)], r, 0)?
+    let p = t.compute(s, "
+        @group(0) @binding(0) var x: texture_2d_array<f32>;
+        @group(0) @binding(1) var<storage, read_write> out: array<u32>;
+        @compute @workgroup_size(8) fn main(@builtin(local_invocation_index) i: u32) {
+            out[i] = pack4x8unorm(textureLoad(x, vec2(i % 2u, i / 2u % 2u) * 5u, i / 4u, 0));
+        }", layout)?
+    s.begin("blocks")?
+    s.change(x, UNTOUCHED, bgpu_types.TextureUses.COPY_DST)
+    for layer in 0..2u32 {
+        let copy = texels(layer.to_u64() * 512, 256, layer, [0, 0, 0], [8, 8, 1])
+        copy.buffer_layout.rows_per_image = .Some(2)
+        s.encoder.copy_buffer_to_texture(from_, x, [copy])
+    }
+    s.change(x, bgpu_types.TextureUses.COPY_DST, bgpu_types.TextureUses.RESOURCE)
+    s.change_buffer(out, 0, STORAGE)
+    s.encoder.begin_compute_pass(bgpu_hal.ComputePassDescriptor {})
+    s.encoder.set_compute_pipeline(p)
+    s.encoder.set_bind_group(layout, 0, group, [])
+    s.encoder.dispatch_workgroups(1, 1, 1)
+    s.encoder.end_compute_pass()
+    t.finish(mut s, out, STORAGE, 8)?
+}
+
+/// Writes a texel to each face of a cube, copies one face to another, and reads them all.
+fn check_cubes(mut s: bgpu_hal_examples.Session, mut t: Things) -> Vec<u32> needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
+    let from_ = t.filled(s, [11, 12, 13, 14, 15, 16], bgpu_types.BufferUses.COPY_SRC)?
+    let out = t.buffer(s, 24, READ_BACK)?
+    let x = t.texture(s, bgpu_hal.TextureDescriptor {
+        size: bgpu_types.Extent3d { width: 1, height: 1, depth_or_array_layers: 6 }, format: .Rgba8Unorm, usage: bgpu_types.TextureUses.COPY_DST | bgpu_types.TextureUses.COPY_SRC,
+        texture_binding_view_dimension: .Some(.Cube), view_formats: NO_FORMATS,
+    })?
+    let y = t.texture(s, bgpu_hal.TextureDescriptor { size: bgpu_types.Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }, format: .Rgba8Unorm, usage: bgpu_types.TextureUses.COPY_DST | bgpu_types.TextureUses.COPY_SRC, view_formats: NO_FORMATS })?
+    s.begin("cubes")?
+    s.change(x, UNTOUCHED, bgpu_types.TextureUses.COPY_DST)
+    s.change(y, UNTOUCHED, bgpu_types.TextureUses.COPY_DST)
+    for face in 0..6u32 { s.encoder.copy_buffer_to_texture(from_, x, [texels(face.to_u64() * 4, 4, face, [0, 0, 0], [1, 1, 1])]) }
+    s.change(x, bgpu_types.TextureUses.COPY_DST, bgpu_types.TextureUses.COPY_SRC)
+    let part = bgpu_hal.TextureCopy { src_base: texels(0, 0, 4, [0, 0, 0], [0, 0, 0]).texture_base, dst_base: texels(0, 0, 0, [0, 0, 0], [0, 0, 0]).texture_base, size: bgpu_hal.CopyExtent { width: 1, height: 1, depth: 1 } }
+    s.encoder.copy_texture_to_texture(x, bgpu_types.TextureUses.COPY_SRC, y, [part])
+    s.change(y, bgpu_types.TextureUses.COPY_DST, bgpu_types.TextureUses.COPY_SRC)
+    s.change_buffer(out, 0, bgpu_types.BufferUses.COPY_DST)
+    s.encoder.copy_texture_to_buffer(y, bgpu_types.TextureUses.COPY_SRC, out, [texels(0, 4, 0, [0, 0, 0], [1, 1, 1])])
+    for face in 1..6u32 { s.encoder.copy_texture_to_buffer(x, bgpu_types.TextureUses.COPY_SRC, out, [texels(face.to_u64() * 4, 4, face, [0, 0, 0], [1, 1, 1])]) }
+    t.finish(mut s, out, bgpu_types.BufferUses.COPY_DST, 6)?
+}

@@ -288,7 +288,7 @@ priv fn by_hand(owner: Session, desc: bgpu_hal.InstanceDescriptor, mut c: Checks
     let handle = try { vk.create_device(physical, info)? } catch { e => fail vulkan_failed(e) }
     let adopted = bgpu_hal.vulkan.DeviceToAdopt { raw: handle, take: false, extensions, queue_family: 0 }
     let opened = try { bgpu_hal.vulkan.device_from_raw(x.adapter, adopted, x.features, x.capabilities.limits, .MemoryUsage)? } catch { e => fail .Device(e) }
-    let s = Session.over(move instance, x.adapter.clone(), x.features, move opened)?
+    let s = Session.over(move instance, x.adapter.clone(), x.features, x.capabilities.limits.max_multiview_view_count, move opened)?
     let done = try lend_all(mut s, mut c)
     Session.close(move s)
     let device = bgpu_vk.Device.load_partial(vk, handle, bgpu_vk.API_VERSION_1_1)
@@ -321,7 +321,7 @@ fn interop(validate: bool) -> Checks needs { bgpu_hal.Gpu, std.Log, User32, Unix
     let slots = bgpu_vk.PhysicalDevicePrivateDataFeatures { private_data: 1 }
     let more = bgpu_hal.vulkan.Additions { extensions: [bgpu_vk.EXT_PRIVATE_DATA_NAME], chain: bgpu_vk.At.physical_device_private_data_features(mut slots) }
     let opened = try { bgpu_hal.vulkan.open(first.adapter, first.features, first.capabilities.limits, .MemoryUsage, 0, more)? } catch { e => fail .Device(e) }
-    let s = Session.over(move instance, first.adapter, first.features, move opened)?
+    let s = Session.over(move instance, first.adapter, first.features, first.capabilities.limits.max_multiview_view_count, move opened)?
     defer Session.close(move s)
     if bgpu_hal.vulkan.raw_instance(s.instance) is .Some(i) { c.that("an extension of ours is enabled in the instance", i.extensions.contains(bgpu_vk.KHR_GET_SURFACE_CAPABILITIES2_NAME)) }
     if bgpu_hal.vulkan.raw_device(s.device) is .Some(d) {

@@ -1,0 +1,108 @@
+/// Lends objects of OpenGL to the hal, and uses the context of the hal's.
+namespace bgpu_hal_examples
+
+/// What the program makes itself: a buffer of 64 words from 100 on, a texture of 8 by 8 texels, and a framebuffer that draws on
+/// it.
+@derive(Copy) priv struct OwnObjects { buffer: u32, texture: u32, framebuffer: u32 }
+
+priv fn make_objects(g: bgpu_gl.Gl) -> OwnObjects needs { bgpu_hal.Gpu } {
+    let words: Vec<u8> = []
+    for i in 0..64u32 { words.append_copy([(100 + i).to_u8(), 0, 0, 0]) }
+    let o = OwnObjects { buffer: g.new_buffer(), texture: g.new_texture(), framebuffer: g.new_framebuffer() }
+    g.bind_buffer(bgpu_gl.COPY_WRITE_BUFFER, o.buffer)
+    g.buffer_data(bgpu_gl.COPY_WRITE_BUFFER, 256, bgpu_gl.At.bytes(words), bgpu_gl.STATIC_DRAW)
+    bgpu_gl.keep(words)
+    g.bind_buffer(bgpu_gl.COPY_WRITE_BUFFER, 0)
+    g.bind_texture(bgpu_gl.TEXTURE_2D, o.texture)
+    g.tex_storage2d(bgpu_gl.TEXTURE_2D, 1, bgpu_gl.RGBA8, 8, 8)
+    g.bind_texture(bgpu_gl.TEXTURE_2D, 0)
+    g.bind_framebuffer(bgpu_gl.DRAW_FRAMEBUFFER, o.framebuffer)
+    g.framebuffer_texture2d(bgpu_gl.DRAW_FRAMEBUFFER, bgpu_gl.COLOR_ATTACHMENT0, bgpu_gl.TEXTURE_2D, o.texture, 0)
+    g.bind_framebuffer(bgpu_gl.DRAW_FRAMEBUFFER, 0)
+    o
+}
+
+/// How many bytes of a row the copies here have.
+priv const OWN_ROW: u32 = 32
+
+priv fn own_copy() -> bgpu_hal.BufferTextureCopy {
+    bgpu_hal.BufferTextureCopy {
+        buffer_layout: bgpu_types.TexelCopyBufferLayout { offset: 0, bytes_per_row: .Some(OWN_ROW), rows_per_image: .None },
+        texture_base: bgpu_hal.TextureCopyBase { aspect: bgpu_hal.FormatAspects.COLOR }, size: bgpu_hal.CopyExtent { width: 8, height: 8, depth: 1 },
+    }
+}
+
+/// Clears `t` with a pass, and gives its first and last texel as `readable`, which is the same texture, has them.
+priv fn clear_and_read(mut s: Session, t: bgpu_hal.Texture, readable: bgpu_hal.Texture, color: bgpu_types.Color) -> (u32, u32) needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let v = try { s.device.create_texture_view(t, bgpu_hal.TextureViewDescriptor { format: .Rgba8Unorm, usage: COLOR })? } catch { e => fail .Device(e) }
+    let down = s.buffer("down", 256, bgpu_types.BufferUses.MAP_READ | bgpu_types.BufferUses.COPY_DST)?
+    s.begin("own")?
+    let attachments: [Option<bgpu_hal.ColorAttachment>; 1] = [.Some(whole_target(v, color))]
+    try { s.encoder.begin_render_pass(bgpu_hal.RenderPassDescriptor { extent: bgpu_types.Extent3d { width: 8, height: 8, depth_or_array_layers: 1 }, color_attachments: attachments })? } catch { e => fail .Device(e) }
+    s.encoder.end_render_pass()
+    s.encoder.copy_texture_to_buffer(readable, bgpu_types.TextureUses.COPY_SRC, down, [own_copy()])
+    s.run()?
+    let words: Vec<u32> = Vec.filled(64, 0)
+    s.map(down, 256)?.read_u32(0, mut words)
+    s.device.unmap_buffer(down)
+    s.device.destroy_buffer(down)
+    s.device.destroy_texture_view(v)
+    (words[0], words[63])
+}
+
+/// Runs in a session of OpenGL.
+fn gl_interop(choice: Choice) -> Checks needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let c = Checks {}
+    let s = Session.open(choice)?
+    defer Session.close(move s)
+    let .Some(own) = bgpu_hal.gles.with_context(s.device, |g: bgpu_gl.Gl| -> OwnObjects { make_objects(g) }) else { fail .NoAdapter }
+    c.that("the device has a context of its own", (bgpu_hal.gles.raw_context(s.device) ?? 0) != 0)
+    c.that("only EGL has a display", (bgpu_hal.gles.raw_display(s.device) is .Some) == (choice.uses_egl || !(std.os.target() is std.os.Os.Windows)))
+
+    // The device takes this buffer, and copies from it.
+    let none: [bgpu_types.TextureFormat; 0] = []
+    let .Some(from_) = bgpu_hal.gles.buffer_from_raw(s.device, own.buffer, bgpu_hal.BufferDescriptor { size: 256, usage: bgpu_types.BufferUses.COPY_SRC }, true) else { fail .NoAdapter }
+    c.that("a buffer keeps its name", bgpu_hal.gles.raw_buffer(from_) == .Some(own.buffer))
+    let desc = bgpu_hal.TextureDescriptor {
+        size: bgpu_types.Extent3d { width: 8, height: 8, depth_or_array_layers: 1 }, format: .Rgba8Unorm, usage: COLOR | bgpu_types.TextureUses.COPY_SRC | bgpu_types.TextureUses.COPY_DST,
+        texture_binding_view_dimension: .Some(.D2), view_formats: none,
+    }
+    let .Some(t) = bgpu_hal.gles.texture_from_raw(s.device, own.texture, desc, false) else { fail .NoAdapter }
+    c.that("a texture keeps its name and target", bgpu_hal.gles.raw_texture(t) == (own.texture, .Some(bgpu_gl.TEXTURE_2D)))
+    let down = s.buffer("down", 256, bgpu_types.BufferUses.MAP_READ | bgpu_types.BufferUses.COPY_DST)?
+    s.begin("own buffer")?
+    s.encoder.copy_buffer_to_texture(from_, t, [own_copy()])
+    s.encoder.copy_texture_to_buffer(t, bgpu_types.TextureUses.COPY_SRC, down, [own_copy()])
+    s.run()?
+    let words: Vec<u32> = Vec.filled(64, 0)
+    s.map(down, 256)?.read_u32(0, mut words)
+    s.device.unmap_buffer(down)
+    s.device.destroy_buffer(down)
+    c.that("the hal copies from a buffer of ours to a texture of ours", words[0] == 100 && words[63] == 163)
+
+    let (first, last) = clear_and_read(mut s, t, t, bgpu_types.Color { r: 1.0, g: 0.0, b: 0.0, a: 1.0 })?
+    c.that("and draws on the texture", first == 0xFF0000FF && last == first)
+    let framebuffer = bgpu_hal.gles.texture_from_raw_framebuffer(own.framebuffer, .Rgba8Unorm, bgpu_hal.CopyExtent { width: 8, height: 8, depth: 1 })
+    let (a, b) = clear_and_read(mut s, framebuffer, t, bgpu_types.Color { r: 0.0, g: 1.0, b: 0.0, a: 1.0 })?
+    c.that("and on a framebuffer of ours", a == 0xFF00FF00 && b == a)
+
+    // The buffer was given and the texture lent.
+    s.device.destroy_buffer(from_)
+    s.device.destroy_texture(t)
+    let left = bgpu_hal.gles.with_context(s.device, |g: bgpu_gl.Gl| -> (bool, bool) {
+        let there = (g.is_buffer(own.buffer) != 0, g.is_texture(own.texture) != 0)
+        g.delete_texture(own.texture)
+        g.delete_framebuffer(own.framebuffer)
+        there
+    })
+    c.that("what was given is deleted, and what was lent is not", left == .Some((false, true)))
+    let n = s.device.get_internal_counters()
+    c.that("nothing is left", n.buffers.read() == 0 && n.textures.read() == 0)
+
+    let made: Result<bgpu_hal.Texture, bgpu_hal.gles.ImportTextureError> = try bgpu_hal.gles.texture_from_dmabuf_fd(s.device, -1, desc, bgpu_hal.gles.DmabufLayout { drm_format: 0x34324241, stride: 32 })
+    c.that("memory that is not there is refused", made is .Err(_))
+    let volume = bgpu_hal.TextureDescriptor { dimension: .D3, ..desc }
+    let solid: Result<bgpu_hal.Texture, bgpu_hal.gles.ImportTextureError> = try bgpu_hal.gles.texture_from_dmabuf_fd(s.device, -1, volume, bgpu_hal.gles.DmabufLayout { drm_format: 0, stride: 32 })
+    c.that("and so is a volume", solid is .Err(.UnsupportedTextureDescriptor))
+    c
+}

@@ -7,6 +7,7 @@ Package {
         Dep { name: "bgpu-hal", allow_ffi: true, caps: [.Env] }
         Dep { name: "bgpu-types", caps: [.Env] }
         Dep { name: "bgpu-vk", allow_ffi: true }
+        Dep { name: "bgpu-gl", allow_ffi: true }
         Dep { name: "bnaga" }
     ]
     caps: [.Stdio, .Env, .Fs, .Clock]
@@ -14,8 +15,9 @@ Package {
     ffi: Ffi {
         symbols: [
             "GetModuleHandleA", "CreateWindowExA", "DestroyWindow", "ShowWindow", "SetWindowPos", "GetClientRect", "PeekMessageA", "DispatchMessageA", "CloseHandle",
+            "PrintWindow", "GetDC", "ReleaseDC", "CreateCompatibleDC", "CreateCompatibleBitmap", "SelectObject", "DeleteObject", "DeleteDC", "GetDIBits",
             "dlopen", "close", "dlsym", "@indirect", "bgpu_hal_examples_*",
         ]
-        windows: Link { libs: ["user32"] }
+        windows: Link { libs: ["user32", "gdi32"] }
     }
 }

@@ -278,9 +278,11 @@ priv fn compare(name: str, got: Vec<u32>, wanted: [u32]) -> bool needs { std.sys
 /// Runs every check that the adapter has the features for. Gives how many were wrong.
 pub fn check_features(mut s: bgpu_hal_examples.Session) -> u32 needs { bgpu_hal.Gpu, std.Log, std.sys.Stdio } fails { bgpu_hal_examples.Failed } {
     let wrong: u32 = 0
-    for name in ["dispatches", "copies", "slices", "views", "counts", "meshes", "arrays", "times", "rays", "external"] {
+    for name in ["dispatches", "copies", "slices", "instances", "holes", "cubes", "blocks", "views", "counts", "meshes", "arrays", "times", "rays", "external"] {
         let needed = match name {
             "views" => bgpu_types.Features.MULTIVIEW,
+            "instances" => bgpu_types.Features.IMMEDIATES,
+            "blocks" => bgpu_types.Features.TEXTURE_COMPRESSION_BC,
             "counts" => bgpu_types.Features.MULTI_DRAW_INDIRECT_COUNT.union(bgpu_types.Features.INDIRECT_FIRST_INSTANCE),
             "meshes" => bgpu_types.Features.EXPERIMENTAL_MESH_SHADER,
             "arrays" => bgpu_types.Features.TEXTURE_BINDING_ARRAY.union(bgpu_types.Features.SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING),
@@ -289,7 +291,7 @@ pub fn check_features(mut s: bgpu_hal_examples.Session) -> u32 needs { bgpu_hal.
             "external" => bgpu_types.Features.EXTERNAL_TEXTURE,
             _ => bgpu_types.Features {},
         }
-        if !s.features.contains(needed) {
+        if !s.features.contains(needed) || (name == "views" && s.views < 2) {
             std.sys.Stdio.eprintln("$name: this adapter cannot")
             continue
         }
@@ -299,6 +301,10 @@ pub fn check_features(mut s: bgpu_hal_examples.Session) -> u32 needs { bgpu_hal.
             "dispatches" => compare(name, check_dispatches(mut s, mut t)?, [1321, 1321, 0, 7, 9, 1211, 1211, 50, 51, 0, 1211]),
             "copies" => compare(name, check_copies(mut s, mut t)?, [0, 0, 0x01020304, 5 * 0x01020304, 0, 6 * 0x01020304, 10 * 0x01020304, 11 * 0x01020304, 15 * 0x01020304, 0]),
             "slices" => compare(name, check_slices(mut s, mut t)?, [0x0000FF99, 0x0000FF66, 0x0000FF33, 0x0000FF00, 0x0000FF00]),
+            "instances" => compare(name, check_instances(mut s, mut t)?, [0x00FF000A, 0x00FF0128, 0xFFFF021E, 0xFFFF0328, 0, 0xFFFF053C, 0]),
+            "holes" => compare(name, check_holes(mut s, mut t)?, [0xFFFF3399, 0xFFFF3399, 0xFF993333, 0xFF993333]),
+            "cubes" => compare(name, check_cubes(mut s, mut t)?, [15, 12, 13, 14, 15, 16]),
+            "blocks" => compare(name, check_blocks(mut s, mut t)?, [0xFF0000FF, 0xFF00FF00, 0xFFFF0000, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFF0000, 0xFF00FF00, 0xFF0000FF]),
             "views" => compare(name, check_views(mut s, mut t)?, [0x00FF0033, 0x00FF0033, 0x00FF0066, 0x00FF0066]),
             "counts" => compare(name, check_counts(mut s, mut t)?, [0xFF000000, 0xFF000100, 0xFF000200, 0, 0xFF00050B, 0, 0xFF001402, 0xFF001504, 0xFF001604]),
             "meshes" => compare(name, check_meshes(mut s, mut t)?, [0xFF996633, 0xFF996633, 0, 0xFF996633, 0xFF996633, 0]),

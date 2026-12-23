@@ -431,3 +431,34 @@ pub fn record(count: u32, rounds: u32, rebinds: bool) -> u128 {
     }
     best / 1000
 }
+
+/// How long the queue takes to submit the draws that `record` records, in microseconds.
+pub fn submit(s: Session, count: u32, rounds: u32, rebinds: bool) -> u128 {
+    let mut s = std::mem::ManuallyDrop::new(s);
+    let h = std::mem::ManuallyDrop::new(new(&mut s, count as usize));
+    s.begin("submit");
+    begin_pass(&mut s.encoder, &h);
+    unsafe { s.encoder.set_bind_group(&h.layout, 1, &h.local_group, &[0]) };
+    if rebinds {
+        draw_bunnies(&mut s.encoder, &h, count);
+    } else {
+        for _ in 0..count {
+            unsafe { s.encoder.draw(0, 4, 0, 1) };
+        }
+    }
+    unsafe { s.encoder.end_render_pass() };
+    let commands = unsafe { s.encoder.end_encoding().unwrap() };
+    let mut best = u128::MAX;
+    for _ in 0..rounds {
+        s.last += 1;
+        let start = Instant::now();
+        unsafe {
+            s.queue
+                .submit(&[&commands], &[], (&s.fence, s.last))
+                .unwrap()
+        };
+        best = best.min(start.elapsed().as_nanos());
+        assert!(unsafe { s.device.wait(&s.fence, s.last, None) }.unwrap());
+    }
+    best / 1000
+}

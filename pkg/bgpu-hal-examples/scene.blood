@@ -45,12 +45,14 @@ priv fn Buffers.new(s: Session) -> Buffers needs { bgpu_hal.Gpu, std.Log } fails
     s.map(b.indices, 12)?.write(0, indices)
     let indirect: [u32; 9] = [3, 1, 0, 0, 0, 6, 1, 0, 0]
     let last: [u32; 1] = [2]
-    s.map(b.indirect, 40)?.write_u32(0, indirect)
-    s.map(b.indirect, 40)?.write_u32(36, last)
+    let calls = s.map(b.indirect, 40)?
+    calls.write_u32(0, indirect)
+    calls.write_u32(36, last)
     let first: [f32; 4] = [1.0, 0.8, 0.6, 1.0]
     let second: [f32; 4] = [0.3, 0.9, 1.0, 0.5]
-    s.map(b.tints, 512)?.write_f32(0, first)
-    s.map(b.tints, 512)?.write_f32(256, second)
+    let tints = s.map(b.tints, 512)?
+    tints.write_f32(0, first)
+    tints.write_f32(256, second)
     s.map(b.texels, 1024)?.write(0, texel_bytes())
     b
 }
@@ -64,10 +66,10 @@ priv fn Buffers.destroy(b: Buffers, s: Session) needs { bgpu_hal.Gpu } {
 priv fn SceneBound.new(s: Session, tints: bgpu_hal.Buffer) -> SceneBound needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
     let d = s.device
     let none: [bgpu_types.TextureFormat; 0] = []
-    let texture = d.create_texture(bgpu_hal.TextureDescriptor {
+    let texture = d.create_texture(bound_as_usual(bgpu_hal.TextureDescriptor {
         label: .Some("texture"), size: bgpu_types.Extent3d { width: 4, height: 4, depth_or_array_layers: 1 }, mip_level_count: 2, format: .Rgba8UnormSrgb,
         usage: bgpu_types.TextureUses.COPY_DST | bgpu_types.TextureUses.RESOURCE, view_formats: none,
-    })?
+    }))?
     let v = d.create_texture_view(texture, bgpu_hal.TextureViewDescriptor { format: .Rgba8UnormSrgb, usage: bgpu_types.TextureUses.RESOURCE })?
     let sampler = d.create_sampler(bgpu_hal.SamplerDescriptor {
         address_modes: [.Repeat, .MirrorRepeat, .ClampToEdge], mag_filter: .Linear, min_filter: .Linear, mipmap_filter: .Linear, anisotropy_clamp: 4,

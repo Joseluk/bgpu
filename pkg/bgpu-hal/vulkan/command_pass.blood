@@ -8,8 +8,8 @@ const DISPATCH_ARGS: u32 = 12
 
 /// The nearest integer of the type towards zero, and zero for what is no number.
 priv fn whole(x: f64, least: f64, most: f64) -> f64 { if x != x { 0.0 } else { std.num.clamp(x, least, most) } }
-priv fn whole_i32(x: f64) -> i32 { whole(x, -2147483648.0, 2147483647.0).to_i32() }
-priv fn whole_u32(x: f64) -> u32 { whole(x, 0.0, 4294967295.0).to_u32() }
+fn whole_i32(x: f64) -> i32 { whole(x, -2147483648.0, 2147483647.0).to_i32() }
+fn whole_u32(x: f64) -> u32 { whole(x, 0.0, 4294967295.0).to_u32() }
 
 priv fn map_clear_color(c: bgpu_hal.ColorAttachment) -> bgpu_vk.ClearValue {
     let v = c.clear_value

@@ -132,7 +132,7 @@ priv fn stacked(s: Session, count: u32, dimension: bgpu_types.TextureDimension, 
     let none: [bgpu_types.TextureFormat; 0] = []
     let size = bgpu_types.Extent3d { width: SIZE, height: SIZE, depth_or_array_layers: count }
     try {
-        let t = s.device.create_texture(bgpu_hal.TextureDescriptor { label: .Some("stacked"), size, dimension, format: FORMAT, usage: COLOR | bgpu_types.TextureUses.COPY_SRC, view_formats: none })?
+        let t = s.device.create_texture(bound_as_usual(bgpu_hal.TextureDescriptor { label: .Some("stacked"), size, dimension, format: FORMAT, usage: COLOR | bgpu_types.TextureUses.COPY_SRC, view_formats: none }))?
         (t, s.device.create_texture_view(t, bgpu_hal.TextureViewDescriptor { format: FORMAT, dimension: view_dimension, usage: COLOR })?)
     } catch { e => fail .Device(e) }
 }
@@ -161,22 +161,35 @@ priv fn read_layers(mut s: Session, t: bgpu_hal.Texture, count: u32, is_volume: 
     pixels
 }
 
-/// Both views of a pass with multiview, then three slices of a 3D texture, of which the middle one is drawn on.
-pub fn layers(mut s: Session, views_wgsl: str, triangle_wgsl: str) -> Vec<u8> needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+/// One draw on two layers at once.
+priv fn stereo(mut s: Session, layout: bgpu_hal.PipelineLayout, views_wgsl: str) -> Vec<u8> needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
     let none: Vec<bnaga.PipelineConstant> = []
     let no_buffers: [Option<bgpu_hal.VertexBufferLayout>; 0] = []
-    let layout = empty_layout(s)?
     let (two, two_view) = stacked(s, 2, .D2, .D2Array)?
     let views = s.shader(views_wgsl)?
-    let stereo = plain_pipeline(s, .Standard { vertex_buffers: no_buffers, vertex_stage: stage(views, "vs_main", none) }, stage(views, "fs_main", none), layout, .Some(3))?
+    let p = plain_pipeline(s, .Standard { vertex_buffers: no_buffers, vertex_stage: stage(views, "vs_main", none) }, stage(views, "fs_main", none), layout, .Some(3))?
     s.begin("views")?
     s.change(two, bgpu_types.TextureUses.UNINITIALIZED, COLOR)
     begin_plain_pass(mut s, two_view, .None, .Some(3), 0.1)?
-    s.encoder.set_render_pipeline(stereo)
+    s.encoder.set_render_pipeline(p)
     s.encoder.draw(0, 3, 0, 1)
     s.encoder.end_render_pass()
     s.run()?
     let pixels = read_layers(mut s, two, 2, false)?
+    s.device.destroy_render_pipeline(p)
+    s.device.destroy_shader_module(views)
+    s.device.destroy_texture_view(two_view)
+    s.device.destroy_texture(two)
+    pixels
+}
+
+/// Both views of a pass with multiview, if the adapter has it, then three slices of a 3D texture, of which the middle one is
+/// drawn on.
+pub fn layers(mut s: Session, views_wgsl: str, triangle_wgsl: str) -> Vec<u8> needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let none: Vec<bnaga.PipelineConstant> = []
+    let no_buffers: [Option<bgpu_hal.VertexBufferLayout>; 0] = []
+    let layout = empty_layout(s)?
+    let pixels = if s.views >= 2 { stereo(mut s, layout, views_wgsl)? } else { [] }
 
     let (volume, volume_view) = stacked(s, 3, .D3, .D3)?
     let flat_module = s.shader(triangle_wgsl)?
@@ -192,10 +205,10 @@ pub fn layers(mut s: Session, views_wgsl: str, triangle_wgsl: str) -> Vec<u8> ne
     s.run()?
     pixels.append_copy(read_layers(mut s, volume, 3, true)?)
 
-    for p in [stereo, flat] { s.device.destroy_render_pipeline(p) }
+    s.device.destroy_render_pipeline(flat)
     s.device.destroy_pipeline_layout(layout)
-    for m in [views, flat_module] { s.device.destroy_shader_module(m) }
-    for v in [two_view, volume_view] { s.device.destroy_texture_view(v) }
-    for t in [two, volume] { s.device.destroy_texture(t) }
+    s.device.destroy_shader_module(flat_module)
+    s.device.destroy_texture_view(volume_view)
+    s.device.destroy_texture(volume)
     pixels
 }

@@ -49,13 +49,17 @@ pub linear struct Session {
     pub encoder: bgpu_hal.CommandEncoder
     pub fence: bgpu_hal.Fence
     pub last: u64
+    /// How many layers one pass can draw on.
+    pub views: u32
 }
 
 /// What the arguments and wgpu's environment variables ask for. `validate` turns the validation layer on, if there is one.
-pub struct Choice { pub backend: bgpu_hal.Backend, pub adapter: u64, pub validate: bool, pub options: bgpu_types.BackendOptions }
+/// `display` is where windows will be. `uses_egl` is for OpenGL on Windows, and `without` is what `bgpu_hal.gles.without` takes.
+pub struct Choice { pub backend: bgpu_hal.Backend, pub uses_egl: bool = false, pub without: Vec<str> = [], pub display: Option<bgpu_hal.RawDisplayHandle> = .None, pub adapter: u64, pub validate: bool, pub options: bgpu_types.BackendOptions }
 
 pub fn Choice.instance(c: Choice) -> bgpu_hal.Instance needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
-    try { bgpu_hal.Instance.init(c.backend, instance_desc(c.options, c.validate))? } catch { bgpu_hal.InstanceError { message } => fail .Instance(message) }
+    let desc = bgpu_hal.InstanceDescriptor { display: c.display, ..instance_desc(c.options, c.validate) }
+    try { if c.uses_egl { bgpu_hal.gles.init_egl(desc)? } else { bgpu_hal.Instance.init(c.backend, desc)? } } catch { bgpu_hal.InstanceError { message } => fail .Instance(message) }
 }
 
 /// Opens the adapter with all its features.
@@ -65,8 +69,9 @@ pub fn Session.open(choice: Choice) -> Session needs { bgpu_hal.Gpu, std.Log } f
     adapters.truncate(choice.adapter + 1)
     if adapters.len() <= choice.adapter { fail .NoAdapter }
     let .Some(first) = adapters.try_pop() else { fail .NoAdapter }
+    if !choice.without.is_empty() { first.adapter = bgpu_hal.gles.without(first.adapter, choice.without) }
     let opened = try { first.adapter.open(first.features, first.capabilities.limits, .MemoryUsage, 0)? } catch { e => fail .Device(e) }
-    Session.over(move instance, first.adapter, first.features, move opened)?
+    Session.over(move instance, first.adapter, first.features, first.capabilities.limits.max_multiview_view_count, move opened)?
 }
 
 fn instance_desc(options: view bgpu_types.BackendOptions, validate: bool) -> bgpu_hal.InstanceDescriptor {
@@ -75,7 +80,7 @@ fn instance_desc(options: view bgpu_types.BackendOptions, validate: bool) -> bgp
 }
 
 /// A session with a device that is open.
-fn Session.over(move instance: bgpu_hal.Instance, move adapter: bgpu_hal.Adapter, features: bgpu_types.Features, move opened: bgpu_hal.OpenDevice) -> Session needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+fn Session.over(move instance: bgpu_hal.Instance, move adapter: bgpu_hal.Adapter, features: bgpu_types.Features, views: u32, move opened: bgpu_hal.OpenDevice) -> Session needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
     let (d, queue) = bgpu_hal.OpenDevice.into_parts(move opened)
     let encoder = try { d.create_command_encoder(.Some("example"))? } catch {
         e => {
@@ -92,7 +97,7 @@ fn Session.over(move instance: bgpu_hal.Instance, move adapter: bgpu_hal.Adapter
             fail .Device(e)
         }
     }
-    Session { instance: move instance, adapter: move adapter, features, device: move d, queue: move queue, encoder: move encoder, fence, last: 0 }
+    Session { instance: move instance, adapter: move adapter, features, device: move d, queue: move queue, encoder: move encoder, fence, last: 0, views }
 }
 
 /// Whether the device has a feature.
@@ -146,12 +151,19 @@ pub fn Session.map(s: Session, buffer: bgpu_hal.Buffer, size: u64) -> bgpu_hal.B
     try { s.device.map_buffer(buffer, bgpu_hal.MemoryRange { start: 0, end: size })? } catch { e => fail .Device(e) }
 }
 
+/// The same texture, bound as most of its kind are. OpenGL must know that before it makes one.
+pub fn bound_as_usual(desc: bgpu_hal.TextureDescriptor) -> bgpu_hal.TextureDescriptor {
+    if desc.texture_binding_view_dimension is .Some { return desc }
+    let dimension: bgpu_types.TextureViewDimension = if desc.dimension is .D3 { .D3 } else if desc.size.depth_or_array_layers > 1 { .D2Array } else { .D2 }
+    bgpu_hal.TextureDescriptor { texture_binding_view_dimension: .Some(dimension), ..desc }
+}
+
 /// A 2D texture to draw on, and copy from.
 pub fn Session.target(s: Session, label: str, format: bgpu_types.TextureFormat, width: u32, height: u32, sample_count: u32, usage: u32) -> (bgpu_hal.Texture, bgpu_hal.TextureView) needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
     let none: [bgpu_types.TextureFormat; 0] = []
     let size = bgpu_types.Extent3d { width, height, depth_or_array_layers: 1 }
     try {
-        let t = s.device.create_texture(bgpu_hal.TextureDescriptor { label: .Some(label), size, format, sample_count, usage, view_formats: none })?
+        let t = s.device.create_texture(bound_as_usual(bgpu_hal.TextureDescriptor { label: .Some(label), size, format, sample_count, usage, view_formats: none }))?
         let v = s.device.create_texture_view(t, bgpu_hal.TextureViewDescriptor { label: .Some(label), format, usage: usage & ~(bgpu_types.TextureUses.COPY_SRC | bgpu_types.TextureUses.COPY_DST) })?
         (t, v)
     } catch { e => fail .Device(e) }

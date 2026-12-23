@@ -164,12 +164,12 @@ pub fn Device.destroy(d: Device) {
 }
 
 /// Tells a graphics debugger to record from here.
-pub fn Device.start_graphics_debugger_capture(d: Device) {
+pub fn Device.start_graphics_debugger_capture(d: Device) needs { bgpu_hal.Gpu } {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| {
         if l.state.slot[0].valid { let _ = l.gear.hal.start_graphics_debugger_capture() }
     })
 }
-pub fn Device.stop_graphics_debugger_capture(d: Device) {
+pub fn Device.stop_graphics_debugger_capture(d: Device) needs { bgpu_hal.Gpu } {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| { if l.state.slot[0].valid { l.gear.hal.stop_graphics_debugger_capture() } })
 }
 

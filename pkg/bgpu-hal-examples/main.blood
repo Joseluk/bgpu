@@ -1,9 +1,11 @@
 /// Programs that use a GPU through `bgpu-hal`. See `USAGE`.
 namespace bgpu_hal_examples
 
-priv const USAGE: str = "usage: bgpu-hal-examples COMMAND [--dx12] [--adapter=N] [--validate]
+priv const USAGE: str = "usage: bgpu-hal-examples COMMAND [--dx12 | --gl | --egl] [--adapter=N] [--validate]
 
-  It uses Vulkan, or Direct3D 12 if asked, and reads the options that wgpu reads from the environment.
+  It uses Vulkan, or Direct3D 12 or OpenGL if asked, and reads the options that wgpu reads from the environment.
+  OpenGL goes through WGL on Windows, unless EGL is asked for: that is ANGLE, whose libraries must be beside this.
+  With --without=A,B it does as if the context lacked those of the capabilities that `adapters` prints last.
 
   adapters   print all that each adapter reports, as tools/hal-oracle does
   compute    count Collatz steps on the GPU and check them
@@ -15,14 +17,16 @@ priv const USAGE: str = "usage: bgpu-hal-examples COMMAND [--dx12] [--adapter=N]
              the same with ray tracing, mesh shaders, the planes of a video, and textures
              with layers and slices
   commands   use every other command, and check what it does
-  interop    lend Vulkan objects to the hal, and use the hal's with Vulkan
+  interop    lend objects of Vulkan or OpenGL to the hal, and use the hal's with them
   window [dxgi | visual]
              draw in a window for a second, resize it, and check what it showed; on
              Windows, through a swapchain of DXGI if asked
   features   run small programs that check what the others leave out: meshes, rays,
              layers, slices, arrays, external textures, and copies aligned to nothing
   surface    print what each kind of surface of a window reports, on Windows
-  record     measure how long 100,000 draws take to record"
+  record     measure how long 100,000 draws take to record
+  submit     measure how long they take to submit, and with OpenGL also how long the back
+             end takes if OpenGL does nothing"
 
 /// Where the shaders are, from the root of the repository. tools/hal-oracle uses the same ones.
 priv const SHADERS: str = "pkg/bgpu-hal-examples/shaders"
@@ -31,10 +35,17 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
     let args = std.os.args()
     let adapter: u64 = 0
     for a in args { if a.starts_with("--adapter=") { adapter = std.text.parse_u64(a[10..a.len()]) ?? 0 } }
+    let without: Vec<str> = []
+    for a in args {
+        if !a.starts_with("--without=") { continue }
+        let names = a[10..a.len()].clone()
+        for name in names.split(",") { without.push(name.clone()) }
+    }
+    let gl = args.contains("--gl") || args.contains("--egl")
     let command = if args.len() > 0 { args[0].clone() } else { "" }
     let file = if args.len() > 1 { args[1].clone() } else { "" }
     provide { std.Unsafe } { provide { bgpu_hal.Gpu, User32, Unix, LogToStderr } {
-        let choice = Choice { backend: if args.contains("--dx12") { .Dx12 } else { .Vulkan }, adapter, validate: args.contains("--validate"), options: bgpu_types.BackendOptions.from_env_or_default() }
+        let choice = Choice { backend: if args.contains("--dx12") { .Dx12 } else if gl { .Gles } else { .Vulkan }, uses_egl: args.contains("--egl"), without: move without, adapter, validate: args.contains("--validate"), options: bgpu_types.BackendOptions.from_env_or_default() }
         try { run(command, file, choice)? } catch {
             e => {
                 say("bgpu-hal-examples: ${e.text()}")
@@ -116,19 +127,24 @@ priv fn run(command: str, file: str, choice: Choice) -> u8 needs { bgpu_hal.Gpu,
             defer Session.close(move s)
             if !tell("commands", commands(mut s, shader("triangle")?)?) { return 1 }
         }
-        "interop" => if !tell("interop", interop(choice.validate)?) { return 1 }
+        "interop" => if !tell("interop", if choice.backend is .Gles { gl_interop(choice)? } else { interop(choice.validate)? }) { return 1 }
         "window" => {
             let c = choice.clone()
             c.options.vulkan.swapchain_kind = match file { "dxgi" => .DxgiFromHwnd, "visual" => .DxgiFromVisual, _ => .Native }
             if file == "visual" { c.options.dx12.presentation_system = .DxgiFromVisual }
-            let s = Session.open(c)?
-            defer Session.close(move s)
-            let adapter = s.adapter.clone()
             for kind in [WindowKind.Win32, WindowKind.Xlib, WindowKind.Xcb, WindowKind.Wayland] {
                 for mode in [bgpu_types.PresentMode.Fifo, bgpu_types.PresentMode.Mailbox, bgpu_types.PresentMode.Immediate] {
-                    // Nobody sees the window of Wayland, so it is never told that a frame was shown.
-                    if kind is .Wayland && mode is .Fifo { continue }
-                    let .Some(shown) = window(mut s, shader("triangle")?, adapter, kind, mode)? else { continue }
+                    // Nobody sees the window of Wayland, so it is never told that a frame was shown. OpenGL has only this
+                    // mode there: Mesa does not wait with vblank_mode=0.
+                    if kind is .Wayland && mode is .Fifo && !(choice.backend is .Gles) { continue }
+                    let .Some(w) = Window.open(kind, 640, 480) else { continue }
+                    defer w.close()
+                    let (display, _) = w.handles()
+                    c.display = .Some(display)
+                    let s = Session.open(c)?
+                    defer Session.close(move s)
+                    let adapter = s.adapter.clone()
+                    let shown = window(mut s, shader("triangle")?, adapter, w, mode)?
                     if shown.frames == 0 { continue }
                     say("${variant(kind)}, ${variant(mode)}: ${shown.frames} frames at${shown.sizes}, ${shown.wrong} of ${shown.compared} pixels wrong")
                     if shown.wrong != 0 { return 1 }
@@ -147,6 +163,18 @@ priv fn run(command: str, file: str, choice: Choice) -> u8 needs { bgpu_hal.Gpu,
             let plain = record(mut s, shader("halmark")?, 100_000, 200, false)?
             let bound = record(mut s, shader("halmark")?, 100_000, 200, true)?
             say("record: ${plain / 1000} us for 100000 draws, ${bound / 1000} us with a bind group before each")
+        }
+        "submit" => {
+            let s = Session.open(choice)?
+            defer Session.close(move s)
+            let wgsl = shader("halmark")?
+            let plain = submit(mut s, wgsl, 100_000, 30, false)?
+            let bound = submit(mut s, wgsl, 100_000, 30, true)?
+            say("submit: ${plain / 1000} us for 100000 draws, ${bound / 1000} us with a bind group before each")
+            if choice.backend is .Gles {
+                let (nothing, rebound) = walk(s, wgsl, 100_000, 100)?
+                say("walk: ${nothing / 1000} us for 100000 draws that do nothing, ${rebound / 1000} us with a bind group before each")
+            }
         }
         _ => {
             say(USAGE)

@@ -57,7 +57,7 @@ fn Things.calls(mut t: Things, s: bgpu_hal_examples.Session, calls: [[u32; 7]], 
 }
 
 fn Things.texture(mut t: Things, s: bgpu_hal_examples.Session, desc: bgpu_hal.TextureDescriptor) -> bgpu_hal.Texture needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
-    let x = try { s.device.create_texture(desc)? } catch { e => fail .Device(e) }
+    let x = try { s.device.create_texture(bgpu_hal_examples.bound_as_usual(desc))? } catch { e => fail .Device(e) }
     t.textures.push(x)
     x
 }
@@ -128,6 +128,19 @@ fn Things.render(mut t: Things, s: bgpu_hal_examples.Session, wgsl: str, layout:
     }
     let p = try {
         s.device.create_render_pipeline(bgpu_hal.RenderPipelineDescriptor { layout, vertex_processor, fragment_stage: .Some(bgpu_hal_examples.stage(module, "fs_main", none)), color_targets: targets, multiview_mask })?
+    } catch { e => fail .Pipeline(e.text()) }
+    t.renders.push(p)
+    p
+}
+
+/// A pipeline that draws triangles from vertex buffers, on whichever targets.
+fn Things.render_to(mut t: Things, s: bgpu_hal_examples.Session, wgsl: str, layout: bgpu_hal.PipelineLayout, vertex_buffers: [Option<bgpu_hal.VertexBufferLayout>], targets: [Option<bgpu_types.ColorTargetState>]) -> bgpu_hal.RenderPipeline needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal_examples.Failed } {
+    let module = s.shader(wgsl)?
+    t.modules.push(module)
+    let none: Vec<bnaga.PipelineConstant> = []
+    let vertex_processor: bgpu_hal.VertexProcessor = .Standard { vertex_buffers, vertex_stage: bgpu_hal_examples.stage(module, "vs_main", none) }
+    let p = try {
+        s.device.create_render_pipeline(bgpu_hal.RenderPipelineDescriptor { layout, vertex_processor, fragment_stage: .Some(bgpu_hal_examples.stage(module, "fs_main", none)), color_targets: targets })?
     } catch { e => fail .Pipeline(e.text()) }
     t.renders.push(p)
     p

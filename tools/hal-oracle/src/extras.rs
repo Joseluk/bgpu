@@ -333,7 +333,7 @@ pub fn layers() -> Vec<u8> {
                 format: FORMAT,
                 usage,
                 memory_flags: wgpu_hal::MemoryFlags::empty(),
-                texture_binding_view_dimension: None,
+                texture_binding_view_dimension: Some(view_dimension),
                 view_formats: vec![],
             })
             .unwrap();
@@ -354,36 +354,40 @@ pub fn layers() -> Vec<u8> {
         depth_or_array_layers: 1,
     };
 
-    let (two, two_view) = make(
-        &s,
-        2,
-        wgt::TextureDimension::D2,
-        wgt::TextureViewDimension::D2Array,
-    );
-    let module = s.shader(include_str!(
-        "../../../pkg/bgpu-hal-examples/shaders/views.wgsl"
-    ));
-    let processor = wgpu_hal::VertexProcessor::Standard {
-        vertex_buffers: &[],
-        vertex_stage: stage(&module, "vs_main", &none),
-    };
-    let stereo = pipeline(
-        &s,
-        &layout,
-        processor,
-        stage(&module, "fs_main", &none),
-        Some(3),
-    );
-    s.begin("views");
-    s.change(&two, wgt::TextureUses::UNINITIALIZED, COLOR);
-    begin_pass(&mut s, &two_view, extent, None, Some(3), 0.1);
-    unsafe {
-        s.encoder.set_render_pipeline(&stereo);
-        s.encoder.draw(0, 3, 0, 1);
-        s.encoder.end_render_pass();
+    let mut pixels = Vec::new();
+    // OpenGL draws on one layer at a time.
+    if s.views >= 2 {
+        let (two, two_view) = make(
+            &s,
+            2,
+            wgt::TextureDimension::D2,
+            wgt::TextureViewDimension::D2Array,
+        );
+        let module = s.shader(include_str!(
+            "../../../pkg/bgpu-hal-examples/shaders/views.wgsl"
+        ));
+        let processor = wgpu_hal::VertexProcessor::Standard {
+            vertex_buffers: &[],
+            vertex_stage: stage(&module, "vs_main", &none),
+        };
+        let stereo = pipeline(
+            &s,
+            &layout,
+            processor,
+            stage(&module, "fs_main", &none),
+            Some(3),
+        );
+        s.begin("views");
+        s.change(&two, wgt::TextureUses::UNINITIALIZED, COLOR);
+        begin_pass(&mut s, &two_view, extent, None, Some(3), 0.1);
+        unsafe {
+            s.encoder.set_render_pipeline(&stereo);
+            s.encoder.draw(0, 3, 0, 1);
+            s.encoder.end_render_pass();
+        }
+        s.run();
+        pixels = read_layers(&mut s, &two, 2, false);
     }
-    s.run();
-    let mut pixels = read_layers(&mut s, &two, 2, false);
 
     let (volume, volume_view) = make(
         &s,

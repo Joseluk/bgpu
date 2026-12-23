@@ -1,6 +1,6 @@
 //! What both programs do, each with its own back end.
 
-use crate::{adapters, draw, extras, halmark, rays};
+use crate::{adapters, draw, extras, halmark, rays, setup::Session};
 
 /// The adapter that `--adapter=N` names, or the first.
 pub fn adapter() -> usize {
@@ -68,8 +68,20 @@ pub fn run() {
                 "record: {plain} us for 100000 draws, {bound} us with a bind group before each"
             );
         }
+        ["submit"] => {
+            let plain = halmark::submit(Session::open(), 100_000, 30, false);
+            let bound = halmark::submit(Session::open(), 100_000, 30, true);
+            println!(
+                "submit: {plain} us for 100000 draws, {bound} us with a bind group before each"
+            );
+            crate::with_idle(|open| {
+                let plain = halmark::submit(open(), 100_000, 100, false);
+                let bound = halmark::submit(open(), 100_000, 100, true);
+                println!("walk: {plain} us for 100000 draws that do nothing, {bound} us with a bind group before each");
+            });
+        }
         _ => {
-            eprintln!("usage: hal-oracle [--adapter=N] [--validate] adapters | surface | record | (triangle | scene | halmark | rays | mesh | external | layers) FILE");
+            eprintln!("usage: hal-oracle [--adapter=N] [--validate] adapters | surface | record | submit | (triangle | scene | halmark | rays | mesh | external | layers) FILE");
             std::process::exit(2);
         }
     }

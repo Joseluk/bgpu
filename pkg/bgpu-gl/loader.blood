@@ -6,6 +6,7 @@ namespace bgpu_gl
 pub shareable extern service Library {
     @target(os: "windows") priv fn load_library(@ptr name: [u8], file: u64, flags: u32) -> u64 = "LoadLibraryExA"
     @target(os: "windows") priv fn get_proc_address(library: u64, name: CStrPtr) -> u64 = "GetProcAddress"
+    @target(os: "windows") priv fn get_module_handle(name: CStrPtr) -> u64 = "GetModuleHandleA"
     @target(os: "windows") priv fn free_library(library: u64) -> i32 = "FreeLibrary"
     @target(os: "linux", os: "macos") priv fn dlopen(@ptr name: [u8], flags: i32) -> u64 = "dlopen"
     @target(os: "linux", os: "macos") priv fn dlsym(library: u64, name: CStrPtr) -> u64 = "dlsym"
@@ -23,6 +24,7 @@ pub fn at(address: Option<std.ffi.Ptr<u8>>) -> Option<std.ffi.Ptr<u8>> { address
 /// `LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`: the program's folder and the system's, never the current one.
 priv const SEARCH_DEFAULT_DIRS: u32 = 0x1000
 priv const RTLD_NOW: i32 = 2
+priv const RTLD_NOLOAD: i32 = 4
 /// It stays when it is closed, for a driver may leave functions of its own to run when a thread ends.
 priv const RTLD_NODELETE: i32 = 0x1000
 
@@ -42,6 +44,19 @@ pub fn DynamicLibrary.open(name: str) -> Option<DynamicLibrary> needs { Library 
     } else if std.os.target() is std.os.Os.MacOs {
         handle = Library.dlopen(path, RTLD_NOW)
     }
+    if handle == 0 { .None } else { .Some(DynamicLibrary { handle }) }
+}
+
+/// The library, if the program has it already. There is nothing to close.
+pub fn DynamicLibrary.if_loaded(name: str) -> Option<DynamicLibrary> needs { At, Library } {
+    let path = zero_ended(name)
+    let handle: u64 = 0
+    if std.os.target() is std.os.Os.Windows {
+        handle = Library.get_module_handle(CStrPtr { addr: At.bytes(path).addr })
+    } else if std.os.target() is std.os.Os.Linux {
+        handle = Library.dlopen(path, RTLD_NOW | RTLD_NOLOAD)
+    }
+    keep(path)
     if handle == 0 { .None } else { .Some(DynamicLibrary { handle }) }
 }
 

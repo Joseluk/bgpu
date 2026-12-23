@@ -8,7 +8,7 @@ Package {
     ffi: Ffi {
         symbols: [
             "@indirect", "bgpu_gl_at", "memcpy", "strlen",
-            "LoadLibraryExA", "GetProcAddress", "FreeLibrary",
+            "LoadLibraryExA", "GetModuleHandleA", "GetProcAddress", "FreeLibrary",
             "dlopen", "dlsym", "dlclose",
         ]
     }

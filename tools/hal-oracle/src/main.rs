@@ -28,10 +28,17 @@ fn extensions(adapter: &vk::Adapter, features: wgpu_types::Features) -> Vec<Stri
         .collect()
 }
 
-/// The adapter as `Debug` writes it.
-fn debug(adapter: &vk::Adapter) -> Option<String> {
-    Some(format!("{adapter:#?}"))
+/// What the adapter keeps to itself, from its `Debug` output.
+fn private(adapter: &vk::Adapter) -> Option<String> {
+    let text = format!("{adapter:#?}");
+    let start = text.find("private_caps: PrivateCapabilities {").unwrap();
+    let lines: Vec<&str> = text[start..].lines().collect();
+    let joined = lines[1..].join(" ");
+    Some(joined.split_whitespace().collect::<Vec<_>>().join(" "))
 }
+
+/// Only OpenGL can be told to do nothing.
+fn with_idle(_: impl Fn(&dyn Fn() -> setup::Session)) {}
 
 fn main() {
     commands::run();

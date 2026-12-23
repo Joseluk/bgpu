@@ -180,7 +180,7 @@ pub fn scene() -> (Vec<u8>, [u64; 2]) {
                 format: wgt::TextureFormat::Rgba8UnormSrgb,
                 usage: wgt::TextureUses::COPY_DST | wgt::TextureUses::RESOURCE,
                 memory_flags: wgpu_hal::MemoryFlags::empty(),
-                texture_binding_view_dimension: None,
+                texture_binding_view_dimension: Some(wgt::TextureViewDimension::D2),
                 view_formats: vec![],
             })
             .unwrap();

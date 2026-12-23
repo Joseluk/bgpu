@@ -14,10 +14,10 @@ pub struct Context {
 /// not say which version of OpenGL it has, as when none is current.
 pub fn Context.load(find: |std.ffi.CStr| -> u64 from { find }) -> Option<Context> needs { GlCalls, Memory } {
     let gl = Gl.load(find)
-    gl.use_older_names()
     if gl.get_string_fp == 0 || gl.get_integerv_fp == 0 { return .None }
     let text = gl.get_string(VERSION)
     let version = try { Version.parse(text.to_str())? } catch { NoVersion {} => return .None }
+    gl.use_older_names(version)
     let extensions: Vec<str> = []
     if version.at_least(3, 0) {
         for i in 0..gl.integer(NUM_EXTENSIONS) { let name = gl.get_stringi(EXTENSIONS, i.to_u32()); extensions.push(name.to_str()) }
@@ -28,32 +28,40 @@ pub fn Context.load(find: |std.ffi.CStr| -> u64 from { find }) -> Option<Context
     .Some(Context { gl: move gl, version: move version, extensions: move extensions })
 }
 
-/// Where a context lacks a function and has one for the same of an extension, that is used in its place.
-priv fn Gl.use_older_names(mut g: Gl) {
+/// The function of an extension for the same as `own`, if the context lacks that or must be called by the other name.
+priv fn either(own: u64, older: u64, prefers_older: bool) -> u64 { if own == 0 || (prefers_older && older != 0) { older } else { own } }
+
+/// Where a context lacks a function and has one for the same of an extension, that is used in its place. Some give an address
+/// for names that belong to a later version, and then refuse the call.
+priv fn Gl.use_older_names(mut g: Gl, version: Version) {
+    let before_3_2 = version.is_embedded && !version.at_least(3, 2)
     let is_mac = std.os.target() is std.os.Os.MacOs
     if g.gen_queries_fp == 0 { g.gen_queries_fp = g.gen_queries_ext_fp }
     if g.delete_queries_fp == 0 { g.delete_queries_fp = g.delete_queries_ext_fp }
     if g.begin_query_fp == 0 { g.begin_query_fp = g.begin_query_ext_fp }
     if g.end_query_fp == 0 { g.end_query_fp = g.end_query_ext_fp }
-    if g.query_counter_fp == 0 { g.query_counter_fp = g.query_counter_ext_fp }
+    g.query_counter_fp = either(g.query_counter_fp, g.query_counter_ext_fp, version.is_embedded)
     if g.get_query_objectuiv_fp == 0 { g.get_query_objectuiv_fp = g.get_query_objectuiv_ext_fp }
-    if g.get_query_objectui64v_fp == 0 { g.get_query_objectui64v_fp = g.get_query_objectui64v_ext_fp }
-    if g.buffer_storage_fp == 0 { g.buffer_storage_fp = g.buffer_storage_ext_fp }
+    g.get_query_objectui64v_fp = either(g.get_query_objectui64v_fp, g.get_query_objectui64v_ext_fp, version.is_embedded)
+    g.buffer_storage_fp = either(g.buffer_storage_fp, g.buffer_storage_ext_fp, version.is_embedded)
     if g.gen_vertex_arrays_fp == 0 { g.gen_vertex_arrays_fp = if is_mac { g.gen_vertex_arrays_apple_fp } else { g.gen_vertex_arrays_oes_fp } }
     if g.delete_vertex_arrays_fp == 0 { g.delete_vertex_arrays_fp = if is_mac { g.delete_vertex_arrays_apple_fp } else { g.delete_vertex_arrays_oes_fp } }
     if g.bind_vertex_array_fp == 0 { g.bind_vertex_array_fp = if is_mac { g.bind_vertex_array_apple_fp } else { g.bind_vertex_array_oes_fp } }
-    if g.debug_message_control_fp == 0 { g.debug_message_control_fp = g.debug_message_control_khr_fp }
-    if g.debug_message_insert_fp == 0 { g.debug_message_insert_fp = g.debug_message_insert_khr_fp }
-    if g.debug_message_callback_fp == 0 { g.debug_message_callback_fp = g.debug_message_callback_khr_fp }
-    if g.get_debug_message_log_fp == 0 { g.get_debug_message_log_fp = g.get_debug_message_log_khr_fp }
-    if g.push_debug_group_fp == 0 { g.push_debug_group_fp = g.push_debug_group_khr_fp }
-    if g.pop_debug_group_fp == 0 { g.pop_debug_group_fp = g.pop_debug_group_khr_fp }
-    if g.object_label_fp == 0 { g.object_label_fp = g.object_label_khr_fp }
-    if g.get_object_label_fp == 0 { g.get_object_label_fp = g.get_object_label_khr_fp }
-    if g.object_ptr_label_fp == 0 { g.object_ptr_label_fp = g.object_ptr_label_khr_fp }
-    if g.get_object_ptr_label_fp == 0 { g.get_object_ptr_label_fp = g.get_object_ptr_label_khr_fp }
+    g.debug_message_control_fp = either(g.debug_message_control_fp, g.debug_message_control_khr_fp, before_3_2)
+    g.debug_message_insert_fp = either(g.debug_message_insert_fp, g.debug_message_insert_khr_fp, before_3_2)
+    g.debug_message_callback_fp = either(g.debug_message_callback_fp, g.debug_message_callback_khr_fp, before_3_2)
+    g.get_debug_message_log_fp = either(g.get_debug_message_log_fp, g.get_debug_message_log_khr_fp, before_3_2)
+    g.push_debug_group_fp = either(g.push_debug_group_fp, g.push_debug_group_khr_fp, before_3_2)
+    g.pop_debug_group_fp = either(g.pop_debug_group_fp, g.pop_debug_group_khr_fp, before_3_2)
+    g.object_label_fp = either(g.object_label_fp, g.object_label_khr_fp, before_3_2)
+    g.get_object_label_fp = either(g.get_object_label_fp, g.get_object_label_khr_fp, before_3_2)
+    g.object_ptr_label_fp = either(g.object_ptr_label_fp, g.object_ptr_label_khr_fp, before_3_2)
+    g.get_object_ptr_label_fp = either(g.get_object_ptr_label_fp, g.get_object_ptr_label_khr_fp, before_3_2)
     if g.max_shader_compiler_threads_khr_fp == 0 { g.max_shader_compiler_threads_khr_fp = g.max_shader_compiler_threads_arb_fp }
 }
+
+/// The functions, lent: there are too many to copy often.
+@inline pub fn Context.calls(c: Context) -> view Gl { c.gl }
 
 pub fn Context.has(c: Context, extension: str) -> bool { c.extensions.contains(extension) }
 

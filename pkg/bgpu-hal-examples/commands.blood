@@ -74,7 +74,7 @@ priv fn copy_piece(mut s: Session, mut c: Checks) needs { bgpu_hal.Gpu, std.Log 
         texels.push(9)
         texels.push(255)
     }
-    let (from_, to) = try { (s.device.create_texture(image_desc("from", NO_FORMATS))?, s.device.create_texture(image_desc("to", NO_FORMATS))?) } catch { e => fail .Device(e) }
+    let (from_, to) = try { (s.device.create_texture(bound_as_usual(image_desc("from", NO_FORMATS)))?, s.device.create_texture(bound_as_usual(image_desc("to", NO_FORMATS)))?) } catch { e => fail .Device(e) }
     fill(mut s, from_, texels)?
     let whole = bgpu_hal.TextureCopyBase { aspect: bgpu_hal.FormatAspects.COLOR }
     let at = whole
@@ -110,7 +110,7 @@ priv const ADD_ONE: str = "
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3<u32>) { numbers[id.x] += 1u; }
 "
 
-/// Dispatches with a count from a buffer, between timestamps, and counts how often the shader runs. The pipeline comes
+/// Dispatches with a count from a buffer, between timestamps if there are any, and counts how often the shader runs. The pipeline comes
 /// from a cache, twice.
 priv fn dispatch(mut s: Session, mut c: Checks) needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
     let zeros: Vec<u32> = [0u32 for _ in 0..1024]
@@ -138,7 +138,8 @@ priv fn dispatch(mut s: Session, mut c: Checks) needs { bgpu_hal.Gpu, std.Log } 
     }
 
     let pipeline = try { s.device.create_compute_pipeline(bgpu_hal.ComputePipelineDescriptor { layout: bound.layout, stage: stage(module, "main", none) })? } catch { e => fail .Pipeline(e.text()) }
-    let times = try { s.device.create_query_set(bgpu_types.QuerySetDescriptor { label: "times", ty: .Timestamp, count: 4 })? } catch { e => fail .Device(e) }
+    let has_times = s.has(bgpu_types.Features.TIMESTAMP_QUERY.union(bgpu_types.Features.TIMESTAMP_QUERY_INSIDE_ENCODERS))
+    let times = if has_times { try { s.device.create_query_set(bgpu_types.QuerySetDescriptor { label: "times", ty: .Timestamp, count: 4 })? } catch { e => fail .Device(e) } } else { bgpu_hal.QuerySet {} }
     let has_statistics = s.has(bgpu_types.Features.PIPELINE_STATISTICS_QUERY)
     let kinds = bgpu_types.PipelineStatisticsTypes.COMPUTE_SHADER_INVOCATIONS
     let runs = if has_statistics { try { s.device.create_query_set(bgpu_types.QuerySetDescriptor { label: "runs", ty: .PipelineStatistics(kinds), count: 1 })? } catch { e => fail .Device(e) } } else { bgpu_hal.QuerySet {} }
@@ -147,13 +148,12 @@ priv fn dispatch(mut s: Session, mut c: Checks) needs { bgpu_hal.Gpu, std.Log } 
     s.begin("dispatch")?
     s.change_buffer(numbers, WRITE, STORE)
     s.change_buffer(arguments, WRITE, bgpu_types.BufferUses.INDIRECT)
-    s.encoder.reset_queries(times, bgpu_hal.IndexRange { start: 0, end: 4 })
+    if has_times { s.encoder.reset_queries(times, bgpu_hal.IndexRange { start: 0, end: 4 }) }
     if has_statistics { s.encoder.reset_queries(runs, bgpu_hal.IndexRange { start: 0, end: 1 }) }
     s.encoder.begin_debug_marker("around the pass")
-    s.encoder.write_timestamp(times, 0)
-    s.encoder.begin_compute_pass(bgpu_hal.ComputePassDescriptor {
-        label: .Some("add one"), timestamp_writes: .Some(bgpu_hal.PassTimestampWrites { query_set: times, beginning_of_pass_write_index: .Some(1), end_of_pass_write_index: .Some(2) }),
-    })
+    if has_times { s.encoder.write_timestamp(times, 0) }
+    let around = bgpu_hal.PassTimestampWrites { query_set: times, beginning_of_pass_write_index: .Some(1), end_of_pass_write_index: .Some(2) }
+    s.encoder.begin_compute_pass(bgpu_hal.ComputePassDescriptor { label: .Some("add one"), timestamp_writes: if has_times { .Some(around) } else { .None } })
     s.encoder.insert_debug_marker("in the pass")
     if has_statistics { s.encoder.begin_query(runs, 0) }
     s.encoder.set_compute_pipeline(pipeline)
@@ -162,10 +162,10 @@ priv fn dispatch(mut s: Session, mut c: Checks) needs { bgpu_hal.Gpu, std.Log } 
     s.encoder.dispatch_workgroups_indirect(arguments, 4)
     if has_statistics { s.encoder.end_query(runs, 0) }
     s.encoder.end_compute_pass()
-    s.encoder.write_timestamp(times, 3)
+    if has_times { s.encoder.write_timestamp(times, 3) }
     s.encoder.end_debug_marker()
     s.change_buffer(results, 0, COPY_TO)
-    s.encoder.copy_query_results(times, bgpu_hal.IndexRange { start: 0, end: 4 }, results, 0, 8)
+    if has_times { s.encoder.copy_query_results(times, bgpu_hal.IndexRange { start: 0, end: 4 }, results, 0, 8) }
     if has_statistics { s.encoder.copy_query_results(runs, bgpu_hal.IndexRange { start: 0, end: 1 }, results, 256, 8) }
     s.run()?
 
@@ -174,13 +174,15 @@ priv fn dispatch(mut s: Session, mut c: Checks) needs { bgpu_hal.Gpu, std.Log } 
     for i in 0..got.len() { if got[i] != (if i < 320 { 1u32 } else { 0u32 }) { wrong += 1 } }
     c.that("an indirect dispatch runs as many groups as the buffer says", wrong == 0)
     let q = s.read_words(results, COPY_TO, 128)?
-    let ticks: Vec<u64> = [q[i * 2].to_u64() | (q[i * 2 + 1].to_u64() << 32) for i in 0..4]
-    c.that("timestamps are written", ticks[0] != 0)
-    c.that("and never go back", ticks[0] <= ticks[1] && ticks[1] <= ticks[2] && ticks[2] <= ticks[3] && ticks[0] < ticks[3])
-    c.that("a tick takes some time", s.queue.get_timestamp_period() > 0.0)
+    if has_times {
+        let ticks: Vec<u64> = [q[i * 2].to_u64() | (q[i * 2 + 1].to_u64() << 32) for i in 0..4]
+        c.that("timestamps are written", ticks[0] != 0)
+        c.that("and never go back", ticks[0] <= ticks[1] && ticks[1] <= ticks[2] && ticks[2] <= ticks[3] && ticks[0] < ticks[3])
+        c.that("a tick takes some time", s.queue.get_timestamp_period() > 0.0)
+    }
     if has_statistics { c.that("each invocation is counted", q[64] == 320) }
 
-    s.device.destroy_query_set(times)
+    if has_times { s.device.destroy_query_set(times) }
     if has_statistics { s.device.destroy_query_set(runs) }
     s.device.destroy_compute_pipeline(pipeline)
     s.device.destroy_shader_module(module)
@@ -253,7 +255,8 @@ priv fn draws(mut s: Session, wgsl: str, mut c: Checks) needs { bgpu_hal.Gpu, st
 /// What a device tells of itself.
 priv fn reports(s: Session, mut c: Checks) needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
     let b = s.buffer("something to report", 4096, STORE)?
-    let found = false
+    // Only back ends that share out memory themselves have a report.
+    let found = s.device.generate_allocator_report() is .None
     if s.device.generate_allocator_report() is .Some(r) {
         for a in r.allocations { if a.name == "something to report" && a.size >= 4096 { found = true } }
         c.that("a report has the sum of its allocations", r.total_allocated_bytes >= 4096 && r.total_reserved_bytes >= r.total_allocated_bytes)

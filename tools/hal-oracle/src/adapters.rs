@@ -89,19 +89,10 @@ pub fn print() {
         for extension in crate::extensions(&exposed.adapter, exposed.features) {
             println!("E {i} {}", extension);
         }
-        if let Some(text) = crate::debug(&exposed.adapter) {
-            private(i, &text);
+        if let Some(text) = crate::private(&exposed.adapter) {
+            println!("P {i} {text}");
         }
     }
-}
-
-/// What the adapter keeps to itself, from its `Debug` output.
-fn private(i: usize, text: &str) {
-    let start = text.find("private_caps: PrivateCapabilities {").unwrap();
-    let lines: Vec<&str> = text[start..].lines().collect();
-    let joined = lines[1..].join(" ");
-    let joined = joined.split_whitespace().collect::<Vec<_>>().join(" ");
-    println!("P {i} {joined}");
 }
 
 pub fn name(format: wgpu_types::TextureFormat) -> String {

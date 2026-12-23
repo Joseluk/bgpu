@@ -41,9 +41,9 @@ pub fn Device.destroy_device(d: Device) { d.core.destroy() }
 pub fn Device.lost(d: Device) -> Option<bgpu_core.DeviceLost> { d.core.lost() }
 
 /// Has a graphics debugger that is attached, such as RenderDoc, capture from here.
-pub fn Device.start_graphics_debugger_capture(d: Device) { d.core.start_graphics_debugger_capture() }
+pub fn Device.start_graphics_debugger_capture(d: Device) needs { Gpu } { d.core.start_graphics_debugger_capture() }
 /// Ends the capture.
-pub fn Device.stop_graphics_debugger_capture(d: Device) { d.core.stop_graphics_debugger_capture() }
+pub fn Device.stop_graphics_debugger_capture(d: Device) needs { Gpu } { d.core.stop_graphics_debugger_capture() }
 /// How many of each thing the device holds in the native API.
 pub fn Device.get_internal_counters(d: Device) -> bgpu_types.HalCounters { d.core.get_internal_counters() }
 /// What memory the device has and what it is for, or `.None` if its API does not say.

@@ -266,3 +266,29 @@ pub fn record(mut s: Session, wgsl: str, count: u32, rounds: u64, rebinds: bool)
     h.destroy(s.device)
     best
 }
+
+/// How long the queue takes to submit `count` draws, in nanoseconds: the best of `rounds` times.
+pub fn submit(mut s: Session, wgsl: str, count: u32, rounds: u64, rebinds: bool) -> u64 needs { bgpu_hal.Gpu, std.Log, std.sys.Clock } fails { Failed } {
+    let h = Halmark.new(mut s, wgsl, count.to_u64())?
+    let best = u64.MAX
+    s.begin("submit")?
+    try {
+        begin_frame_pass(mut s.encoder, h)?
+        let offset: [u32; 1] = [0]
+        s.encoder.set_bind_group(h.layout, 1, h.local_group, offset)
+        if rebinds { draw_bunnies(mut s.encoder, h, count) } else { for _ in 0..count { s.encoder.draw(0, 4, 0, 1) } }
+        s.encoder.end_render_pass()
+        let commands: [bgpu_hal.CommandBuffer; 1] = [s.encoder.end_encoding()?]
+        let none: [bgpu_hal.SurfaceTexture; 0] = []
+        for _ in 0..rounds {
+            s.last += 1
+            let start = std.sys.Clock.now()
+            s.queue.submit(commands, none, s.fence, s.last)?
+            best = std.num.min(best, std.sys.Clock.now() - start)
+            let _ = s.device.wait(s.fence, s.last, .None)?
+        }
+        s.encoder.reset_all(commands)
+    } catch { e => fail .Device(e) }
+    h.destroy(s.device)
+    best
+}

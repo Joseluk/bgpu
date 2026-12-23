@@ -3,8 +3,13 @@ namespace bgpu_hal
 
 /// The numbers PCI knows makers of GPUs by.
 const VENDOR_AMD: u32 = 0x1002
+const VENDOR_APPLE: u32 = 0x106B
+const VENDOR_ARM: u32 = 0x13B5
+const VENDOR_BROADCOM: u32 = 0x14E4
 const VENDOR_IMGTEC: u32 = 0x1010
 const VENDOR_INTEL: u32 = 0x8086
+/// Not PCI's, which Mesa has none of, but Vulkan's.
+const VENDOR_MESA: u32 = 0x10005
 const VENDOR_NVIDIA: u32 = 0x10DE
 const VENDOR_QUALCOMM: u32 = 0x5143
 const VENDOR_VERISILICON: u32 = 0x10002

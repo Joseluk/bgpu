@@ -120,6 +120,7 @@ pub fn print_adapters(choice: Choice) needs { bgpu_hal.Gpu, std.Log, std.sys.Std
         for f in formats { out.push_line("T $i ${f.name()} ${adapters[i].adapter.texture_format_capabilities(f)}") }
         for e in bgpu_hal.vulkan.required_device_extensions(adapters[i].adapter, adapters[i].features) { out.push_line("E $i $e") }
         if choice.backend is .Vulkan { out.push_line("P $i ${bgpu_hal.vulkan.private_text(adapters[i].adapter)}") }
+        if choice.backend is .Gles { out.push_line("P $i ${bgpu_hal.gles.private_text(adapters[i].adapter)}") }
     }
     bgpu_hal.Instance.close(move instance)
     try { std.sys.Stdio.write_out(out.finish())? } catch { _ => fail .Output }
