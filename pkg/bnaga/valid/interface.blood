@@ -31,6 +31,8 @@ priv fn check_fit(c: Checker, fit: Fit, space: AddressSpace) fails { ValidationE
     }
 }
 
+@cold priv fn bad_space(v: GlobalVariable) -> ValidationError { invalid("Type isn't compatible with address space ${debug("${v.space}")}") }
+
 priv fn check_global(c: Checker, m: Module, v: GlobalVariable) fails { ValidationError } {
     let t = m.types
     let ty = v.ty
@@ -40,8 +42,7 @@ priv fn check_global(c: Checker, m: Module, v: GlobalVariable) fails { Validatio
     }
     let k = c.types[ty.ix.to_u64()]
     let inner_ = t.inner(ty)
-    let bad_type = "Type isn't compatible with address space ${debug("${v.space}")}"
-    if inner_ is .HitObject { fail invalid(bad_type) }
+    if inner_ is .HitObject { fail bad_space(v) }
     let resource = v.space is .Storage { .. } | .Uniform | .Handle
     let wanted: u8 = match v.space {
         .Function => fail invalid("Usage isn't compatible with address space Function")
@@ -63,7 +64,7 @@ priv fn check_global(c: Checker, m: Module, v: GlobalVariable) fails { Validatio
                 }
                 .Image { .. } | .Sampler { .. } | .AccelerationStructure { .. } => {}
                 .RayQuery { .. } => fail bad_binding()
-                _ => fail invalid(bad_type)
+                _ => fail bad_space(v)
             }
             0
         }
@@ -333,10 +334,9 @@ priv fn check_entry_point(mut c: Checker, m: Module, e: EntryPoint) -> FunctionI
     let v = Varyings { stage, output: false }
     for i in 0..e.function.arguments.len() {
         let a = e.function.arguments[i]
-        let outer = "Argument $i varying error"
-        try { check_varying(c, m, mut v, e, a.ty, a.binding)? } catch { why => fail because(invalid(outer), why) }
+        try { check_varying(c, m, mut v, e, a.ty, a.binding)? } catch { why => fail because(invalid("Argument $i varying error"), why) }
         if stage.compute_like() && has_location(m, a) {
-            fail because(invalid(outer), invalid("The attribute \"location\" is not valid for stage ${debug("$stage")}"))
+            fail because(invalid("Argument $i varying error"), invalid("The attribute \"location\" is not valid for stage ${debug("$stage")}"))
         }
     }
     let out = Varyings { stage, output: true }

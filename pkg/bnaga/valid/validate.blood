@@ -53,15 +53,16 @@ pub fn validate(m: Module, move o: ValidationOptions) -> ModuleInfo fails { Vali
     }
     for i in 0..m.entry_points.len() {
         let e = m.entry_points[i]
-        let outer = "Entry point ${e.name} at ${debug("${e.stage}")} is invalid"
         for k in 0..i {
-            if m.entry_points[k].name == e.name && m.entry_points[k].stage == e.stage { fail because(invalid(outer), invalid("Multiple conflicting entry points")) }
+            if m.entry_points[k].name == e.name && m.entry_points[k].stage == e.stage { fail because(bad_entry_point(e), invalid("Multiple conflicting entry points")) }
         }
-        let info = try { check_entry_point(mut c, m, e)? } catch { why => fail because(invalid(outer), why) }
+        let info = try { check_entry_point(mut c, m, e)? } catch { why => fail because(bad_entry_point(e), why) }
         c.info.entry_points.push(info)
     }
     c.info
 }
+
+@cold priv fn bad_entry_point(e: EntryPoint) -> ValidationError { invalid("Entry point ${e.name} at ${debug("${e.stage}")} is invalid") }
 
 /// Module-scope expressions, constants, overrides and variables.
 priv fn check_globals(mut c: Checker, m: Module) fails { ValidationError } {

@@ -137,7 +137,7 @@ priv fn call_math(mut l: Lower, fun: MathFunction, args: Run, span: Span) -> Exp
         ids.push(id)
     }
     let left = overloads_of(fun)
-    let arity = arity_of(left)
+    let arity = left.arity
     let n = ids.len().to_u32()
     if n < arity { fail wrong_count(span, arity, arity, n) }
     if n > arity {
@@ -147,7 +147,7 @@ priv fn call_math(mut l: Lower, fun: MathFunction, args: Run, span: Span) -> Exp
         fail e
     }
     for i in 0..n {
-        let before = left.clone()
+        let before = left
         narrow(mut left, i, inner(mut l, ids[i.to_u64()])?, l.b.m.types)
         if none_left(left) { fail no_overload(mut l, fun, before, ids, i, span) }
     }
@@ -193,7 +193,7 @@ priv fn no_overload(mut l: Lower, fun: MathFunction, before: Overloads, ids: Vec
     for k in 0..i {
         prior = k
         narrow(mut left, k, l.b.m.types.resolve(known_type(l.b, ids[k.to_u64()])), l.b.m.types)
-        let with_this = left.clone()
+        let with_this = left
         narrow(mut with_this, i, bad, l.b.m.types)
         if none_left(with_this) { break }
     }

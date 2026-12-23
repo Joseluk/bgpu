@@ -14,21 +14,24 @@ priv enum Conclusion {
 @derive(Copy)
 priv enum Conclude { Argument, Scalar, Frexp, Modf, Fixed(TypeInner) }
 
+/// One overload. Only the first arguments count, as many as the function takes.
+@derive(Copy)
 priv struct Rule {
-    arguments: Vec<TypeInner>
+    arguments: [TypeInner; 4]
     conclusion: Conclusion
 }
 
 /// The overloads of a function that are still possible.
+@derive(Copy)
 priv struct Overloads {
+    arity: u32
     /// Every argument has the same type: one of `shapes` made of one of `scalars`.
-    regular: bool
-    arity: u32 = 0
     shapes: u32 = 0
     scalars: u32 = 0
     conclude: Conclude = .Argument
-    /// The overloads that do not fit that mold, most preferred first.
-    rules: Vec<Rule> = []
+    /// The function, if its overloads do not fit that mold. `rules` has a bit for each: see [[listed_rule]].
+    listed: Option<MathFunction> = .None
+    rules: u64 = 0
 }
 
 /// Scalars from the most to the least preferred; a set is a mask of positions here.
@@ -62,19 +65,18 @@ priv const SIZES: [VectorSize; 3] = [.Bi, .Tri, .Quad]
 priv const FLOATS: [Scalar; 4] = [ABSTRACT_FLOAT, F32, F16, F64]
 priv const INTEGERS: [Scalar; 6] = [I32, U32, I16, U16, I64, U64]
 
-priv fn regular(arity: u32, shapes: u32, scalars: u32, conclude: Conclude) -> Overloads {
-    Overloads { regular: true, arity, shapes, scalars, conclude }
+priv fn regular(arity: u32, shapes: u32, scalars: u32, conclude: Conclude) -> Overloads { Overloads { arity, shapes, scalars, conclude } }
+
+priv fn listed(f: MathFunction, arity: u32, count: u32) -> Overloads { Overloads { arity, listed: .Some(f), rules: (1u64 << count) - 1 } }
+
+/// The fourth argument, where there is one, is how many bits `insertBits` sets.
+priv fn rule(a: TypeInner, b: TypeInner, c: TypeInner, result: TypeInner) -> Rule {
+    Rule { arguments: [a, b, c, .Scalar(U32)], conclusion: .Value(result) }
 }
 
-priv fn listed(move rules: Vec<Rule>) -> Overloads { Overloads { regular: false, rules } }
-
-priv fn rule(move arguments: Vec<TypeInner>, result: TypeInner) -> Rule {
-    Rule { arguments, conclusion: .Value(result) }
-}
-
-/// `scalar` alone and in each vector.
-priv fn scalar_or_vectors(scalar: Scalar) -> [TypeInner; 4] {
-    [.Scalar(scalar), .Vector { size: .Bi, scalar }, .Vector { size: .Tri, scalar }, .Vector { size: .Quad, scalar }]
+/// `scalar` alone, or in a vector of `i` + 1.
+priv fn nth_size(i: u32, scalar: Scalar) -> TypeInner {
+    if i == 0 { .Scalar(scalar) } else { .Vector { size: SIZES[(i - 1).to_u64()], scalar } }
 }
 
 priv fn overloads_of(f: MathFunction) -> Overloads {
@@ -113,79 +115,76 @@ priv fn overloads_of(f: MathFunction) -> Overloads {
         .Inverse => regular(1, P_SQUARE, S_FLOAT, .Argument)
         .Determinant => regular(1, P_SQUARE, S_FLOAT, .Scalar)
         .QuantizeToF16 => regular(1, P_ANY, S_F32, .Argument)
-        _ => listed(listed_rules(f))
+        .Ldexp => listed(f, 2, 12)
+        .Outer => listed(f, 2, 27)
+        .Refract => listed(f, 3, 9)
+        .Transpose => listed(f, 1, 36)
+        .ExtractBits => listed(f, 3, 24)
+        .InsertBits => listed(f, 4, 24)
+        .Mix => listed(f, 3, 32)
     }
 }
 
-/// The functions whose arguments differ in type.
-priv fn listed_rules(f: MathFunction) -> Vec<Rule> {
-    let out: Vec<Rule> = []
+/// Overload `k` of a function whose arguments differ in type, from the most to the least preferred.
+priv fn listed_rule(f: MathFunction, k: u32) -> Rule {
+    let bits: TypeInner = .Scalar(U32)
     match f {
-        .Ldexp => for s in FLOATS[1..] {
-            let exponents = scalar_or_vectors(I32)
-            let mantissas = scalar_or_vectors(s)
-            for i in 0..4u64 { out.push(rule([mantissas[i], exponents[i]], mantissas[i])) }
+        .Ldexp => {
+            let t = nth_size(k % 4, FLOATS[(k / 4 + 1).to_u64()])
+            rule(t, nth_size(k % 4, I32), t, t)
         }
-        .Outer => for columns in SIZES {
-            for rows in SIZES {
-                for scalar in FLOATS[1..] {
-                    out.push(rule([.Vector { size: columns, scalar }, .Vector { size: rows, scalar }], .Matrix { columns, rows, scalar }))
-                }
-            }
+        .Outer => {
+            let columns = SIZES[(k / 9).to_u64()]
+            let rows = SIZES[(k / 3 % 3).to_u64()]
+            let scalar = FLOATS[(k % 3 + 1).to_u64()]
+            rule(.Vector { size: columns, scalar }, .Vector { size: rows, scalar }, bits, .Matrix { columns, rows, scalar })
         }
-        .Refract => for size in SIZES {
-            for scalar in FLOATS[1..] {
-                let v: TypeInner = .Vector { size, scalar }
-                out.push(rule([v, v, .Scalar(scalar)], v))
-            }
+        .Refract => {
+            let scalar = FLOATS[(k % 3 + 1).to_u64()]
+            let v: TypeInner = .Vector { size: SIZES[(k / 3).to_u64()], scalar }
+            rule(v, v, .Scalar(scalar), v)
         }
-        .Transpose => for a in SIZES {
-            for b in SIZES {
-                for scalar in FLOATS {
-                    out.push(rule([.Matrix { columns: a, rows: b, scalar }], .Matrix { columns: b, rows: a, scalar }))
-                }
-            }
+        .Transpose => {
+            let a = SIZES[(k / 12).to_u64()]
+            let b = SIZES[(k / 4 % 3).to_u64()]
+            let scalar = FLOATS[(k % 4).to_u64()]
+            rule(.Matrix { columns: a, rows: b, scalar }, bits, bits, .Matrix { columns: b, rows: a, scalar })
         }
-        .ExtractBits => for s in INTEGERS {
-            for t in scalar_or_vectors(s) { out.push(rule([t, .Scalar(U32), .Scalar(U32)], t)) }
+        .ExtractBits => {
+            let t = nth_size(k % 4, INTEGERS[(k / 4).to_u64()])
+            rule(t, bits, bits, t)
         }
-        .InsertBits => for s in INTEGERS {
-            for t in scalar_or_vectors(s) { out.push(rule([t, t, .Scalar(U32), .Scalar(U32)], t)) }
+        .InsertBits => {
+            let t = nth_size(k % 4, INTEGERS[(k / 4).to_u64()])
+            rule(t, t, bits, t)
         }
-        .Mix => for s in FLOATS {
-            for t in scalar_or_vectors(s) {
-                out.push(rule([t, t, t], t))
-                out.push(rule([t, t, .Scalar(s)], t))
-            }
+        // `mix`, whose last argument may be a scalar.
+        _ => {
+            let scalar = FLOATS[(k / 8).to_u64()]
+            let t = nth_size(k / 2 % 4, scalar)
+            rule(t, t, if k % 2 == 0 { t } else { .Scalar(scalar) }, t)
         }
-        _ => {}
     }
-    out
 }
 
-priv fn none_left(o: Overloads) -> bool {
-    if o.regular { o.shapes == 0 || o.scalars == 0 } else { o.rules.is_empty() }
-}
-
-/// How many arguments every remaining overload takes.
-priv fn arity_of(o: Overloads) -> u32 {
-    if o.regular { o.arity } else if o.rules.is_empty() { 0 } else { o.rules[0].arguments.len().to_u32() }
-}
+priv fn none_left(o: Overloads) -> bool { if o.listed.is_some() { o.rules == 0 } else { o.shapes == 0 || o.scalars == 0 } }
 
 /// Keeps the overloads whose argument `i` can be an `inner`.
 priv fn narrow(mut o: Overloads, i: u32, inner: TypeInner, t: Types) {
-    if !o.regular {
-        let kept: Vec<Rule> = []
-        for r in o.rules {
-            if i >= r.arguments.len() { continue }
-            let want = r.arguments[i.to_u64()]
-            if canonical(t, inner) == want || automatic_goal(t, inner, want).is_some() { kept.push(r.clone()) }
-        }
-        o.rules = kept
-        return
-    }
     if i >= o.arity {
         o.shapes = 0
+        o.rules = 0
+        return
+    }
+    if o.listed is .Some(f) {
+        let have = canonical(t, inner)
+        let left = o.rules
+        while left != 0 {
+            let k = left.trailing_zeros().to_u32()
+            left &= left - 1
+            let want = listed_rule(f, k).arguments[i.to_u64()]
+            if have != want && automatic_goal(t, inner, want).is_none() { o.rules &= ~(1u64 << k) }
+        }
         return
     }
     o.shapes &= shape_bit(inner)
@@ -211,9 +210,9 @@ priv fn shape_bit(i: TypeInner) -> u32 {
     }
 }
 
-/// The type with shape `bit` made of `scalar`.
-priv fn shape_type(bit: u32, scalar: Scalar) -> TypeInner {
-    let n = bit.trailing_zeros()
+/// The type with the first of the shapes in `bits`, made of `scalar`.
+priv fn shape_type(bits: u32, scalar: Scalar) -> TypeInner {
+    let n = bits.trailing_zeros()
     if n == 0 { return .Scalar(scalar) }
     if n < 4 { return .Vector { size: VectorSize.from_count(n + 1), scalar } }
     .Matrix { columns: VectorSize.from_count((n - 4) / 3 + 2), rows: VectorSize.from_count((n - 4) % 3 + 2), scalar }
@@ -221,13 +220,9 @@ priv fn shape_type(bit: u32, scalar: Scalar) -> TypeInner {
 
 /// The best of the remaining overloads.
 priv fn preferred(o: Overloads) -> Rule {
-    if !o.regular { return o.rules[0].clone() }
-    let shape = o.shapes & (0u32).wrapping_sub(o.shapes)
-    regular_rule(o, shape, SCALARS[o.scalars.trailing_zeros().to_u64()])
-}
-
-priv fn regular_rule(o: Overloads, shape: u32, scalar: Scalar) -> Rule {
-    let arg = shape_type(shape, scalar)
+    if o.listed is .Some(f) { return listed_rule(f, o.rules.trailing_zeros().to_u32()) }
+    let scalar = SCALARS[o.scalars.trailing_zeros().to_u64()]
+    let arg = shape_type(o.shapes, scalar)
     let size: Option<VectorSize> = if arg is .Vector { size, .. } { .Some(size) } else { .None }
     let conclusion: Conclusion = match o.conclude {
         .Argument => .Value(arg)
@@ -236,12 +231,12 @@ priv fn regular_rule(o: Overloads, shape: u32, scalar: Scalar) -> Rule {
         .Modf => .Predeclared(.ModfResult { size, scalar })
         .Fixed(inner) => .Value(inner)
     }
-    Rule { arguments: Vec.filled(o.arity.to_u64(), arg), conclusion }
+    Rule { arguments: [arg; 4], conclusion }
 }
 
 /// The types argument `i` may have, for messages.
 priv fn allowed_types(o: Overloads, i: u32) -> Vec<TypeInner> {
-    if !o.regular { return [r.arguments[i.to_u64()] for r in o.rules] }
+    if o.listed is .Some(f) { return [listed_rule(f, k).arguments[i.to_u64()] for k in 0..64u32 if (o.rules >> k) & 1 == 1] }
     let out: Vec<TypeInner> = []
     for shape in 0..13u32 {
         if (o.shapes >> shape) & 1 == 0 { continue }
