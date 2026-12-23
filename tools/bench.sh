@@ -15,7 +15,7 @@ wgpu=$(cd "$1" && pwd -P)
 runs=${2:-5}
 # What is published has to be of a commit.
 git diff --quiet HEAD -- pkg tools || { echo "bench.sh: pkg or tools have changes that are not committed" >&2; exit 1; }
-mkdir -p target/bench
+mkdir -p target/bench site
 out=$PWD/target/bench
 case $(uname -s) in MINGW* | MSYS*) wgpu=$(cygpath -m "$wgpu"); out=$(cygpath -m "$out") ;; esac
 blood=$(command -v blood || command -v blood.exe)
@@ -49,18 +49,25 @@ shaders=$wgpu/naga/tests/in/wgsl
 mkdir -p "$out/spv"
 "$theirs/naga-oracle" spv-in-cases "$wgpu/naga/tests/in" "$out/spv" > /dev/null
 rm -f "$out"/theirs.*.txt "$out"/ours.*.txt
+theirs() {
+    "$theirs/naga-oracle" bench 10 "$shaders"/*.wgsl
+    "$theirs/naga-oracle" spv-in-bench 10 "$out/spv/tests.cases"
+    "$theirs/core-oracle" bench
+    "$theirs/hal-oracle" record
+}
+ours() {
+    { "$out/shaders.exe" 10 "$shaders"/*.wgsl
+      "$out/shaders.exe" spv-in 10 "$out/spv/tests.cases"
+      "$out/core.exe" bench-calls
+      "$out/driver.exe" record; } 2>&1 | grep -v ": left out: "
+}
 n=0
 while [ $n -lt "$runs" ]; do
     n=$((n + 1))
     echo "run $n of $runs" >&2
-    { "$theirs/naga-oracle" bench 10 "$shaders"/*.wgsl
-      "$theirs/naga-oracle" spv-in-bench 10 "$out/spv/tests.cases"
-      "$theirs/core-oracle" bench
-      "$theirs/hal-oracle" record; } > "$out/theirs.$n.txt"
-    { "$out/shaders.exe" 10 "$shaders"/*.wgsl
-      "$out/shaders.exe" spv-in 10 "$out/spv/tests.cases"
-      "$out/core.exe" bench-calls
-      "$out/driver.exe" record; } 2>&1 | grep -v ": left out: " > "$out/ours.$n.txt"
+    # Who goes first changes, so that what the first one leaves behind does not always help the same side.
+    if [ $((n % 2)) = 0 ]; then sides="theirs ours"; else sides="ours theirs"; fi
+    for side in $sides; do "$side" > "$out/$side.$n.txt"; done
 done
 
 # Both print the same lines in the same order: a name, a time, and how much work it was, which must be the same.

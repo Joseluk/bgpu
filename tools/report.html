@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bgpu: wgpu, ported to Blood</title>
+<meta name="description" content="What bgpu does today, how fast it is beside wgpu and naga, and how to check both.">
+<meta name="color-scheme" content="dark light">
+<meta property="og:title" content="bgpu: wgpu, ported to Blood">
+<meta property="og:description" content="What bgpu does today, how fast it is beside wgpu and naga, and how to check both.">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="preload" as="font" type="font/woff2" href="fonts/monaspace-krypton-400.woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="hero">
+  <div>
+    <h1><img src="logo.svg" width="136" height="202" alt="bgpu"></h1>
+    <p class="lede"><strong>wgpu, ported to Blood.</strong> bgpu is a graphics library that is checked against the original at every step: the same shaders, the same errors, the same pixels.</p>
+    <p>Its shader compiler is <mark>{{shader_range}} faster</mark> than naga. Its core records and finishes a render pass <mark>{{finish_ratio}} faster</mark> than wgpu's, before the driver takes over.</p>
+    <p>It is not finished: <a href="#status">what works and what is missing</a>.</p>
+    <nav aria-label="Links">
+      <a href="https://github.com/Joseluk/bgpu">Source on GitHub</a>
+      <a href="#check">Check it yourself</a>
+      <a href="results.tsv">All the times</a>
+    </nav>
+  </div>
+  <figure>
+    <img src="images/cube.png" width="1024" height="768" alt="A cube with a yellow and black Mandelbrot set on each side, on a blue background.">
+    <figcaption>wgpu's cube example, running on bgpu with a GeForce RTX 5080.</figcaption>
+  </figure>
+</header>
+
+<main>
+<section aria-labelledby="shaders">
+  <div class="note">
+    <h2 id="shaders">Shader compiler</h2>
+    <p>bnaga against naga, over the shaders of naga's own tests. Both write the same bytes.</p>
+    <p>The whole track is naga's time, so shorter is better.</p>
+  </div>
+  <div>
+    <table class="bars" role="table">
+      <caption class="hidden">Time to compile naga's test shaders</caption>
+      <colgroup><col class="c-work"><col class="c-bar"><col class="c-difference"><col class="c-time"><col class="c-time"></colgroup>
+      <thead><tr role="row"><th scope="col">Step</th><th scope="col" class="bar"><span class="key"><b class="ours-key"></b>bnaga</span> <span class="key"><b class="theirs-key"></b>naga</span></th><th scope="col">Difference</th><th scope="col">bnaga</th><th scope="col">naga</th></tr></thead>
+      <tbody>
+{{shader_rows}}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="core">
+  <div class="note">
+    <h2 id="core">Core</h2>
+    <p>bgpu-core against wgpu-core: validation, state tracking and lifetimes. Each draw of a pass changes its pipeline, bind group and vertex buffer, and each dispatch its bind group. Passes and bundles are recorded and finished.</p>
+    <p><strong>This is not frames per second.</strong> Both run over a back end that does nothing, so no driver and no GPU take part. A frame spends only some of its time here.</p>
+  </div>
+  <div>
+    <table class="bars" role="table">
+      <caption class="hidden">CPU time in the core</caption>
+      <colgroup><col class="c-work"><col class="c-bar"><col class="c-difference"><col class="c-time"><col class="c-time"></colgroup>
+      <thead><tr role="row"><th scope="col">Work</th><th scope="col" class="bar"><span class="key"><b class="ours-key"></b>bgpu</span> <span class="key"><b class="theirs-key"></b>wgpu</span></th><th scope="col">Difference</th><th scope="col">bgpu</th><th scope="col">wgpu</th></tr></thead>
+      <tbody>
+{{core_rows}}
+      </tbody>
+    </table>
+    <h3>With a real driver, recording is slower</h3>
+    <p>Under the core, recording a draw is mostly the work of the Vulkan driver, which is the same for both. What bgpu adds to it takes longer than what wgpu adds. The line in each bar is where wgpu ends.</p>
+    <table class="bars" role="table">
+      <caption class="hidden">Time to record 100,000 draws with the Vulkan back ends</caption>
+      <colgroup><col class="c-work"><col class="c-bar"><col class="c-difference"><col class="c-time"><col class="c-time"></colgroup>
+      <thead class="hidden"><tr role="row"><th scope="col">Work</th><th scope="col" class="bar"></th><th scope="col">Difference</th><th scope="col">bgpu</th><th scope="col">wgpu</th></tr></thead>
+      <tbody>
+{{driver_rows}}
+      </tbody>
+    </table>
+    <p class="small">Fastest of {{runs}} runs by turns on {{machine}}, bgpu at <a href="https://github.com/Joseluk/bgpu/commit/{{bgpu_commit}}">{{bgpu_short}}</a> and wgpu at <a href="https://github.com/gfx-rs/wgpu/commit/{{wgpu_commit}}">{{wgpu_short}}</a>. Both are built with every optimization of their compilers.</p>
+  </div>
+</section>
+
+<section aria-labelledby="languages">
+  <div class="note">
+    <h2 id="languages">One shader, five languages</h2>
+    <p>The shader of this triangle, and what bnaga makes of it for each graphics API.</p>
+    <img class="triangle" src="images/triangle.png" width="256" height="256" loading="lazy" alt="A triangle with a red, a green and a blue corner on dark blue.">
+  </div>
+  <div class="tabs">
+    <div role="tablist" aria-label="Language" hidden>
+      <button role="tab" id="t-wgsl" aria-controls="p-wgsl">WGSL, the source</button>
+      <button role="tab" id="t-spirv" aria-controls="p-spirv">SPIR-V</button>
+      <button role="tab" id="t-hlsl" aria-controls="p-hlsl">HLSL</button>
+      <button role="tab" id="t-metal" aria-controls="p-metal">Metal</button>
+      <button role="tab" id="t-glsl" aria-controls="p-glsl">GLSL</button>
+    </div>
+    <div role="tabpanel" id="p-wgsl" aria-labelledby="t-wgsl" tabindex="0"><pre>{{wgsl}}</pre></div>
+    <div role="tabpanel" id="p-spirv" aria-labelledby="t-spirv" tabindex="0"><pre>{{spirv}}</pre></div>
+    <div role="tabpanel" id="p-hlsl" aria-labelledby="t-hlsl" tabindex="0"><pre>{{hlsl}}</pre></div>
+    <div role="tabpanel" id="p-metal" aria-labelledby="t-metal" tabindex="0"><pre>{{metal}}</pre></div>
+    <div role="tabpanel" id="p-glsl" aria-labelledby="t-glsl" tabindex="0"><pre>{{glsl}}</pre></div>
+  </div>
+</section>
+
+<section aria-labelledby="pixels">
+  <div class="note">
+    <h2 id="pixels">The same pixels</h2>
+    <p>bgpu drew these on the RTX 5080 with Vulkan. wgpu draws the same, to the last bit of each pixel, and so it does the cube and the triangle.</p>
+  </div>
+  <div class="pictures">
+    <figure><img src="images/boids.png" width="1024" height="768" loading="lazy" alt="A flock of 1,500 white triangles on black."><figcaption>wgpu's boids example, moved by a compute shader</figcaption></figure>
+    <figure><img src="images/mesh.png" width="256" height="256" loading="lazy" alt="Three triangles that go from black to red."><figcaption>Mesh shaders</figcaption></figure>
+    <figure class="rays"><img src="images/rays.png" width="256" height="768" loading="lazy" alt="Three triangles with corners of different colors, hit by rays."><figcaption>Ray tracing</figcaption></figure>
+  </div>
+</section>
+
+<section aria-labelledby="answers">
+  <div class="note">
+    <h2 id="answers">The same answers</h2>
+    <p>Each change to bgpu is compared with wgpu and naga. The numbers are from <a href="https://github.com/Joseluk/bgpu/actions/runs/51243629883">this run</a>, which found no differences.</p>
+    <p>An error counts as an answer: it has to have the same words.</p>
+  </div>
+  <div>
+    <table class="answers">
+      <thead><tr><th scope="col">Compared</th><th scope="col">Answers</th><th scope="col">Different</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Calls to the core<small>and the 74,875 calls that they make on the back end</small></th><td>89,859</td><td>0</td></tr>
+        <tr><th scope="row">GLSL written</th><td>239,901</td><td>0</td></tr>
+        <tr><th scope="row">Metal written</th><td>57,330</td><td>0</td></tr>
+        <tr><th scope="row">HLSL written</th><td>30,417</td><td>0</td></tr>
+        <tr><th scope="row">SPIR-V read<small>random and broken modules among them</small></th><td>19,663</td><td>0</td></tr>
+        <tr><th scope="row">GLSL read</th><td>4,283</td><td>0</td></tr>
+        <tr><th scope="row">SPIR-V written<small>but for the order of the variables of a function</small></th><td>1,746</td><td>0</td></tr>
+        <tr><th scope="row">WGSL written</th><td>818</td><td>0</td></tr>
+        <tr><th scope="row">Errors in WGSL</th><td>715</td><td>0</td></tr>
+      </tbody>
+    </table>
+    <p class="small">CI has no GPU, so the pixels are compared on a computer that does, with <code>tools/hal-vulkan.sh</code>, <code>tools/hal-dx12.sh</code> and <code>tools/examples-oracle</code>.</p>
+  </div>
+</section>
+
+<section aria-labelledby="status">
+  <div class="note">
+    <h2 id="status">Where it stands</h2>
+    <p>bgpu is at an early stage. It draws on Windows, but it has run on few machines, and its API may still change.</p>
+  </div>
+  <div>
+    <dl class="status">
+      <div><dt>Shader compiler</dt><dd><b>Done.</b> It reads WGSL, SPIR-V and GLSL, and writes SPIR-V, HLSL, Metal, GLSL and WGSL.</dd></div>
+      <div><dt>Vulkan, Direct3D 12</dt><dd><b>Working,</b> with ray tracing and mesh shaders.</dd></div>
+      <div><dt>Core</dt><dd><b>In progress.</b> Resources, pipelines, copies, compute, render passes and bundles are there. Ray tracing is not.</dd></div>
+      <div><dt>API</dt><dd><b>In progress.</b> Programs can compute, open windows and draw in them. Five of wgpu's examples are ported.</dd></div>
+      <div><dt>OpenGL ES</dt><dd><b>In progress.</b></dd></div>
+      <div><dt>Metal</dt><dd><b>Not started.</b> The compiler writes Metal shaders, but there is no back end to run them.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section aria-labelledby="check">
+  <div class="note">
+    <h2 id="check">Check it yourself</h2>
+    <p>You need Blood 0.0.19, Rust, and a GPU with Vulkan for the times.</p>
+  </div>
+  <div>
+<pre class="shell"><i class="c"># get both</i>
+git clone https://github.com/Joseluk/bgpu &amp;&amp; cd bgpu
+git clone https://github.com/gfx-rs/wgpu ../wgpu
+git -C ../wgpu checkout {{wgpu_commit}}
+
+<i class="c"># the same answers</i>
+sh tools/parity.sh ../wgpu
+
+<i class="c"># the times of this page</i>
+sh tools/bench.sh ../wgpu</pre>
+  </div>
+</section>
+</main>
+
+<footer>
+  <p>bgpu is open source under the MIT license, and builds on the work of the <a href="https://github.com/gfx-rs/wgpu">gfx-rs developers</a>. It is written in <a href="https://blood-lang.org">Blood</a>.</p>
+</footer>
+<script src="tabs.js"></script>
+</body>
+</html>

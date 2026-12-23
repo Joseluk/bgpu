@@ -35,6 +35,23 @@ those comparisons, except the ones that need a GPU.
 - **API, in progress:** what wgpu's users know, and windows. The first of wgpu's examples draw the same
   pixels as in Rust.
 
+## Performance
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/speed-shaders-dark.svg">
+  <img src="assets/speed-shaders-light.svg" width="830" alt="bnaga against naga. Read WGSL: 2.5× faster, Read SPIR-V: 2.5× faster, Validate: 1.3× faster, Write SPIR-V: 2.9× faster, Write HLSL: 2.1× faster, Write Metal: 2.8× faster, Write GLSL: 2.2× faster, Write WGSL: 2.3× faster.">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/speed-core-dark.svg">
+  <img src="assets/speed-core-light.svg" width="830" alt="bgpu-core against wgpu-core. Create and drop a buffer: 1.5× faster, Create and drop a texture and a view: 1.6× faster, Create and drop a bind group: 2.4× faster, Submit a small command buffer: 1.9× faster, Compute pass, 100,000 dispatches: 5.0× faster, Render pass, 100,000 draws: 2.2× faster, Render bundle, 100,000 draws: 2.1× faster, Render pass that runs that bundle: 1.6× faster.">
+</picture>
+
+The core is timed alone, over a back end that does nothing: this is CPU time, not frames per second. Below
+it, recording a draw with the Vulkan driver takes bgpu about a tenth longer than wgpu.
+[The report](https://joseluk.github.io/bgpu/) has every time, the pictures that bgpu draws, and how to repeat
+it all.
+
 ## Getting started
 
 You need [Blood 0.0.19](https://github.com/anomalyco/blood#get-started).
@@ -81,7 +98,7 @@ triangle.wgsl:3:23: error: expected `;`, found "}"
 - [`bnaga-parity`](pkg/bnaga-parity/), [`bgpu-types-parity`](pkg/bgpu-types-parity/) and
   [`bgpu-core-parity`](pkg/bgpu-core-parity/) write what bgpu makes of each input, to compare it with
   the original.
-- [`bnaga-bench`](pkg/bnaga-bench/) times the shader compiler.
+- [`bnaga-bench`](pkg/bnaga-bench/) times the shader compiler, and `tools/bench.sh` everything.
 
 ## Contributing
 

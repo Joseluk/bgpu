@@ -1,0 +1,30 @@
+bgpu	2cd27525869cf8e494baee2bba883525ffed0edc
+wgpu	33b2d00cee3e58fe2b210d24bb84b57aae3c8036
+machine	AMD Ryzen 7 9800X3D 8-Core Processor, Windows
+runs	at least 15
+what	wgpu ns	bgpu ns
+parse	12384000	4851000
+validate	898000	657000
+SPIR-V	2719000	915000
+Metal	3112000	1080000
+HLSL	2252000	1047000
+GLSL	1586000	696000
+WGSL	1518000	637000
+120 modules, 117660 bytes	826000	329000
+1,000,000 buffers, 1,000 at a time, made	138	67
+the same, made and dropped	209	133
+200,000 textures with a view, made and dropped	272	161
+200,000 bind groups of three buffers, made and dropped	491	201
+a pass of 100,000 dispatches with a bind group each, recorded	3854000	271000
+a pass of 100,000 dispatches with a bind group each, finished	29089000	6302000
+a pass of 100,000 dispatches with a bind group each, submitted	759000	6000
+10,000 submissions with a write and a copy each	2116	1082
+a pass of 100,000 draws that change everything, recorded	8731000	2039000
+the same, finished	11003000	6844000
+the same, submitted	1056000	6000
+the same draws into a bundle, recorded	8179000	1636000
+the bundle, finished	15301000	9467000
+a pass that runs the bundle, recorded and finished	2930000	1801000
+the same, submitted	35000	4000
+Vulkan, 100,000 draws	1292000	1434000
+Vulkan, 100,000 draws with a bind group each	2126000	2374000
