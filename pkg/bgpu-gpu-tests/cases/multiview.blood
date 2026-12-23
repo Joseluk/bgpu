@@ -6,6 +6,8 @@ fn multiview(mut t: Tests) needs { Test } {
     if t.picks("multiview::draw_multiview_single", views(several, 1, [])) { draw_on_layers(t.c(), 0b1, 1) }
     if t.picks("multiview::draw_multiview", views(several, 2, [])) { draw_on_layers(t.c(), 0b11, 1) }
     let failures: Vec<Case> = [on_driver(VULKAN, "MoltenVK").panic("layer 1")]
+    // Memory full of 128 is only seen if it is asked for.
+    if std.sys.Env.var("LVP_POISON_MEMORY") is .Some("true") { failures.push(on_adapter(VULKAN, "llvmpipe").panic("layer 1 has 128 and not 0")) }
     if t.picks("multiview::draw_multiview_noncontiguous", views(several.union(bgpu_types.Features.SELECTIVE_MULTIVIEW), 4, failures)) { draw_on_layers(t.c(), 0b1001, 1) }
     if t.picks("multiview::draw_multiview_multisample", views(several.union(bgpu_types.Features.MULTISAMPLE_ARRAY), 2, [])) { draw_on_layers(t.c(), 0b11, 4) }
 }
