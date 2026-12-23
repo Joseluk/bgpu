@@ -4,6 +4,8 @@ namespace bgpu_core
 /// Where a shader comes from.
 pub enum ShaderSource {
     Wgsl(str),
+    /// The text of one stage, which the options tell.
+    Glsl(str, bnaga.glsl_in.Options),
     /// Words, and how to read them.
     SpirV([u32], bnaga.spv_in.Options),
     Naga(bnaga.Module),
@@ -84,6 +86,13 @@ priv fn read_shader(rules: ShaderRules, label: view str, move source: ShaderSour
             try { bnaga.lower(bnaga.wgsl.parse(text, bnaga.wgsl.Options { capabilities: rules.capabilities })?)? } catch { e => {
                 info.messages.push(error_message("\nShader '$label' parsing ${e.emit_to_string(text)}", of_bnaga(e.location(text))))
                 fail CreateShaderModuleError.Parsing { label: label.to_owned() }
+            } }
+        }
+        .Glsl(code, options) => {
+            text = move code
+            try { bnaga.glsl_in.parse(text, options)? } catch { e => {
+                for x in e.errors { info.messages.push(error_message(x.message, of_bnaga(x.location(text)))) }
+                fail CreateShaderModuleError.ParsingGlsl { label: label.to_owned() }
             } }
         }
         .SpirV(words, options) => try { bnaga.spv_in.parse(words, options)? } catch { e => {

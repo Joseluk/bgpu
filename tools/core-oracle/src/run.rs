@@ -402,6 +402,10 @@ impl Run {
                 let desc = wgc::pipeline::ShaderModuleDescriptor { label, runtime_checks: if l.has("unchecked") { wgt::ShaderRuntimeChecks::unchecked() } else { wgt::ShaderRuntimeChecks::checked() } };
                 let source = if l.has("spirv") {
                     wgc::pipeline::ShaderModuleSource::SpirV(Cow::Owned(body.split_ascii_whitespace().map(|w| number(w) as u32).collect()), Default::default())
+                } else if let Some(stage) = l.key("glsl") {
+                    let stage = match stage { "vertex" => naga::ShaderStage::Vertex, "fragment" => naga::ShaderStage::Fragment, _ => naga::ShaderStage::Compute };
+                    let defines = l.list("defines").iter().map(|d| d.split_once(':').unwrap_or((d, ""))).map(|(k, v)| (k.to_string(), v.to_string())).collect();
+                    wgc::pipeline::ShaderModuleSource::Glsl(Cow::Owned(body.to_string()), naga::front::glsl::Options { stage, defines })
                 } else {
                     wgc::pipeline::ShaderModuleSource::Wgsl(Cow::Owned(body.to_string()))
                 };

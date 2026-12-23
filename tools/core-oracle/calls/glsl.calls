@@ -1,0 +1,124 @@
+# Shaders in GLSL, which are of one stage each, and what is wrong with them.
+instance
+adapter
+device d
+shader c glsl=compute label=c <<
+#version 450
+layout(local_size_x = 2, local_size_y = 3) in;
+layout(set = 0, binding = 0) buffer Numbers { uint numbers[]; };
+void main() { numbers[gl_GlobalInvocationID.x] = 1u; }
+.
+compute p module=c label=p
+compute named module=c entry=main label=named
+compute other module=c entry=other label=other
+shader defined glsl=compute defines=SIZE:4,VALUE:7u,FLAG label=defined <<
+#version 450
+#ifndef FLAG
+#error no flag
+#endif
+layout(local_size_x = SIZE) in;
+layout(set = 0, binding = 0) buffer Numbers { uint numbers[]; };
+void main() { numbers[0] = VALUE; }
+.
+compute p2 module=defined
+shader twice glsl=compute defines=SIZE:4,SIZE:8 <<
+#version 450
+layout(local_size_x = SIZE) in;
+void main() { }
+.
+compute p3 module=twice
+shader undefined glsl=compute label=undefined <<
+#version 450
+layout(local_size_x = 1) in;
+void main() { uint x = VALUE; }
+.
+compute p4 module=undefined label=p4
+shader empty glsl=vertex label=empty <<
+.
+shader nothing glsl=fragment <<
+#version 450
+.
+shader old glsl=vertex label=old <<
+#version 100
+void main() { }
+.
+shader profile glsl=vertex label=profile <<
+#version 450 compatibility
+void main() { }
+.
+shader several glsl=fragment label=several <<
+#version 450
+layout(location = 0) out vec4 color;
+void main() {
+    float a = missing;
+    vec5 b;
+    color = vec4(1.0).w1;
+}
+.
+shader half glsl=vertex label=half <<
+#version 450
+void main() { gl_Position = vec4(0.0
+.
+shader token glsl=vertex label=token <<
+#version 450
+void main() { int = 3; }
+.
+shader directive glsl=vertex <<
+#version 450
+#if
+void main() { }
+.
+shader wide glsl=vertex label=wide <<
+#version 450
+// é — one that takes more bytes than columns
+void main() { nope(); }
+.
+shader far glsl=fragment label=far <<
+#version 450
+layout(set = 9, binding = 1) uniform Far { vec4 far; };
+layout(location = 0) out vec4 color;
+void main() { color = far; }
+.
+shader invalid glsl=fragment label=invalid <<
+#version 450
+layout(location = 0) out double color;
+void main() { color = 1.0; }
+.
+shader large glsl=compute label=large <<
+#version 450
+layout(local_size_x = 0) in;
+void main() { }
+.
+shader v glsl=vertex label=v <<
+#version 450
+layout(location = 0) in vec2 at;
+layout(location = 0) out vec2 uv;
+void main() { uv = at; gl_Position = vec4(at, 0.0, 1.0); }
+.
+shader f glsl=fragment label=f <<
+#version 450
+layout(location = 0) in vec2 uv;
+layout(location = 0) out vec4 color;
+layout(set = 0, binding = 0) uniform texture2D t;
+layout(set = 0, binding = 1) uniform sampler s;
+void main() { color = texture(sampler2D(t, s), uv); }
+.
+shader pushes glsl=compute label=pushes <<
+#version 450
+layout(local_size_x = 1) in;
+layout(push_constant) uniform Pushed { uint a; };
+layout(set = 0, binding = 0) buffer Numbers { uint numbers[]; };
+void main() { numbers[0] = a; }
+.
+render r vmodule=v fmodule=f targets=rgba8unorm buffers=8/v/Float32x2@0+0 label=r
+render turned vmodule=f fmodule=v targets=rgba8unorm label=turned
+compute p5 module=pushes label=p5
+device e features=IMMEDIATES limits=max_immediate_size:16
+shader pushes2 glsl=compute label=pushes2 <<
+#version 450
+layout(local_size_x = 1) in;
+layout(push_constant) uniform Pushed { uint a; };
+layout(set = 0, binding = 0) buffer Numbers { uint numbers[]; };
+void main() { numbers[0] = a; }
+.
+compute p6 module=pushes2 label=p6

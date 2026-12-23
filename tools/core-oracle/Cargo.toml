@@ -13,7 +13,7 @@ publish = false
 [dependencies.wgpu-core]
 git = "https://github.com/gfx-rs/wgpu"
 rev = "33b2d00cee3e58fe2b210d24bb84b57aae3c8036"
-features = ["noop", "wgsl", "spirv"]
+features = ["noop", "wgsl", "spirv", "glsl"]
 
 [dependencies.wgpu-hal]
 git = "https://github.com/gfx-rs/wgpu"

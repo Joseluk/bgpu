@@ -29,6 +29,7 @@ fn Run.call_binding(mut r: Run, l: Line, body: str) -> Option<str> needs { bgpu_
                 for line in body.lines() { for w in line.split(" ") { if !w.is_empty() { words.push(number(w).to_u32()) } } }
                 source = bgpu_core.ShaderSource.SpirV(words, bnaga.spv_in.Options { strict_capabilities: true })
             }
+            if l.key("glsl") is .Some(stage) { source = bgpu_core.ShaderSource.Glsl(body.clone(), bnaga.glsl_in.Options { stage: glsl_stage(stage), defines: [define(d) for d in l.list("defines")] }) }
             let label = l.label()
             let id = r.device().create_shader_module(bgpu_core.ShaderModuleDescriptor { label, runtime_checks: checks }, move source)
             let _ = r.names.shaders.insert(name, id)
@@ -143,4 +144,12 @@ priv fn Bound.resource(b: Bound) -> bgpu_core.BindingResource from { b } {
     if b.tlases.len() > 0 { return if b.is_array { .AccelerationStructureArray(b.tlases) } else { .AccelerationStructure(b.tlases[0]) } }
     if b.samplers.len() > 0 { return if b.is_array { .SamplerArray(b.samplers) } else { .Sampler(b.samplers[0]) } }
     if b.is_array { .TextureViewArray(b.views) } else { .TextureView(b.views[0]) }
+}
+
+priv fn glsl_stage(s: str) -> bnaga.ShaderStage { if s == "vertex" { .Vertex } else if s == "fragment" { .Fragment } else { .Compute } }
+
+/// `NAME:VALUE`.
+priv fn define(s: str) -> (str, str) {
+    let parts = s.split(":")
+    (parts[0].clone(), if parts.len() > 1 { parts[1].clone() } else { "" })
 }
