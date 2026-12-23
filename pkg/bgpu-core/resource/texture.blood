@@ -164,6 +164,18 @@ pub fn Device.destroy_texture(d: Device, id: TextureId) needs { bgpu_hal.Gpu } {
     })
 }
 
+/// Forgets what was written to a texture: it is all zeros for whoever reads it next. They are only written if somebody does.
+pub fn Device.mark_texture_uninitialized(d: Device, id: TextureId) needs { bgpu_hal.Gpu } {
+    std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| {
+        let .Some(i) = l.state.slot[0].texture_at(id) else {
+            l.state.slot[0].report_bad_id(l.gear, .Texture, id.at, "Texture::mark_uninitialized")
+            return
+        }
+        let extent = l.state.slot[0].textures.items[i.to_u64()].extent()
+        l.state.slot[0].textures.items[i.to_u64()].init = TextureInitTracker.new(extent.mips, extent.layers)
+    })
+}
+
 fn discard_texture(mut s: State, mut g: Gear, i: u32) needs { bgpu_hal.Gpu } {
     if !s.textures.is_usable(i) { return }
     s.textures.slots[i.to_u64()].destroyed = true

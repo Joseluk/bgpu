@@ -281,3 +281,32 @@ test "several threads can use a device at once" {
         assert failed == [0u64, 0, 0, 0] && errors == 0 && status == bgpu_types.PollStatus.QueueEmpty && left == 0
     } }
 }
+
+/// Whether part of a texture of two levels and two layers was never written, from this level and layer on.
+priv fn is_unwritten(d: Device, t: TextureId, from: u32) -> bool {
+    std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> bool {
+        let i = l.state.slot[0].texture_at(t) ?? 0
+        let rest = bgpu_hal.IndexRange { start: from, end: 2 }
+        l.state.slot[0].textures.items[i.to_u64()].init.check(TextureInitRange { mips: rest, layers: rest }).is_some()
+    })
+}
+
+test "a texture that is marked as never written is not taken for written" {
+    provide { std.Unsafe } { provide { bgpu_hal.Gpu, std.Log.Null } {
+        let (i, d) = open_noop(bgpu_types.DeviceDescriptor {})?
+        let t = d.create_texture(bgpu_types.TextureDescriptor { size: .{ width: 4, height: 4, depth_or_array_layers: 2 }, mip_level_count: 2, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.COPY_DST })
+        let is_new = is_unwritten(d, t, 0)
+        for mip in 0u32..2 {
+            let side = 4u32 >> mip
+            d.write_texture(bgpu_types.TexelCopyTextureInfo { texture: t, mip_level: mip }, Vec.filled((side * side * 8).to_u64(), 1u8), bgpu_types.TexelCopyBufferLayout { bytes_per_row: .Some(side * 4), rows_per_image: .Some(side) }, .{ width: side, height: side, depth_or_array_layers: 2 })
+        }
+        let is_still_new = is_unwritten(d, t, 0)
+        d.mark_texture_uninitialized(t)
+        let is_new_again = is_unwritten(d, t, 1)
+        Device.close(move d)
+        Instance.close(move i)
+        assert is_new
+        assert !is_still_new
+        assert is_new_again
+    } }
+}
