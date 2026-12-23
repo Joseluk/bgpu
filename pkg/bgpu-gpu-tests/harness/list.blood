@@ -3,7 +3,9 @@ namespace bgpu_gpu_tests
 
 fn all_tests(mut t: Tests) needs { Test } {
     draw_index(mut t)
+    draw_indirect(mut t)
     dual_source_blending(mut t)
+    multi_draw(mut t)
     multiview(mut t)
     occlusion_query(mut t)
     pass_ops(mut t)

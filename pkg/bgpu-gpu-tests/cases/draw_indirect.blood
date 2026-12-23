@@ -1,0 +1,174 @@
+/// Draws whose arguments are in a buffer. If they reach past the end of a buffer, nothing may be drawn.
+namespace bgpu_gpu_tests
+
+fn draw_indirect(mut t: Tests) needs { Test } {
+    let nothing = bgpu_types.Features {}
+    let any_instance = bgpu_types.Features.INDIRECT_FIRST_INSTANCE
+    let quad = quad_of(1.0, false)
+    let indexed = quad_of(1.0, true)
+    let small = quad_of(0.5, false)
+    let small_indexed = quad_of(0.5, true)
+    if t.picks("draw_indirect::draw", krisp(indirect_params(nothing))) { draw_all(t.c(), quad, [6, 1, 0, 0], true) }
+    if t.picks("draw_indirect::draw_oob_start", indirect_params(nothing)) { draw_all(t.c(), quad, [6, 1, 1, 0], false) }
+    if t.picks("draw_indirect::draw_oob_count", indirect_params(nothing)) { draw_all(t.c(), quad, [7, 1, 0, 0], false) }
+    if t.picks("draw_indirect::instanced_draw", indirect_params(nothing)) { draw_all(t.c(), small, [6, 4, 0, 0], true) }
+    if t.picks("draw_indirect::instanced_draw_oob_start", indirect_params(nothing)) { draw_all(t.c(), small, [6, 4, 1, 0], false) }
+    if t.picks("draw_indirect::instanced_draw_oob_count", indirect_params(nothing)) { draw_all(t.c(), small, [7, 4, 0, 0], false) }
+    if t.picks("draw_indirect::instanced_draw_oob_instance_start", indirect_params(any_instance)) { draw_all(t.c(), small, [6, 4, 0, 1], false) }
+    if t.picks("draw_indirect::instanced_draw_oob_instance_count", indirect_params(nothing)) { draw_all(t.c(), small, [6, 5, 0, 0], false) }
+    // The first instance is not to be used.
+    let shifted = small.clone()
+    shifted.instances = [10.0, 10.0, -0.5, -0.5, 0.5, 0.5, -0.5, 0.5, 0.5, -0.5]
+    if t.picks("draw_indirect::instanced_draw_with_non_zero_first_instance", indirect_params(any_instance)) { draw_all(t.c(), shifted, [6, 4, 0, 1], true) }
+    if t.picks("draw_indirect::instanced_draw_with_non_zero_first_instance_missing_feature", indirect_params(nothing)) { draw_all(t.c(), shifted, [6, 4, 0, 1], false) }
+    if t.picks("draw_indirect::indexed_draw", krisp(indirect_params(nothing))) { draw_all(t.c(), indexed, [6, 1, 0, 0, 0], true) }
+    if t.picks("draw_indirect::indexed_draw_oob_start", indirect_params(nothing)) { draw_all(t.c(), indexed, [6, 1, 1, 0, 0], false) }
+    if t.picks("draw_indirect::indexed_draw_oob_count", indirect_params(nothing)) { draw_all(t.c(), indexed, [7, 1, 0, 0, 0], false) }
+    if t.picks("draw_indirect::instanced_indexed_draw", krisp(indirect_params(nothing))) { draw_all(t.c(), small_indexed, [6, 4, 0, 0, 0], true) }
+    if t.picks("draw_indirect::instanced_indexed_draw_oob_start", indirect_params(nothing)) { draw_all(t.c(), small_indexed, [6, 4, 1, 0, 0], false) }
+    if t.picks("draw_indirect::instanced_indexed_draw_oob_count", indirect_params(nothing)) { draw_all(t.c(), small_indexed, [7, 4, 0, 0, 0], false) }
+    if t.picks("draw_indirect::instanced_indexed_draw_oob_instance_start", indirect_params(any_instance)) { draw_all(t.c(), small_indexed, [6, 4, 0, 0, 1], false) }
+    if t.picks("draw_indirect::instanced_indexed_draw_oob_instance_count", indirect_params(nothing)) { draw_all(t.c(), small_indexed, [6, 5, 0, 0, 0], false) }
+    if t.picks("draw_indirect::indirect_buffer_offsets", indirect_params(any_instance)) { straddle_arguments(t.c()) }
+    if t.picks("draw_indirect::multi_draw_indexed_indirect", krisp(indirect_params(nothing))) { draw_all(t.c(), indexed, [6, 1, 0, 0, 0], true, true) }
+    if t.picks("draw_indirect::multi_draw_indirect", krisp(indirect_params(nothing))) { draw_all(t.c(), quad, [6, 1, 0, 0], true, true) }
+}
+
+fn indirect_params(features: bgpu_types.Features) -> Params {
+    Params { downlevel: bgpu_types.DownlevelFlags.INDIRECT_EXECUTION, features, limits: bgpu_types.Limits.downlevel_defaults() }
+}
+
+/// They fail with that driver: https://github.com/gfx-rs/wgpu/issues/9187
+fn krisp(move p: Params) -> Params {
+    p.failures.push(on_driver(VULKAN, "KosmicKrisp").panic("the texture"))
+    p
+}
+
+/// Two triangles, and where each instance is moved to. Without instances they stay.
+struct Quad { vertices: Vec<f32>, indices: Vec<u32> = [], instances: Vec<f32> = [] }
+
+/// One that covers the target, or four small ones that do.
+fn quad_of(size: f32, is_indexed: bool) -> Quad {
+    let instances: Vec<f32> = if size == 1.0 { [] } else { [-0.5, -0.5, 0.5, 0.5, -0.5, 0.5, 0.5, -0.5] }
+    if is_indexed { return Quad { vertices: [-size, -size, size, size, -size, size, size, -size], indices: [0, 1, 2, 0, 3, 1], instances } }
+    Quad { vertices: [-size, -size, size, size, -size, size, -size, -size, size, -size, size, size], instances }
+}
+
+const WHITE_AT: str = "
+@vertex
+fn vs_main(@location(0) position: vec2f) -> @builtin(position) vec4f {
+    return vec4f(position, 0.0, 1.0);
+}
+
+@fragment
+fn fs_main() -> @location(0) vec4f {
+    return vec4f(1.0);
+}
+"
+
+const WHITE_INSTANCES: str = "
+@vertex
+fn vs_main(@location(0) position: vec2f, @location(1) position_offset: vec2f) -> @builtin(position) vec4f {
+    return vec4f(position + position_offset, 0.0, 1.0);
+}
+
+@fragment
+fn fs_main() -> @location(0) vec4f {
+    return vec4f(1.0);
+}
+"
+
+/// The buffers and the pipeline of a quad.
+@derive(Copy) struct QuadOnGpu { pipeline: bgpu.RenderPipeline, vertices: bgpu.Buffer, indices: Option<bgpu.Buffer> = .None, instances: Option<bgpu.Buffer> = .None }
+
+fn Quad.upload(q: Quad, c: Context, format: bgpu_types.TextureFormat, shader: str = "") -> QuadOnGpu needs { Test } {
+    let is_instanced = !q.instances.is_empty()
+    let source = if !shader.is_empty() { shader.clone() } else if is_instanced { WHITE_INSTANCES } else { WHITE_AT }
+    let module = c.device.create_shader_module(source: .Wgsl(source))
+    let buffers: Vec<Option<bgpu_core.VertexBufferLayout>> = []
+    let of_vertex = [bgpu_types.VertexAttribute { format: .Float32x2, offset: 0, shader_location: 0 }]
+    let of_instance = [bgpu_types.VertexAttribute { format: .Float32x2, offset: 0, shader_location: 1 }]
+    buffers.push(.Some(.{ array_stride: 8, attributes: of_vertex }))
+    if is_instanced { buffers.push(.Some(.{ array_stride: 8, step_mode: .Instance, attributes: of_instance })) }
+    let pipeline = c.device.create_render_pipeline(
+        vertex: .{ module: module, entry_point: "vs_main", buffers: buffers },
+        fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: format })] }),
+    )
+    let out = QuadOnGpu { pipeline, vertices: c.device.create_buffer_init(contents: bgpu.bytes_of(q.vertices), usage: bgpu_types.BufferUsages.VERTEX) }
+    if !q.indices.is_empty() { out.indices = .Some(c.device.create_buffer_init(contents: bgpu.bytes_of(q.indices), usage: bgpu_types.BufferUsages.INDEX)) }
+    if is_instanced { out.instances = .Some(c.device.create_buffer_init(contents: bgpu.bytes_of(q.instances), usage: bgpu_types.BufferUsages.VERTEX)) }
+    out
+}
+
+fn QuadOnGpu.set(q: QuadOnGpu, mut pass: bgpu.RenderPass) {
+    pass.set_pipeline(q.pipeline)
+    pass.set_vertex_buffer(0, q.vertices)
+    if q.instances is .Some(b) { pass.set_vertex_buffer(1, b) }
+    if q.indices is .Some(b) { pass.set_index_buffer(b, .Uint32) }
+}
+
+fn indirect_buffer(c: Context, words: [u32]) -> bgpu.Buffer needs { Test } { c.device.create_buffer_init(contents: bgpu.bytes_of(words), usage: bgpu_types.BufferUsages.INDIRECT) }
+
+fn drawable_texture(c: Context, width: u32, height: u32, format: bgpu_types.TextureFormat) -> bgpu.Texture needs { Test } {
+    c.device.create_texture(size: .{ width: width, height: height }, format: format, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.COPY_SRC)
+}
+
+/// Draws the same several times, in two passes and from two buffers, so that what validates the arguments has to keep more
+/// than one batch and to use its buffers again. All of the target gets white, or nothing.
+priv fn draw_all(c: Context, quad: Quad, arguments: Vec<u32>, is_white: bool, is_multi: bool = false) needs { Test } {
+    let q = quad.upload(c, .R8Unorm)
+    let texture = drawable_texture(c, 256, 256, .R8Unorm)
+    let target = c.device.create_view(texture)
+    let words: Vec<u32> = []
+    for _ in 0..4 { words.append_copy(arguments) }
+    let (first, second) = (indirect_buffer(c, words), indirect_buffer(c, words))
+    let is_indexed = q.indices.is_some()
+    let readback = Readback.new(c, texture)
+    let e = c.device.create_command_encoder()
+    for pass_index in 0u64..2 {
+        let pass = e.begin_render_pass(color_attachments: [.Some(cleared(target))])
+        q.set(mut pass)
+        if is_multi {
+            if is_indexed { pass.multi_draw_indexed_indirect(first, 0, 2) } else { pass.multi_draw_indirect(first, 0, 2) }
+        } else {
+            for i in 0u64..2 { for b in [first, second] {
+                // Not where a set of arguments begins if they are not indexed, as in wgpu's test.
+                let offset = pass_index * i * 20
+                if is_indexed { pass.draw_indexed_indirect(b, offset) } else { pass.draw_indirect(b, offset) }
+            } }
+        }
+        pass.end(mut e)
+    }
+    readback.copy_from(c, mut e, texture)
+    c.device.submit([e.finish()])
+    readback.expect(c, Vec.filled(65536, if is_white { 255u8 } else { 0 }))
+}
+
+/// Arguments that begin in the middle of others.
+priv fn straddle_arguments(c: Context) needs { Test } {
+    // The first draw takes the first four, the second begins one later, and the third, two later, is not good.
+    let arguments: [u32; 6] = [9, 9, 1, 0, 9, 10]
+    let quad = Quad {
+        vertices: [
+            -0.5, 0.5,
+            -0.5, -0.5, 0.5, 0.5, -0.5, 0.5,
+            -0.5, -0.5, 0.5, -0.5, 0.5, 0.5,
+            -0.5, -0.5, 0.5, -0.5, 0.5, 0.5,
+        ],
+        // Nine to the top left and one to the top right.
+        instances: [-0.5, 0.5, -0.5, 0.5, -0.5, 0.5, -0.5, 0.5, -0.5, 0.5, -0.5, 0.5, -0.5, 0.5, -0.5, 0.5, -0.5, 0.5, 0.5, 0.5],
+    }
+    let q = quad.upload(c, .R8Unorm)
+    let texture = drawable_texture(c, 256, 256, .R8Unorm)
+    let indirect = indirect_buffer(c, arguments)
+    let readback = Readback.new(c, texture)
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_render_pass(color_attachments: [.Some(cleared(c.device.create_view(texture)))])
+    q.set(mut pass)
+    for offset in [0u64, 4, 8] { pass.draw_indirect(indirect, offset) }
+    pass.end(mut e)
+    readback.copy_from(c, mut e, texture)
+    c.device.submit([e.finish()])
+    let top_half: Vec<u8> = [if i < 32768 { 255u8 } else { 0 } for i in 0..65536]
+    readback.expect(c, top_half)
+}
