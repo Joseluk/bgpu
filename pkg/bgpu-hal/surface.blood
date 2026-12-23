@@ -9,10 +9,21 @@ pub linear struct Surface {
     priv vulkan: Vec<bgpu_hal.vulkan.Surface>
 }
 
+fn Surface.from_vulkan(move s: bgpu_hal.vulkan.Surface) -> Surface {
+    let one: Vec<bgpu_hal.vulkan.Surface> = Vec.new_linear()
+    one.push_linear(move s)
+    Surface { backend: .Vulkan, vulkan: move one }
+}
+
+/// The surface of the Vulkan back end, which `s` must be of.
+fn Surface.as_vulkan(s: Surface) -> view bgpu_hal.vulkan.Surface { s.vulkan[0] }
+
 pub fn Surface.close(move s: Surface) needs { Gpu } {
     let Surface { vulkan: v, .. } = move s
     v.drain_with(|move x: bgpu_hal.vulkan.Surface| { bgpu_hal.vulkan.Surface.close(move x) })
 }
+
+pub fn Surface.backend(s: Surface) -> Backend { s.backend }
 
 /// Makes the surface ready to give textures to `device`.
 ///

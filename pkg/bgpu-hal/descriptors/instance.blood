@@ -22,6 +22,8 @@ pub struct InstanceDescriptor {
     Ohos,
     AppKit,
     UiKit,
+    /// An open file of the GPU, to show things without a window system.
+    Drm { fd: i32 },
 }
 
 /// A window of that system.
@@ -34,6 +36,7 @@ pub struct InstanceDescriptor {
     OhosNdk { native_window: u64 },
     AppKit { ns_view: u64 },
     UiKit { ui_view: u64 },
+    Drm { plane: u32 },
 }
 
 @derive(Copy, Eq) pub struct Alignments {

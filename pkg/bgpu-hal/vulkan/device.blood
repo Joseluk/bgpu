@@ -50,6 +50,9 @@ fn Device.interop(d: Device, r: bgpu_hal.dxgi.Runtime) -> bgpu_hal.dxgi.Interop 
 /// Set in the number of an allocation that came from the memory for what is soon gone.
 const TRANSIENT_BIT: u32 = 0x8000_0000
 
+/// The number of the memory of an object that is the caller's to destroy, with that memory.
+const BORROWED: u32 = 0xFFFF_FFFF
+
 /// What an allocation is called in a report.
 fn name_or(label: Option<view str>, otherwise: str) -> str {
     match label {
@@ -173,12 +176,13 @@ fn Device.create_buffer(d: Device, desc: bgpu_hal.BufferDescriptor) -> (bgpu_hal
 }
 
 fn Device.destroy_buffer(d: Device, buffer: bgpu_hal.Buffer) needs { bgpu_hal.Gpu } {
+    if buffer.memory == BORROWED { return }
     d.c.raw.destroy_buffer(bgpu_vk.Buffer { raw: buffer.raw })
     d.release_memory(buffer.memory)
 }
 
 fn Device.map_buffer(d: Device, buffer: bgpu_hal.Buffer, range: bgpu_hal.MemoryRange) -> bgpu_hal.BufferMapping needs { std.Log } fails { bgpu_hal.DeviceError } {
-    if buffer.memory == 0 { usage_error("tried to map external buffer") }
+    if buffer.memory == 0 || buffer.memory == BORROWED { usage_error("tried to map external buffer") }
     let a = d.allocation(buffer.memory)
     if a.mapped.is_null() { usage_error("tried to map a buffer that the CPU cannot reach") }
     bgpu_hal.BufferMapping { ptr: a.mapped.add(range.start), is_coherent: a.is_coherent }
@@ -190,7 +194,7 @@ fn Device.unmap_buffer(_d: Device, _buffer: bgpu_hal.Buffer) {}
 /// The parts of memory that hold `ranges` of a buffer, rounded out to what a flush can tell apart.
 priv fn Device.memory_ranges(d: Device, buffer: bgpu_hal.Buffer, ranges: [bgpu_hal.MemoryRange]) -> Vec<bgpu_vk.MappedMemoryRange> {
     let out: Vec<bgpu_vk.MappedMemoryRange> = Vec.with_capacity(ranges.len())
-    if buffer.memory == 0 { return out }
+    if buffer.memory == 0 || buffer.memory == BORROWED { return out }
     let a = d.allocation(buffer.memory)
     let mask = d.c.private_caps.non_coherent_map_mask
     for i in 0..ranges.len() {

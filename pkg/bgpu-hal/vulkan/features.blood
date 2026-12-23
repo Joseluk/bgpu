@@ -2,7 +2,7 @@
 namespace bgpu_hal.vulkan
 
 /// A struct whose `s_type` is [[ABSENT]] was not asked for, or is not to be passed.
-struct PhysicalDeviceFeatures {
+pub struct PhysicalDeviceFeatures {
     core: bgpu_vk.PhysicalDeviceFeatures = bgpu_vk.PhysicalDeviceFeatures {}
     multiview: bgpu_vk.PhysicalDeviceMultiviewFeatures = bgpu_vk.PhysicalDeviceMultiviewFeatures { s_type: ABSENT }
     sampler_ycbcr_conversion: bgpu_vk.PhysicalDeviceSamplerYcbcrConversionFeatures = bgpu_vk.PhysicalDeviceSamplerYcbcrConversionFeatures { s_type: ABSENT }
@@ -154,7 +154,7 @@ fn PhysicalDeviceFeatures.query(i: InstanceShared, physical: bgpu_vk.PhysicalDev
 }
 
 /// Links the structs that are present and gives the first. They must stay where they are while the chain is in use.
-fn PhysicalDeviceFeatures.chain(mut f: PhysicalDeviceFeatures) -> bgpu_vk.Ptr needs { bgpu_hal.Gpu } {
+pub fn PhysicalDeviceFeatures.chain(mut f: PhysicalDeviceFeatures) -> bgpu_vk.Ptr needs { bgpu_hal.Gpu } {
     let head = bgpu_vk.Ptr {}
     if present(f.multiview.s_type) {
         f.multiview.p_next = head

@@ -1,7 +1,7 @@
 /// Draws the triangle in a real window for a while, resizes it, and checks what was presented.
 namespace bgpu_hal_examples
 
-priv fn whole_surface(e: bgpu_hal.SurfaceError) -> Failed { .Surface(e.text()) }
+priv fn whole_surface(e: bgpu_hal.SurfaceError) -> Failed { if e is .Outdated { .Outdated } else { .Surface(e.text()) } }
 
 /// A pipeline and what it needs, for targets of one format.
 @derive(Copy) priv struct Painter { module: bgpu_hal.ShaderModule, layout: bgpu_hal.PipelineLayout, pipeline: bgpu_hal.RenderPipeline }
@@ -79,12 +79,17 @@ priv fn frame(mut s: Session, surface: bgpu_hal.Surface, p: Painter, c: bgpu_hal
     }
     let none: [bgpu_types.Rect; 0] = []
     let pixels: Vec<u8> = []
+    let is_outdated = false
     try {
         let commands: [bgpu_hal.CommandBuffer; 1] = [s.encoder.end_encoding()?]
         let textures: [bgpu_hal.SurfaceTexture; 1] = [acquired.texture]
         s.last += 1
         s.queue.submit(commands, textures, s.fence, s.last)?
-        try { s.queue.present(surface, acquired.texture, none)? } catch { e => fail whole_surface(e) }
+        // What was submitted still runs if this fails, so it is waited for first.
+        try { s.queue.present(surface, acquired.texture, none)? } catch {
+            bgpu_hal.SurfaceError.Outdated => is_outdated = true
+            e => fail whole_surface(e)
+        }
         let _ = s.device.wait(s.fence, s.last, .None)?
         s.encoder.reset_all(commands)
     } catch {
@@ -103,7 +108,19 @@ priv fn frame(mut s: Session, surface: bgpu_hal.Surface, p: Painter, c: bgpu_hal
         }
         s.device.destroy_buffer(out)
     }
+    if is_outdated { fail .Outdated }
     pixels
+}
+
+/// A frame, or `.None` if the window changed: then the surface is ready for it again.
+priv fn frame_or_configure(mut s: Session, surface: bgpu_hal.Surface, p: Painter, c: bgpu_hal.SurfaceConfiguration, wants_pixels: bool) -> Option<Vec<u8>> needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    try { .Some(frame(mut s, surface, p, c, wants_pixels)?) } catch {
+        Failed.Outdated => {
+            try { surface.configure(s.device, c)? } catch { e => fail whole_surface(e) }
+            .None
+        }
+        other => fail other
+    }
 }
 
 /// The same drawing on a texture of our own.
@@ -128,16 +145,23 @@ priv fn show(mut s: Session, surface: bgpu_hal.Surface, w: Window, wgsl: str, ad
     if !caps.present_modes.contains(mode) { return }
     let (width, height) = w.size()
     let config = surface_config(caps, width, height, mode)
+    // As a program does that knows more of Vulkan than the hal: here, that the only GPU shows what it drew.
+    let native = bgpu_hal.vulkan.raw_surface(surface) is .Some
+    let local = bgpu_vk.DeviceGroupPresentModeFlagsKHR.LOCAL
+    let group = bgpu_vk.DeviceGroupSwapchainCreateInfoKHR { modes: local }
+    if native { bgpu_hal.vulkan.set_next_swapchain_create_chain(surface, bgpu_vk.At.device_group_swapchain_create_info_khr(group)) }
     try { surface.configure(s.device, config)? } catch { e => fail whole_surface(e) }
     let p = Painter.new(s, wgsl, config.format)?
+    let masks: [u32; 1] = [1]
+    let first = bgpu_vk.DeviceGroupPresentInfoKHR { swapchain_count: 1, p_device_masks: bgpu_vk.At.u32_slice(masks), mode: local }
+    if native && bgpu_hal.vulkan.raw_swapchain(surface) is .Some { bgpu_hal.vulkan.set_next_present_chain(surface, bgpu_vk.At.device_group_present_info_khr(first)) }
     let start = std.sys.Clock.now()
     while std.sys.Clock.now() - start < nanoseconds {
         w.pump()
-        let _ = frame(mut s, surface, p, config, false)?
-        shown.frames += 1
+        if frame_or_configure(mut s, surface, p, config, false)? is .Some { shown.frames += 1 }
     }
     if config.usage & bgpu_types.TextureUses.COPY_SRC != 0 {
-        let a = frame(mut s, surface, p, config, true)?
+        let a = frame_or_configure(mut s, surface, p, config, true)? ?? frame(mut s, surface, p, config, true)?
         let b = off_screen(mut s, p, config)?
         shown.compared += a.len() / 4
         for i in 0..a.len() / 4 { if a[i * 4..i * 4 + 4] != b[i * 4..i * 4 + 4] { shown.wrong += 1 } }

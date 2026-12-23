@@ -20,11 +20,16 @@ fn Queue.from_vulkan(move q: bgpu_hal.vulkan.Queue) -> Queue {
     Queue { backend: .Vulkan, noop: Vec.new_linear(), vulkan: move one }
 }
 
+/// The queue of the Vulkan back end, which `q` must be of.
+fn Queue.as_vulkan(q: Queue) -> view bgpu_hal.vulkan.Queue { q.vulkan[0] }
+
 pub fn Queue.close(move q: Queue) needs { Gpu } {
     let Queue { noop: n, vulkan: v, .. } = move q
     n.drain_with(|move x: bgpu_hal.noop.Queue| { bgpu_hal.noop.Queue.close(move x) })
     v.drain_with(|move x: bgpu_hal.vulkan.Queue| { bgpu_hal.vulkan.Queue.close(move x) })
 }
+
+pub fn Queue.backend(q: Queue) -> Backend { q.backend }
 
 /// Runs `command_buffers` in order, and sets `fence` to `value` when they are done.
 ///

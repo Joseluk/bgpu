@@ -20,6 +20,12 @@ linear struct Swapchain {
     next_acquire: u32 = 0
     /// Where its semaphores are in the table that the queue also sees.
     sync: u32
+    /// `VK_GOOGLE_display_timing` is enabled.
+    has_display_timing: bool
+    /// When to show the next image, for that extension.
+    next_time: Option<bgpu_vk.PresentTimeGOOGLE> = .None
+    /// Structs for the next time an image is presented, or null.
+    next_chain: bgpu_vk.Ptr = bgpu_vk.Ptr {}
 }
 
 /// A semaphore that says an acquired image is ready to draw on. The first submission that does waits for it.
@@ -100,7 +106,7 @@ priv fn SurfaceSync.finish_image(mut s: SurfaceSync, image: u64) -> Vec<bgpu_vk.
     device_lost(e)
 }
 
-fn Swapchain.create(s: Surface, d: Device, config: bgpu_hal.SurfaceConfiguration, old: bgpu_vk.SwapchainKHR) -> Swapchain needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.SurfaceError } {
+fn Swapchain.create(s: Surface, d: Device, config: bgpu_hal.SurfaceConfiguration, old: bgpu_vk.SwapchainKHR, chain: bgpu_vk.Ptr) -> Swapchain needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.SurfaceError } {
     let functor = bgpu_vk.KhrSwapchainDevice.load_partial(d.instance.raw, d.c.raw.handle)
     let format = d.c.private_caps.map_texture_format(config.format)
     let view_formats: Vec<bgpu_vk.Format> = []
@@ -128,6 +134,7 @@ fn Swapchain.create(s: Surface, d: Device, config: bgpu_hal.SurfaceConfiguration
         info.flags = bgpu_vk.SwapchainCreateFlagsKHR.MUTABLE_FORMAT
         info.p_next = bgpu_vk.At.image_format_list_create_info(list)
     }
+    info.p_next = chain_before(chain, info.p_next)
     let raw = try { functor.create_swapchain(info)? } catch { e => fail create_error(e) }
     errdefer functor.destroy_swapchain(raw)
     let images = try { functor.get_swapchain_images(raw)? } catch { e => fail bgpu_hal.SurfaceError.Device(oom_error(e)) }
@@ -146,6 +153,7 @@ fn Swapchain.create(s: Surface, d: Device, config: bgpu_hal.SurfaceConfiguration
     let entry = std.sync.Shared.with_mutex(d.refs.sync, |mut t: Sync| -> u32 { t.surfaces.insert(move sync) })
     Swapchain {
         c: d.c.clone(), refs: d.refs.share(), functor, raw, images: move images, fence, format: config.format, width: config.extent.width, height: config.extent.height, sync: entry,
+        has_display_timing: d.extensions.contains(bgpu_vk.GOOGLE_DISPLAY_TIMING_NAME),
     }
 }
 
@@ -237,7 +245,7 @@ priv fn Swapchain.acquire_next(s: Swapchain, nanoseconds: u64, semaphore: bgpu_v
     (index, result == bgpu_vk.VkResult.SUBOPTIMAL_KHR)
 }
 
-fn Swapchain.present(s: Swapchain, q: Queue, texture: bgpu_hal.SurfaceTexture, damage_rects: [bgpu_types.Rect]) needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.SurfaceError } {
+fn Swapchain.present(mut s: Swapchain, q: Queue, texture: bgpu_hal.SurfaceTexture, damage_rects: [bgpu_types.Rect]) needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.SurfaceError } {
     // They are made ready for the next frame first, so that they are even if this fails.
     let wait = std.sync.Shared.with_mutex(s.refs.sync, |mut t: Sync| -> Vec<bgpu_vk.Semaphore> {
         let x = t.take_surface(texture.sync)
@@ -252,6 +260,12 @@ fn Swapchain.present(s: Swapchain, q: Queue, texture: bgpu_hal.SurfaceTexture, d
         wait_semaphore_count: wait.len().to_u32(), p_wait_semaphores: bgpu_vk.At.semaphore_slice(wait),
         swapchain_count: 1, p_swapchains: bgpu_vk.At.swapchain_khr_slice(swapchains), p_image_indices: bgpu_vk.At.u32_slice(indices),
     }
+    let times: [bgpu_vk.PresentTimeGOOGLE; 1] = [s.next_time ?? bgpu_vk.PresentTimeGOOGLE {}]
+    let timing = bgpu_vk.PresentTimesInfoGOOGLE { swapchain_count: 1, p_times: bgpu_vk.At.present_time_google_slice(times) }
+    if s.next_time is .Some {
+        info.p_next = bgpu_vk.At.present_times_info_google(timing)
+        s.next_time = .None
+    }
     let rects: Vec<bgpu_vk.RectLayerKHR> = []
     defer bgpu_vk.keep(rects)
     let changed = bgpu_vk.PresentRegionKHR {}
@@ -263,8 +277,11 @@ fn Swapchain.present(s: Swapchain, q: Queue, texture: bgpu_hal.SurfaceTexture, d
         }
         changed.set_rectangles(rects)
         regions.p_regions = bgpu_vk.At.present_region_khr(changed)
+        regions.p_next = info.p_next
         info.p_next = bgpu_vk.At.present_regions_khr(regions)
     }
+    info.p_next = chain_before(s.next_chain, info.p_next)
+    s.next_chain = bgpu_vk.Ptr {}
     let result = std.sync.Mutex.with_try(q.order, |mut _o: QueueOrder| -> bgpu_vk.VkResult {
         try { s.functor.queue_present(q.raw, info)? } catch { e => fail acquire_error(e) }
     })

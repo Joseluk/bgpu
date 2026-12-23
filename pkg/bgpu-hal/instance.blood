@@ -21,7 +21,7 @@ pub fn backends() -> [Backend; 2] { [.Noop, .Vulkan] }
 pub fn Instance.init(backend: Backend, desc: InstanceDescriptor) -> Instance needs { Gpu, std.Log } fails { InstanceError } {
     match backend {
         .Noop => .Noop(bgpu_hal.noop.Instance.init(desc)?),
-        .Vulkan => .Vulkan(bgpu_hal.vulkan.Instance.init(desc)?),
+        .Vulkan => .Vulkan(bgpu_hal.vulkan.Instance.init(desc, bgpu_hal.vulkan.Additions {})?),
     }
 }
 
@@ -43,12 +43,7 @@ pub fn Instance.backend(i: Instance) -> Backend {
 pub fn Instance.create_surface(i: Instance, display: RawDisplayHandle, window: RawWindowHandle) -> Surface needs { Gpu, std.Log } fails { InstanceError } {
     match i {
         .Noop(_) => Surface { backend: .Noop, vulkan: Vec.new_linear() },
-        .Vulkan(v) => {
-            let made = v.create_surface(display, window)?
-            let one: Vec<bgpu_hal.vulkan.Surface> = Vec.new_linear()
-            one.push_linear(move made)
-            Surface { backend: .Vulkan, vulkan: move one }
-        }
+        .Vulkan(v) => Surface.from_vulkan(v.create_surface(display, window)?),
     }
 }
 
@@ -73,7 +68,7 @@ pub fn Adapter.backend(a: Adapter) -> Backend {
 pub fn Adapter.open(a: Adapter, features: bgpu_types.Features, limits: bgpu_types.Limits, memory_hints: bgpu_types.MemoryHints, queue_family: u32) -> OpenDevice needs { Gpu, std.Log } fails { DeviceError } {
     match a {
         .Noop(n) => n.open(),
-        .Vulkan(v) => v.open(features, limits, memory_hints, queue_family)?,
+        .Vulkan(v) => v.open(features, limits, memory_hints, queue_family, bgpu_hal.vulkan.Additions {})?,
     }
 }
 

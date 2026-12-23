@@ -109,7 +109,7 @@ priv fn test_device(i: bgpu_hal.Instance, timeline: bool) -> Option<(Device, Que
     if physical.is_empty() { return .None }
     let .Some((adapter, described)) = v.shared.expose_adapter(physical[0]) else { return .None }
     if !timeline { adapter.private_caps.timeline_semaphores = false }
-    try { .Some(adapter.open_device(described.features, described.capabilities.limits, .MemoryUsage, 0)?) } catch {
+    try { .Some(adapter.open_device(described.features, described.capabilities.limits, .MemoryUsage, 0, Additions {})?) } catch {
         e => {
             std.Log.error(e.text())
             .None

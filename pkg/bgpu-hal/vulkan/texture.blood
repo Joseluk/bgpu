@@ -94,6 +94,7 @@ fn Device.create_texture(d: Device, desc: bgpu_hal.TextureDescriptor) -> bgpu_ha
 }
 
 fn Device.destroy_texture(d: Device, texture: bgpu_hal.Texture) needs { bgpu_hal.Gpu } {
+    if texture.memory == BORROWED { return }
     d.c.raw.destroy_image(bgpu_vk.Image { raw: texture.raw })
     d.release_memory(texture.memory)
 }
@@ -244,6 +245,52 @@ fn Device.texture_from_shared_handle(d: Device, handle: u64, ty: bgpu_vk.Externa
     let i = d.import_shared_image(handle, ty, desc)?
     let entry = std.sync.Mutex.with(d.general, |mut a: Allocator| -> u32 { a.adopt(i.memory, 0, i.size) })
     d.texture_from_image(i.raw, desc, entry)
+}
+
+/// A texture over a DMA-buf, the memory that devices and programs share on Linux. Only those of one plane.
+///
+/// `modifier` says how its texels are laid out, `stride` how many bytes a row takes, and `offset` where they start. They
+/// and `desc` must be what it was made with. The file is closed if this fails, and is Vulkan's if it does not.
+fn Device.texture_from_dmabuf_fd(d: Device, fd: i32, desc: bgpu_hal.TextureDescriptor, modifier: u64, stride: u64, offset: u64) -> bgpu_hal.Texture needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
+    let i = try { d.import_dmabuf(fd, desc, modifier, stride, offset)? } catch {
+        e => {
+            if std.os.target() is std.os.Os.Linux { let _ = System.close(fd) }
+            fail e
+        }
+    }
+    // From here on closing the file is up to Vulkan.
+    errdefer i.destroy(d.c)
+    try { d.c.raw.bind_image_memory(i.raw, i.memory, 0)? } catch { e => fail oom_error(e) }
+    let entry = std.sync.Mutex.with(d.general, |mut a: Allocator| -> u32 { a.adopt(i.memory, 0, i.size) })
+    d.texture_from_image(i.raw, desc, entry)
+}
+
+/// The image and its memory, not bound yet. The file is still the caller's if this fails.
+priv fn Device.import_dmabuf(d: Device, fd: i32, desc: bgpu_hal.TextureDescriptor, modifier: u64, stride: u64, offset: u64) -> ImportedImage needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
+    if !d.extensions.contains(bgpu_vk.EXT_EXTERNAL_MEMORY_DMA_BUF_NAME) || !d.extensions.contains(bgpu_vk.EXT_IMAGE_DRM_FORMAT_MODIFIER_NAME) {
+        std.Log.error("Vulkan driver does not support VK_EXT_external_memory_dma_buf or VK_EXT_image_drm_format_modifier")
+        fail bgpu_hal.DeviceError.Unexpected
+    }
+    let table = d.external_memory_fd
+    if table.get_memory_fd_properties_fp == 0 {
+        std.Log.error("VK_KHR_external_memory_fd extension not loaded")
+        fail bgpu_hal.DeviceError.Unexpected
+    }
+    let ty = bgpu_vk.ExternalMemoryHandleTypeFlags.DMA_BUF_EXT
+    let planes: [bgpu_vk.SubresourceLayout; 1] = [bgpu_vk.SubresourceLayout { offset, row_pitch: stride }]
+    let external = bgpu_vk.ExternalMemoryImageCreateInfo { handle_types: ty }
+    let layout = bgpu_vk.ImageDrmFormatModifierExplicitCreateInfoEXT { p_next: bgpu_vk.At.external_memory_image_create_info(external), drm_format_modifier: modifier }
+    layout.set_plane_layouts(planes)
+    let image = d.create_image(desc, bgpu_vk.ImageTiling.DRM_FORMAT_MODIFIER_EXT, bgpu_vk.At.image_drm_format_modifier_explicit_create_info_ext(layout))?
+    errdefer d.c.raw.destroy_image(image.raw)
+    let p = bgpu_vk.MemoryFdPropertiesKHR {}
+    try { table.get_memory_fd_properties(ty, fd, mut p)? } catch { e => fail oom_error(e) }
+    let .Some(memory_type_index) = d.find_memory_type(image.needed.memory_type_bits & p.memory_type_bits, bgpu_vk.MemoryPropertyFlags {}) else { fail bgpu_hal.DeviceError.Unexpected }
+    let import_ = bgpu_vk.ImportMemoryFdInfoKHR { handle_type: ty, fd }
+    let dedicated = bgpu_vk.MemoryDedicatedAllocateInfo { p_next: bgpu_vk.At.import_memory_fd_info_khr(import_), image: image.raw }
+    let info = bgpu_vk.MemoryAllocateInfo { p_next: bgpu_vk.At.memory_dedicated_allocate_info(dedicated), allocation_size: image.needed.size, memory_type_index }
+    let memory = try { d.c.raw.allocate_memory(info)? } catch { e => fail oom_error(e) }
+    ImportedImage { raw: image.raw, memory, size: image.needed.size }
 }
 
 /// An image, and the memory it alone is bound to.

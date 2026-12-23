@@ -20,6 +20,9 @@ struct Context {
     /// The stages of the queue that run shaders.
     shaders: bgpu_vk.PipelineStageFlags = bgpu_vk.PipelineStageFlags {}
     family_index: u32 = 0
+    queue_index: u32 = 0
+    /// Someone else made the device and will destroy it.
+    is_borrowed: bool = false
     /// `InstanceFlags` bits.
     flags: u32 = 0
     vendor_id: u32 = 0
@@ -56,7 +59,7 @@ fn Refs.release(move r: Refs, c: Context) needs { bgpu_hal.Gpu } {
         let keys = passes.keys_view()
         for i in 0..keys.len() { if passes.lookup(keys[i]) is .Some(pass) { c.raw.destroy_render_pass(pass) } }
         c.raw.destroy_descriptor_set_layout(c.empty_descriptor_set_layout)
-        c.raw.destroy_device()
+        if !c.is_borrowed { c.raw.destroy_device() }
     })
 }
 

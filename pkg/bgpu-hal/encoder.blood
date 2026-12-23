@@ -18,6 +18,9 @@ pub linear struct CommandEncoder {
     priv vulkan: bgpu_hal.vulkan.CommandEncoder
 }
 
+/// The encoder of the Vulkan back end, which `e` must be of.
+fn CommandEncoder.as_vulkan(e: CommandEncoder) -> view bgpu_hal.vulkan.CommandEncoder { e.vulkan }
+
 pub fn CommandEncoder.close(move e: CommandEncoder) needs { Gpu } {
     let CommandEncoder { noop: n, vulkan: v, .. } = move e
     bgpu_hal.noop.CommandEncoder.close(move n)

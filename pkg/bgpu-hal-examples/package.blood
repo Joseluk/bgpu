@@ -13,8 +13,8 @@ Package {
     // The windows of the example that opens some.
     ffi: Ffi {
         symbols: [
-            "GetModuleHandleA", "CreateWindowExA", "DestroyWindow", "ShowWindow", "SetWindowPos", "GetClientRect", "PeekMessageA", "DispatchMessageA",
-            "dlopen", "dlsym", "@indirect", "bgpu_hal_examples_*",
+            "GetModuleHandleA", "CreateWindowExA", "DestroyWindow", "ShowWindow", "SetWindowPos", "GetClientRect", "PeekMessageA", "DispatchMessageA", "CloseHandle",
+            "dlopen", "close", "dlsym", "@indirect", "bgpu_hal_examples_*",
         ]
         windows: Link { libs: ["user32"] }
     }

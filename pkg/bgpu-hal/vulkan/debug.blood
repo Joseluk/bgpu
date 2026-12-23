@@ -12,6 +12,9 @@ const LAYER_MISJUDGES_LABELS: u64 = 2
 /// What the back end needs of the system besides Vulkan.
 extern service System {
     @target(os: "linux", os: "macos") priv fn clock_gettime(clock: i32, @ptr mut time: [i64]) -> i32 = "clock_gettime"
+    @target(os: "linux", os: "macos") fn close(fd: i32) -> i32 = "close"
+    @target(os: "linux") fn ioctl(fd: i32, request: u64, @ptr mut words: [u32]) -> i32 = "ioctl"
+    @target(os: "linux") fn statx(directory: i32, path: std.ffi.CStr, flags: i32, mask: u32, @ptr mut info: [u32]) -> i32 = "statx"
     @c_symbol("bgpu_hal_debug_callback")
     fn debug() -> std.ffi.CFn<fn(u32, u32, Option<std.ffi.Ptr<bgpu_vk.DebugUtilsMessengerCallbackDataEXT>>, u64) -> u32>
 }

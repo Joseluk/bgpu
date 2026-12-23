@@ -10,5 +10,5 @@ Package {
     // Only for `bgpu-types`, which can read options from the environment.
     caps: [.Env]
     // Vulkan calls it back, and its tests have to wire the C that `bgpu-vk` calls.
-    ffi: Ffi { symbols: ["bgpu_hal_debug_callback", "clock_gettime", "@indirect", "CreateEventW", "WaitForSingleObject", "CloseHandle"] }
+    ffi: Ffi { symbols: ["bgpu_hal_debug_callback", "clock_gettime", "close", "ioctl", "statx", "@indirect", "CreateEventW", "WaitForSingleObject", "CloseHandle"] }
 }

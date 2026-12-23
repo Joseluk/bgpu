@@ -28,6 +28,9 @@ fn Device.from_vulkan(move d: bgpu_hal.vulkan.Device) -> Device {
     Device { backend: .Vulkan, noop: Vec.new_linear(), vulkan: move one }
 }
 
+/// The device of the Vulkan back end, which `d` must be of.
+fn Device.as_vulkan(d: Device) -> view bgpu_hal.vulkan.Device { d.vulkan[0] }
+
 pub fn Device.close(move d: Device) needs { Gpu } {
     let Device { noop: n, vulkan: v, .. } = move d
     n.drain_with(|move x: bgpu_hal.noop.Device| { bgpu_hal.noop.Device.close(move x) })

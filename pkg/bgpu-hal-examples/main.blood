@@ -12,6 +12,7 @@ priv const USAGE: str = "usage: bgpu-hal-examples COMMAND [--validate]
   rays FILE, mesh FILE, external FILE, layers FILE
              the same with ray tracing, mesh shaders, the planes of a video, and textures
              with layers and slices
+  interop    lend Vulkan objects to the hal, and use the hal's with Vulkan
   window [dxgi | visual]
              draw in a window for a second, resize it, and check what it showed; on
              Windows, through a swapchain of DXGI if asked
@@ -95,6 +96,12 @@ priv fn run(command: str, file: str, validate: bool) -> u8 needs { bgpu_hal.Gpu,
             let s = Session.open(validate, .Native)?
             defer Session.close(move s)
             write(file, layers(mut s, shader("views")?, shader("triangle")?)?)?
+        }
+        "interop" => {
+            let c = interop(validate)?
+            say("interop: ${c.failed.len()} of ${c.done} checks failed")
+            for what in c.failed { say("  not true: $what") }
+            if c.failed.len() > 0 { return 1 }
         }
         "window" => {
             let through: bgpu_types.VulkanSwapchainKind = match file { "dxgi" => .DxgiFromHwnd, "visual" => .DxgiFromVisual, _ => .Native }

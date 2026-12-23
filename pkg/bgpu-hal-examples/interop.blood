@@ -1,0 +1,339 @@
+/// Things that a program makes with Vulkan itself and lends to the hal, and the other way round.
+namespace bgpu_hal_examples
+
+priv const SIDE: u32 = 64
+priv const FORMAT_HERE: bgpu_types.TextureFormat = .Rgba8Unorm
+priv const COPIES: u32 = bgpu_types.TextureUses.COPY_SRC | bgpu_types.TextureUses.COPY_DST
+
+/// What was checked, and what did not hold.
+pub struct Checks { pub done: u32 = 0, pub failed: Vec<str> = [] }
+
+fn Checks.that(mut c: Checks, what: str, holds: bool) {
+    c.done += 1
+    if !holds { c.failed.push(what.clone()) }
+}
+
+priv fn vulkan_failed(e: bgpu_vk.Error) -> Failed {
+    let name = e.result.name()
+    .Instance("vulkan: $name")
+}
+
+/// What an image made by hand is to share its memory with.
+@derive(Copy, Eq) enum Sharing { No, Win32, DmaBuf, Fd }
+
+fn Sharing.handle_types(s: Sharing) -> bgpu_vk.ExternalMemoryHandleTypeFlags {
+    match s {
+        .No => bgpu_vk.ExternalMemoryHandleTypeFlags {},
+        .Win32 => bgpu_vk.ExternalMemoryHandleTypeFlags.OPAQUE_WIN32,
+        .DmaBuf => bgpu_vk.ExternalMemoryHandleTypeFlags.DMA_BUF_EXT,
+        .Fd => bgpu_vk.ExternalMemoryHandleTypeFlags.OPAQUE_FD,
+    }
+}
+
+/// The hal's own device, for calls of ours.
+struct Raw { device: bgpu_hal.vulkan.RawDevice, instance: bgpu_vk.Instance }
+
+@derive(Copy) struct RawImage { image: bgpu_vk.Image, memory: bgpu_vk.DeviceMemory, size: u64 }
+
+fn Raw.memory_for(r: Raw, needed: bgpu_vk.MemoryRequirements, next: bgpu_vk.Ptr) -> bgpu_vk.DeviceMemory needs { bgpu_hal.Gpu } fails { Failed } {
+    let m = r.instance.get_physical_device_memory_properties(r.device.physical_device)
+    let ty: u32 = 0
+    for i in 0..m.memory_type_count {
+        if needed.memory_type_bits & (1u32 << i) == 0 { continue }
+        ty = i
+        if m.memory_types[i.to_u64()].property_flags.contains(bgpu_vk.MemoryPropertyFlags.DEVICE_LOCAL) { break () }
+    }
+    try { r.device.raw.allocate_memory(bgpu_vk.MemoryAllocateInfo { p_next: next, allocation_size: needed.size, memory_type_index: ty })? } catch { e => fail vulkan_failed(e) }
+}
+
+/// An image of `SIDE` by `SIDE`, with memory of its own.
+fn Raw.image(r: Raw, sharing: Sharing) -> RawImage needs { bgpu_hal.Gpu } fails { Failed } {
+    let linear: [u64; 1] = [0]
+    let layouts = bgpu_vk.ImageDrmFormatModifierListCreateInfoEXT {}
+    layouts.set_drm_format_modifiers(linear)
+    let external = bgpu_vk.ExternalMemoryImageCreateInfo { handle_types: sharing.handle_types() }
+    if sharing is .DmaBuf { external.p_next = bgpu_vk.At.image_drm_format_modifier_list_create_info_ext(layouts) }
+    let info = bgpu_vk.ImageCreateInfo {
+        image_type: bgpu_vk.ImageType.TYPE_2D,
+        format: bgpu_vk.Format.R8G8B8A8_UNORM,
+        extent: bgpu_vk.Extent3D { width: SIDE, height: SIDE, depth: 1 },
+        mip_levels: 1,
+        array_layers: 1,
+        samples: bgpu_vk.SampleCountFlags.TYPE_1,
+        tiling: if sharing is .DmaBuf { bgpu_vk.ImageTiling.DRM_FORMAT_MODIFIER_EXT } else { bgpu_vk.ImageTiling.OPTIMAL },
+        usage: bgpu_vk.ImageUsageFlags.TRANSFER_SRC.or(bgpu_vk.ImageUsageFlags.TRANSFER_DST),
+    }
+    if sharing != Sharing.No { info.p_next = bgpu_vk.At.external_memory_image_create_info(external) }
+    let image = try { r.device.raw.create_image(info)? } catch { e => fail vulkan_failed(e) }
+    let needed = r.device.raw.get_image_memory_requirements(image)
+    let dedicated = bgpu_vk.MemoryDedicatedAllocateInfo { image }
+    let export_ = bgpu_vk.ExportMemoryAllocateInfo { p_next: bgpu_vk.At.memory_dedicated_allocate_info(dedicated), handle_types: sharing.handle_types() }
+    let memory = r.memory_for(needed, if sharing is .No { bgpu_vk.Ptr {} } else { bgpu_vk.At.export_memory_allocate_info(export_) })?
+    try { r.device.raw.bind_image_memory(image, memory, 0)? } catch { e => fail vulkan_failed(e) }
+    RawImage { image, memory, size: needed.size }
+}
+
+priv const NO_FORMATS: [bgpu_types.TextureFormat; 0] = []
+
+priv fn image_desc(label: view str, none: [bgpu_types.TextureFormat]) -> bgpu_hal.TextureDescriptor {
+    bgpu_hal.TextureDescriptor { label: .Some(label), size: bgpu_types.Extent3d { width: SIDE, height: SIDE, depth_or_array_layers: 1 }, format: FORMAT_HERE, usage: COPIES, view_formats: none }
+}
+
+/// A pattern that depends on `seed`, as the rows of a texture.
+priv fn pattern(seed: u8) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity((SIDE * SIDE * 4).to_u64())
+    for i in 0..SIDE * SIDE {
+        out.push((i & 0xFF).to_u8())
+        out.push((i >> 8).to_u8())
+        out.push(seed)
+        out.push(255)
+    }
+    out
+}
+
+/// Copies `texels` to a texture through the hal. Its rows are 256 bytes, so there is no padding.
+priv fn fill(mut s: Session, t: bgpu_hal.Texture, texels: Vec<u8>) needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let size = texels.len()
+    let from_ = s.buffer("texels", size, bgpu_types.BufferUses.MAP_WRITE | bgpu_types.BufferUses.COPY_SRC)?
+    s.map(from_, size)?.write(0, texels)
+    s.device.unmap_buffer(from_)
+    s.begin("fill")?
+    s.change_buffer(from_, bgpu_types.BufferUses.MAP_WRITE, bgpu_types.BufferUses.COPY_SRC)
+    s.change(t, bgpu_types.TextureUses.UNINITIALIZED, bgpu_types.TextureUses.COPY_DST)
+    let all: [bgpu_hal.BufferTextureCopy; 1] = [bgpu_hal.BufferTextureCopy {
+        buffer_layout: bgpu_types.TexelCopyBufferLayout { offset: 0, bytes_per_row: .Some(SIDE * 4), rows_per_image: .None },
+        texture_base: bgpu_hal.TextureCopyBase { aspect: bgpu_hal.FormatAspects.COLOR }, size: bgpu_hal.CopyExtent { width: SIDE, height: SIDE, depth: 1 },
+    }]
+    s.encoder.copy_buffer_to_texture(from_, t, all)
+    s.run()?
+    s.device.destroy_buffer(from_)
+}
+
+/// Lends images to the hal, with each kind of owner.
+priv fn lend_images(mut s: Session, r: Raw, mut c: Checks) needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    for owner in 0..3 {
+        let raw = r.image(.No)?
+        let whose: bgpu_hal.vulkan.Ownership = match owner { 0 => .Caller, 1 => .Object, _ => .ObjectAndMemory { memory: raw.memory, offset: 0, size: raw.size } }
+        let t = bgpu_hal.vulkan.texture_from_raw(s.device, raw.image, image_desc("lent", NO_FORMATS), whose)
+        let texels = pattern(owner.to_u8())
+        fill(mut s, t, texels)?
+        c.that("a texture from an image has what was written", s.read_pixels(t, bgpu_types.TextureUses.COPY_DST, SIDE, SIDE)? == texels)
+        s.device.destroy_texture(t)
+        if owner == 0 { r.device.raw.destroy_image(raw.image) }
+        if owner != 2 { r.device.raw.free_memory(raw.memory) }
+    }
+}
+
+/// Lends a buffer to the hal, and copies through it.
+priv fn lend_buffer(mut s: Session, r: Raw, mut c: Checks) needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let usage = bgpu_vk.BufferUsageFlags.TRANSFER_SRC.or(bgpu_vk.BufferUsageFlags.TRANSFER_DST)
+    let raw = try { r.device.raw.create_buffer(bgpu_vk.BufferCreateInfo { size: 1024, usage })? } catch { e => fail vulkan_failed(e) }
+    let needed = r.device.raw.get_buffer_memory_requirements(raw)
+    let memory = r.memory_for(needed, bgpu_vk.Ptr {})?
+    try { r.device.raw.bind_buffer_memory(raw, memory, 0)? } catch { e => fail vulkan_failed(e) }
+    let lent = bgpu_hal.vulkan.buffer_from_raw(s.device, raw, .ObjectAndMemory { memory, offset: 0, size: needed.size })
+    let up = s.buffer("up", 1024, bgpu_types.BufferUses.MAP_WRITE | bgpu_types.BufferUses.COPY_SRC)?
+    let down = s.buffer("down", 1024, bgpu_types.BufferUses.MAP_READ | bgpu_types.BufferUses.COPY_DST)?
+    let bytes: Vec<u8> = [((i * 7) & 0xFF).to_u8() for i in 0..1024]
+    s.map(up, 1024)?.write(0, bytes)
+    let whole: [bgpu_hal.BufferCopy; 1] = [bgpu_hal.BufferCopy { src_offset: 0, dst_offset: 0, size: 1024 }]
+    s.begin("lent buffer")?
+    c.that("the encoder tells its command buffer", bgpu_hal.vulkan.raw_command_buffer(s.encoder).raw != 0)
+    s.change_buffer(up, bgpu_types.BufferUses.MAP_WRITE, bgpu_types.BufferUses.COPY_SRC)
+    s.encoder.copy_buffer_to_buffer(up, lent, whole)
+    s.change_buffer(lent, bgpu_types.BufferUses.COPY_DST, bgpu_types.BufferUses.COPY_SRC)
+    s.encoder.copy_buffer_to_buffer(lent, down, whole)
+    s.change_buffer(down, bgpu_types.BufferUses.COPY_DST, bgpu_types.BufferUses.MAP_READ)
+    s.run()?
+    c.that("a closed encoder has no command buffer", bgpu_hal.vulkan.raw_command_buffer(s.encoder).raw == 0)
+    let got: Vec<u8> = Vec.filled(1024, 0)
+    s.map(down, 1024)?.read(0, mut got)
+    c.that("a buffer that was lent passes on what it is given", got == bytes)
+    for b in [up, down, lent] { s.device.destroy_buffer(b) }
+}
+
+/// Writes an image by hand, shares its memory, and reads it as a texture.
+priv fn share(mut s: Session, r: Raw, sharing: Sharing, mut c: Checks) needs { bgpu_hal.Gpu, std.Log, User32 } fails { Failed } {
+    let raw = r.image(sharing)?
+    let here = bgpu_hal.vulkan.texture_from_raw(s.device, raw.image, image_desc("lent", NO_FORMATS), .ObjectAndMemory { memory: raw.memory, offset: 0, size: raw.size })
+    let texels = pattern(77)
+    fill(mut s, here, texels)?
+    let handle_type = sharing.handle_types()
+    let there = if sharing is .DmaBuf {
+        let table = bgpu_vk.KhrExternalMemoryFdDevice.load_partial(r.instance, r.device.raw.handle)
+        let fd = try { table.get_memory_fd(bgpu_vk.MemoryGetFdInfoKHR { memory: raw.memory, handle_type })? } catch { e => fail vulkan_failed(e) }
+        let layout = r.device.raw.get_image_subresource_layout(raw.image, bgpu_vk.ImageSubresource { aspect_mask: bgpu_vk.ImageAspectFlags.MEMORY_PLANE_0_EXT })
+        try { bgpu_hal.vulkan.texture_from_dmabuf_fd(s.device, fd, image_desc("lent", NO_FORMATS), 0, layout.row_pitch, layout.offset)? } catch { e => fail .Device(e) }
+    } else {
+        let table = bgpu_vk.KhrExternalMemoryWin32Device.load_partial(r.instance, r.device.raw.handle)
+        let handle = try { table.get_memory_win32_handle(bgpu_vk.MemoryGetWin32HandleInfoKHR { memory: raw.memory, handle_type })? } catch { e => fail vulkan_failed(e) }
+        let made = try { bgpu_hal.vulkan.texture_from_shared_handle(s.device, handle, handle_type, image_desc("lent", NO_FORMATS))? } catch { e => fail .Device(e) }
+        if std.os.target() is std.os.Os.Windows { let _ = User32.close_handle(handle) }
+        made
+    }
+    c.that("shared memory has what was written", s.read_pixels(there, bgpu_types.TextureUses.UNINITIALIZED, SIDE, SIDE)? == texels)
+    s.device.destroy_texture(there)
+    s.device.destroy_texture(here)
+}
+
+/// Without the extensions a DMA-buf cannot be a texture, and its file is closed all the same.
+priv fn refuse_dmabuf(s: Session, r: Raw, mut c: Checks) needs { bgpu_hal.Gpu, Unix } fails { Failed } {
+    let raw = r.image(.Fd)?
+    let table = bgpu_vk.KhrExternalMemoryFdDevice.load_partial(r.instance, r.device.raw.handle)
+    let fd = try { table.get_memory_fd(bgpu_vk.MemoryGetFdInfoKHR { memory: raw.memory, handle_type: bgpu_vk.ExternalMemoryHandleTypeFlags.OPAQUE_FD })? } catch { e => fail vulkan_failed(e) }
+    let made = provide { std.Log.Null } { try { bgpu_hal.vulkan.texture_from_dmabuf_fd(s.device, fd, image_desc("lent", NO_FORMATS), 0, 256, 0)?; true } catch { bgpu_hal.DeviceError.Unexpected => false, bgpu_hal.DeviceError.OutOfMemory => true, bgpu_hal.DeviceError.Lost => true } }
+    c.that("a DMA-buf is refused without its extensions", !made)
+    if std.os.target() is std.os.Os.Linux { c.that("and its file is closed", Unix.close(fd) != 0) }
+    r.device.raw.destroy_image(raw.image)
+    r.device.raw.free_memory(raw.memory)
+}
+
+/// Why there is no surface on a plane of a display.
+priv fn drm_refusal(i: bgpu_hal.Instance, fd: i32, plane: u32) -> str needs { bgpu_hal.Gpu, std.Log } {
+    try {
+        bgpu_hal.Surface.close(i.create_surface(.Drm { fd }, .Drm { plane })?)
+        ""
+    } catch { bgpu_hal.InstanceError { message } => message }
+}
+
+priv fn drm_refusal_of(i: bgpu_hal.Instance, fd: i32) -> str needs { bgpu_hal.Gpu, std.Log } {
+    try {
+        bgpu_hal.Surface.close(bgpu_hal.vulkan.create_surface_from_drm(i, fd, 1, 1, 640, 480, 60000)?)
+        ""
+    } catch { bgpu_hal.InstanceError { message } => message }
+}
+
+/// What asks for a display without a window system is told why it cannot have one.
+priv fn refuse_drm(i: bgpu_hal.Instance, has_extension: bool, mut c: Checks) needs { bgpu_hal.Gpu, std.Log } {
+    if !(std.os.target() is std.os.Os.Linux) {
+        c.that("only Linux has planes", drm_refusal(i, 0, 1) == "window handle is not a Vulkan-compatible handle")
+        return
+    }
+    c.that("no plane is number zero", drm_refusal(i, -1, 0) == "Invalid drm plane")
+    c.that("a file that is not open has no planes", drm_refusal(i, -1, 1) == "drm plane not found")
+    if has_extension {
+        c.that("a file that is not open is no device", drm_refusal_of(i, -1) == "Unable to fstat drm device")
+        c.that("the standard input is not a GPU", drm_refusal_of(i, 0) == "Failed to find suitable drm device")
+    } else {
+        c.that("the extension is missing", drm_refusal_of(i, 0) == "Vulkan driver does not support VK_EXT_acquire_drm_display")
+    }
+}
+
+/// Orders submissions with semaphores of our own.
+priv fn wait_and_signal(mut s: Session, r: Raw, mut c: Checks) needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let ty = bgpu_vk.SemaphoreTypeCreateInfo { semaphore_type: bgpu_vk.SemaphoreType.TIMELINE }
+    let info = bgpu_vk.SemaphoreCreateInfo { p_next: bgpu_vk.At.semaphore_type_create_info(ty) }
+    let gate = try { r.device.raw.create_semaphore(info)? } catch { e => fail vulkan_failed(e) }
+    let told = try { r.device.raw.create_semaphore(info)? } catch { e => fail vulkan_failed(e) }
+    let unused = try { r.device.raw.create_semaphore(bgpu_vk.SemaphoreCreateInfo {})? } catch { e => fail vulkan_failed(e) }
+    let q = s.queue
+    bgpu_hal.vulkan.add_wait_semaphore(q, unused, .None, bgpu_vk.PipelineStageFlags.TOP_OF_PIPE)
+    c.that("a wait can be taken back", bgpu_hal.vulkan.remove_wait_semaphore(q, unused))
+    c.that("but only once", !bgpu_hal.vulkan.remove_wait_semaphore(q, unused))
+    bgpu_hal.vulkan.add_signal_semaphore(q, unused, .None)
+    c.that("a signal can be taken back", bgpu_hal.vulkan.remove_signal_semaphore(q, unused))
+    bgpu_hal.vulkan.add_wait_semaphore(q, gate, .Some(5), bgpu_vk.PipelineStageFlags.TOP_OF_PIPE)
+    bgpu_hal.vulkan.add_signal_semaphore(q, told, .Some(9))
+    let ordinary = bgpu_vk.ProtectedSubmitInfo { protected_submit: 0 }
+    bgpu_hal.vulkan.set_next_submit_chain(q, bgpu_vk.At.protected_submit_info(ordinary))
+    let commands: [bgpu_hal.CommandBuffer; 0] = []
+    let textures: [bgpu_hal.SurfaceTexture; 0] = []
+    try {
+        s.last += 1
+        q.submit(commands, textures, s.fence, s.last)?
+        c.that("a submission waits for the semaphore", !s.device.wait(s.fence, s.last, .Some(std.time.Duration { ns: 20_000_000 }))?)
+        try { r.device.raw.signal_semaphore(bgpu_vk.SemaphoreSignalInfo { semaphore: gate, value: 5 })? } catch { bgpu_vk.Error { .. } => c.that("a semaphore can be signaled", false) }
+        c.that("and runs once it is signaled", s.device.wait(s.fence, s.last, .None)?)
+    } catch { e => fail .Device(e) }
+    let value = try { r.device.raw.get_semaphore_counter_value(told)? } catch { e => fail vulkan_failed(e) }
+    c.that("a submission signals the semaphore", value == 9)
+    c.that("a submission takes the semaphores", !bgpu_hal.vulkan.remove_signal_semaphore(q, told))
+    for x in [gate, told, unused] { r.device.raw.destroy_semaphore(x) }
+}
+
+/// Everything that needs only a device.
+priv fn lend_all(mut s: Session, mut c: Checks) needs { bgpu_hal.Gpu, std.Log, User32, Unix } fails { Failed } {
+    let .Some(device) = bgpu_hal.vulkan.raw_device(s.device) else { fail .NoAdapter }
+    let .Some(instance) = bgpu_hal.vulkan.raw_instance(s.instance) else { fail .NoAdapter }
+    let r = Raw { device: move device, instance: instance.raw }
+    lend_images(mut s, r, mut c)?
+    lend_buffer(mut s, r, mut c)?
+    wait_and_signal(mut s, r, mut c)?
+    if r.device.extensions.contains(bgpu_vk.KHR_EXTERNAL_MEMORY_WIN32_NAME) { share(mut s, r, .Win32, mut c)? }
+    if r.device.extensions.contains(bgpu_vk.EXT_EXTERNAL_MEMORY_DMA_BUF_NAME) && r.device.extensions.contains(bgpu_vk.EXT_IMAGE_DRM_FORMAT_MODIFIER_NAME) {
+        share(mut s, r, .DmaBuf, mut c)?
+    } else if r.device.extensions.contains(bgpu_vk.KHR_EXTERNAL_MEMORY_FD_NAME) {
+        refuse_dmabuf(s, r, mut c)?
+    }
+}
+
+/// Makes a Vulkan device by hand on an instance of another session, gives both to the hal, and uses them there.
+priv fn by_hand(owner: Session, desc: bgpu_hal.InstanceDescriptor, mut c: Checks) needs { bgpu_hal.Gpu, std.Log, User32, Unix } fails { Failed } {
+    let .Some(raw) = bgpu_hal.vulkan.raw_instance(owner.instance) else { fail .NoAdapter }
+    let .Some(physical) = bgpu_hal.vulkan.raw_physical_device(owner.adapter) else { fail .NoAdapter }
+    let vk = raw.raw.clone()
+    let instance = try { bgpu_hal.vulkan.instance_from_raw(desc, move raw)? } catch { bgpu_hal.InstanceError { message } => fail .Instance(message) }
+    let .Some(x) = bgpu_hal.vulkan.expose_adapter(instance, physical) else { fail .NoAdapter }
+    let extensions = bgpu_hal.vulkan.required_device_extensions(x.adapter, x.features)
+    let .Some(f) = bgpu_hal.vulkan.physical_device_features(x.adapter, extensions, x.features) else { fail .NoAdapter }
+    let priorities: [f32; 1] = [1.0]
+    let queues = bgpu_vk.DeviceQueueCreateInfo { queue_count: 1, p_queue_priorities: bgpu_vk.At.f32_slice(priorities) }
+    let names = bgpu_vk.CStrings.new()
+    defer bgpu_vk.keep(names)
+    for e in extensions { names.push(e) }
+    let info = bgpu_vk.DeviceCreateInfo {
+        p_next: f.chain(), queue_create_info_count: 1, p_queue_create_infos: bgpu_vk.At.device_queue_create_info(queues), enabled_extension_count: extensions.len().to_u32(),
+        pp_enabled_extension_names: names.list(), p_enabled_features: bgpu_vk.At.physical_device_features(f.core),
+    }
+    let handle = try { vk.create_device(physical, info)? } catch { e => fail vulkan_failed(e) }
+    let adopted = bgpu_hal.vulkan.DeviceToAdopt { raw: handle, take: false, extensions, queue_family: 0 }
+    let opened = try { bgpu_hal.vulkan.device_from_raw(x.adapter, adopted, x.features, x.capabilities.limits, .MemoryUsage)? } catch { e => fail .Device(e) }
+    let s = Session.over(move instance, x.adapter.clone(), x.features, move opened)?
+    let done = try lend_all(mut s, mut c)
+    Session.close(move s)
+    let device = bgpu_vk.Device.load_partial(vk, handle, bgpu_vk.API_VERSION_1_1)
+    c.that("a device that was lent outlives the hal's", try { device.device_wait_idle()?; true } catch { bgpu_vk.Error { .. } => false })
+    device.destroy_device()
+    (move done)?
+}
+
+/// Whether an instance can have an extension.
+priv fn library_has(extension: str) -> bool needs { bgpu_hal.Gpu } {
+    let entry = try { bgpu_vk.Entry.load()? } catch { bgpu_vk.LoadError.MissingLibrary => return false, bgpu_vk.LoadError.MissingFunction { .. } => return false }
+    defer entry.unload()
+    let all = try { entry.enumerate_instance_extension_properties(bgpu_vk.CStrPtr {})? } catch { bgpu_vk.Error { .. } => return false }
+    for e in all { if bgpu_vk.text_is(e.extension_name, extension) { return true } }
+    false
+}
+
+/// Opens a session with an extension and a feature of our own, and then all the rest.
+fn interop(validate: bool) -> Checks needs { bgpu_hal.Gpu, std.Log, User32, Unix } fails { Failed } {
+    let c = Checks {}
+    let options = bgpu_types.BackendOptions {}
+    let desc = instance_desc(options, validate)
+    let wanted: Vec<str> = [bgpu_vk.KHR_GET_SURFACE_CAPABILITIES2_NAME]
+    let has_drm = library_has(bgpu_vk.EXT_ACQUIRE_DRM_DISPLAY_NAME)
+    if has_drm { for name in [bgpu_vk.KHR_DISPLAY_NAME, bgpu_vk.EXT_DIRECT_MODE_DISPLAY_NAME, bgpu_vk.EXT_ACQUIRE_DRM_DISPLAY_NAME] { wanted.push(name.clone()) } }
+    let instance = try { bgpu_hal.vulkan.init(desc, bgpu_hal.vulkan.Additions { extensions: wanted })? } catch { bgpu_hal.InstanceError { message } => fail .Instance(message) }
+    let adapters = instance.enumerate_adapters(.None)
+    adapters.truncate(1)
+    let .Some(first) = adapters.try_pop() else { fail .NoAdapter }
+    let slots = bgpu_vk.PhysicalDevicePrivateDataFeatures { private_data: 1 }
+    let more = bgpu_hal.vulkan.Additions { extensions: [bgpu_vk.EXT_PRIVATE_DATA_NAME], chain: bgpu_vk.At.physical_device_private_data_features(mut slots) }
+    let opened = try { bgpu_hal.vulkan.open(first.adapter, first.features, first.capabilities.limits, .MemoryUsage, 0, more)? } catch { e => fail .Device(e) }
+    let s = Session.over(move instance, first.adapter, first.features, move opened)?
+    defer Session.close(move s)
+    if bgpu_hal.vulkan.raw_instance(s.instance) is .Some(i) { c.that("an extension of ours is enabled in the instance", i.extensions.contains(bgpu_vk.KHR_GET_SURFACE_CAPABILITIES2_NAME)) }
+    if bgpu_hal.vulkan.raw_device(s.device) is .Some(d) {
+        c.that("and in the device", d.extensions.contains(bgpu_vk.EXT_PRIVATE_DATA_NAME))
+        let slot = try { d.raw.create_private_data_slot(bgpu_vk.PrivateDataSlotCreateInfo {})? } catch { e => fail vulkan_failed(e) }
+        c.that("and a feature of ours works", slot.raw != 0)
+        d.raw.destroy_private_data_slot(slot)
+    }
+    let format = bgpu_hal.vulkan.texture_format_as_raw(s.adapter, .Bgra8UnormSrgb)
+    c.that("a format has a number", format == .Some(bgpu_vk.Format.B8G8R8A8_SRGB))
+    refuse_drm(s.instance, has_drm, mut c)
+    lend_all(mut s, mut c)?
+    by_hand(s, desc, mut c)?
+    c
+}

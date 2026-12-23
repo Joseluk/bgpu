@@ -9,6 +9,8 @@ struct Instance {
     debug_utils: Option<bgpu_vk.ExtDebugUtilsInstance>
     messenger: bgpu_vk.DebugUtilsMessengerEXT = bgpu_vk.DebugUtilsMessengerEXT {}
     has_nv_optimus: bool
+    /// Someone else made the instance and will destroy it.
+    is_borrowed: bool = false
 }
 
 /// What adapters and devices use of the instance. They copy it, so the instance must outlive them.
@@ -34,7 +36,7 @@ priv fn failed(what: str, e: bgpu_vk.Error) -> bgpu_hal.InstanceError {
 }
 
 /// The names of the extensions we want, of those the library or a layer has.
-priv fn desired_extensions(entry: bgpu_vk.Entry, flags: u32) -> Vec<str> needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.InstanceError } {
+fn wanted_extensions(entry: bgpu_vk.Entry, flags: u32) -> Vec<str> needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.InstanceError } {
     let found = extension_names(entry, bgpu_vk.CStrPtr {})?
     let wanted: Vec<str> = []
     want(mut wanted, bgpu_vk.KHR_SURFACE_NAME)
@@ -68,7 +70,8 @@ priv fn extension_names(entry: bgpu_vk.Entry, layer: bgpu_vk.CStrPtr) -> Vec<str
     [bgpu_vk.text(e.extension_name) for e in found]
 }
 
-fn Instance.init(desc: bgpu_hal.InstanceDescriptor) -> Instance needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.InstanceError } {
+/// `more` is what the caller wants the instance to have besides.
+fn Instance.init(desc: bgpu_hal.InstanceDescriptor, more: Additions) -> Instance needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.InstanceError } {
     let entry = try { bgpu_vk.Entry.load()? } catch {
         bgpu_vk.LoadError.MissingLibrary => fail bgpu_hal.InstanceError { message: "missing Vulkan entry points: there is no Vulkan library" }
         bgpu_vk.LoadError.MissingFunction { name } => fail bgpu_hal.InstanceError { message: "missing Vulkan entry points: $name" }
@@ -77,10 +80,11 @@ fn Instance.init(desc: bgpu_hal.InstanceDescriptor) -> Instance needs { bgpu_hal
     errdefer loaded.unload()
     let version = try { entry.instance_version()? } catch { e => fail failed("try_enumerate_instance_version() failed", e) }
     std.Log.debug("Instance version: ${bgpu_vk.api_version_major(version)}.${bgpu_vk.api_version_minor(version)}")
-    let extensions = desired_extensions(entry, desc.flags)?
+    let extensions = wanted_extensions(entry, desc.flags)?
+    add_missing(mut extensions, more.extensions)
     let layers = try { entry.enumerate_instance_layer_properties()? } catch { e => fail failed("enumerate_instance_layer_properties() failed", e) }
     let debug = DebugPlan.new(entry, desc, layers, extensions)?
-    create(move entry, desc, version, move extensions, layers, debug)?
+    create(move entry, desc, version, move extensions, layers, debug, more.chain)?
 }
 
 /// What to turn on to find mistakes.
@@ -139,7 +143,7 @@ priv fn severities() -> bgpu_vk.DebugUtilsMessageSeverityFlagsEXT needs { std.Lo
     out
 }
 
-priv fn create(move entry: bgpu_vk.Entry, desc: bgpu_hal.InstanceDescriptor, version: u32, move extensions: Vec<str>, layers: Vec<bgpu_vk.LayerProperties>, debug: DebugPlan) -> Instance needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.InstanceError } {
+priv fn create(move entry: bgpu_vk.Entry, desc: bgpu_hal.InstanceDescriptor, version: u32, move extensions: Vec<str>, layers: Vec<bgpu_vk.LayerProperties>, debug: DebugPlan, chain: bgpu_vk.Ptr) -> Instance needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.InstanceError } {
     let names = bgpu_vk.CStrings.new()
     defer bgpu_vk.keep(names)
     names.push(desc.name)
@@ -178,17 +182,22 @@ priv fn create(move entry: bgpu_vk.Entry, desc: bgpu_hal.InstanceDescriptor, ver
         features.p_next = info.p_next
         info.p_next = bgpu_vk.At.validation_features_ext(features)
     }
+    info.p_next = chain_before(chain, info.p_next)
     let handle = try { entry.create_instance(info)? } catch { e => fail failed("Entry::create_instance() failed", e) }
     bgpu_vk.keep(debug.features)
     let raw = bgpu_vk.Instance.load_partial(entry, handle, std.num.min(version, bgpu_vk.API_VERSION_1_3))
     errdefer raw.destroy_instance()
+    from_handle(move entry, raw.clone(), desc, version, move extensions, find_layer(layers, "VK_LAYER_NV_optimus") is .Some, debug)?
+}
+
+/// The rest of an instance, once Vulkan has made it.
+fn from_handle(move entry: bgpu_vk.Entry, move raw: bgpu_vk.Instance, desc: bgpu_hal.InstanceDescriptor, version: u32, move extensions: Vec<str>, has_nv_optimus: bool, debug: DebugPlan) -> Instance needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.InstanceError } {
 
     let debug_utils: Option<bgpu_vk.ExtDebugUtilsInstance> = .None
     let messenger = bgpu_vk.DebugUtilsMessengerEXT {}
     if debug.messenger {
         let table = bgpu_vk.ExtDebugUtilsInstance.load_partial(raw)
-        messenger_info.p_next = bgpu_vk.Ptr {}
-        messenger = try { table.create_debug_utils_messenger(messenger_info)? } catch { e => fail failed("create_debug_utils_messenger() failed", e) }
+        messenger = try { table.create_debug_utils_messenger(messenger_create_info(severities(), debug.user_data))? } catch { e => fail failed("create_debug_utils_messenger() failed", e) }
         debug_utils = .Some(table)
     }
     let properties2: Option<bgpu_vk.KhrGetPhysicalDeviceProperties2Instance> = .None
@@ -201,10 +210,9 @@ priv fn create(move entry: bgpu_vk.Entry, desc: bgpu_hal.InstanceDescriptor, ver
     }
     let dxgi: Option<bgpu_hal.dxgi.Runtime> = .None
     if kind != bgpu_types.VulkanSwapchainKind.Native {
-        dxgi = if desc.backend_options.dx12.agility_sdk is .Some(sdk) { bgpu_hal.dxgi.Runtime.new(kind, .Some(sdk), desc.flags) } else { bgpu_hal.dxgi.Runtime.new(kind, .None, desc.flags) }
+        dxgi = if desc.backend_options.vulkan.agility_sdk is .Some(sdk) { bgpu_hal.dxgi.Runtime.new(kind, .Some(sdk), desc.flags) } else { bgpu_hal.dxgi.Runtime.new(kind, .None, desc.flags) }
         if dxgi is .None { kind = .Native }
     }
-    let has_nv_optimus = find_layer(layers, "VK_LAYER_NV_optimus") is .Some
     let shared = InstanceShared {
         raw: move raw,
         properties2,
@@ -220,9 +228,9 @@ priv fn create(move entry: bgpu_vk.Entry, desc: bgpu_hal.InstanceDescriptor, ver
 
 fn Instance.close(move i: Instance) needs { bgpu_hal.Gpu } {
     if i.debug_utils is .Some(d) { d.destroy_debug_utils_messenger(i.messenger) }
-    i.shared.raw.destroy_instance()
+    if !i.is_borrowed { i.shared.raw.destroy_instance() }
     if i.shared.dxgi is .Some(r) { r.close() }
-    i.entry.unload()
+    if !i.is_borrowed { i.entry.unload() }
 }
 
 fn Instance.enumerate_adapters(i: Instance) -> Vec<bgpu_hal.ExposedAdapter> needs { bgpu_hal.Gpu, std.Log } {

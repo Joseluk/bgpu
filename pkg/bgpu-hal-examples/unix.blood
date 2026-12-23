@@ -2,6 +2,7 @@
 namespace bgpu_hal_examples
 
 extern service Unix {
+    @target(os: "linux", os: "macos") fn close(fd: i32) -> i32 = "close"
     @target(os: "linux") fn dlopen(name: std.ffi.CStr, flags: i32) -> u64 = "dlopen"
     @target(os: "linux") fn dlsym(library: u64, name: std.ffi.CStr) -> u64 = "dlsym"
     @indirect fn call(f: u64, a: u64) -> u64

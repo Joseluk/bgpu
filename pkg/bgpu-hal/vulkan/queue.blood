@@ -10,8 +10,9 @@ linear struct Queue {
     order: std.sync.Mutex<QueueOrder>
 }
 
-/// `wait` and `signal` are what the next submission waits for and signals besides its own.
-struct QueueOrder { relay: RelaySemaphores, wait: SemaphoreList = SemaphoreList {}, signal: SemaphoreList = SemaphoreList {} }
+/// `wait` and `signal` are what the next submission waits for and signals besides its own, and `chain` holds structs for
+/// it, or is null.
+struct QueueOrder { relay: RelaySemaphores, wait: SemaphoreList = SemaphoreList {}, signal: SemaphoreList = SemaphoreList {}, chain: bgpu_vk.Ptr = bgpu_vk.Ptr {} }
 
 /// What each submission waits for and signals, so that it runs after the one before it. One semaphore would do, but
 /// Mesa's driver for Intel could hang with one, so they alternate between two:
@@ -115,6 +116,8 @@ priv fn Queue.submit_in_order(q: Queue, mut o: QueueOrder, command_buffers: [bgp
         timeline.p_signal_semaphore_values = bgpu_vk.At.u64_slice(signal.values)
         info[0].p_next = bgpu_vk.At.timeline_semaphore_submit_info(timeline)
     }
+    info[0].p_next = chain_before(o.chain, info[0].p_next)
+    o.chain = bgpu_vk.Ptr {}
     if fence.entry != 0 {
         q.c.submit_with_pool(q.refs, q.raw, info, fence.entry, value)?
         return
@@ -125,5 +128,12 @@ priv fn Queue.submit_in_order(q: Queue, mut o: QueueOrder, command_buffers: [bgp
 fn Queue.wait_for_idle(q: Queue) needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
     try { q.c.raw.queue_wait_idle(q.raw)? } catch { e => fail lost_error(e) }
 }
+
+/// What a caller adds to the next submission, and takes back. `stage` is where the submission waits.
+fn Queue.wait_next(q: Queue, s: bgpu_vk.Semaphore, value: Option<u64>, stage: bgpu_vk.PipelineStageFlags) { std.sync.Mutex.with(q.order, |mut o: QueueOrder| { o.wait.push(s, value, stage) }) }
+fn Queue.signal_next(q: Queue, s: bgpu_vk.Semaphore, value: Option<u64>) { std.sync.Mutex.with(q.order, |mut o: QueueOrder| { o.signal.push(s, value, bgpu_vk.PipelineStageFlags {}) }) }
+fn Queue.forget_wait(q: Queue, s: bgpu_vk.Semaphore) -> bool { std.sync.Mutex.with(q.order, |mut o: QueueOrder| -> bool { o.wait.remove(s) }) }
+fn Queue.forget_signal(q: Queue, s: bgpu_vk.Semaphore) -> bool { std.sync.Mutex.with(q.order, |mut o: QueueOrder| -> bool { o.signal.remove(s) }) }
+fn Queue.set_next_chain(q: Queue, chain: bgpu_vk.Ptr) { std.sync.Mutex.with(q.order, |mut o: QueueOrder| { o.chain = chain }) }
 
 fn Queue.get_timestamp_period(q: Queue) -> f32 { q.c.timestamp_period }

@@ -13,6 +13,7 @@ extern service User32 {
     @target(os: "windows") fn client_rect(hwnd: u64, mut r: WindowRect) -> i32 = "GetClientRect"
     @target(os: "windows") fn peek_message(mut m: Message, hwnd: u64, first: u32, last: u32, how: u32) -> i32 = "PeekMessageA"
     @target(os: "windows") fn dispatch_message(m: Message) -> i64 = "DispatchMessageA"
+    @target(os: "windows") fn close_handle(handle: u64) -> i32 = "CloseHandle"
 }
 
 /// A window of one of the systems. Only some use every field.
