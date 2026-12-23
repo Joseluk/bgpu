@@ -32,7 +32,7 @@ priv fn run_bundle_calls(mut s: State, mut g: Gear, mut w: Work, mut p: RenderPr
     }
     let end = b.calls.len()
     if b.destroys != .Some(s.destroys) {
-        end = s.whole_calls(b)
+        if s.is_any_gone(b.held) { end = s.whole_calls(b) }
         if end == b.calls.len() { b.destroys = .Some(s.destroys) }
     }
     let e = w.encoder.to_u64()
@@ -82,6 +82,13 @@ priv fn run_bundle_calls(mut s: State, mut g: Gear, mut w: Work, mut p: RenderPr
 }
 
 priv fn text_of(all: str, from_: u64, n: u32) -> str { all[from_..from_ + n.to_u64()].clone() }
+
+/// Whether something that a bundle names was destroyed. It holds each thing once, however often it names it.
+priv fn State.is_any_gone(s: State, h: Held) -> bool {
+    for i in h.buffers { if s.buffers.is_destroyed(i) { return true } }
+    for i in h.groups { if move try { s.check_group_whole(i)? } is .Err(_) { return true } }
+    false
+}
 
 /// How many calls there are before the first that names something destroyed.
 @cold
