@@ -53,7 +53,7 @@ priv struct BundleProgress {
     words: u64 = 0
 }
 
-fn make_bundle(mut s: State, g: Gear, label: str, target: BundleTarget, t: RenderTape, error: Option<RenderBundleError>) -> RenderBundle needs { bgpu_hal.Gpu } fails { RenderBundleError } {
+priv fn make_bundle(mut s: State, g: Gear, label: str, target: BundleTarget, t: RenderTape, error: Option<RenderBundleError>) -> RenderBundle needs { bgpu_hal.Gpu } fails { RenderBundleError } {
     if !s.valid { fail RenderBundleError { scope: .Bundle, inner: .Device(.Lost) } }
     s.pass_number += 1
     // Whatever is held by this one is marked with this number.

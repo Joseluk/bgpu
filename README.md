@@ -28,8 +28,8 @@ those comparisons, except the ones that need a GPU.
   The output is the same as naga's, byte for byte, for every shader in naga's tests and thousands of
   others, and so are the errors. So is what the command line does.
 - **Types, done:** features, limits, formats and descriptors.
-- **Core, in progress:** devices, resources, pipelines, copies and compute passes give the same errors as
-  wgpu's and make the same calls on the back end. Render passes are next.
+- **Core, in progress:** devices, resources, pipelines, copies, compute passes, render passes and bundles
+  give the same errors as wgpu's and make the same calls on the back end. Ray tracing is next.
 - **Back ends, in progress:** Vulkan and Direct3D 12 report what wgpu's do and draw the same pixels, with ray
   tracing and mesh shaders too. OpenGL ES and Metal come later.
 - **API, in progress:** what wgpu's users know, with windows and wgpu's examples.

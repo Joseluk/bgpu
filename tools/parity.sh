@@ -71,7 +71,7 @@ calls() {
         --config "patch.\"https://github.com/gfx-rs/wgpu\".wgpu-hal.path=\"$noop/wgpu-hal\"" \
         --config "patch.\"https://github.com/gfx-rs/wgpu\".wgpu-types.path=\"$noop/wgpu-types\"" -- "$@"
 }
-for what in fixed core resources pipelines; do
+for what in fixed core resources pipelines render; do
     from=tools/core-oracle/calls
     run=run
     if [ $what != fixed ]; then
