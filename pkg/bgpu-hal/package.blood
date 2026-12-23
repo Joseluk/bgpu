@@ -1,14 +1,16 @@
-/// `bgpu-hal`: one interface over the graphics APIs, ported from wgpu-hal. Vulkan now, and a back end that does nothing.
+/// `bgpu-hal`: one interface over the graphics APIs, ported from wgpu-hal. Vulkan and Direct3D 12 now, and a back end that does nothing.
 Package {
     name: "bgpu-hal"
     src: "."
     deps: [
         Dep { name: "bgpu-types", caps: [.Env] }
         Dep { name: "bgpu-vk", allow_ffi: true }
+        Dep { name: "bgpu-d3d12", allow_ffi: true }
         Dep { name: "bnaga" }
     ]
     // Only for `bgpu-types`, which can read options from the environment.
     caps: [.Env]
-    // Vulkan calls it back, and its tests have to wire the C that `bgpu-vk` calls.
-    ffi: Ffi { symbols: ["bgpu_hal_debug_callback", "clock_gettime", "close", "ioctl", "statx", "@indirect", "CreateEventW", "WaitForSingleObject", "CloseHandle"] }
+    // Vulkan and Windows call it back, the Direct3D 12 back end copies its records to and from C's heap, and the tests have
+    // to wire the C that `bgpu-vk` calls.
+    ffi: Ffi { symbols: ["bgpu_hal_debug_callback", "bgpu_hal_dx12_exception", "memcpy", "clock_gettime", "close", "ioctl", "statx", "@indirect", "CreateEventW", "WaitForSingleObject", "CloseHandle"] }
 }
