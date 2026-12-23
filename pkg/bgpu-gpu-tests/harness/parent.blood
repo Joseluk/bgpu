@@ -1,0 +1,83 @@
+/// Runs the tests that are asked for on every adapter, each in a process of its own, and tells how they went.
+namespace bgpu_gpu_tests
+
+/// An adapter, by its back end and its place among the adapters of it.
+struct Place { backend: u32, index: u64, name: str }
+
+/// A test on an adapter.
+struct Job {
+    name: str
+    place: str
+    backend: u32
+    index: u64
+    /// Why it is not run, if it is not.
+    obstacle: str
+    /// The cases that apply here.
+    failures: Vec<Case>
+}
+
+@derive(Copy, Eq, Show) enum Verdict { Passed, FailedAsExpected, Skipped, Failed }
+
+struct Outcome { verdict: Verdict, why: str, milliseconds: u64 }
+
+/// What a child said: what stopped it, if anything did, and what the layers found wrong.
+fn failures_in(said: str, has_stopped: bool) -> Vec<Failure> {
+    let out: Vec<Failure> = []
+    let rest = ""
+    // The messages of the layers begin with how bad they are, and go on in lines that are indented.
+    let (is_error, is_message) = (false, false)
+    for line in said.split("\n") {
+        if line.starts_with("ERROR ") {
+            out.push(Failure { is_validation: true, message: line.clone() })
+            is_error = true
+            is_message = true
+        } else if line.starts_with("WARN ") || line.starts_with("DEBUG ") || line.starts_with("TRACE ") {
+            is_error = false
+            is_message = true
+        } else if is_message && line.starts_with("\t") {
+            if is_error {
+                let last = out.len() - 1
+                out[last].message.push("\n")
+                out[last].message.push(line)
+            }
+        } else {
+            is_message = false
+            rest.push(line)
+            rest.push("\n")
+        }
+    }
+    if has_stopped { out.push(Failure { is_validation: false, message: move rest }) }
+    out
+}
+
+/// Whether what went wrong is what was expected, as wgpu judges it: each failure is for the first case that explains it, and
+/// each case has to explain some, unless it is flaky.
+fn judge(expected: [Case], move found: Vec<Failure>) -> (Verdict, str) {
+    let has_failed = !found.is_empty()
+    let unmet = ""
+    for c in expected {
+        let before = found.len()
+        found.retain(|f: Failure| !c.explains(f))
+        if found.len() == before && !c.is_flaky { unmet = "it did not fail as it was expected to" }
+    }
+    if !found.is_empty() { return (.Failed, found[0].message.clone()) }
+    if !unmet.is_empty() { return (.Failed, move unmet) }
+    if has_failed { (.FailedAsExpected, "") } else { (.Passed, "") }
+}
+
+/// Runs one, and stops it after 90 seconds, as nextest does with wgpu's.
+fn run_job(j: Job, program: str) -> Outcome needs { std.sys.Process } {
+    if !j.obstacle.is_empty() { return Outcome { verdict: .Skipped, why: j.obstacle.clone(), milliseconds: 0 } }
+    let command = std.sys.command(program)
+    for a in ["one", j.name.clone(), "${j.backend}", "${j.index}"] { std.sys.arg(mut command, a) }
+    command.timeout_ns = 90_000_000_000
+    let output = try { std.sys.Process.run(command)? } catch {
+        std.sys.Nonzero { output } => output
+        std.sys.IoError { .. } => return Outcome { verdict: .Failed, why: "it could not be started", milliseconds: 0 }
+    }
+    let milliseconds = output.elapsed_ms
+    if output.timed_out { return Outcome { verdict: .Failed, why: "it took more than 90 seconds", milliseconds } }
+    let has_stopped = output.status != std.sys.Exit.Code { code: 0 }
+    let (verdict, why) = judge(j.failures, failures_in(output.stderr, has_stopped))
+    Outcome { verdict, why, milliseconds }
+}

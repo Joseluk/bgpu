@@ -1,0 +1,69 @@
+/// What a test gets, and the list that it is part of.
+namespace bgpu_gpu_tests
+
+/// What it takes to run a test.
+bundle Test = { bgpu.Gpu, std.Log, std.sys.Stdio, std.sys.Env, std.sys.Clock }
+
+linear struct Context {
+    instance: bgpu.Instance
+    adapter: bgpu.Adapter
+    device: bgpu.Device
+}
+
+fn Context.close(move c: Context) needs { Test } {
+    let Context { instance, adapter, device } = move c
+    device.close()
+    adapter.close()
+    instance.close()
+}
+
+fn Context.info(c: Context) -> view bgpu_types.AdapterInfo from { c } { c.adapter.get_info() }
+fn Context.is_on(c: Context, backend: bgpu_types.Backend) -> bool { c.info().backend == backend }
+
+/// Goes through all the tests, to list them or to run one of them. Each file of tests has a function that asks of each of
+/// its tests whether it is the one, so that a test is written down in one place.
+linear struct Tests {
+    /// The one to run, or empty to list them.
+    wanted: str = ""
+    names: Vec<str> = []
+    params: Vec<Params> = []
+    /// One if a test is to be run.
+    context: Vec<Context>
+    was_run: bool = false
+}
+
+/// Whether to run this test now.
+fn Tests.picks(mut t: Tests, name: str, move params: Params) -> bool {
+    if t.wanted.is_empty() {
+        t.names.push(name.clone())
+        t.params.push(move params)
+        return false
+    }
+    if t.wanted != name { return false }
+    t.was_run = true
+    true
+}
+
+fn Tests.c(t: Tests) -> view Context from { t } { t.context[0] }
+
+/// The options of an instance for a test: those of debugging, then the environment's, and then the test's.
+fn instance_descriptor(p: Params, backends: u32) -> bgpu_types.InstanceDescriptor needs { Test } {
+    let desc = bgpu_types.InstanceDescriptor { backends }
+    desc.flags = bgpu_types.InstanceFlags.with_env(bgpu_types.InstanceFlags.debugging()) | p.instance_flags
+    desc.flags &= p.no_instance_flags ^ bgpu_types.InstanceFlags.ALL_BITS
+    desc.memory_budget_thresholds.for_resource_creation = .Some(99)
+    desc.backend_options.noop.enable = true
+    desc.backend_options = desc.backend_options.with_env()
+    if p.force_fxc { desc.backend_options.dx12.shader_compiler = .Fxc }
+    desc
+}
+
+/// Warnings and errors go to the standard error.
+layer LogToStderr: std.Log needs { std.sys.Stdio } {
+    fn enabled(level: std.log.Level, _target: str) -> bool { level is .Warn | .Error }
+    fn emit(level: std.log.Level, _target: str, _ctx: Option<std.log.SpanContext>, msg: str, _fields: [std.log.Field]) {
+        if level is .Warn | .Error { std.sys.Stdio.eprintln("[$level] $msg") }
+    }
+    fn begin_span(_level: std.log.Level, _target: str, _parent: Option<std.log.SpanContext>, _name: str, _fields: [std.log.Field]) -> Option<std.log.SpanOpen> { .None }
+    fn end_span(move open: std.log.SpanOpen, _status: std.log.SpanStatus, _fields: [std.log.Field]) { let _ = std.log.SpanOpen.into_parts(move open) }
+}

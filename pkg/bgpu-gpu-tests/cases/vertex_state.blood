@@ -1,0 +1,54 @@
+/// The layouts of vertex buffers.
+namespace bgpu_gpu_tests
+
+fn vertex_state(mut t: Tests) needs { Test } {
+    let params = Params { limits: bgpu_types.Limits.downlevel_defaults(), failures: [on_driver(VULKAN, "MoltenVK").validation("vertexAttributeAccessBeyondStride")] }
+    if t.picks("vertex_state::set_array_stride_to_0", move params) { draw_with_no_stride(t.c()) }
+}
+
+priv const COLORED: str = "
+struct VertexOutput {
+    @builtin(position) position: vec4f,
+    @location(0) color: vec4f,
+}
+
+@vertex
+fn vs_main(@location(0) position: vec2f, @location(1) color: vec4f) -> VertexOutput {
+    return VertexOutput(vec4f(position, 0.0, 1.0), color);
+}
+
+@fragment
+fn fs_main(@location(0) color: vec4f) -> @location(0) vec4f {
+    return color;
+}
+"
+
+priv fn color_pipeline(c: Context, module: bgpu.ShaderModule, color_stride: u64) -> bgpu.RenderPipeline needs { Test } {
+    let color = [bgpu_types.VertexAttribute { format: .Float32x4, offset: 0, shader_location: 1 }]
+    c.device.create_render_pipeline(
+        vertex: .{ module: module, entry_point: "vs_main", buffers: [.Some(.{ array_stride: 8, attributes: bgpu.vertex_attributes([(0, .Float32x2)]) }), .Some(.{ array_stride: color_stride, attributes: color })] },
+        fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: .R8Unorm })] }),
+    )
+}
+
+/// All vertices share one color. The stride of the pipeline set before must not stay.
+priv fn draw_with_no_stride(c: Context) needs { Test } {
+    let white: [f32; 4] = [1.0, 1.0, 1.0, 1.0]
+    let color = c.device.create_buffer_init(contents: bgpu.bytes_of(white), usage: bgpu_types.BufferUsages.VERTEX)
+    let module = c.device.create_shader_module(source: .Wgsl(COLORED))
+    let pipeline = color_pipeline(c, module, 0)
+    let first = color_pipeline(c, module, 16)
+    let texture = c.device.create_texture(size: .{ width: 256, height: 256 }, format: .R8Unorm, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.COPY_SRC)
+    let readback = Readback.new(c, texture)
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_render_pass(color_attachments: [.Some(cleared(c.device.create_view(texture)))])
+    pass.set_pipeline(first)
+    pass.set_pipeline(pipeline)
+    pass.set_vertex_buffer(0, whole_target_vertices(c))
+    pass.set_vertex_buffer(1, color)
+    pass.draw(0..6)
+    pass.end(mut e)
+    readback.copy_from(c, mut e, texture)
+    c.device.submit([e.finish()])
+    readback.expect(c, Vec.filled(65536, 255u8))
+}

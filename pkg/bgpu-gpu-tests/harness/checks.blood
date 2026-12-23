@@ -1,0 +1,45 @@
+/// How a test says that something is not as it should be: it stops the program, which runs nothing else.
+namespace bgpu_gpu_tests
+
+@cold
+fn give_up(why: str) needs { Test } {
+    std.sys.Stdio.eprintln(why)
+    assert false
+}
+
+fn check(is_right: bool, what: str) needs { Test } { if !is_right { give_up("not true: $what") } }
+
+fn check_same<T: std.Eq + std.Show>(got: T, wanted: T, what: str) needs { Test } { if got != wanted { give_up("$what: $got, not $wanted") } }
+
+/// Requires two lists to be the same, and tells of the first place where they are not.
+fn check_list<T: std.Eq + std.Show>(got: [T], wanted: [T], what: str) needs { Test } {
+    if got.len() != wanted.len() { give_up("$what: ${got.len()} values, not ${wanted.len()}") }
+    let wrong: u64 = 0
+    let first: u64 = 0
+    for i in 0..got.len() {
+        if got[i] == wanted[i] { continue }
+        if wrong == 0 { first = i }
+        wrong += 1
+    }
+    if wrong > 0 { give_up("$what: $wrong of ${got.len()} values are wrong; the first is number $first, ${got[first]} and not ${wanted[first]}") }
+}
+
+/// Catches validation errors until [[Caught.none]] or [[Caught.one]]. wgpu's `valid` and `fail` take a closure instead.
+fn catch_errors(c: Context) -> bgpu.ErrorScope { c.device.push_error_scope(.Validation) }
+
+/// Requires that nothing was wrong since [[catch_errors]].
+fn expect_valid(move s: bgpu.ErrorScope, c: Context) needs { Test } {
+    if s.pop(c.device) is .Some(e) { give_up("there should be no error:\n${e.message}") }
+}
+
+/// Requires an error since [[catch_errors]] that says `part`, whatever its case.
+fn expect_error(move s: bgpu.ErrorScope, c: Context, part: str = "") needs { Test } {
+    match s.pop(c.device) {
+        .Some(e) => if !has(e.message, part) { give_up("the error should say `$part`:\n${e.message}") },
+        .None => give_up("there should be a validation error"),
+    }
+}
+
+fn expect_error_if(should_fail: bool, move s: bgpu.ErrorScope, c: Context, part: str = "") needs { Test } {
+    if should_fail { expect_error(move s, c, part) } else { expect_valid(move s, c) }
+}

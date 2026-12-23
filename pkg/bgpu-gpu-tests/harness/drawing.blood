@@ -1,0 +1,65 @@
+/// What many tests that draw have in common.
+namespace bgpu_gpu_tests
+
+/// What a pass and a bundle encoder both take.
+trait Encoder {
+    fn pipeline(mut e: Self, p: bgpu.RenderPipeline)
+    fn group(mut e: Self, index: u32, g: bgpu.BindGroup)
+    fn vertices(mut e: Self, slot: u32, b: bgpu.Buffer)
+    fn indices(mut e: Self, b: bgpu.Buffer, format: bgpu_types.IndexFormat)
+    fn draws(mut e: Self, vertices: std.Range, instances: std.Range)
+    fn draws_indexed(mut e: Self, indices: std.Range, base_vertex: i32, instances: std.Range)
+    fn draws_indirect(mut e: Self, b: bgpu.Buffer, offset: u64)
+    fn draws_indexed_indirect(mut e: Self, b: bgpu.Buffer, offset: u64)
+}
+
+impl Encoder for bgpu.RenderPass {
+    fn pipeline(mut e: bgpu.RenderPass, p: bgpu.RenderPipeline) { e.set_pipeline(p) }
+    fn group(mut e: bgpu.RenderPass, index: u32, g: bgpu.BindGroup) { e.set_bind_group(index, g) }
+    fn vertices(mut e: bgpu.RenderPass, slot: u32, b: bgpu.Buffer) { e.set_vertex_buffer(slot, b) }
+    fn indices(mut e: bgpu.RenderPass, b: bgpu.Buffer, format: bgpu_types.IndexFormat) { e.set_index_buffer(b, format) }
+    fn draws(mut e: bgpu.RenderPass, vertices: std.Range, instances: std.Range) { e.draw(vertices, instances) }
+    fn draws_indexed(mut e: bgpu.RenderPass, indices: std.Range, base_vertex: i32, instances: std.Range) { e.draw_indexed(indices, base_vertex, instances) }
+    fn draws_indirect(mut e: bgpu.RenderPass, b: bgpu.Buffer, offset: u64) { e.draw_indirect(b, offset) }
+    fn draws_indexed_indirect(mut e: bgpu.RenderPass, b: bgpu.Buffer, offset: u64) { e.draw_indexed_indirect(b, offset) }
+}
+
+impl Encoder for bgpu.RenderBundleEncoder {
+    fn pipeline(mut e: bgpu.RenderBundleEncoder, p: bgpu.RenderPipeline) { e.set_pipeline(p) }
+    fn group(mut e: bgpu.RenderBundleEncoder, index: u32, g: bgpu.BindGroup) { e.set_bind_group(index, g) }
+    fn vertices(mut e: bgpu.RenderBundleEncoder, slot: u32, b: bgpu.Buffer) { e.set_vertex_buffer(slot, b) }
+    fn indices(mut e: bgpu.RenderBundleEncoder, b: bgpu.Buffer, format: bgpu_types.IndexFormat) { e.set_index_buffer(b, format) }
+    fn draws(mut e: bgpu.RenderBundleEncoder, vertices: std.Range, instances: std.Range) { e.draw(vertices, instances) }
+    fn draws_indexed(mut e: bgpu.RenderBundleEncoder, indices: std.Range, base_vertex: i32, instances: std.Range) { e.draw_indexed(indices, base_vertex, instances) }
+    fn draws_indirect(mut e: bgpu.RenderBundleEncoder, b: bgpu.Buffer, offset: u64) { e.draw_indirect(b, offset) }
+    fn draws_indexed_indirect(mut e: bgpu.RenderBundleEncoder, b: bgpu.Buffer, offset: u64) { e.draw_indexed_indirect(b, offset) }
+}
+
+/// Two triangles over everything, as x and y.
+fn whole_target_vertices(c: Context) -> bgpu.Buffer needs { Test } {
+    let corners: [f32; 12] = [-1.0, -1.0, 1.0, 1.0, -1.0, 1.0, -1.0, -1.0, 1.0, -1.0, 1.0, 1.0]
+    c.device.create_buffer_init(contents: bgpu.bytes_of(corners), usage: bgpu_types.BufferUsages.VERTEX)
+}
+
+/// Something to draw on that nobody looks at.
+fn dummy_target(c: Context) -> bgpu.TextureView needs { Test } {
+    let usage = bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.COPY_DST
+    let texture = c.device.create_texture_with_data(.{ label: "dummy", size: .{ width: 1, height: 1 }, format: .Rgba8Unorm, usage: usage }, [0, 0, 0, 1])
+    c.device.create_view(texture)
+}
+
+/// An attachment that is cleared to zeros and kept.
+fn cleared(v: bgpu.TextureView) -> bgpu.RenderPassColorAttachment { bgpu.RenderPassColorAttachment { view: v, ops: .{ load: .Clear(bgpu_types.Color.TRANSPARENT) } } }
+
+/// Waits until the GPU has done everything.
+fn wait(c: Context) needs { Test } {
+    try { let _ = c.device.poll()? } catch { e => give_up("the device cannot be waited for: ${e.text()}") }
+}
+
+/// A buffer to read what is copied to it.
+fn readable(c: Context, size: u64) -> bgpu.Buffer needs { Test } { c.device.create_buffer(size: size, usage: bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.MAP_READ) }
+
+/// A layout with one storage buffer that shaders write.
+fn writable_layout(c: Context, visibility: u64, min_size: u64) -> bgpu.BindGroupLayout needs { Test } {
+    c.device.create_bind_group_layout(entries: [.{ binding: 0, visibility: visibility, ty: .Buffer { ty: .Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: .Some(min_size) } }])
+}

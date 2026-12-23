@@ -1,0 +1,59 @@
+/// Runs one test on one adapter, in a process that is only for it.
+namespace bgpu_gpu_tests
+
+/// Goes through the tests without running any.
+fn list_tests() -> (Vec<str>, Vec<Params>) needs { Test } {
+    let t = Tests { context: Vec.new_linear() }
+    all_tests(mut t)
+    let Tests { names, params, context, .. } = move t
+    context.drain_with(|move c: Context| { c.close() })
+    (move names, move params)
+}
+
+/// Runs a test on the adapter with this number among those of its back end.
+fn run_here(name: str, backend: u32, index: u64) -> bool needs { Test } {
+    let (names, params) = list_tests()
+    let .Some(at) = names.find_index(|n: str| n == name) else {
+        std.sys.Stdio.eprintln("there is no test $name")
+        return false
+    }
+    let p = params[at]
+    let instance = bgpu.Instance.new(instance_descriptor(p, backend))
+    let adapters = instance.enumerate_adapters(backend)
+    let found = take_nth(move adapters, index)
+    match move found {
+        .Some(adapter) => {
+            let opened = try { adapter.request_device(required_features: p.features, required_limits: p.limits.clone(), experimental_features: .enabled(), memory_hints: .MemoryUsage)? }
+            match move opened {
+                .Ok(device) => {
+                    let t = Tests { wanted: name.clone(), context: Vec.new_linear() }
+                    t.context.push_linear(Context { instance: move instance, adapter: move adapter, device: move device })
+                    all_tests(mut t)
+                    let Tests { context, .. } = move t
+                    context.drain_with(|move c: Context| { c.close() })
+                    true
+                }
+                .Err(e) => {
+                    std.sys.Stdio.eprintln("Failed to initialize device: ${e.message}")
+                    adapter.close()
+                    instance.close()
+                    false
+                }
+            }
+        }
+        .None => {
+            instance.close()
+            // Strict compliance leaves adapters out.
+            if p.instance_flags & bgpu_types.InstanceFlags.STRICT_WEBGPU_COMPLIANCE != 0 { return true }
+            std.sys.Stdio.eprintln("the adapter is not there")
+            false
+        }
+    }
+}
+
+/// Closes all but one.
+priv fn take_nth(move all: Vec<bgpu.Adapter>, n: u64) -> Option<bgpu.Adapter> needs { Test } {
+    let found = move try { all.swap_remove(n)? }
+    all.drain_with(|move a: bgpu.Adapter| { a.close() })
+    match move found { .Ok(a) => .Some(move a), .Err(_) => .None }
+}

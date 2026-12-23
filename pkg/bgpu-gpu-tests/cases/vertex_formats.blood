@@ -1,0 +1,126 @@
+/// Vertex formats, as shaders get them.
+namespace bgpu_gpu_tests
+
+fn vertex_formats(mut t: Tests) needs { Test } {
+    let moltenvk = on_driver(VULKAN, "MoltenVK").validation("vertexAttributeAccessBeyondStride")
+    let params = compute_params()
+    params.features = bgpu_types.Features.VERTEX_WRITABLE_STORAGE
+    params.failures = [moltenvk.clone()]
+    if t.picks("vertex_formats::vertex_formats_all", params.clone()) { read_formats(t.c(), all_formats()) }
+    params.failures.push(on(DX12).panic("HLSL: snorm-10-10-10-2 vertex format is not supported"))
+    if t.picks("vertex_formats::vertex_formats_snorm10_10_10_2", move params) { read_formats(t.c(), signed_ten_bits()) }
+}
+
+/// The attributes follow one another. The shader adds up what it gets of each kind: unsigned, signed, unorm, snorm, and
+/// floats of 16 and 32 bits.
+priv struct Formats { entry_point: str, formats: Vec<bgpu_types.VertexFormat>, input: Vec<u8>, sums: Vec<f32> }
+
+priv fn all_formats() -> Vec<Formats> {
+    [
+        Formats {
+            entry_point: "vertex_block_0",
+            formats: [.Unorm8x4, .Unorm16x2, .Unorm16x4, .Snorm8x4, .Snorm16x2, .Snorm16x4, .Unorm8x2, .Snorm8x2],
+            input: [
+                128, 128, 128, 128, // 0.5 each
+                0, 128, 0, 128, // 0.5
+                0, 64, 0, 64, 0, 64, 0, 64, // 0.25
+                127, 127, 127, 127, // 1
+                0, 128, 0, 128, // -1
+                255, 127, 255, 127, 255, 127, 255, 127, // 1
+                255, 255, // 1
+                128, 128, // -1
+            ],
+            sums: [0.0, 0.0, 6.0, 4.0, 0.0, 0.0],
+        },
+        Formats {
+            entry_point: "vertex_block_1",
+            formats: [.Uint8x4, .Uint16x2, .Uint16x4, .Sint8x4, .Sint16x2, .Sint16x4, .Uint8x2, .Sint8x2],
+            input: [
+                4, 8, 16, 32,
+                64, 0, 128, 0, // 64, 128
+                0, 1, 0, 2, 0, 4, 0, 8, // 256, 512, 1024, 2048
+                127, 127, 2, 0,
+                255, 255, 1, 0, // -1, 1
+                128, 255, 128, 255, 0, 1, 240, 255, // -128, -128, 256, -16
+                1, 2,
+                128, 128, // -128, -128
+            ],
+            sums: [4095.0, -16.0, 0.0, 0.0, 0.0, 0.0],
+        },
+        Formats {
+            entry_point: "vertex_block_2",
+            formats: [.Uint32, .Uint32x2, .Uint32x3, .Uint32x4],
+            input: bgpu.bytes_of([1u32, 2, 4, 8, 16, 32, 64, 128, 256, 512]),
+            sums: [1023.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        },
+        Formats {
+            entry_point: "vertex_block_3",
+            formats: [.Sint32, .Sint32x2, .Sint32x3, .Sint32x4],
+            input: bgpu.bytes_of([-128i32, 120, 8, -4, 2, 2, -1000, 600, 300, 99]),
+            sums: [0.0, -1.0, 0.0, 0.0, 0.0, 0.0],
+        },
+        Formats {
+            entry_point: "vertex_block_4",
+            formats: [.Float32, .Float32x2, .Float32x3, .Float32x4, .Float16x2, .Float16x4, .Float16],
+            input: [
+                0, 0, 0, 63, // 0.5
+                0, 0, 0, 191, 0, 0, 128, 64, // -0.5, 4
+                0, 0, 0, 192, 0, 0, 204, 194, 0, 0, 200, 66, // -2, -102, 100
+                0, 0, 92, 66, 0, 0, 72, 194, 0, 0, 32, 65, 0, 0, 128, 63, // 55, -50, 10, 1
+                0, 68, 0, 60, 72, 53, 72, 57, 0, 192, 0, 188, 0, 184, // 4, 1, 0.33, 0.66, -2, -1, -0.5
+            ],
+            sums: [0.0, 0.0, 0.0, 0.0, 2.5, 16.0],
+        },
+        // 0.5, 0.5, 0.5 and 0.66.
+        Formats { entry_point: "vertex_block_5", formats: [.Unorm10_10_10_2], input: [0, 2, 8, 160], sums: [0.0, 0.0, 2.16, 0.0, 0.0, 0.0] },
+        Formats {
+            entry_point: "vertex_block_6",
+            formats: [.Uint16, .Sint16, .Unorm16, .Snorm16, .Uint8, .Sint8, .Unorm8, .Snorm8],
+            input: [1, 2, 1, 2, 0, 64, 0, 64, 32, 255, 128, 128], // 513, 513, 0.25, 0.5, 32, -1, 0.5, -1
+            sums: [545.0, 512.0, 0.75, -0.5, 0.0, 0.0],
+        },
+        Formats { entry_point: "vertex_block_7", formats: [.Unorm8x4Bgra], input: [128, 85, 170, 64], sums: [0.0, 0.0, 1.75, 0.0, 0.0, 0.0] },
+    ]
+}
+
+/// 243, -123 and 342 of 511, and -2 of 1, which is taken for -1.
+priv fn signed_ten_bits() -> Vec<Formats> {
+    [Formats { entry_point: "vertex_block_8", formats: [.Snorm10_10_10_2], input: [243, 20, 110, 149], sums: [0.0, 0.0, 0.0, -0.0959, 0.0, 0.0] }]
+}
+
+priv fn read_formats(c: Context, all: Vec<Formats>) needs { Test } {
+    let module = c.device.create_shader_module(source: .Wgsl(VERTEX_FORMATS))
+    let group_layout = writable_layout(c, bgpu_types.ShaderStages.VERTEX, 4)
+    let layout = c.device.create_pipeline_layout(bind_group_layouts: [.Some(group_layout)])
+    let target = dummy_target(c)
+    let wrong: u64 = 0
+    for f in all {
+        let input = c.device.create_buffer_init(contents: f.input, usage: bgpu_types.BufferUsages.VERTEX)
+        let fields: Vec<(u32, bgpu_types.VertexFormat)> = [(i.to_u32(), f.formats[i]) for i in 0..f.formats.len()]
+        let pipeline = c.device.create_render_pipeline(
+            layout: .Some(layout),
+            vertex: .{ module: module, entry_point: f.entry_point.clone(), buffers: [.Some(.{ array_stride: 0, attributes: bgpu.vertex_attributes(fields) })] },
+            fragment: .Some(.{ module: module, entry_point: "fragment_main", targets: [.Some(.{ format: .Rgba8Unorm })] }),
+        )
+        let sums = c.device.create_buffer(size: 24, usage: bgpu_types.BufferUsages.COPY_SRC | bgpu_types.BufferUsages.STORAGE)
+        let group = c.device.create_bind_group(layout: group_layout, entries: [.{ binding: 0, resource: sums.as_entire_binding() }])
+        let e = c.device.create_command_encoder()
+        let pass = e.begin_render_pass(color_attachments: [.Some(cleared(target))])
+        pass.set_vertex_buffer(0, input)
+        pass.set_pipeline(pipeline)
+        pass.set_bind_group(0, group)
+        pass.draw(0..3)
+        pass.end(mut e)
+        // Two submissions with a wait between them: https://github.com/gfx-rs/wgpu/issues/4732
+        c.device.submit([e.finish()])
+        wait(c)
+        let got = bgpu.to_f32s(download(c, sums))
+        let is_right = true
+        for i in 0..6u64 { if (got[i] - f.sums[i]).abs() > 0.01 { is_right = false } }
+        if !is_right {
+            std.sys.Stdio.eprintln("${f.entry_point}: $got and not ${f.sums}")
+            wrong += 1
+        }
+    }
+    check(wrong == 0, "none: $wrong blocks are wrong")
+}

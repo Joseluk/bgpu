@@ -1,0 +1,66 @@
+/// Drawing in a part of the target.
+namespace bgpu_gpu_tests
+
+fn scissor_tests(mut t: Tests) needs { Test } {
+    if t.picks("scissor_tests::scissor_test_full_rect", Params {}) { draw_in(t.c(), (0, 0, 2, 2), Vec.filled(16, 255u8)) }
+    if t.picks("scissor_tests::scissor_test_empty_rect", Params {}) { draw_in(t.c(), (0, 0, 0, 0), Vec.filled(16, 0u8)) }
+    if t.picks("scissor_tests::scissor_test_empty_rect_with_offset", Params {}) { draw_in(t.c(), (1, 1, 0, 0), Vec.filled(16, 0u8)) }
+    if t.picks("scissor_tests::scissor_test_custom_rect", Params {}) { draw_in(t.c(), (1, 1, 1, 1), [if i < 12 { 0u8 } else { 255 } for i in 0..16]) }
+    let failures: Vec<Case> = [on(DX12).validation("RENDER_TARGET_OR_DEPTH_STENCIL_RESOUCE_NOT_INITIALIZED")]
+    if t.picks("scissor_tests::scissor_test_msaa_resolve", Params { failures }) { resolve_all_of_it(t.c()) }
+}
+
+/// One large triangle over everything.
+priv const SOLID_WHITE: str = "
+@vertex
+fn vs_main(@builtin(vertex_index) vertex_index: u32) ->  @builtin(position) vec4<f32> {
+    let x = i32(vertex_index) / 2;
+    let y = i32(vertex_index) & 1;
+    return vec4<f32>(
+        f32(x) * 4.0 - 1.0,
+        1.0 - f32(y) * 4.0,
+        0.0, 1.0
+    );
+}
+
+@fragment
+fn fs_main() -> @location(0) vec4<f32> {
+    return vec4<f32>(1.0);
+}
+"
+
+priv fn draw_in(c: Context, rect: (u32, u32, u32, u32), wanted: Vec<u8>) needs { Test } {
+    let texture = c.device.create_texture(label: "Offscreen texture", size: .{ width: 2, height: 2 }, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.COPY_SRC | bgpu_types.TextureUsages.RENDER_ATTACHMENT)
+    let module = c.device.create_shader_module(source: .Wgsl(SOLID_WHITE))
+    let pipeline = c.device.create_render_pipeline(
+        label: "Pipeline",
+        vertex: .{ module: module, entry_point: "vs_main" },
+        fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: .Rgba8Unorm })] }),
+    )
+    let readback = Readback.new(c, texture)
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_render_pass(label: "Renderpass", color_attachments: [.Some(.{ view: c.device.create_view(texture), ops: .{ load: .Clear(bgpu_types.Color.TRANSPARENT) } })])
+    pass.set_pipeline(pipeline)
+    pass.set_scissor_rect(rect.0, rect.1, rect.2, rect.3)
+    pass.draw(0..3)
+    pass.end(mut e)
+    readback.copy_from(c, mut e, texture)
+    c.device.submit([e.finish()])
+    readback.expect(c, wanted)
+}
+
+/// The rectangle is for draws and not for what is resolved, even if the pass ends with a small one.
+priv fn resolve_all_of_it(c: Context) needs { Test } {
+    let size = bgpu_types.Extent3d { width: 2, height: 2 }
+    let many = c.device.create_texture(size: size, sample_count: 4, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT)
+    let resolved = c.device.create_texture(size: size, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.COPY_SRC | bgpu_types.TextureUsages.RENDER_ATTACHMENT)
+    let readback = Readback.new(c, resolved)
+    let e = c.device.create_command_encoder()
+    let target = bgpu.RenderPassColorAttachment { view: c.device.create_view(many), resolve_target: .Some(c.device.create_view(resolved)), ops: .{ load: .Clear(bgpu_types.Color.WHITE), store: .Discard } }
+    let pass = e.begin_render_pass(label: "Renderpass", color_attachments: [.Some(target)])
+    pass.set_scissor_rect(0, 0, 1, 1)
+    pass.end(mut e)
+    readback.copy_from(c, mut e, resolved)
+    c.device.submit([e.finish()])
+    readback.expect(c, Vec.filled(16, 255u8))
+}

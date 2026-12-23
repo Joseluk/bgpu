@@ -1,0 +1,58 @@
+/// Queries of whether anything was drawn.
+namespace bgpu_gpu_tests
+
+fn occlusion_query(mut t: Tests) needs { Test } {
+    // The normalization of timestamps must not change these.
+    if t.picks("occlusion_query::occlusion_query", Params { instance_flags: bgpu_types.InstanceFlags.AUTOMATIC_TIMESTAMP_NORMALIZATION }) { count_what_is_drawn(t.c()) }
+}
+
+/// Vertices 0 to 2 are at the front, and 4 to 6 halfway.
+priv const TWO_DEPTHS: str = "
+@vertex
+fn vs_main(@builtin(vertex_index) in_vertex_index: u32) -> @builtin(position) vec4<f32> {
+    let x = f32(i32(in_vertex_index & 3u) - 1);
+    let y = f32(i32(in_vertex_index & 1u) * 2 - 1);
+
+    return vec4<f32>(x, y, f32(in_vertex_index & 4u) / 8.0, 1.0);
+}
+"
+
+priv fn count_what_is_drawn(c: Context) needs { Test } {
+    let depth = c.device.create_texture(label: "Depth texture", size: .{ width: 64, height: 64 }, format: .Depth32Float, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT)
+    let module = c.device.create_shader_module(source: .Wgsl(TWO_DEPTHS))
+    let pipeline = c.device.create_render_pipeline(
+        label: "Pipeline",
+        vertex: .{ module: module, entry_point: "vs_main" },
+        depth_stencil: .Some(.{ format: .Depth32Float, depth_write_enabled: .Some(true), depth_compare: .Some(.Less) }),
+    )
+    let queries = c.device.create_query_set(label: "Query set", ty: .Occlusion, count: 3)
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_render_pass(
+        label: "Render pass",
+        color_attachments: [],
+        depth_stencil_attachment: .Some(.{ view: c.device.create_view(depth), depth_ops: .Some(.{ load: .Clear(1.0) }) }),
+        occlusion_query_set: .Some(queries),
+    )
+    pass.set_pipeline(pipeline)
+    // Nothing is there yet, then something is in front of it, and at last it is behind.
+    pass.begin_occlusion_query(0)
+    pass.draw(4..7)
+    pass.end_occlusion_query()
+    pass.begin_occlusion_query(1)
+    pass.draw(0..3)
+    pass.end_occlusion_query()
+    pass.begin_occlusion_query(2)
+    pass.draw(4..7)
+    pass.end_occlusion_query()
+    pass.end(mut e)
+
+    let resolved = c.device.create_buffer(label: "Query buffer", size: 24, usage: bgpu_types.BufferUsages.QUERY_RESOLVE | bgpu_types.BufferUsages.COPY_SRC)
+    e.resolve_query_set(queries, 0..3, resolved, 0)
+    let mapped = c.device.create_buffer(label: "Mapping buffer", size: 24, usage: bgpu_types.BufferUsages.MAP_READ | bgpu_types.BufferUsages.COPY_DST)
+    e.copy_buffer_to_buffer(resolved, 0, mapped, 0, .Some(24))
+    c.device.submit([e.finish()])
+
+    // WebGPU only says whether they are zero.
+    let counts = bgpu.to_u64s(bytes_in(c, mapped))
+    check_list([n != 0 for n in counts], [true, true, false], "what was seen")
+}

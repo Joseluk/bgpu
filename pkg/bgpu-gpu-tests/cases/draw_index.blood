@@ -1,0 +1,102 @@
+/// The number of each draw, in shaders.
+namespace bgpu_gpu_tests
+
+fn draw_index(mut t: Tests) needs { Test } {
+    let moltenvk = on_driver(VULKAN, "MoltenVK").validation("could not be compiled into pipeline").validation("vkDestroyDevice").panic("Unexpected Vulkan error: ERROR_INITIALIZATION_FAILED")
+    if t.picks("draw_index::draw_index", Params { features: bgpu_types.Features.SHADER_DRAW_INDEX, failures: [moltenvk] }) { use_draw_index(t.c()) }
+    if t.picks("draw_index::draw_index_task_no_mesh", mesh_index_params([])) { use_draw_index_in_meshes(t.c(), true, false) }
+    if t.picks("draw_index::draw_index_mesh_no_task", mesh_index_params([])) { use_draw_index_in_meshes(t.c(), false, true) }
+    if t.picks("draw_index::draw_index_mesh_task", mesh_index_params([everywhere()])) { use_draw_index_in_meshes(t.c(), true, true) }
+}
+
+priv fn mesh_index_params(failures: Vec<Case>) -> Params {
+    Params {
+        features: bgpu_types.Features.SHADER_DRAW_INDEX.union(bgpu_types.Features.EXPERIMENTAL_MESH_SHADER),
+        limits: bgpu_types.Limits.defaults().using_recommended_minimum_mesh_shader_values(),
+        skips: [on(DX12 | METAL)],
+        failures: failures.clone(),
+    }
+}
+
+priv const DRAW_INDEX_SHADER: str = "
+enable draw_index;
+
+struct Input {
+    @builtin(draw_index) draw_index: u32,
+}
+
+@vertex
+fn vertex(input: Input) -> @builtin(position) vec4<f32> {
+    return vec4<f32>(f32(input.draw_index), 1.0, 1.0, 1.0);
+}
+@fragment
+fn fragment() -> @location(0) vec4<f32> {
+    return vec4<f32>(1.0, 1.0, 1.0, 1.0);
+}
+"
+
+priv fn use_draw_index(c: Context) needs { Test } {
+    let module = c.device.create_shader_module(source: .Wgsl(DRAW_INDEX_SHADER))
+    let _ = c.device.create_render_pipeline(
+        vertex: .{ module: module, entry_point: "vertex" },
+        fragment: .Some(.{ module: module, entry_point: "fragment", targets: [.Some(.{ format: .Rgba8Unorm })] }),
+    )
+}
+
+priv const DRAW_INDEX_MESHES: str = "
+enable draw_index;
+enable wgpu_mesh_shader;
+
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+}
+struct PrimitiveOutput {
+    @builtin(triangle_indices) indices: vec3<u32>,
+}
+struct MeshOutput {
+    @builtin(vertices) vertices: array<VertexOutput, 3>,
+    @builtin(vertex_count) vertex_count: u32,
+    @builtin(primitives) primitives: array<PrimitiveOutput, 3>,
+    @builtin(primitive_count) primitive_count: u32,
+}
+var<workgroup> mesh_output: MeshOutput;
+struct TaskPayload { value: u32 }
+var<task_payload> payload: TaskPayload;
+
+@task
+@payload(payload)
+@workgroup_size(1)
+fn task(@builtin(draw_index) id: u32) -> @builtin(mesh_task_size) vec3<u32> {
+    return vec3<u32>(1, 1, 1);
+}
+
+@mesh(mesh_output)
+@payload(payload)
+@workgroup_size(1)
+fn mesh_ts(MESH_DRAW_INDEX1) {
+    mesh_output.vertex_count = 0;
+    mesh_output.primitive_count = 0;
+}
+
+@mesh(mesh_output)
+@workgroup_size(1)
+fn mesh_no_ts(MESH_DRAW_INDEX2) {
+    mesh_output.vertex_count = 0;
+    mesh_output.primitive_count = 0;
+}
+@fragment
+fn fragment() -> @location(0) vec4<f32> {
+    return vec4<f32>(1.0, 1.0, 1.0, 1.0);
+}
+"
+
+priv fn use_draw_index_in_meshes(c: Context, has_task: bool, mesh_uses_it: bool) needs { Test } {
+    let argument = "@builtin(draw_index) id: u32"
+    let code = DRAW_INDEX_MESHES.replace("MESH_DRAW_INDEX2", if mesh_uses_it { argument } else { "" }).replace("MESH_DRAW_INDEX1", if mesh_uses_it && has_task { argument } else { "" })
+    let module = c.device.create_shader_module(source: .Wgsl(move code))
+    let _ = c.device.create_mesh_pipeline(
+        task: if has_task { .Some(.{ module: module }) } else { .None },
+        mesh: .{ module: module, entry_point: if has_task { "mesh_ts" } else { "mesh_no_ts" } },
+        fragment: .Some(.{ module: module, targets: [.Some(.{ format: .Rgba8Unorm })] }),
+    )
+}

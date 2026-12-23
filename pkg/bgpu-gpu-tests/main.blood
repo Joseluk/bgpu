@@ -1,0 +1,122 @@
+/// wgpu's tests that need a GPU, ported from its `tests/tests/wgpu-gpu`:
+///
+/// - `bgpu-gpu-tests list [WORD...]` names the tests that have any of the words.
+/// - `bgpu-gpu-tests run [WORD...] [--jobs=N] [--backend=NAME] [--all]` runs them on every adapter there is, each in a process of its own and
+///   N (4) at a time. It tells of what failed, or with `--all` of each. What takes all the memory only runs if it is asked for.
+/// - `bgpu-gpu-tests one NAME BACKEND INDEX` runs one here.
+///
+/// The environment chooses the compiler of Direct3D 12 and the rest, as for wgpu.
+namespace bgpu_gpu_tests
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Process } {
+    let args = std.os.args()
+    provide { std.Unsafe } { provide { bgpu.Gpu, LogToStderr, std.tasks.PoolTasks } {
+        let command = if args.is_empty() { "" } else { args[0].clone() }
+        match command {
+            "one" => if args.len() == 4 && run_here(args[1], number(args[2]).to_u32(), number(args[3])) { 0 } else { 1 },
+            "list" => {
+                let (names, _) = list_tests()
+                for n in names { if is_wanted(n, args) { print(n) } }
+                0
+            }
+            "run" => run_all(args),
+            _ => {
+                std.sys.Stdio.eprintln("usage: bgpu-gpu-tests list | run [WORD...] [--jobs=N] [--backend=NAME] [--all]")
+                2
+            }
+        }
+    } }
+}
+
+priv fn number(s: str) -> u64 { std.text.parse_u64(s) ?? 0 }
+
+/// Whether a name has one of the words, if there are any.
+priv fn is_wanted(name: str, args: [str]) -> bool {
+    let has_words = false
+    for i in 1..args.len() {
+        if args[i].starts_with("--") { continue }
+        has_words = true
+        if name.contains(args[i]) { return true }
+    }
+    !has_words && !name.contains("oom_test")
+}
+
+priv fn has_option(args: [str], name: str) -> bool {
+    for a in args { if a == name { return true } }
+    false
+}
+
+priv fn print(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str("$line\n")) ?? () }
+
+priv fn option(args: [str], name: str) -> str {
+    for a in args { if a.starts_with(name) { return a[name.len()..a.len()].clone() } }
+    ""
+}
+
+/// What each adapter has to run.
+priv fn jobs_for(args: [str]) -> Vec<Job> needs { Test } {
+    let (names, params) = list_tests()
+    let out: Vec<Job> = []
+    let only = option(args, "--backend=")
+    for backend in [VULKAN, DX12, GL, METAL] {
+        if !only.is_empty() && !has(bgpu_types.Backends.text(backend), only) { continue }
+        let instance = bgpu.Instance.new(instance_descriptor(Params {}, backend))
+        let adapters = instance.enumerate_adapters(backend)
+        for i in 0..adapters.len_linear() {
+            let info = adapters[i].get_info()
+            let place = "${info.backend.to_str()}/${info.name}"
+            for k in 0..names.len() {
+                if !is_wanted(names[k], args) { continue }
+                let failures: Vec<Case> = [c.clone() for c in params[k].failures if c.applies(info)]
+                out.push(Job { name: names[k].clone(), place: place.clone(), backend, index: i, obstacle: params[k].obstacle(adapters[i]), failures })
+            }
+        }
+        adapters.drain_with(|move a: bgpu.Adapter| { a.close() })
+        instance.close()
+    }
+    out
+}
+
+priv fn run_all(args: [str]) -> u8 needs { Test, std.sys.Process, std.tasks.Tasks } {
+    let jobs = jobs_for(args)
+    let program = std.sys.Process.self_path() ?? ""
+    let wide = std.num.max(std.text.parse_u64(option(args, "--jobs=")) ?? 4, 1)
+    let next = std.sync.Atomic.new(0u64)
+    let workers: Vec<u64> = [i for i in 0..wide]
+    let done = std.tasks.par_map(workers, |_w: u64| -> Vec<(u64, Outcome)> {
+        let mine: Vec<(u64, Outcome)> = []
+        loop {
+            let i = next.fetch_add(1, std.sync.Ordering.Relaxed)
+            if i >= jobs.len() { break }
+            mine.push((i, run_job(jobs[i], program)))
+        }
+        mine
+    })
+    let _ = std.sync.Atomic.into_inner(move next)
+    report(jobs, move done, has_option(args, "--all"))
+}
+
+/// Tells how it went, for each adapter, and answers whether all was well.
+priv fn report(jobs: [Job], move done: Vec<Vec<(u64, Outcome)>>, tells_all: bool) -> u8 needs { Test } {
+    let outcomes: Vec<Outcome> = [Outcome { verdict: .Failed, why: "it was not run", milliseconds: 0 } for _ in 0..jobs.len()]
+    for some in move done { for x in move some {
+        let (i, o) = move x
+        outcomes[i] = move o
+    } }
+    let places: Vec<str> = []
+    for j in jobs { if !places.contains(j.place) { places.push(j.place.clone()) } }
+    let failed: u64 = 0
+    for p in places {
+        let counts: [u64; 4] = [0; 4]
+        for i in 0..jobs.len() {
+            if jobs[i].place != p { continue }
+            let o = outcomes[i]
+            let (k, word) = match o.verdict { .Passed => (0u64, "passed"), .FailedAsExpected => (1u64, "failed as expected"), .Skipped => (2u64, "skipped"), .Failed => (3u64, "FAILED") }
+            counts[k] += 1
+            if tells_all || k == 3 { print("$word [$p] ${jobs[i].name} (${o.milliseconds} ms)${if o.why.is_empty() { "" } else { ": ${o.why}" }}") }
+        }
+        failed += counts[3]
+        print("$p: ${counts[0]} passed, ${counts[1]} failed as expected, ${counts[2]} skipped, ${counts[3]} failed")
+    }
+    if failed == 0 { 0 } else { 1 }
+}

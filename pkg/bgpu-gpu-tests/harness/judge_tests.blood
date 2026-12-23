@@ -1,0 +1,33 @@
+/// How failures are told apart and held against what was expected.
+namespace bgpu_gpu_tests
+
+priv const SAID: str = "[Warn] something\nERROR [D3D12] ID3D12Device::X: NOT_READY\nWARN VALIDATION [other]\n\tnot this\nERROR VALIDATION [VUID-1 (0x2)]\n\tthe first line\n\tthe second\ntrue is not true: a color\n"
+
+test "messages of the layers are apart from what stopped the program" {
+    let all = failures_in(SAID, true)
+    assert all.len() == 3
+    assert all[0].is_validation && all[0].message.contains("NOT_READY")
+    assert all[1].is_validation && all[1].message.contains("the second") && !all[1].message.contains("not this")
+    assert !all[2].is_validation && all[2].message.contains("a color") && !all[2].message.contains("NOT_READY")
+    assert failures_in("[Warn] something\n", false).is_empty()
+}
+
+test "a test passes, fails as it should, or fails" {
+    let none: [Case; 0] = []
+    assert judge(none, []).0 == .Passed
+    assert judge(none, failures_in("ERROR [D3D12] X\n", false)).0 == .Failed
+    let known = [on(DX12).validation("not_ready")]
+    assert judge(known, failures_in("ERROR [D3D12] NOT_READY\n", false)).0 == .FailedAsExpected
+    // Another failure, one more, or none.
+    assert judge(known, failures_in("NOT_READY\n", true)).0 == .Failed
+    assert judge(known, failures_in("ERROR [D3D12] NOT_READY\nERROR [D3D12] X\n", false)).0 == .Failed
+    assert judge(known, []).0 == .Failed
+    let sometimes = [on(DX12).validation("not_ready").flaky()]
+    assert judge(sometimes, []).0 == .Passed
+}
+
+test "a case is for the adapters that it names" {
+    let info = bgpu_types.AdapterInfo { name: "NVIDIA GeForce RTX 5080", driver: "NVIDIA", device_type: .DiscreteGpu, backend: .Vulkan }
+    assert on(VULKAN).applies(info) && !on(DX12).applies(info) && everywhere().applies(info)
+    assert on_adapter(VULKAN | DX12, "rtx").applies(info) && !on_driver(VULKAN, "MoltenVK").applies(info)
+}

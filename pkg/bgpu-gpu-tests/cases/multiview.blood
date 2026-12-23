@@ -1,0 +1,51 @@
+/// Drawing on several layers at once.
+namespace bgpu_gpu_tests
+
+fn multiview(mut t: Tests) needs { Test } {
+    let several = bgpu_types.Features.MULTIVIEW
+    if t.picks("multiview::draw_multiview_single", views(several, 1, [])) { draw_on_layers(t.c(), 0b1, 1) }
+    if t.picks("multiview::draw_multiview", views(several, 2, [])) { draw_on_layers(t.c(), 0b11, 1) }
+    let failures: Vec<Case> = [on_driver(VULKAN, "MoltenVK").panic("layer 1")]
+    if t.picks("multiview::draw_multiview_noncontiguous", views(several.union(bgpu_types.Features.SELECTIVE_MULTIVIEW), 4, failures)) { draw_on_layers(t.c(), 0b1001, 1) }
+    if t.picks("multiview::draw_multiview_multisample", views(several.union(bgpu_types.Features.MULTISAMPLE_ARRAY), 2, [])) { draw_on_layers(t.c(), 0b11, 4) }
+}
+
+priv fn views(features: bgpu_types.Features, count: u32, failures: Vec<Case>) -> Params {
+    let limits = bgpu_types.Limits.defaults()
+    limits.max_multiview_view_count = count
+    Params { features, limits, failures: failures.clone() }
+}
+
+priv fn draw_on_layers(c: Context, mask: u32, samples: u32) needs { Test } {
+    let layers = 32 - mask.leading_zeros()
+    let module = c.device.create_shader_module(source: .Wgsl(MULTIVIEW))
+    let pipeline = c.device.create_render_pipeline(
+        vertex: .{ module: module, entry_point: "vs_main" },
+        fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: .R8Unorm })] }),
+        multisample: .{ count: samples },
+        multiview_mask: .Some(mask),
+    )
+    let desc = bgpu_types.TextureDescriptor { size: .{ width: 256, height: 256, depth_or_array_layers: layers }, sample_count: samples, format: .R8Unorm, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.COPY_SRC }
+    let all_layers = bgpu_types.TextureViewDescriptor { format: .Some(.R8Unorm), dimension: .Some(.D2Array), usage: .Some(bgpu_types.TextureUsages.RENDER_ATTACHMENT), array_layer_count: .Some(layers) }
+    let texture = c.device.create_texture(desc)
+    let target = cleared(c.device.create_view(texture, all_layers))
+    let result = texture
+    if samples != 1 {
+        desc.sample_count = 1
+        result = c.device.create_texture(desc)
+        target.resolve_target = .Some(c.device.create_view(result, all_layers))
+    }
+    let readback = Readback.new(c, result)
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_render_pass(color_attachments: [.Some(target)], multiview_mask: .Some(mask))
+    pass.set_pipeline(pipeline)
+    pass.draw(0..6)
+    pass.end(mut e)
+    readback.copy_from(c, mut e, result)
+    c.device.submit([e.finish()])
+    let bytes = readback.read(c)
+    for i in 0..layers.to_u64() {
+        let wanted: i32 = if mask >> i.to_u32() & 1 != 0 { 32 + 64 * i.to_i32() } else { 0 }
+        for b in readback.layer(bytes, 0, i) { if (b.to_i32() - wanted).abs() > 1 { give_up("layer $i has $b and not $wanted") } }
+    }
+}

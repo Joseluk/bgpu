@@ -1,0 +1,101 @@
+/// The numbers of vertices and instances, as shaders and vertex buffers see them.
+namespace bgpu_gpu_tests
+
+fn vertex_indices(mut t: Tests) needs { Test } {
+    let params = compute_params()
+    params.features = bgpu_types.Features.VERTEX_WRITABLE_STORAGE.union(bgpu_types.Features.INDIRECT_FIRST_INSTANCE)
+    params.failures = [on_driver(VULKAN, "KosmicKrisp").panic("cases are wrong")]
+    if t.picks("vertex_indices::vertex_indices", move params) { all_kinds_of_draws(t.c()) }
+}
+
+/// Draws with indices if there is a base vertex.
+@derive(Copy) priv struct Draw { first: u32, end: u32, first_instance: u32 = 0, end_instance: u32 = 1, base_vertex: Option<i32> = .None }
+
+priv struct Draws { name: str, draws: Vec<Draw>, expected: Vec<u32> }
+
+priv fn all_draws() -> Vec<Draws> {
+    let six: Vec<u32> = [0, 1, 2, 3, 4, 5]
+    [
+        Draws { name: "one of 6 vertices", draws: [Draw { first: 0, end: 6 }], expected: six.clone() },
+        Draws { name: "two of 3 vertices", draws: [Draw { first: 0, end: 3 }, Draw { first: 3, end: 6 }], expected: six.clone() },
+        Draws { name: "a base vertex", draws: [Draw { first: 0, end: 6, base_vertex: .Some(3) }], expected: [0, 0, 0, 3, 4, 5, 6, 7, 8] },
+        Draws { name: "two instances", draws: [Draw { first: 0, end: 3, end_instance: 2 }], expected: six.clone() },
+        Draws { name: "a first instance", draws: [Draw { first: 0, end: 3 }, Draw { first: 0, end: 3, first_instance: 1, end_instance: 2 }], expected: six },
+    ]
+}
+
+priv fn encode<E: Encoder + ?Discard>(mut e: E, d: Draws, pipeline: bgpu.RenderPipeline, group: bgpu.BindGroup, numbers: bgpu.Buffer, indirect: Option<bgpu.Buffer>) {
+    e.vertices(0, numbers)
+    e.vertices(1, numbers)
+    e.indices(numbers, .Uint32)
+    e.pipeline(pipeline)
+    e.group(0, group)
+    let offset: u64 = 0
+    for x in d.draws {
+        let (vertices, instances) = (x.first.to_u64()..x.end.to_u64(), x.first_instance.to_u64()..x.end_instance.to_u64())
+        if indirect is .Some(b) {
+            if x.base_vertex.is_some() { e.draws_indexed_indirect(b, offset) } else { e.draws_indirect(b, offset) }
+            offset += if x.base_vertex.is_some() { 20 } else { 16 }
+        } else if x.base_vertex is .Some(base) {
+            e.draws_indexed(vertices, base, instances)
+        } else {
+            e.draws(vertices, instances)
+        }
+    }
+}
+
+priv fn indirect_arguments(d: Draws) -> Vec<u8> {
+    let words: Vec<u32> = []
+    for x in d.draws {
+        words.push(x.end - x.first)
+        words.push(x.end_instance - x.first_instance)
+        words.push(x.first)
+        if x.base_vertex is .Some(base) { words.push(base.to_u32()) }
+        words.push(x.first_instance)
+    }
+    bgpu.bytes_of(words)
+}
+
+priv fn all_kinds_of_draws(c: Context) needs { Test } {
+    let numbers = c.device.create_buffer_init(label: "identity buffer", contents: bgpu.bytes_of([0u32, 1, 2, 3, 4, 5, 6, 7, 8]), usage: bgpu_types.BufferUsages.VERTEX | bgpu_types.BufferUsages.INDEX)
+    let module = c.device.create_shader_module(source: .Wgsl(VERTEX_INDICES))
+    let group_layout = writable_layout(c, bgpu_types.ShaderStages.VERTEX, 4)
+    let layout = c.device.create_pipeline_layout(bind_group_layouts: [.Some(group_layout)])
+    let targets: Vec<Option<bgpu_types.ColorTargetState>> = [.Some(.{ format: .Rgba8Unorm })]
+    let with_builtins = c.device.create_render_pipeline(layout: .Some(layout), vertex: .{ module: module, entry_point: "vs_main_builtin" }, fragment: .Some(.{ module: module, entry_point: "fs_main", targets: targets.clone() }))
+    let of_instance = [bgpu_types.VertexAttribute { format: .Uint32, offset: 0, shader_location: 0 }]
+    let of_vertex = [bgpu_types.VertexAttribute { format: .Uint32, offset: 0, shader_location: 1 }]
+    let with_buffers = c.device.create_render_pipeline(
+        layout: .Some(layout),
+        vertex: .{ module: module, entry_point: "vs_main_buffers", buffers: [.Some(.{ array_stride: 4, step_mode: .Instance, attributes: of_instance }), .Some(.{ array_stride: 4, attributes: of_vertex })] },
+        fragment: .Some(.{ module: module, entry_point: "fs_main", targets: targets }),
+    )
+    let target = dummy_target(c)
+    let wrong: u64 = 0
+    for d in all_draws() { for uses_buffers in [true, false] { for is_indirect in [false, true] { for in_bundle in [false, true] {
+        let size = d.expected.len() * 4
+        let output = c.device.create_buffer(size: size, usage: bgpu_types.BufferUsages.COPY_SRC | bgpu_types.BufferUsages.STORAGE)
+        let group = c.device.create_bind_group(layout: group_layout, entries: [.{ binding: 0, resource: output.as_entire_binding() }])
+        let pipeline = if uses_buffers { with_buffers } else { with_builtins }
+        let indirect: Option<bgpu.Buffer> = if is_indirect { .Some(c.device.create_buffer_init(label: "indirect", contents: indirect_arguments(d), usage: bgpu_types.BufferUsages.INDIRECT)) } else { .None }
+        let e = c.device.create_command_encoder()
+        let pass = e.begin_render_pass(color_attachments: [.Some(cleared(target))])
+        if in_bundle {
+            let b = c.device.create_render_bundle_encoder(label: "test renderbundle encoder", color_formats: [.Some(.Rgba8Unorm)])
+            encode(mut b, d, pipeline, group, numbers, indirect)
+            pass.execute_bundles([b.finish("test renderbundle")])
+        } else {
+            encode(mut pass, d, pipeline, group, numbers, indirect)
+        }
+        pass.end(mut e)
+        // Two submissions with a wait between them: https://github.com/gfx-rs/wgpu/issues/4732
+        c.device.submit([e.finish()])
+        wait(c)
+        let got = bgpu.to_u32s(download(c, output))
+        if got != d.expected {
+            std.sys.Stdio.eprintln("${d.name}, from buffers: $uses_buffers, indirect: $is_indirect, in a bundle: $in_bundle: $got and not ${d.expected}")
+            wrong += 1
+        }
+    } } } }
+    check(wrong == 0, "none: $wrong cases are wrong")
+}

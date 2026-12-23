@@ -1,0 +1,74 @@
+/// Blending with a second color of the shader.
+namespace bgpu_gpu_tests
+
+fn dual_source_blending(mut t: Tests) needs { Test } {
+    if t.picks("dual_source_blending::dual_source_blending_feature_disabled", Params {}) { blend_without_feature(t.c()) }
+    if t.picks("dual_source_blending::dual_source_blending_feature_enabled", Params { features: bgpu_types.Features.DUAL_SOURCE_BLENDING }) { blend_with_feature(t.c()) }
+}
+
+priv const VERTEX_SHADER: str = "
+@vertex
+fn vs_main() -> @builtin(position) vec4f {
+    return vec4f(1.0);
+}
+"
+
+priv const ONE_SOURCE: str = "
+@fragment
+fn fs_main() -> @location(0) vec4f {
+    return vec4f(1.0);
+}
+"
+
+priv const TWO_SOURCES: str = "
+enable dual_source_blending;
+struct FragmentOutput {
+    @location(0) @blend_src(0) output0_: vec4<f32>,
+    @location(0) @blend_src(1) output1_: vec4<f32>,
+}
+
+@fragment
+fn fs_main() -> FragmentOutput {
+    return FragmentOutput(vec4<f32>(0.4f, 0.3f, 0.2f, 0.1f), vec4<f32>(0.9f, 0.8f, 0.7f, 0.6f));
+}
+"
+
+priv const TWO_SOURCE_BLEND: bgpu_types.BlendState = bgpu_types.BlendState {
+    color: bgpu_types.BlendComponent { src_factor: .Src1, dst_factor: .Src1Alpha, operation: .Add },
+    alpha: bgpu_types.BlendComponent { src_factor: .Src1Alpha, dst_factor: .OneMinusSrc1Alpha, operation: .Subtract },
+}
+
+priv fn blend_pipeline(c: Context, fragment: bgpu.ShaderModule, blend: Option<bgpu_types.BlendState>) needs { Test } {
+    let vertex = c.device.create_shader_module(label: "vertex_shader", source: .Wgsl(VERTEX_SHADER))
+    let _ = c.device.create_render_pipeline(
+        label: "render_pipeline",
+        vertex: .{ module: vertex },
+        fragment: .Some(.{ module: fragment, targets: [.Some(.{ format: .Rgba8Unorm, blend: blend })] }),
+    )
+}
+
+priv fn blend_without_feature(c: Context) needs { Test } {
+    let fragment = c.device.create_shader_module(label: "fragment_shader", source: .Wgsl(ONE_SOURCE))
+    let errors = catch_errors(c)
+    blend_pipeline(c, fragment, .Some(TWO_SOURCE_BLEND))
+    expect_error(move errors, c, "Features Features { features_wgpu: FeaturesWGPU(0x0), features_webgpu: FeaturesWebGPU(DUAL_SOURCE_BLENDING) } are required but not enabled on the device")
+
+    errors = catch_errors(c)
+    let module = c.device.create_shader_module(label: "shader", source: .Wgsl(TWO_SOURCES))
+    let info = c.device.get_compilation_info(module)
+    check(info.messages.len() > 0 && info.messages[0].message_type is .Error, "the first message is an error")
+    check(info.messages[0].location == .Some(bgpu_types.SourceLocation { line_number: 2, line_position: 8, offset: 8, length: 20 }), "the message is about the extension")
+    check(info.messages[0].message.contains("the `dual_source_blending` extension is not supported in the current environment"), "the message says what is wrong")
+    expect_error(move errors, c, "Shader 'shader' parsing error")
+}
+
+priv fn blend_with_feature(c: Context) needs { Test } {
+    let one = c.device.create_shader_module(label: "fragment_shader", source: .Wgsl(ONE_SOURCE))
+    let two = c.device.create_shader_module(label: "fragment_shader", source: .Wgsl(TWO_SOURCES))
+    // A shader may give a second color that is not used, but not the other way round.
+    blend_pipeline(c, two, .Some(TWO_SOURCE_BLEND))
+    blend_pipeline(c, two, .None)
+    let errors = catch_errors(c)
+    blend_pipeline(c, one, .Some(TWO_SOURCE_BLEND))
+    expect_error(move errors, c, "Pipeline uses dual-source blending, but the shader does not support it")
+}

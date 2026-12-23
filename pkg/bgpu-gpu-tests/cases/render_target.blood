@@ -1,0 +1,95 @@
+/// Drawing on views of layers, levels and slices, and resolving into them.
+namespace bgpu_gpu_tests
+
+fn render_target(mut t: Tests) needs { Test } {
+    let not_ready = "RENDER_TARGET_OR_DEPTH_STENCIL_RESOUCE_NOT_INITIALIZED"
+    if t.picks("render_target::draw_to_2d_view", Params {}) { draw_to_layers(t.c(), .D2, false) }
+    if t.picks("render_target::draw_to_2d_array_view", Params {}) { draw_to_layers(t.c(), .D2Array, false) }
+    if t.picks("render_target::resolve_to_2d_view", Params { failures: [on(DX12).validation(not_ready)] }) { draw_to_layers(t.c(), .D2, true) }
+    if t.picks("render_target::resolve_to_2d_array_view", Params { failures: [on(DX12).validation(not_ready)] }) { draw_to_layers(t.c(), .D2Array, true) }
+    let limits = bgpu_types.Limits.downlevel_webgl2_defaults()
+    limits.max_texture_dimension_3d = 512
+    let failures: Vec<Case> = [on_driver(VULKAN, "MoltenVK").validation("VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT"), on(DX12).validation(not_ready)]
+    if t.picks("render_target::draw_to_3d_view", Params { limits, failures }) { draw_to_slices(t.c()) }
+}
+
+priv const WHITE_SHADER: str = "
+@vertex
+fn vs_main(@location(0) position: vec2f) -> @builtin(position) vec4f {
+    return vec4f(position, 0.0, 1.0);
+}
+
+@fragment
+fn fs_main() -> @location(0) vec4f {
+    return vec4f(1.0);
+}
+"
+
+priv const SIZE: u32 = 512
+/// Layers or slices, and mip levels.
+priv const LAYERS: u32 = 2
+priv const MIPS: u32 = 2
+
+priv fn white_pipeline(c: Context, samples: u32) -> bgpu.RenderPipeline needs { Test } {
+    let module = c.device.create_shader_module(source: .Wgsl(WHITE_SHADER))
+    c.device.create_render_pipeline(
+        vertex: .{ module: module, entry_point: "vs_main", buffers: [.Some(.{ array_stride: 8, attributes: bgpu.vertex_attributes([(0, .Float32x2)]) })] },
+        multisample: .{ count: samples },
+        fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: .R8Unorm })] }),
+    )
+}
+
+priv fn draw_white(mut e: bgpu.CommandEncoder, target: bgpu.RenderPassColorAttachment, pipeline: bgpu.RenderPipeline, vertices: bgpu.Buffer) needs { Test } {
+    let pass = e.begin_render_pass(color_attachments: [.Some(target)])
+    pass.set_pipeline(pipeline)
+    pass.set_vertex_buffer(0, vertices)
+    pass.draw(0..6)
+    pass.end(mut e)
+}
+
+/// Copies every level into a buffer, and requires all of it to be white.
+priv fn expect_white(c: Context, move e: bgpu.CommandEncoder, texture: bgpu.Texture) needs { Test } {
+    let total: u64 = 0
+    let sizes: Vec<bgpu_types.Extent3d> = [texture.size().mip_level_size(m, texture.dimension()) for m in 0u32..MIPS]
+    for s in sizes { total += s.width.to_u64() * s.height.to_u64() * s.depth_or_array_layers.to_u64() }
+    let buffer = c.device.create_buffer(size: total, usage: bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.MAP_READ)
+    let offset: u64 = 0
+    for m in 0..sizes.len() {
+        let s = sizes[m]
+        e.copy_texture_to_buffer(.{ texture: texture, mip_level: m.to_u32() }, .{ buffer: buffer, layout: .{ offset: offset, bytes_per_row: .Some(s.width), rows_per_image: .Some(s.height) } }, s)
+        offset += s.width.to_u64() * s.height.to_u64() * s.depth_or_array_layers.to_u64()
+    }
+    c.device.submit([e.finish()])
+    let white: u64 = 0
+    for b in bytes_in(c, buffer) { if b == 255 { white += 1 } }
+    check_same(white, total, "white texels")
+}
+
+priv fn draw_to_layers(c: Context, dimension: bgpu_types.TextureViewDimension, resolves: bool) needs { Test } {
+    let samples: u32 = if resolves { 4 } else { 1 }
+    let (vertices, pipeline) = (whole_target_vertices(c), white_pipeline(c, samples))
+    let usage = bgpu_types.TextureUsages.RENDER_ATTACHMENT
+    let texture = c.device.create_texture(size: .{ width: SIZE, height: SIZE, depth_or_array_layers: LAYERS }, mip_level_count: MIPS, format: .R8Unorm, usage: usage | bgpu_types.TextureUsages.COPY_SRC)
+    let e = c.device.create_command_encoder()
+    for mip in 0u32..MIPS {
+        let many = c.device.create_texture(size: .{ width: SIZE >> mip, height: SIZE >> mip }, sample_count: 4, format: .R8Unorm, usage: usage)
+        for layer in 0u32..LAYERS {
+            let out = c.device.create_view(texture, .{ format: .Some(.R8Unorm), dimension: .Some(dimension), usage: .Some(usage), base_mip_level: mip, mip_level_count: .Some(1), base_array_layer: layer, array_layer_count: .Some(1) })
+            let target = bgpu.RenderPassColorAttachment { view: out, ops: .{ load: .Clear(bgpu_types.Color.BLACK) } }
+            if resolves { target = bgpu.RenderPassColorAttachment { view: c.device.create_view(many), resolve_target: .Some(out), ops: .{ load: .Clear(bgpu_types.Color.BLACK), store: .Discard } } }
+            draw_white(mut e, target, pipeline, vertices)
+        }
+    }
+    expect_white(c, move e, texture)
+}
+
+priv fn draw_to_slices(c: Context) needs { Test } {
+    let (vertices, pipeline) = (whole_target_vertices(c), white_pipeline(c, 1))
+    let texture = c.device.create_texture(size: .{ width: SIZE, height: SIZE, depth_or_array_layers: LAYERS }, mip_level_count: MIPS, dimension: .D3, format: .R8Unorm, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.COPY_SRC)
+    let e = c.device.create_command_encoder()
+    for mip in 0u32..MIPS {
+        let out = c.device.create_view(texture, .{ base_mip_level: mip, mip_level_count: .Some(1) })
+        for slice in 0u32..LAYERS >> mip { draw_white(mut e, .{ view: out, depth_slice: .Some(slice), ops: .{ load: .Clear(bgpu_types.Color.BLACK) } }, pipeline, vertices) }
+    }
+    expect_white(c, move e, texture)
+}

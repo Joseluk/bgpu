@@ -1,0 +1,192 @@
+/// Reads textures back, whatever their format. Ported from the `ReadbackBuffers` of wgpu's `tests/src/image.rs`.
+namespace bgpu_gpu_tests
+
+/// What buffers are filled with before, so that a copy that does not happen is not taken for zeros.
+priv const POISON: u8 = 255
+
+/// Where a mip level is in the buffer. Its layers or slices follow one another.
+@derive(Copy) struct MipLayout {
+    /// A multiple of 256.
+    offset: u64
+    bytes_per_row: u32
+    /// Without what pads each row.
+    used_per_row: u32
+    rows: u32
+    size: bgpu_types.Extent3d
+    region_size: u64
+}
+
+fn MipLayout.layer_size(m: MipLayout) -> u64 { m.used_per_row.to_u64() * m.rows.to_u64() }
+fn MipLayout.used_size(m: MipLayout) -> u64 { m.layer_size() * m.size.depth_or_array_layers.to_u64() }
+
+/// One for each aspect: depth and stencil, or each plane.
+struct AspectReadback { aspect: bgpu_types.TextureAspect, buffer: bgpu.Buffer, layouts: Vec<MipLayout> }
+
+struct Readback { format: bgpu_types.TextureFormat, aspects: Vec<AspectReadback> }
+
+/// Whether only a shader can read it.
+priv fn needs_shader(format: bgpu_types.TextureFormat, aspect: bgpu_types.TextureAspect) -> bool {
+    !(aspect is .StencilOnly) && format is .Depth24Plus | .Depth24PlusStencil8
+}
+
+priv fn mip_layouts(t: bgpu.Texture, aspect: bgpu_types.TextureAspect, is_dense: bool) -> Vec<MipLayout> {
+    let format = t.format()
+    let own = format.aspect_specific_format(aspect) ?? format
+    let (across, down) = if format.is_multi_planar_format() { format.subsampling_factors(aspect.to_plane()) } else { (1u32, 1u32) }
+    let (block_width, block_height) = own.block_dimensions()
+    // The shader writes four bytes for each texel.
+    let block_size = format.block_copy_size(.Some(aspect)) ?? 4
+    let offset: u64 = 0
+    let out: Vec<MipLayout> = []
+    for level in 0u32..t.mip_level_count() {
+        let size = t.size().mip_level_size(level, t.dimension())
+        size.width /= across
+        size.height /= down
+        size = size.physical_size(own)
+        let used_per_row = size.width / block_width * block_size
+        let bytes_per_row = if is_dense { used_per_row } else { bgpu_types.align_to_u32(used_per_row, 256) }
+        let rows = size.height / block_height
+        let region_size = bgpu_types.align_to(bytes_per_row.to_u64() * rows.to_u64() * size.depth_or_array_layers.to_u64(), 256)
+        out.push(MipLayout { offset, bytes_per_row, used_per_row, rows, size, region_size })
+        offset += region_size
+    }
+    out
+}
+
+fn Readback.new(c: Context, t: bgpu.Texture) -> Readback needs { Test } {
+    let format = t.format()
+    let aspects: Vec<bgpu_types.TextureAspect> = [.All]
+    if format.planes() is .Some(n) { aspects = [bgpu_types.TextureAspect.from_plane(i) ?? .All for i in 0u32..n] }
+    if format.is_combined_depth_stencil_format() { aspects = [.DepthOnly, .StencilOnly] }
+    let out: Vec<AspectReadback> = []
+    for aspect in aspects {
+        let layouts = mip_layouts(t, aspect, needs_shader(format, aspect))
+        let last = layouts[layouts.len() - 1]
+        let contents = Vec.filled(last.offset + last.region_size, POISON)
+        let buffer = c.device.create_buffer_init(label: "Texture Readback", contents: contents, usage: bgpu_types.BufferUsages.MAP_READ | bgpu_types.BufferUsages.COPY_DST)
+        out.push(AspectReadback { aspect, buffer, layouts })
+    }
+    Readback { format, aspects: out }
+}
+
+fn Readback.copy_from(r: Readback, c: Context, mut e: bgpu.CommandEncoder, t: bgpu.Texture) needs { Test } {
+    check(t.format() == r.format && t.mip_level_count().to_u64() == r.aspects[0].layouts.len(), "the texture is the one that this readback was made for")
+    for a in r.aspects {
+        if needs_shader(r.format, a.aspect) {
+            copy_with_shader(c, mut e, t, a)
+            continue
+        }
+        for level in 0..a.layouts.len() {
+            let m = a.layouts[level]
+            let layout = bgpu_types.TexelCopyBufferLayout { offset: m.offset, bytes_per_row: .Some(m.bytes_per_row), rows_per_image: .Some(m.rows) }
+            e.copy_texture_to_buffer(.{ texture: t, mip_level: level.to_u32(), aspect: a.aspect }, .{ buffer: a.buffer, layout: layout }, m.size)
+        }
+    }
+}
+
+priv const READ_DEPTH: str = "
+@group(0) @binding(0) var texture: texture_2d_array<f32>;
+@group(0) @binding(1) var<storage, read_write> output: array<f32>;
+
+@compute @workgroup_size(1)
+fn copy_texture_to_buffer() {
+    let layers = textureNumLayers(texture);
+    let dim = textureDimensions(texture);
+    for (var l = 0u; l < layers; l++) {
+        for (var y = 0u; y < dim.y; y++) {
+            for (var x = 0u; x < dim.x; x++) {
+                output[(l * dim.y + y) * dim.x + x] = textureLoad(texture, vec2(x, y), l, 0).x;
+            }
+        }
+    }
+}
+"
+
+priv fn copy_with_shader(c: Context, mut e: bgpu.CommandEncoder, t: bgpu.Texture, a: AspectReadback) needs { Test } {
+    check(t.dimension() is .D2, "the texture can be seen as layers")
+    let layout = c.device.create_bind_group_layout(entries: [
+        .{ binding: 0, visibility: bgpu_types.ShaderStages.COMPUTE, ty: .Texture { sample_type: .Float { filterable: false }, view_dimension: .D2Array, multisampled: false } },
+        .{ binding: 1, visibility: bgpu_types.ShaderStages.COMPUTE, ty: .Buffer { ty: .Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: .None } },
+    ])
+    let output = c.device.create_buffer_init(label: "output buffer", contents: Vec.filled(a.buffer.size(), POISON), usage: bgpu_types.BufferUsages.COPY_SRC | bgpu_types.BufferUsages.STORAGE)
+    let module = c.device.create_shader_module(label: "shader copy_texture_to_buffer.wgsl", source: .Wgsl(READ_DEPTH))
+    let pipeline_layout = c.device.create_pipeline_layout(bind_group_layouts: [.Some(layout)])
+    let pipeline = c.device.create_compute_pipeline(label: "pipeline read", layout: .Some(pipeline_layout), module: module)
+    let groups: Vec<bgpu.BindGroup> = []
+    for level in 0..a.layouts.len() {
+        let m = a.layouts[level]
+        let level_view = c.device.create_view(t, .{ aspect: a.aspect, dimension: .Some(.D2Array), base_mip_level: level.to_u32(), mip_level_count: .Some(1) })
+        groups.push(c.device.create_bind_group(layout: layout, entries: [
+            .{ binding: 0, resource: .TextureView(level_view) },
+            .{ binding: 1, resource: .Buffer(.{ buffer: output, offset: m.offset, size: .Some(m.region_size) }) },
+        ]))
+    }
+    let pass = e.begin_compute_pass()
+    pass.set_pipeline(pipeline)
+    for g in groups {
+        pass.set_bind_group(0, g)
+        pass.dispatch_workgroups(1)
+    }
+    pass.end(mut e)
+    e.copy_buffer_to_buffer(output, 0, a.buffer, 0, .Some(output.size()))
+}
+
+/// The texels of an aspect without padding, or of the first one if it has none of its own: the first level comes first.
+fn Readback.read(r: Readback, c: Context, aspect: bgpu_types.TextureAspect = bgpu_types.TextureAspect.All) -> Vec<u8> needs { Test } {
+    let at: u64 = 0
+    for i in 0..r.aspects.len() { if r.aspects[i].aspect == aspect { at = i } }
+    let bytes = bytes_in(c, r.aspects[at].buffer)
+    let out: Vec<u8> = []
+    for m in r.aspects[at].layouts {
+        for row in 0..m.rows.to_u64() * m.size.depth_or_array_layers.to_u64() {
+            let from_ = m.offset + row * m.bytes_per_row.to_u64()
+            out.append_copy(bytes.view_of()[from_..from_ + m.used_per_row.to_u64()].to_vec())
+        }
+    }
+    out
+}
+
+/// A layer or slice of a level.
+fn Readback.layer(r: Readback, all: [u8], level: u64, index: u64) -> Vec<u8> {
+    let at: u64 = 0
+    for i in 0..level { at += r.aspects[0].layouts[i].used_size() }
+    let size = r.aspects[0].layouts[level].layer_size()
+    all[at + index * size..at + (index + 1) * size].to_vec()
+}
+
+fn Readback.is_zero(r: Readback, c: Context) -> bool needs { Test } {
+    for a in r.aspects { for b in r.read(c, a.aspect) { if b != 0 { return false } } }
+    true
+}
+
+/// Requires the color or the depth to begin with these bytes, give or take `slack`.
+fn Readback.expect(r: Readback, c: Context, wanted: [u8], slack: u8 = 0) needs { Test } {
+    let got = r.read(c)
+    check(got.len() >= wanted.len(), "the texture has ${wanted.len()} bytes")
+    if slack == 0 {
+        check_list(got.view_of()[0..wanted.len()], wanted, "the texture")
+        return
+    }
+    for i in 0..wanted.len() {
+        let off = if got[i] > wanted[i] { got[i] - wanted[i] } else { wanted[i] - got[i] }
+        if off > slack { give_up("the texture: byte $i is ${got[i]} and not about ${wanted[i]}") }
+    }
+}
+
+/// The bytes of a buffer that can be mapped, once the GPU is done.
+fn bytes_in(c: Context, b: bgpu.Buffer, offset: u64 = 0, size: Option<u64> = .None) -> Vec<u8> needs { Test } {
+    try { c.device.read_buffer(b, offset, size)? } catch { e => {
+        give_up("the buffer cannot be read: ${e.message}")
+        []
+    } }
+}
+fn read_u32s(c: Context, b: bgpu.Buffer) -> Vec<u32> needs { Test } { bgpu.to_u32s(bytes_in(c, b)) }
+fn read_f32s(c: Context, b: bgpu.Buffer) -> Vec<f32> needs { Test } { bgpu.to_f32s(bytes_in(c, b)) }
+
+/// The same of a buffer that can only be copied from.
+fn download(c: Context, b: bgpu.Buffer) -> Vec<u8> needs { Test } {
+    try { c.device.download_buffer(b)? } catch { e => {
+        give_up("the buffer cannot be read: ${e.message}")
+        []
+    } }
+}

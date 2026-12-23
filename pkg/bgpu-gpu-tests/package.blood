@@ -1,0 +1,15 @@
+/// `bgpu-gpu-tests`: wgpu's tests that need a GPU, with bgpu.
+Package {
+    name: "bgpu-gpu-tests"
+    src: "."
+    entry: "bgpu_gpu_tests.main"
+    deps: [
+        Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu-core", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu-types", caps: [.Env] }
+        Dep { name: "bgpu-vk", allow_ffi: true }
+        Dep { name: "bnaga" }
+    ]
+    caps: [.Stdio, .Env, .Clock, .Process, .Scheduler]
+    ffi: Ffi {}
+}

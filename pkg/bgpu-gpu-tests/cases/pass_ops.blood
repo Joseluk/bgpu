@@ -1,0 +1,63 @@
+/// Load operations.
+namespace bgpu_gpu_tests
+
+fn pass_ops(mut t: Tests) needs { Test } {
+    if t.picks("pass_ops::dont_care", Params { failures: [on(DX12).validation("RENDER_TARGET_OR_DEPTH_STENCIL_RESOUCE_NOT_INITIALIZED")] }) { draw_over_anything(t.c()) }
+    let strict = bgpu_types.InstanceFlags.STRICT_WEBGPU_COMPLIANCE
+    if t.picks("pass_ops::dont_care_color_strict_webgpu_compliance", Params { instance_flags: strict }) { refuse_dont_care(t.c(), .Rgba8Unorm) }
+    if t.picks("pass_ops::dont_care_depth_strict_webgpu_compliance", Params { instance_flags: strict }) { refuse_dont_care(t.c(), .Depth16Unorm) }
+    if t.picks("pass_ops::dont_care_stencil_strict_webgpu_compliance", Params { instance_flags: strict }) { refuse_dont_care(t.c(), .Stencil8) }
+}
+
+priv const GRAY: str = "
+const triangles = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertex_index: u32) -> @builtin(position) vec4f {
+    return vec4f(triangles[vertex_index], 0.0, 1.0);
+}
+
+@fragment
+fn fs_main() -> @location(0) vec4f {
+    return vec4f(127.0 / 255.0);
+}
+"
+
+/// What is not loaded does not matter if everything is drawn over.
+priv fn draw_over_anything(c: Context) needs { Test } {
+    let module = c.device.create_shader_module(source: .Wgsl(GRAY))
+    let pipeline = c.device.create_render_pipeline(
+        vertex: .{ module: module, entry_point: "vs_main" },
+        fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: .Rgba8Unorm })] }),
+    )
+    let texture = c.device.create_texture(size: .{ width: 1, height: 1 }, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.COPY_SRC)
+    let readback = Readback.new(c, texture)
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_render_pass(color_attachments: [.Some(.{ view: c.device.create_view(texture), ops: .{ load: .DontCare(bgpu_types.LoadOpDontCare.enabled()) } })])
+    pass.set_pipeline(pipeline)
+    pass.draw(0..3)
+    pass.end(mut e)
+    readback.copy_from(c, mut e, texture)
+    c.device.submit([e.finish()])
+    readback.expect(c, [127, 127, 127, 127])
+}
+
+/// WebGPU has no such operation.
+priv fn refuse_dont_care(c: Context, format: bgpu_types.TextureFormat) needs { Test } {
+    let texture = c.device.create_texture(size: .{ width: 1, height: 1 }, format: format, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT)
+    let target = c.device.create_view(texture)
+    let token = bgpu_types.LoadOpDontCare.enabled()
+    let desc = bgpu.RenderPassDescriptor { color_attachments: [] }
+    match format {
+        .Depth16Unorm => desc.depth_stencil_attachment = .Some(.{ view: target, depth_ops: .Some(.{ load: .DontCare(token) }) }),
+        .Stencil8 => desc.depth_stencil_attachment = .Some(.{ view: target, stencil_ops: .Some(.{ load: .DontCare(token) }) }),
+        _ => (),
+    }
+    let colors: [Option<bgpu.RenderPassColorAttachment>; 1] = [.Some(.{ view: target, ops: .{ load: .DontCare(token) } })]
+    if format is .Rgba8Unorm { desc.color_attachments = colors }
+    let e = c.device.create_command_encoder()
+    e.begin_render_pass(desc).end(mut e)
+    let errors = catch_errors(c)
+    let _ = e.finish()
+    expect_error(move errors, c, "STRICT_WEBGPU_COMPLIANCE")
+}

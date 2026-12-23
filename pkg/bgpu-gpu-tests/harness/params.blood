@@ -1,0 +1,103 @@
+/// What a test asks of an adapter, and where it is known to fail. Ported from wgpu's `tests/src/params.rs` and
+/// `expectations.rs`.
+namespace bgpu_gpu_tests
+
+/// Without anything it runs wherever there is a GPU.
+struct Params {
+    features: bgpu_types.Features = bgpu_types.Features {}
+    /// `DownlevelFlags` bits.
+    downlevel: u32 = 0
+    shader_model: bgpu_types.ShaderModel = .Sm2
+    limits: bgpu_types.Limits = bgpu_types.Limits.downlevel_webgl2_defaults()
+    /// `InstanceFlags` bits to add to those of debugging, and to take away.
+    instance_flags: u32 = 0
+    no_instance_flags: u32 = 0
+    /// Compiles with FXC, whatever the environment says.
+    force_fxc: bool = false
+    /// Where it must not even start, and where it must fail.
+    skips: Vec<Case> = []
+    failures: Vec<Case> = []
+}
+
+/// The limits and flags of most tests that compute.
+fn compute_params() -> Params { Params { downlevel: bgpu_types.DownlevelFlags.COMPUTE_SHADERS, limits: bgpu_types.Limits.downlevel_defaults() } }
+
+/// Which adapters, and how the test fails there. Texts are looked for inside others, whatever their case, and what is left
+/// out does not matter. Without reasons any failure will do.
+struct Case {
+    /// `Backends` bits.
+    backends: Option<u32> = .None
+    vendor: Option<u32> = .None
+    adapter: str = ""
+    driver: str = ""
+    reasons: Vec<Reason> = []
+    /// It fails only sometimes, so that it may also pass.
+    is_flaky: bool = false
+}
+
+enum Reason {
+    /// What a validation layer or a debug layer says.
+    Validation(str),
+    /// What the program says when it stops.
+    Panic(str),
+}
+
+const VULKAN: u32 = bgpu_types.Backends.VULKAN
+const DX12: u32 = bgpu_types.Backends.DX12
+const GL: u32 = bgpu_types.Backends.GL
+const METAL: u32 = bgpu_types.Backends.METAL
+
+fn on(backends: u32) -> Case { Case { backends: .Some(backends) } }
+fn on_adapter(backends: u32, adapter: str) -> Case { Case { backends: .Some(backends), adapter: adapter.clone() } }
+fn on_driver(backends: u32, driver: str) -> Case { Case { backends: .Some(backends), driver: driver.clone() } }
+fn everywhere() -> Case { Case {} }
+
+fn Case.validation(move c: Case, text: str) -> Case {
+    c.reasons.push(.Validation(text.clone()))
+    c
+}
+fn Case.panic(move c: Case, text: str) -> Case {
+    c.reasons.push(.Panic(text.clone()))
+    c
+}
+fn Case.flaky(move c: Case) -> Case {
+    c.is_flaky = true
+    c
+}
+
+fn Case.applies(c: Case, info: bgpu_types.AdapterInfo) -> bool {
+    if c.backends is .Some(b) && b & bgpu_types.Backends.from_backend(info.backend) == 0 { return false }
+    if c.vendor is .Some(v) && v != info.vendor { return false }
+    has(info.name, c.adapter) && has(info.driver, c.driver)
+}
+
+/// Whether a text is in another, whatever its case.
+fn has(all: str, part: str) -> bool { std.text.lower(all).contains(std.text.lower(part)) }
+
+/// How a test went wrong.
+struct Failure { is_validation: bool, message: str }
+
+fn Case.explains(c: Case, f: Failure) -> bool {
+    if c.reasons.is_empty() { return true }
+    for r in c.reasons {
+        match r {
+            .Validation(text) => if f.is_validation && has(f.message, text) { return true },
+            .Panic(text) => if !f.is_validation && has(f.message, text) { return true },
+        }
+    }
+    false
+}
+
+/// Why a test cannot run on an adapter, or is not to be tried. Empty if it can.
+fn Params.obstacle(p: Params, a: bgpu.Adapter) -> str {
+    let info = a.get_info()
+    for c in p.skips { if c.applies(info) { return "wgpu skips it here" } }
+    let missing = p.features.difference(a.features())
+    if !missing.is_empty() { return "no ${missing.text()}" }
+    if !p.limits.check_limits(a.limits()) { return "a limit is too high" }
+    let have = a.get_downlevel_capabilities()
+    let lacks = p.downlevel & (have.flags ^ bgpu_types.DownlevelFlags.ALL_BITS)
+    if lacks != 0 { return "no ${bgpu_types.DownlevelFlags.text(lacks)}" }
+    if p.shader_model > have.shader_model { return "an older shader model" }
+    ""
+}
