@@ -1,0 +1,102 @@
+# Structures that native commands are said to build.
+instance
+adapter
+device d label=dev queue=q features=EXPERIMENTAL_RAY_QUERY|EXPERIMENTAL_RAY_HIT_VERTEX_RETURN|EXTENDED_ACCELERATION_STRUCTURE_VERTEX_FORMATS|EXPERIMENTAL_RAY_TRACING_PIPELINES experimental limits=max_blas_primitive_count:1000,max_blas_geometry_count:4,max_tlas_instance_count:16,max_acceleration_structures_per_shader_stage:4,max_ray_dispatch_count:1000,max_ray_recursion_depth:2
+buffer v usage=BLAS_INPUT|COPY_DST size=256 label=v
+buffer ix usage=BLAS_INPUT|COPY_DST size=64 label=ix
+buffer tr usage=BLAS_INPUT|COPY_DST size=128 label=tr
+buffer bx usage=BLAS_INPUT|COPY_DST size=256 label=bx
+buffer plain usage=STORAGE|COPY_DST size=256 label=plain
+shader q label=query <<
+enable wgpu_ray_query;
+@group(0) @binding(0) var s: acceleration_structure;
+@group(0) @binding(1) var<storage, read_write> out: u32;
+@compute @workgroup_size(1)
+fn main() {
+    var r: ray_query;
+    rayQueryInitialize(&r, s, RayDesc(0u, 0xFFu, 0.1, 100.0, vec3f(0.0), vec3f(0.0, 0.0, 1.0)));
+    rayQueryProceed(&r);
+    out = rayQueryGetCommittedIntersection(&r).kind;
+}
+.
+layout ql 0:COMPUTE:tlas 1:COMPUTE:storage label=ql
+pipelinelayout qy ql
+compute qp module=q entry=main layout=qy label=qp
+buffer out usage=STORAGE size=4 label=out
+buffer w usage=COPY_SRC|COPY_DST size=16 label=w
+blas b triangles=Float32x3/3/-/-/1 label=b
+blas bad triangles=Float32x4/3/-/-/1 label=bad
+tlas t max=3 label=t
+tlas u max=3 label=u
+group g ql 0:t 1:out label=g
+group gu ql 0:u 1:out label=gu
+# Nobody has built it yet.
+encoder e
+e.compute p
+p.pipeline qp
+p.group 0 g
+p.dispatch 1 1 1
+p.end
+finish e c
+submit c
+# Now it is said to be.
+encoder n label=n
+native n w
+built n b t
+native n w
+finish n cn
+submit cn
+encoder e
+e.compute p
+p.pipeline qp
+p.group 0 g
+p.dispatch 1 1 1
+p.end
+finish e c
+submit c
+# A build can have it as well, until it is built again.
+encoder e
+e.build u:i:b/0/255/0/0/0
+finish e c
+submit c
+encoder n
+built n b
+finish n cn
+submit cn
+encoder e
+e.compute p
+p.pipeline qp
+p.group 0 gu
+p.dispatch 1 1 1
+p.end
+finish e c
+submit c
+device again label=again features=EXPERIMENTAL_RAY_QUERY experimental limits=max_blas_primitive_count:1000,max_blas_geometry_count:4,max_tlas_instance_count:16,max_acceleration_structures_per_shader_stage:4
+blas b triangles=Float32x3/3/-/-/1 label=b
+blas bad triangles=Float32x4/3/-/-/1 label=bad
+tlas t max=3 label=t
+encoder n
+built n bad
+finish n cn
+submit cn
+encoder n
+built n b
+drop b
+finish n cn
+submit cn
+encoder n
+finish n cn
+built n t
+encoder n
+n.compute p
+built n t
+finish n cn
+encoder n
+built n
+finish n cn
+submit cn
+device plain label=plain
+encoder n label=n
+built n
+finish n cn
+submit cn

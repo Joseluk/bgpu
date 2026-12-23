@@ -347,6 +347,14 @@ impl Run {
                 None
             }
             "written" => { let t = get!(self.textures, &name); unsafe { t.mark_externally_initialized() }; None }
+            "built" => {
+                // What native commands are said to build: names of either kind.
+                let e = get!(self.encoders, &name);
+                let blases: Vec<_> = l.words[1..].iter().filter_map(|n| self.blases.get(*n).cloned()).collect();
+                let tlases: Vec<_> = l.words[1..].iter().filter_map(|n| self.tlases.get(*n).cloned()).collect();
+                e.mark_acceleration_structures_built(&blases, &tlases);
+                None
+            }
             "native" => {
                 // Something that the encoder of the back end is told directly.
                 let e = get!(self.encoders, &name);

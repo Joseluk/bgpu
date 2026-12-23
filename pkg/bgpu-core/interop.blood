@@ -92,7 +92,7 @@ pub fn CommandEncoder.open_hal(mut e: CommandEncoder) -> Option<u64> needs { bgp
     if e.state is .Locked { let _ = e.fail_locked() }
     let .Some(raw) = e.raw else { return .None }
     if !(e.state is .Recording) { return .None }
-    if !e.tape.commands.is_empty() { stop_mixing() }
+    if e.has_own_commands() { stop_mixing() }
     if !e.is_native {
         let label = e.label.clone()
         e.is_native = std.sync.Shared.with_mutex(e.link.locked, |mut l: Locked| -> bool {

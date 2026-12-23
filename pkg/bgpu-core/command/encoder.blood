@@ -236,7 +236,7 @@ pub fn CommandEncoder.finish(mut e: CommandEncoder, label: str) -> CommandBuffer
     }
     let was = e.state
     e.state = .Consumed
-    if e.is_native && !e.tape.commands.is_empty() { stop_mixing() }
+    if e.is_native && e.has_own_commands() { stop_mixing() }
     let tape = std.mem.take(mut e.tape)
     let maps = std.mem.take(mut e.maps)
     let request = FinishRequest { maps: move maps, number: e.number, raw: e.raw, is_native: e.is_native, is_open: !(was is .Consumed), label: label.clone(), encoder_label: e.label.clone(), error: move error }

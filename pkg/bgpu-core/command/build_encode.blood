@@ -53,6 +53,23 @@ fn encode_build(mut s: State, mut g: Gear, mut w: Work, m: Tape, t: BuildTape, b
     if move done is .Err(e) { fail e }
 }
 
+/// Notes what native commands build. What a top level structure has is not known.
+fn note_native_build(mut s: State, g: Gear, mut w: Work, m: Tape, t: BuildTape, b: BuildRecord) fails { BuildAccelerationStructureError } {
+    let made = PlannedBuild {}
+    for i in b.blases.first..b.blases.end() {
+        let blas = s.build_here(g, m, .Blas, t.blases[i.to_u64()].blas)?
+        s.keep_blas(mut w, blas)
+        made.blases.push(blas)
+    }
+    for i in b.tlases.first..b.tlases.end() {
+        let tlas = s.build_here(g, m, .Tlas, t.tlases[i.to_u64()].tlas)?
+        if s.tlases.mark(tlas, s.mark) { w.held.tlases.push(tlas) }
+        made.tlases.push(BuiltTlas { tlas, content: TlasContent {} })
+    }
+    w.rays.push(.Build(w.built.len().to_u32()))
+    w.built.push(move made)
+}
+
 priv fn plan_and_build(mut s: State, mut g: Gear, mut w: Work, mut to: BuildScratch, m: Tape, t: BuildTape, b: BuildRecord) needs { bgpu_hal.Gpu, std.Log } fails { BuildAccelerationStructureError } {
     let made = PlannedBuild {}
     let align = s.facts.alignments.ray_tracing_scratch_buffer_alignment.to_u64()

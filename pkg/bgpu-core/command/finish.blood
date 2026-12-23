@@ -233,6 +233,10 @@ priv fn encode_command(mut s: State, mut g: Gear, mut w: Work, t: EncoderTape, c
         try { resolve_queries(mut s, mut g, mut w, t.more, set, first, count, buffer, offset)? } catch { e => fail CommandEncoderError.Query(move e) }
         return
     }
+    if c is .Build(i) && t.rays.builds[i.to_u64()].is_native {
+        try { note_native_build(mut s, g, mut w, t.more, t.rays, t.rays.builds[i.to_u64()])? } catch { e => fail CommandEncoderError.BuildAccelerationStructure(move e) }
+        return
+    }
     try { w.open(mut s, mut g)? } catch { e => fail CommandEncoderError.Device(move e) }
     let e = w.encoder.to_u64()
     let has_labels = s.facts.flags & bgpu_types.InstanceFlags.DISCARD_HAL_LABELS == 0

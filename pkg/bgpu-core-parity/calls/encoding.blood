@@ -29,6 +29,18 @@ fn Run.call_encoder(mut r: Run, l: Line) -> Option<str> needs { bgpu_hal.Gpu, st
             r.names.encoders.push(name)
             return .Some(DONE)
         }
+        // What native commands are said to build: names of either kind.
+        "built" => {
+            let .Some(i) = r.names.encoder(name) else { return missing(name) }
+            let blases: Vec<bgpu_core.BlasId> = []
+            let tlases: Vec<bgpu_core.TlasId> = []
+            for k in 1..l.words.len() {
+                if r.names.blases.lookup(l.words[k]) is .Some(b) { blases.push(b) }
+                if r.names.tlases.lookup(l.words[k]) is .Some(t) { tlases.push(t) }
+            }
+            r.encoders[i].mark_acceleration_structures_built(blases, tlases)
+            return .Some(DONE)
+        }
         // Something that the encoder of the back end is told directly.
         "native" => {
             let .Some(i) = r.names.encoder(name) else { return missing(name) }

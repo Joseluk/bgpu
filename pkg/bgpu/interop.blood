@@ -38,6 +38,14 @@ pub fn Device.tlas_as_hal(d: Device, tlas: Tlas) -> Option<bgpu_hal.Acceleration
 /// stops the program.
 pub fn CommandEncoder.open_hal(mut e: CommandEncoder) -> Option<u64> needs { Gpu, std.Log, std.Unsafe } { e.core.open_hal() }
 
+/// Says that native commands of this encoder build these structures, the bottom level ones before the top level ones that have
+/// them. What a top level one has must be kept until it is not used any more.
+pub fn CommandEncoder.mark_acceleration_structures_built(mut e: CommandEncoder, blases: [Blas], tlases: [Tlas]) needs { std.Log, std.Unsafe } {
+    let bottom: Vec<bgpu_core.BlasId> = [b.id for b in blases]
+    let top: Vec<bgpu_core.TlasId> = [t.id for t in tlases]
+    e.core.mark_acceleration_structures_built(bottom, top)
+}
+
 /// Makes a buffer of one that the hal has, of `desc.size` bytes, a multiple of 4 and not 0, all of them written.
 pub fn Device.create_buffer_from_hal(d: Device, raw: bgpu_hal.Buffer, desc: bgpu_types.BufferDescriptor) -> Buffer needs { Gpu, std.Log, std.Unsafe } {
     let id = d.core.create_buffer_from_hal(raw, desc)
