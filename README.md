@@ -37,8 +37,11 @@ The shader compiler comes first, because its output can be compared with naga's 
 - **Done:** output for Metal, HLSL, GLSL and WGSL. The text is the same as naga's, byte for byte, with
   every version of each language and dozens of sets of options.
 - **Done:** the command line, which takes naga's options.
-- **In progress:** a Vulkan backend on those bindings, and GLSL as input.
-- **After that:** wgpu's API on top, rendering and windows.
+- **Done:** the rules of wgpu's core: which barriers a command needs, what memory to clear before it is
+  read, and whether shaders fit their pipeline. They agree with wgpu's in millions of random steps.
+- **In progress:** resources and commands on top of those rules, Vulkan and Direct3D 12 back ends, and
+  GLSL as input.
+- **After that:** wgpu's API on top, and windows.
 
 ## Getting started
 
@@ -64,12 +67,15 @@ triangle.wgsl:3:23: error: expected `;`, found "}"
 
 ## Packages
 
-- [`bnaga`](pkg/bnaga/) is the shader compiler, the counterpart of naga.
+- [`bnaga`](pkg/bnaga/) is the shader compiler, the counterpart of naga, and [`bnaga-cli`](pkg/bnaga-cli/)
+  its command line.
 - [`bgpu-types`](pkg/bgpu-types/) has the types that every layer shares, the counterpart of wgpu-types.
+- [`bgpu-core`](pkg/bgpu-core/) validates, tracks and keeps resources alive, the counterpart of wgpu-core.
+- [`bgpu-hal`](pkg/bgpu-hal/) is the interface to each graphics API, the counterpart of wgpu-hal.
 - [`bgpu-vk`](pkg/bgpu-vk/) has the Vulkan bindings and loader, the counterpart of ash.
-- [`bnaga-cli`](pkg/bnaga-cli/) is its command line.
-- [`bnaga-parity`](pkg/bnaga-parity/) and [`bgpu-types-parity`](pkg/bgpu-types-parity/) write what bgpu
-  makes of each input, to compare it with the original.
+- [`bnaga-parity`](pkg/bnaga-parity/), [`bgpu-types-parity`](pkg/bgpu-types-parity/) and
+  [`bgpu-core-parity`](pkg/bgpu-core-parity/) write what bgpu makes of each input, to compare it with
+  the original.
 - [`bnaga-bench`](pkg/bnaga-bench/) times the shader compiler.
 
 ## Contributing

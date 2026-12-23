@@ -27,6 +27,31 @@ blood build bgpu_types_parity.main -o "$out/types-parity"
 cargo run --release --quiet --manifest-path tools/types-oracle/Cargo.toml \
     --config "patch.\"https://github.com/gfx-rs/wgpu\".wgpu-types.path=\"$wgpu/wgpu-types\"" -- compare "$out/types.txt"
 
+echo "Core: bgpu-core tracks, initializes, limits and checks pipelines as wgpu-core does."
+core() {
+    cargo run --release --quiet --manifest-path tools/core-logic-oracle/Cargo.toml \
+        --config "patch.\"https://github.com/gfx-rs/wgpu\".naga.path=\"$wgpu/naga\"" \
+        --config "patch.\"https://github.com/gfx-rs/wgpu\".wgpu-core.path=\"$wgpu/wgpu-core\"" \
+        --config "patch.\"https://github.com/gfx-rs/wgpu\".wgpu-hal.path=\"$wgpu/wgpu-hal\"" \
+        --config "patch.\"https://github.com/gfx-rs/wgpu\".wgpu-types.path=\"$wgpu/wgpu-types\"" -- "$@"
+}
+blood build bgpu_core_parity.main -o "$out/core-parity"
+for part in track init rest; do
+    "$out/core-parity" $part 1 20000 "$out/$part.txt"
+    core $part "$out/$part.txt" 1 20000
+done
+mkdir -p "$out/internal"
+"$out/core-parity" internal "$out/internal"
+core internal "$out/internal"
+own=$PWD/tools/core-logic-oracle/shaders
+case $(uname -s) in MINGW* | MSYS*) own=$(cygpath -m "$own") ;; esac
+for from in "$shaders" "$own"; do
+    rm -rf "$out/pipelines"
+    core cases "$from" "$out/pipelines"
+    "$out/core-parity" validation "$from" "$out/pipelines"
+    core validation "$out/pipelines"
+done
+
 echo "Syntax trees: naga builds the same IR from each shader and from bnaga's reconstruction of it."
 "$out/bnaga-parity" syntax "$out/rebuilt" "$shaders"/*.wgsl
 oracle ir "$shaders" "$out/rebuilt"
