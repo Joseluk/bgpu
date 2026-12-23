@@ -65,10 +65,17 @@ pub enum StmtKind {
     /// `cases` holds indices into [[Ast]]`.cases`, in `lists`.
     Switch { selector: ExprId, cases: bnaga.Run }
     Loop { body: bnaga.Run, continuing: bnaga.Run, break_if: Option<ExprId> }
-    /// `head` is what naga blames for the condition: all that comes after `while`, or in a `for` after
-    /// the first semicolon, spaces included.
-    While { condition: ExprId, head: bnaga.Span, body: bnaga.Run }
-    For { init: Option<StmtId>, condition: Option<ExprId>, head: bnaga.Span, update: Option<StmtId>, body: bnaga.Run }
+    /// `head` is naga's span for the condition: all that comes after `while`, or in a `for` after the
+    /// first semicolon, spaces included. `block` is the body with its braces.
+    While { condition: ExprId, head: bnaga.Span, body: bnaga.Run, block: bnaga.Span }
+    For {
+        init: Option<StmtId>
+        condition: Option<ExprId>
+        head: bnaga.Span
+        update: Option<StmtId>
+        body: bnaga.Run
+        block: bnaga.Span
+    }
     Break
     Continue
     Return(Option<ExprId>)

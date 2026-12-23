@@ -38,20 +38,20 @@ priv fn lower_stmt(mut l: Lower, s: bnaga.wgsl.Stmt, in_loop: bool) fails { bnag
             let c = close_block(mut l.b, base)
             push_stmt(mut l.b, .Loop { body: b, continuing: c, break_if: until }, s.span)
         }
-        .While { condition, head: at, body } => {
+        .While { condition, head: at, body, block: braces } => {
             let base = l.b.scratch.len()
             break_unless(mut l, condition, at)?
             let inner_ = lower_block(mut l, body, true)?
-            push_stmt(mut l.b, .Block(inner_), s.span)
+            push_stmt(mut l.b, .Block(inner_), braces)
             let b = close_block(mut l.b, base)
             push_stmt(mut l.b, .Loop { body: b, continuing: Run {}, break_if: .None }, s.span)
         }
-        .For { init, condition, head: at, update, body } => {
+        .For { init, condition, head: at, update, body, block: braces } => {
             if init is .Some(i) { lower_stmt(mut l, l.a.stmts[i.ix.to_u64()], in_loop)? }
             let base = l.b.scratch.len()
             if condition is .Some(c) { break_unless(mut l, c, at)? }
             let inner_ = lower_block(mut l, body, true)?
-            push_stmt(mut l.b, .Block(inner_), s.span)
+            push_stmt(mut l.b, .Block(inner_), braces)
             let b = close_block(mut l.b, base)
             if update is .Some(u) { lower_stmt(mut l, l.a.stmts[u.ix.to_u64()], true)? }
             let c = close_block(mut l.b, base)

@@ -1,0 +1,23 @@
+/// `bnaga-parity txt OUT_DIR FILE...`: writes each shader's module and what validation found out as
+/// `NAME.txt`, for `naga-oracle txt` to compare.
+namespace bnaga_parity
+
+priv fn write_all_txt(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let done = 0u64
+    for i in 2..args.len() {
+        try { if write_txt(args[i], std.path.join(args[1], file_name(args[i])))? { done += 1 } } catch {
+            std.sys.IoError { .. } => std.sys.Stdio.eprintln("${args[i]}: cannot be read or written")
+            std.Malformed { .. } => std.sys.Stdio.eprintln("${args[i]}: not UTF-8")
+        }
+    }
+    if done == 0 { 1 } else { 0 }
+}
+
+/// False for a shader the front end refuses.
+priv fn write_txt(path: str, out: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let src = std.sys.Fs.read_text(path)?
+    let m = try { bnaga.lower(bnaga.wgsl.parse(src, bnaga.wgsl.Options {})?)? } catch { bnaga.wgsl.Error { .. } => return false }
+    let info: Option<bnaga.ModuleInfo> = try { .Some(bnaga.validate(m, bnaga.ValidationOptions { capabilities: bnaga.CAP_ALL })?) } catch { bnaga.ValidationError { .. } => .None }
+    std.sys.write_text("$out.txt", bnaga.txt.write(m, info))?
+    true
+}

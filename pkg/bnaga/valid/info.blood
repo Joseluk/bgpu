@@ -171,12 +171,14 @@ pub struct FunctionInfo {
     pub requirements: u8 = 0
     pub may_kill: bool = false
     pub sampling_set: Vec<SamplingKey> = []
+    pub sampling_order: HashOrder = HashOrder {}
     /// `USE_*` bits, by global variable.
     pub global_uses: Vec<u8>
     pub exprs: Vec<ExprInfo> = []
     /// The type of each expression.
     pub types: Vec<Resolution> = []
     pub sampling: Vec<ParamSampling> = []
+    pub param_order: HashOrder = HashOrder {}
     pub dual_source_blending: bool = false
     pub filter: Option<u32> = .None
     /// How many statements and expressions there would be with every call inlined.

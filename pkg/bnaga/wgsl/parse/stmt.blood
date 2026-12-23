@@ -92,7 +92,10 @@ priv fn keyword_statement(mut p: Parser, t: Token, level: u32) -> StmtId fails {
             p.pos += 1
             let start = last_end(p)
             let condition = expression(mut p)?
-            .While { condition, head: span_from(p, start), body: block(mut p, level)? }
+            let head = while_head(p, start)
+            let open = peek(p).start
+            let body = block(mut p, level)?
+            .While { condition, head, body, block: span_from(p, open) }
         }
         k if k == KW_FOR => {
             p.pos += 1
@@ -255,9 +258,18 @@ priv fn for_statement(mut p: Parser, level: u32) -> StmtKind fails { Error } {
         update = .Some(update_statement(mut p, FOR_UPDATE)?)
         let _ = expect(mut p, ')')?
     }
+    let open = peek(p).start
     let body = block(mut p, level)?
     close_scope(mut p)
-    .For { init, condition, head, update, body }
+    .For { init, condition, head, update, body, block: span_from(p, open) }
+}
+
+/// The span of the condition of a `while`, which began at `start`. After a name or a literal naga's also
+/// takes in the blanks and comments that follow, and after `)`, `]` or a member's name it does not.
+priv fn while_head(p: Parser, start: u32) -> bnaga.Span {
+    let last = p.toks[p.pos - 1]
+    let open = last.kind is .Number || last.kind is .Word && !is_plain(p.toks[p.pos - 2], '.')
+    bnaga.Span { start, end: if open { peek(p).start } else { last_end(p) } }
 }
 
 /// A local declaration, a call or an update, without the `;` after it.

@@ -28,6 +28,8 @@
 /// `bnaga-parity dot OUT_DIR FILE...` writes their graphs: see [[write_all_dot]].
 ///
 /// `bnaga-parity docs OUT_DIR FILE...` parses with doc comments: see [[write_all_docs]].
+///
+/// `bnaga-parity txt OUT_DIR FILE...` writes modules as Rust's `{:#?}` does: see [[write_all_txt]].
 namespace bnaga_parity
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
@@ -46,6 +48,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         "handles" => write_all_handles(args)
         "dot" => write_all_dot(args)
         "docs" => write_all_docs(args)
+        "txt" => write_all_txt(args)
         _ => {
             std.sys.Stdio.eprintln("""
 usage: bnaga-parity ir|syntax OUT_DIR FILE...
@@ -57,6 +60,7 @@ usage: bnaga-parity ir|syntax OUT_DIR FILE...
        bnaga-parity handles OUT_DIR MUTANTS FILE...
        bnaga-parity dot OUT_DIR FILE...
        bnaga-parity docs OUT_DIR FILE...
+       bnaga-parity txt OUT_DIR FILE...
 """)
             2
         }

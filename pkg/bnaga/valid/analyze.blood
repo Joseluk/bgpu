@@ -70,18 +70,6 @@ priv fn resource_of(e: Exprs, id: ExprId) -> GlobalOrArgument fails { Validation
     .Global(g)
 }
 
-priv fn add_sampling(mut i: FunctionInfo, image: GlobalOrArgument, sampler: GlobalOrArgument) {
-    if image is .Global(t) && sampler is .Global(s) {
-        let key = SamplingKey { image: t, sampler: s }
-        for k in i.sampling_set { if k == key { return } }
-        i.sampling_set.push(key)
-        return
-    }
-    let one = ParamSampling { image, sampler }
-    for k in i.sampling { if k == one { return } }
-    i.sampling.push(one)
-}
-
 /// Adds expression `id` of `f`, whose operands have been added.
 priv fn analyze_expr(mut i: FunctionInfo, c: Checker, m: Module, f: Function, id: ExprId) fails { ValidationError } {
     let x = f.exprs.get(id)
@@ -374,8 +362,10 @@ priv fn analyze_call(mut i: FunctionInfo, c: Checker, f: Function, callee: FnId,
     for k in 0..arguments.len { let _ = read(mut i, body_arg(f.body, arguments, k)) }
     let other = c.info.functions[callee.ix.to_u64()]
     i.inlined_size = i.inlined_size.saturating_add(other.inlined_size)
-    for k in other.sampling_set { add_sampling(mut i, .Global(k.image), .Global(k.sampler)) }
-    for s in other.sampling {
+    add_samplings_of(mut i, other)
+    for slot in other.param_order.slots {
+        if slot == 0 { continue }
+        let s = other.sampling[(slot - 1).to_u64()]
         let image = s.image
         let sampler = s.sampler
         if image is .Argument(k) {
