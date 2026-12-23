@@ -21,8 +21,14 @@ pub struct DeviceDescriptor {
 
 pub fn MemoryHints.default() -> MemoryHints { .Performance }
 
-/// Tracing is not ported, so there is only the value that turns it off.
-@derive(Copy, Eq, Show) pub enum Trace { Off }
+/// Whether to write down all that a device is asked for, so that `bgpu-player`, or wgpu's player, can ask for it again.
+@derive(Eq, Show) pub enum Trace {
+    Off,
+    /// Writes `trace.ron`, and a file for the data of each write and each shader, in this folder, which has to be there.
+    Directory(str),
+    /// Keeps all of it. The device gives it when it is asked.
+    Memory,
+}
 pub fn Trace.default() -> Trace { .Off }
 
 /// Whether experimental features may be requested. Turning them on is a promise that the caller accepts
