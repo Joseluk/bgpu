@@ -226,7 +226,7 @@ priv fn should_keep_adapter(a: bgpu_d3d12.IDXGIAdapter1) -> bool needs { bgpu_ha
     !(d.vendor_id == 5140 && !is_software(d.flags) && bgpu_d3d12.wide_text(d.description).contains("Microsoft Basic Render Driver"))
 }
 
-fn Instance.enumerate_adapters(i: Instance) -> Vec<bgpu_hal.ExposedAdapter> needs { bgpu_hal.Gpu, std.Log } {
+fn Instance.enumerate_adapters(i: Instance, luid: Option<u64>) -> Vec<bgpu_hal.ExposedAdapter> needs { bgpu_hal.Gpu, std.Log } {
     let out: Vec<bgpu_hal.ExposedAdapter> = []
     let n: u32 = 0
     loop {
@@ -240,7 +240,7 @@ fn Instance.enumerate_adapters(i: Instance) -> Vec<bgpu_hal.ExposedAdapter> need
             }
         }
         n += 1
-        if should_keep_adapter(adapter1) {
+        if should_keep_adapter(adapter1) && i.has_luid(adapter1, luid) {
             let adapter: bgpu_d3d12.IDXGIAdapter3 = adapter1.cast() ?? bgpu_d3d12.IDXGIAdapter3 {}
             if !adapter.is_null() {
                 i.own(adapter.raw)
@@ -250,6 +250,16 @@ fn Instance.enumerate_adapters(i: Instance) -> Vec<bgpu_hal.ExposedAdapter> need
         release(adapter1.raw)
     }
     out
+}
+
+/// Whether it is the adapter that is asked for, if one is.
+priv fn Instance.has_luid(i: Instance, a: bgpu_d3d12.IDXGIAdapter1, wanted: Option<u64>) -> bool needs { bgpu_hal.Gpu, std.Log } {
+    let .Some(luid) = wanted else { return true }
+    try { (a.get_desc1()?).adapter_luid.bits() == luid } catch { e => {
+        let why = i.libraries.explain(e.result)
+        std.Log.error("GetDesc failed for dxgi adapter: $why")
+        false
+    } }
 }
 
 /// Keeps a reference until the instance closes.
