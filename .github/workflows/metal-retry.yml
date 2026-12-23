@@ -1,0 +1,28 @@
+name: Retry Metal
+
+# GitHub cancels a job if no machine with macOS is free for a quarter of an hour. This asks for one again.
+on:
+  workflow_run:
+    workflows: [Metal]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    if: github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 6
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Run it again if it never began and nothing newer was pushed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          steps=$(gh api "repos/$GH_REPO/actions/runs/$RUN/jobs" --jq '[.jobs[].steps | length] | add // 0')
+          newest=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
+          echo "$steps steps, $SHA of $newest"
+          if [ "$steps" = 0 ] && [ "$SHA" = "$newest" ]; then gh run rerun "$RUN" --failed; fi

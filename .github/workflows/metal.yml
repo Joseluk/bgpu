@@ -3,7 +3,9 @@ name: Metal
 on:
   push:
     branches: [main]
+    paths: [pkg/**, tools/hal-metal.sh, tools/hal-oracle/**, tools/mtl-gen/**, tools/install-blood.sh, .github/workflows/metal.yml]
   pull_request:
+    paths: [pkg/**, tools/hal-metal.sh, tools/hal-oracle/**, tools/mtl-gen/**, tools/install-blood.sh, .github/workflows/metal.yml]
 
 permissions:
   contents: read
