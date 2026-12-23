@@ -71,13 +71,19 @@ calls() {
         --config "patch.\"https://github.com/gfx-rs/wgpu\".wgpu-hal.path=\"$noop/wgpu-hal\"" \
         --config "patch.\"https://github.com/gfx-rs/wgpu\".wgpu-types.path=\"$noop/wgpu-types\"" -- "$@"
 }
-calls make pipelines "$out/made" 1 100
-for from in tools/core-oracle/calls "$out/made"; do
-    rm -rf "$out/calls"
-    mkdir -p "$out/calls"
-    calls run "$from" "$out/calls"
-    "$out/core-parity" calls "$from" "$out/calls"
-    calls compare "$from" "$out/calls"
+for what in fixed core resources pipelines; do
+    from=tools/core-oracle/calls
+    run=run
+    if [ $what != fixed ]; then
+        # Some of these make wgpu panic, which run-made leaves out.
+        from=$out/made/$what
+        run=run-made
+        calls make $what "$from" 1 100
+    fi
+    mkdir -p "$out/calls/$what"
+    calls $run "$from" "$out/calls/$what"
+    "$out/core-parity" calls "$from" "$out/calls/$what"
+    calls compare "$from" "$out/calls/$what"
 done
 
 fi
