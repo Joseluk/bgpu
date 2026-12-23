@@ -104,7 +104,7 @@ fn private(i: usize, text: &str) {
     println!("P {i} {joined}");
 }
 
-fn name(format: wgpu_types::TextureFormat) -> String {
+pub fn name(format: wgpu_types::TextureFormat) -> String {
     serde_json::to_string(&format)
         .unwrap()
         .trim_matches('"')

@@ -94,7 +94,7 @@ pub fn Adapter.surface_capabilities(a: Adapter, surface: Surface) -> Option<Surf
 }
 
 /// What the system says now of the display `surface` is on. `.None` if it says nothing.
-pub fn Adapter.surface_display_hdr_info(a: Adapter, surface: Surface) -> Option<bgpu_types.DisplayHdrInfo> needs { Gpu } {
+pub fn Adapter.surface_display_hdr_info(a: Adapter, surface: Surface) -> Option<bgpu_types.DisplayHdrInfo> needs { Gpu, std.Log } {
     match a {
         .Noop(_) => .None,
         .Vulkan(v) => v.surface_display_hdr_info(surface.vulkan[0]),

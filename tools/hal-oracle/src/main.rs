@@ -2,6 +2,7 @@
 //!
 //! - `adapters`: all that each Vulkan adapter reports.
 //! - `triangle FILE`, `scene FILE`, `halmark FILE`: the pixels they draw.
+//! - `surface`: what a window's surfaces report, on Windows.
 //! - `record`: how long 100,000 draws take to record.
 
 mod adapters;
@@ -9,6 +10,8 @@ mod draw;
 mod formats;
 mod halmark;
 mod setup;
+#[cfg(windows)]
+mod surface;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -25,6 +28,8 @@ fn main() {
             std::fs::write(file, pixels).unwrap();
             println!("halmark: {frame} us a frame");
         }
+        #[cfg(windows)]
+        ["surface"] => surface::print(),
         ["record"] => {
             let plain = halmark::record(100_000, 200, false);
             let bound = halmark::record(100_000, 200, true);
@@ -34,7 +39,7 @@ fn main() {
         }
         _ => {
             eprintln!(
-                "usage: hal-oracle adapters | triangle FILE | scene FILE | halmark FILE | record"
+                "usage: hal-oracle adapters | triangle FILE | scene FILE | halmark FILE | surface | record"
             );
             std::process::exit(2);
         }

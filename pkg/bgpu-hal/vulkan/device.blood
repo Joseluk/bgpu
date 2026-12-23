@@ -8,6 +8,10 @@ linear struct Device {
     instance: InstanceShared
     physical: bgpu_vk.PhysicalDevice
     extensions: Vec<str>
+    /// Tables of extensions for what other APIs made. Only zeros without them.
+    external_memory_win32: bgpu_vk.KhrExternalMemoryWin32Device
+    external_semaphore_win32: bgpu_vk.KhrExternalSemaphoreWin32Device
+    external_memory_fd: bgpu_vk.KhrExternalMemoryFdDevice
     /// A bit for each type of memory that may be used.
     valid_memory_types: u32
     naga_options: bnaga.spv.Options
@@ -31,6 +35,16 @@ fn Device.close(move d: Device) needs { bgpu_hal.Gpu } {
     let _ = std.sync.Mutex.into_inner(move pipeline_layouts)
     ShaderTable.close(std.sync.Mutex.into_inner(move shaders))
     Refs.release(move refs, c)
+}
+
+/// The Direct3D 12 on the same GPU, made for the first surface that needs it.
+fn Device.interop(d: Device, r: bgpu_hal.dxgi.Runtime) -> bgpu_hal.dxgi.Interop needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.SurfaceError } {
+    std.sync.Shared.with_mutex(d.refs.sync, |mut s: Sync| -> bgpu_hal.dxgi.Interop {
+        if s.interop is .Some(i) { return i }
+        let made = r.create_interop(d.c.private_caps.device_luid)?
+        s.interop = .Some(made)
+        made
+    })
 }
 
 /// Set in the number of an allocation that came from the memory for what is soon gone.

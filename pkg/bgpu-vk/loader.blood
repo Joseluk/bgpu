@@ -67,6 +67,22 @@ priv fn library_symbol(library: u64, name: std.ffi.CStr) -> u64 needs { Library 
     }
 }
 
+/// Another library of the system, for what goes with Vulkan there.
+@derive(Copy) pub struct SystemLibrary { priv handle: u64 }
+
+/// `.None` if there is none of this name.
+pub fn SystemLibrary.open(name: str) -> Option<SystemLibrary> needs { Library } {
+    let path = std.bytes.Bytes.new()
+    path.push_str(name)
+    path.push_byte(0)
+    let handle = open_library(path.view_of())
+    if handle == 0 { .None } else { .Some(SystemLibrary { handle }) }
+}
+
+/// The address of a function, or zero.
+pub fn SystemLibrary.symbol(l: SystemLibrary, name: std.ffi.CStr) -> u64 needs { Library } { library_symbol(l.handle, name) }
+pub fn SystemLibrary.close(l: SystemLibrary) needs { Library } { close_library(l.handle) }
+
 /// Loads the Vulkan library by the name it has on this system, and the functions that need no instance.
 pub fn Entry.load() -> Entry needs { Vk, Library } fails { LoadError } {
     if std.os.target() is std.os.Os.Windows {

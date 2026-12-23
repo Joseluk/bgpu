@@ -1,0 +1,81 @@
+/// Prints what each kind of surface of a window reports, in the words of tools/hal-oracle.
+namespace bgpu_hal_examples
+
+priv fn list(names: Vec<str>) -> str { "[${std.text.join(names, ", ")}]" }
+
+/// A number as Rust's `Debug` writes it.
+priv fn number(x: f32) -> str {
+    let shown = "$x"
+    if shown.contains(".") || shown.contains("e") { shown } else { "$shown.0" }
+}
+
+priv fn some(x: Option<f32>) -> str {
+    match x {
+        .Some(v) => "Some(${number(v)})"
+        .None => "None"
+    }
+}
+
+priv fn pair(x: Option<[f32; 2]>) -> str {
+    match x {
+        .Some(v) => "Some([${number(v[0])}, ${number(v[1])}])"
+        .None => "None"
+    }
+}
+
+priv fn capability_text(mut out: std.text.Builder, tag: str, caps: bgpu_hal.SurfaceCapabilities) {
+    for f in caps.formats { out.push_line("$tag format ${f.format.name()} ${f.color_spaces}") }
+    let modes: Vec<str> = [variant(m) for m in caps.present_modes]
+    out.push_line("$tag modes ${list(modes)}")
+    let alpha: Vec<str> = [variant(m) for m in caps.composite_alpha_modes]
+    out.push_line("$tag alpha ${list(alpha)}")
+    out.push_line("$tag latency ${caps.min_frame_latency}..=${caps.max_frame_latency}")
+    out.push_line("$tag usage ${caps.usage}")
+    let extent = match caps.current_extent {
+        .Some(e) => "Some((${e.width}, ${e.height}))"
+        .None => "None"
+    }
+    out.push_line("$tag extent $extent")
+}
+
+priv fn hdr_text(mut out: std.text.Builder, tag: str, hdr: bgpu_types.DisplayHdrInfo) {
+    if hdr.luminance is .Some(l) { out.push_line("$tag nits ${some(l.max_nits)} ${some(l.max_full_frame_nits)} ${some(l.min_nits)} ${some(l.sdr_white_nits)}") }
+    if hdr.chromaticity is .Some(c) { out.push_line("$tag colors ${pair(c.red)} ${pair(c.green)} ${pair(c.blue)} ${pair(c.white)}") }
+    if hdr.coarse is .Some(r) {
+        let high = match r.high_dynamic_range { .Some(x) => "Some($x)", .None => "None" }
+        let gamut = match r.gamut { .Some(x) => "Some(${variant(x)})", .None => "None" }
+        let bits = match hdr.bits_per_color { .Some(x) => "Some($x)", .None => "None" }
+        out.push_line("$tag range $high $gamut bits $bits")
+    }
+}
+
+pub fn print_surfaces() needs { bgpu_hal.Gpu, std.Log, std.sys.Stdio, User32, Unix } fails { Failed } {
+    let .Some(w) = Window.open(.Win32, 640, 480) else { fail .Surface("this is for Windows") }
+    defer w.close()
+    let (display, handle) = w.handles()
+    let out = std.text.Builder.new()
+    for kind in [bgpu_types.VulkanSwapchainKind.Native, bgpu_types.VulkanSwapchainKind.DxgiFromHwnd, bgpu_types.VulkanSwapchainKind.DxgiFromVisual] {
+        let options = bgpu_types.BackendOptions {}
+        options.vulkan.swapchain_kind = kind
+        let desc = bgpu_hal.InstanceDescriptor { name: "surfaces", flags: 0, memory_budget_thresholds: bgpu_types.MemoryBudgetThresholds {}, backend_options: options }
+        let instance = try { bgpu_hal.Instance.init(.Vulkan, desc)? } catch { bgpu_hal.InstanceError { message } => fail .Instance(message) }
+        let surface = try { instance.create_surface(display, handle)? } catch { bgpu_hal.InstanceError { message } => fail .Surface(message) }
+        let adapters = instance.enumerate_adapters(.None)
+        for i in 0..adapters.len() {
+            let tag = "${variant(kind)} $i"
+            match adapters[i].adapter.surface_capabilities(surface) {
+                .None => out.push_line("$tag none")
+                .Some(caps) => {
+                    capability_text(mut out, tag, caps)
+                    match adapters[i].adapter.surface_display_hdr_info(surface) {
+                        .Some(hdr) => hdr_text(mut out, tag, hdr)
+                        .None => out.push_line("$tag no hdr")
+                    }
+                }
+            }
+        }
+        bgpu_hal.Surface.close(move surface)
+        bgpu_hal.Instance.close(move instance)
+    }
+    try { std.sys.Stdio.write_out(out.finish())? } catch { _ => fail .Output }
+}

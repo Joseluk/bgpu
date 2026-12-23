@@ -9,7 +9,10 @@ priv const USAGE: str = "usage: bgpu-hal-examples COMMAND [--validate]
              draw off screen and write the pixels, to compare with tools/hal-oracle
   halmark FILE
              the same for 60 frames of 4096 bouncing bunnies
-  window     draw in a window for a second, resize it, and check what it showed
+  window [dxgi | visual]
+             draw in a window for a second, resize it, and check what it showed; on
+             Windows, through a swapchain of DXGI if asked
+  surface    print what each kind of surface of a window reports, on Windows
   record     measure how long 100,000 draws take to record"
 
 /// Where the shaders are, from the root of the repository. tools/hal-oracle uses the same ones.
@@ -43,33 +46,34 @@ priv fn run(command: str, file: str, validate: bool) -> u8 needs { bgpu_hal.Gpu,
     match command {
         "adapters" => print_adapters()?
         "compute" => {
-            let s = Session.open(.None, validate)?
+            let s = Session.open(validate, .Native)?
             defer Session.close(move s)
             let wrong = collatz(mut s)?
             say("compute: $wrong of 65536 wrong")
             if wrong != 0 { return 1 }
         }
         "triangle" => {
-            let s = Session.open(.None, validate)?
+            let s = Session.open(validate, .Native)?
             defer Session.close(move s)
             write(file, triangle(mut s, shader("triangle")?)?)?
         }
         "scene" => {
-            let s = Session.open(.None, validate)?
+            let s = Session.open(validate, .Native)?
             defer Session.close(move s)
             let (pixels, passed) = scene(mut s, shader("scene")?)?
             write(file, pixels)?
             say("scene: ${passed[0]} and ${passed[1]} samples passed")
         }
         "halmark" => {
-            let s = Session.open(.None, validate)?
+            let s = Session.open(validate, .Native)?
             defer Session.close(move s)
             let (pixels, frame) = halmark(mut s, shader("halmark")?, 4096, 60)?
             write(file, pixels)?
             say("halmark: ${frame / 1000} us a frame")
         }
         "window" => {
-            let s = Session.open(.None, validate)?
+            let through: bgpu_types.VulkanSwapchainKind = match file { "dxgi" => .DxgiFromHwnd, "visual" => .DxgiFromVisual, _ => .Native }
+            let s = Session.open(validate, through)?
             defer Session.close(move s)
             let adapter = s.adapter.clone()
             for kind in [WindowKind.Win32, WindowKind.Xlib, WindowKind.Xcb, WindowKind.Wayland] {
@@ -83,8 +87,9 @@ priv fn run(command: str, file: str, validate: bool) -> u8 needs { bgpu_hal.Gpu,
                 }
             }
         }
+        "surface" => print_surfaces()?
         "record" => {
-            let s = Session.open(.None, validate)?
+            let s = Session.open(validate, .Native)?
             defer Session.close(move s)
             let plain = record(mut s, shader("halmark")?, 100_000, 200, false)?
             let bound = record(mut s, shader("halmark")?, 100_000, 200, true)?

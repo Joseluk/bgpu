@@ -179,6 +179,7 @@ name = "hal-oracle"
 version = "0.0.0"
 dependencies = [
  "naga",
+ "raw-window-handle",
  "serde_json",
  "wgpu-hal",
  "wgpu-types",

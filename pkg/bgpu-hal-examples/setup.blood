@@ -47,16 +47,18 @@ pub linear struct Session {
     pub last: u64
 }
 
-/// Opens the first adapter with `features`, or with all it has. `validate` turns the validation layer on, if there is one.
-pub fn Session.open(features: Option<bgpu_types.Features>, validate: bool) -> Session needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+/// Opens the first adapter with all its features. `validate` turns the validation layer on, if there is one, and `kind`
+/// says what windows are presented through.
+pub fn Session.open(validate: bool, kind: bgpu_types.VulkanSwapchainKind) -> Session needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
     let options = bgpu_types.BackendOptions {}
+    options.vulkan.swapchain_kind = kind
     let flags = if validate { bgpu_types.InstanceFlags.VALIDATION | bgpu_types.InstanceFlags.DEBUG } else { 0u32 }
     let desc = bgpu_hal.InstanceDescriptor { name: "bgpu-hal-examples", flags, memory_budget_thresholds: bgpu_types.MemoryBudgetThresholds {}, backend_options: options }
     let instance = try { bgpu_hal.Instance.init(.Vulkan, desc)? } catch { bgpu_hal.InstanceError { message } => fail .Instance(message) }
     let adapters = instance.enumerate_adapters(.None)
     adapters.truncate(1)
     let .Some(first) = adapters.try_pop() else { fail .NoAdapter }
-    let opened = try { first.adapter.open(features ?? first.features, first.capabilities.limits, .MemoryUsage, 0)? } catch { e => fail .Device(e) }
+    let opened = try { first.adapter.open(first.features, first.capabilities.limits, .MemoryUsage, 0)? } catch { e => fail .Device(e) }
     let (d, queue) = bgpu_hal.OpenDevice.split(move opened)
     let encoder = try { d.create_command_encoder(.Some("example"))? } catch {
         e => {
