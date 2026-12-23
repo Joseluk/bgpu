@@ -84,6 +84,16 @@ mkdir -p "$out/wgsl"
 "$out/bnaga-parity" wgsl "$out/wgsl" "$shaders"/*.wgsl
 oracle wgsl-out "$shaders" "$out/wgsl"
 
+echo "Reading SPIR-V: the same IR and the same errors, for naga's modules, random ones and broken ones."
+mkdir -p "$out/spv-in"
+oracle spv-in-cases "$wgpu/naga/tests/in" "$out/spv-in"
+oracle spv-in-made "$out/spv-in/made.cases" 5000 1
+oracle spv-in-broken "$out/spv-in/tests.cases" "$out/spv-in/broken.cases" 100 1
+for cases in tests written made broken; do
+    "$out/bnaga-parity" spv-in "$out/spv-in/$cases.results" "$out/spv-in/$cases.cases"
+    oracle spv-in "$out/spv-in/$cases.cases" "$out/spv-in/$cases.results"
+done
+
 echo "Errors: bnaga refuses what naga does, in the same words, with every capability and with none."
 oracle cases "$wgpu/naga/tests/naga/wgsl_errors.rs" "$out/errors"
 "$out/bnaga" check "$out"/errors/*.wgsl 2> "$out/all.txt" || true

@@ -39,9 +39,9 @@ pub fn Exprs.describe(e: Exprs, id: ExprId) -> str {
             "Compose { ty: [${ty.ix}], components: [${std.text.join(items, ", ")}] }"
         }
         .Literal(l) => match l {
-            .F32(v) => "Literal(F32(${rust_float(v.to_f64())}))"
-            .F16(v) => "Literal(F16(${rust_float(half_to_f64(v))}))"
-            .F64(v) => "Literal(F64(${rust_float(v)}))"
+            .F32(v) => "Literal(F32(${bnaga.back.f32_debug(v)}))"
+            .F16(v) => "Literal(F16(${bnaga.back.f32_debug(half_to_f64(v).to_f32())}))"
+            .F64(v) => "Literal(F64(${bnaga.back.f64_debug(v)}))"
             _ => debug("${e.get(id)}")
         }
         x => debug("$x")
