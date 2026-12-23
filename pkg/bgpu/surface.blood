@@ -20,8 +20,12 @@ pub fn Surface.close(move s: Surface) needs { Gpu, std.Log } {
 /// For the parts of bgpu below.
 pub fn Surface.as_core(s: Surface) -> view bgpu_core.Surface from { s } { s.core }
 
-/// What an adapter can show there. The format it likes best comes first.
-pub fn Surface.get_capabilities(s: Surface, a: Adapter) -> bgpu_types.SurfaceCapabilities needs { Gpu, std.Log } { s.core.get_capabilities(a.core) }
+/// What an adapter can show there. The format it likes best comes first. If it can show nothing, there are no formats.
+pub fn Surface.get_capabilities(s: Surface, a: Adapter) -> bgpu_types.SurfaceCapabilities needs { Gpu, std.Log } {
+    try { s.core.get_capabilities(a.core)? } catch {
+        bgpu_core.GetSurfaceSupportError.NotSupportedByBackend(_) | bgpu_core.GetSurfaceSupportError.FailedToRetrieveSurfaceCapabilitiesForAdapter => bgpu_types.SurfaceCapabilities.default()
+    }
+}
 /// What the system says now of the display that the surface is on.
 pub fn Surface.display_hdr_info(s: Surface, a: Adapter) -> bgpu_types.DisplayHdrInfo needs { Gpu, std.Log } { s.core.display_hdr_info(a.core) }
 

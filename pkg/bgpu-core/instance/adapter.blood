@@ -77,6 +77,7 @@ priv const FORMAT_FLAGS: [(u32, u32); 11] = [
 
 pub enum RequestDeviceError {
     Device(DeviceError),
+    TimestampNormalizerInitFailed(TimestampNormalizerInitError),
     LimitsExceeded { name: str, requested: u64, allowed: u64 },
     UnsupportedFeature(bgpu_types.Features),
     ExperimentalFeaturesNotEnabled(bgpu_types.Features),
@@ -86,6 +87,7 @@ pub enum RequestDeviceError {
 pub fn RequestDeviceError.text(e: RequestDeviceError) -> str {
     match e {
         .Device(d) => d.text(),
+        .TimestampNormalizerInitFailed(_) => "Failed to initialize Timestamp Normalizer",
         .LimitsExceeded { name, requested, allowed } => "Limit '$name' value $requested is better than allowed $allowed",
         .UnsupportedFeature(f) => {
             let names = f.text()
@@ -96,6 +98,23 @@ pub fn RequestDeviceError.text(e: RequestDeviceError) -> str {
             "Some experimental features, $names, were requested, but experimental features are not enabled"
         }
         .AdapterConsumed => "The adapter has already been consumed.",
+    }
+}
+
+/// Why what turns timestamps into nanoseconds could not be made.
+pub enum TimestampNormalizerInitError {
+    BindGroupLayout(DeviceError),
+    CreateShaderModule(CreateShaderModuleError),
+    PipelineLayout(DeviceError),
+    ComputePipeline(CreatePipelineError),
+}
+
+pub fn TimestampNormalizerInitError.text(e: TimestampNormalizerInitError) -> str {
+    match e {
+        .BindGroupLayout(_) => "Failed to initialize bind group layout",
+        .CreateShaderModule(_) => "Failed to create shader module",
+        .PipelineLayout(_) => "Failed to create pipeline layout",
+        .ComputePipeline(_) => "Failed to create compute pipeline",
     }
 }
 
@@ -132,7 +151,7 @@ fn Adapter.device_of(a: Adapter, move open: bgpu_hal.OpenDevice, desc: bgpu_type
         ordered_buffer_uses: a.exposed.adapter.get_ordered_buffer_usages(),
         ordered_texture_uses: a.exposed.adapter.get_ordered_texture_usages(),
     }
-    let device = try { open_device(move open, move facts, a.instance)? } catch { e => fail RequestDeviceError.Device(move e) }
+    let device = open_device(move open, move facts, a.instance)?
     a.consumed.store(true, .SeqCst)
     device
 }

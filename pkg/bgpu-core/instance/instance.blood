@@ -133,7 +133,7 @@ fn InstanceState.find_adapters(s: InstanceState, request: AdapterRequest, surfac
         for a in move exposed {
             if request.force_fallback_adapter && a.info.device_type != bgpu_types.DeviceType.Cpu { continue }
             kept += 1
-            if surface is .Some(x) && x.capabilities(a.adapter) is .None {
+            if surface is .Some(x) && !x.is_supported(a.adapter) {
                 no_surface = no_surface | bit
                 continue
             }
