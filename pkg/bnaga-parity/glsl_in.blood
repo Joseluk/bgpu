@@ -1,0 +1,62 @@
+/// `bnaga-parity glsl-in OUT_DIR LIST`: what bnaga's GLSL front end makes of each shader of LIST,
+/// for `naga-oracle glsl-in` to compare.
+///
+/// A line of LIST is `ID<TAB>STAGE<TAB>PATH`, then a `<TAB>NAME=VALUE` per macro. Writes `ID.ir`, the
+/// packed module, or `ID.err`, one `START..END MESSAGE` line per error.
+namespace bnaga_parity
+
+priv fn write_all_glsl_in(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if args.len() != 3 {
+        std.sys.Stdio.eprintln("usage: bnaga-parity glsl-in OUT_DIR LIST")
+        return 2
+    }
+    let done = 0u64
+    try {
+        let list = std.sys.Fs.read_text(args[2])?
+        for line in list.lines() {
+            if line.len() == 0 { continue }
+            write_glsl_in(line, args[1])?
+            done += 1
+        }
+    } catch {
+        std.sys.IoError { .. } => std.sys.Stdio.eprintln("a file cannot be read or written")
+        std.Malformed { .. } => std.sys.Stdio.eprintln("a file is not UTF-8")
+    }
+    if done == 0 { 1 } else { 0 }
+}
+
+priv fn write_glsl_in(line: str, out: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let fields: Vec<str> = []
+    for f in line.split("\t") { fields.push(f.clone()) }
+    if fields.len() < 3 { return }
+    let stage: bnaga.ShaderStage = match fields[1] {
+        "vert" => .Vertex
+        "frag" => .Fragment
+        _ => .Compute
+    }
+    let defines: Vec<(str, str)> = []
+    for i in 3..fields.len() {
+        let parts: Vec<str> = []
+        for part in fields[i].split("=") { parts.push(part.clone()) }
+        if parts.len() == 0 { continue }
+        let name = parts[0].clone()
+        let skip = std.num.min(name.len() + 1, fields[i].len())
+        let value: view str = fields[i][skip..]
+        defines.push((name, value.to_owned()))
+    }
+    let to = std.path.join(out, fields[0])
+    let src = std.sys.Fs.read_text(fields[2])?
+    let module = try { bnaga.glsl_in.parse(src, bnaga.glsl_in.Options { stage, defines })? } catch {
+        e => return std.sys.write_text("$to.err", error_lines(e))?
+    }
+    std.sys.Fs.write("$to.ir", bnaga.pack_module(module))?
+}
+
+priv fn error_lines(e: bnaga.glsl_in.ParseErrors) -> str {
+    let text = ""
+    for x in e.errors {
+        let message = x.message.replace("\n", "\\n")
+        text.push("${x.meta.start}..${x.meta.end} $message\n")
+    }
+    text
+}

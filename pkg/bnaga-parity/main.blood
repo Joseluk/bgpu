@@ -36,6 +36,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         "wgsl" => write_all_wgsl(args)
         "glsl" | "glsl-variants" => write_all_glsl(args)
         "spv-in" => read_cases(args)
+        "glsl-in" => write_all_glsl_in(args)
         _ => {
             std.sys.Stdio.eprintln("""
 usage: bnaga-parity ir|syntax OUT_DIR FILE...
@@ -43,6 +44,7 @@ usage: bnaga-parity ir|syntax OUT_DIR FILE...
        bnaga-parity msl|msl-variants|glsl|glsl-variants DIR FILE...
        bnaga-parity wgsl OUT_DIR FILE...
        bnaga-parity spv-in RESULTS CASES
+       bnaga-parity glsl-in OUT_DIR LIST
 """)
             2
         }

@@ -16,6 +16,10 @@
 //! `naga-oracle spv SHADERS WRITTEN`: requires the SPIR-V bnaga wrote for each `.wgsl`, in WRITTEN, to
 //! be naga's.
 //!
+//! `naga-oracle glsl-cases NAGA DIR MUTANTS`: writes shaders for the GLSL front end, and `DIR/list.txt`,
+//! which `bnaga-parity glsl-in DIR/out DIR/list.txt` reads; `naga-oracle glsl-in DIR/list.txt DIR/out`
+//! then requires what bnaga made of each to be what naga does: see `glsl_in.rs`.
+//!
 //! `naga-oracle wgsl-out SHADERS WRITTEN`: requires the WGSL bnaga wrote for each `.wgsl`, in WRITTEN,
 //! to be naga's.
 //!
@@ -46,6 +50,8 @@ mod errors;
 mod hlsl;
 mod msl;
 mod glsl;
+mod glsl_cases;
+mod glsl_in;
 mod options;
 mod pack;
 mod spv;
@@ -70,6 +76,10 @@ fn main() -> ExitCode {
         ["modules", originals, packed] => modules(Path::new(originals), Path::new(packed)),
         ["info", originals, packed] => info(Path::new(originals), Path::new(packed)),
         ["specialized", originals, packed] => specialized(Path::new(originals), Path::new(packed)),
+        ["glsl-cases", naga, dir, mutants] => {
+            glsl_cases::write(Path::new(naga), Path::new(dir), mutants.parse().expect("a number of mutants"))
+        }
+        ["glsl-in", list, out] => glsl_in::compare(Path::new(list), Path::new(out)),
         ["spv", shaders, written] => spv::compare(Path::new(shaders), Path::new(written)),
         ["wgsl-out", shaders, written] => wgsl_out::compare(Path::new(shaders), Path::new(written)),
         ["glsl-options", shaders, dir] => glsl::write_options(Path::new(shaders), Path::new(dir)),
@@ -109,6 +119,8 @@ fn main() -> ExitCode {
        naga-oracle spv-in-broken CASES OUT ROUNDS SEED
        naga-oracle spv-in CASES RESULTS
        naga-oracle spv-tables FILE
+       naga-oracle glsl-cases NAGA DIR MUTANTS
+       naga-oracle glsl-in LIST OUT
        naga-oracle bench ROUNDS FILE...
        naga-oracle spv-in-bench ROUNDS CASES"
             );
