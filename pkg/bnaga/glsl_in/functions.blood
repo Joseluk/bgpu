@@ -412,6 +412,7 @@ priv fn finish_function(mut p: Front, move outer: Outer, name: str, ty: Option<b
     for t in parameters { types.push(type_inner(p, t)) }
     let function = close_context(mut p, move outer)
     function.name = .Some(name.clone())
+    function.span = meta
     let void = ty.is_none()
     if ty is .Some(result) { function.result = .Some(bnaga.FunctionResult { ty: result, binding: .None }) }
     if defined {
@@ -434,7 +435,11 @@ priv fn finish_function(mut p: Front, move outer: Outer, name: str, ty: Option<b
         p.functions[decl].overloads[k].defined = true
         p.functions[decl].overloads[k].info = info
         match p.functions[decl].overloads[k].kind {
-            .Call(handle) => p.s.b.m.functions[handle.ix.to_u64()] = function
+            .Call(handle) => {
+                // As with naga's arenas, what takes a prototype's place keeps its span.
+                function.span = p.s.b.m.functions[handle.ix.to_u64()].span
+                p.s.b.m.functions[handle.ix.to_u64()] = function
+            }
             .Macro(_) => {
                 let handle = push_function(mut p, move function)
                 p.functions[decl].overloads[k].kind = .Call(handle)
