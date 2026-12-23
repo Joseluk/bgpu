@@ -3,7 +3,7 @@ namespace bnaga.wgsl
 
 priv fn module(mut p: Parser) fails { Error } {
     let docs: u32 = 0
-    while p.next_doc < p.docs.len() && p.docs[p.next_doc].before == 0 && p.docs[p.next_doc].module {
+    while p.next_doc < p.docs.len() && p.docs[p.next_doc].before == 0 && p.docs[p.next_doc].module && !p.docs[p.next_doc].cut {
         p.ast.docs.push(p.docs[p.next_doc].span)
         p.next_doc += 1
         docs += 1

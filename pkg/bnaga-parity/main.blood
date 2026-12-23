@@ -26,6 +26,8 @@
 /// `bnaga-parity handles OUT_DIR MUTANTS FILE...` writes modules with a broken id: see [[write_all_handles]].
 ///
 /// `bnaga-parity dot OUT_DIR FILE...` writes their graphs: see [[write_all_dot]].
+///
+/// `bnaga-parity docs OUT_DIR FILE...` parses with doc comments: see [[write_all_docs]].
 namespace bnaga_parity
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
@@ -43,6 +45,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         "glsl-in" => write_all_glsl_in(args)
         "handles" => write_all_handles(args)
         "dot" => write_all_dot(args)
+        "docs" => write_all_docs(args)
         _ => {
             std.sys.Stdio.eprintln("""
 usage: bnaga-parity ir|syntax OUT_DIR FILE...
@@ -53,6 +56,7 @@ usage: bnaga-parity ir|syntax OUT_DIR FILE...
        bnaga-parity glsl-in OUT_DIR LIST
        bnaga-parity handles OUT_DIR MUTANTS FILE...
        bnaga-parity dot OUT_DIR FILE...
+       bnaga-parity docs OUT_DIR FILE...
 """)
             2
         }

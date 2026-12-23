@@ -220,9 +220,12 @@ priv fn lex_comment(b: [u8], at: u64, docs: bool, mut out: Tokens) -> u64 {
     }
     if !docs { return end }
     let mark = byte_at(b, at + 2)
-    if mark == '!' || mark == b[at + 1] {
+    let before = out.toks.len().to_u32()
+    if mark != '!' && mark != b[at + 1] {
+        out.commented = before
+    } else {
         let span = bnaga.Span { start: at.to_u32(), end: end.to_u32() }
-        out.docs.push(Doc { span, module: mark == '!', before: out.toks.len().to_u32() })
+        out.docs.push(Doc { span, module: mark == '!', before, cut: out.commented == before })
     }
     end
 }

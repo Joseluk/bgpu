@@ -36,8 +36,7 @@ pub fn pack_module(m: Module) -> Vec<u8> {
     for e in m.entry_points { pack_entry_point(e, mut out) }
     bind.Pack.pack(m.filters, mut out.items)
     bind.Pack.pack(m.filter, mut out.items)
-    // Doc comments: none yet.
-    out.push(0)
+    bind.Pack.pack(m.doc_comments, mut out.items)
     out
 }
 

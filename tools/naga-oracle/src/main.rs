@@ -22,6 +22,8 @@
 //!
 //! `naga-oracle handles DIR`: see `handles.rs`.
 //!
+//! `naga-oracle docs-cases NAGA DIR COUNT` and `naga-oracle docs DIR WRITTEN`: see `docs.rs`.
+//!
 //! `naga-oracle dot SHADERS WRITTEN`: see `dot.rs`.
 //!
 //! `naga-oracle wgsl-out SHADERS WRITTEN`: requires the WGSL bnaga wrote for each `.wgsl`, in WRITTEN,
@@ -50,6 +52,7 @@
 //! implementation of WebGPU has.
 
 mod bench;
+mod docs;
 mod dot;
 mod errors;
 mod hlsl;
@@ -86,6 +89,8 @@ fn main() -> ExitCode {
             glsl_cases::write(Path::new(naga), Path::new(dir), mutants.parse().expect("a number of mutants"))
         }
         ["glsl-in", list, out] => glsl_in::compare(Path::new(list), Path::new(out)),
+        ["docs-cases", naga, dir, count] => docs::cases(Path::new(naga), Path::new(dir), count.parse().expect("a number of copies")),
+        ["docs", dir, written] => docs::compare(Path::new(dir), Path::new(written)),
         ["handles", dir] => handles::compare(Path::new(dir)),
         ["dot", shaders, written] => dot::compare(Path::new(shaders), Path::new(written)),
         ["spv", shaders, written] => spv::compare(Path::new(shaders), Path::new(written)),
@@ -130,6 +135,8 @@ fn main() -> ExitCode {
        naga-oracle glsl-cases NAGA DIR MUTANTS
        naga-oracle glsl-in LIST OUT
        naga-oracle handles DIR
+       naga-oracle docs-cases NAGA DIR COUNT
+       naga-oracle docs DIR WRITTEN
        naga-oracle dot SHADERS WRITTEN
        naga-oracle bench ROUNDS FILE...
        naga-oracle spv-in-bench ROUNDS CASES"

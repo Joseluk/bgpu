@@ -54,6 +54,8 @@ pub struct Doc {
     pub module: bool
     /// The token it comes before.
     pub before: u32
+    /// An ordinary comment stands between it and the token before: naga looks no further.
+    pub cut: bool
 }
 
 /// A lexed module. `toks` always ends in one `End`.
@@ -61,6 +63,9 @@ pub struct Tokens {
     pub toks: Vec<Token>
     pub numbers: Vec<Number>
     pub symbols: Symbols
+    /// The token before which an ordinary comment was last seen, when doc comments are kept: naga looks
+    /// for them only up to the first one.
+    pub commented: u32 = 0xFFFF_FFFF
     pub docs: Vec<Doc>
 }
 

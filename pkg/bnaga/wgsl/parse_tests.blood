@@ -184,3 +184,8 @@ test "an extension needs one of its capabilities" {
     assert refused_with(src, half) == "1:13: the `wgpu_binding_array` extension is not supported in the current environment"
     assert refused_with(src, Options { capabilities: bnaga.CAP_SHADER_FLOAT16 | bnaga.CAP_STORAGE_BUFFER_BINDING_ARRAY }) == "accepted"
 }
+
+test "doc comments count only up to the first ordinary comment or module comment" {
+    let a = parse("/// kept\n// plain\n/// dropped\nconst a = 1;\n/// kept\n//! dropped\n/// dropped\nconst b = 2;", Options { docs: true })?
+    assert a.decls[0].docs.len == 1 && a.decls[1].docs.len == 1
+}

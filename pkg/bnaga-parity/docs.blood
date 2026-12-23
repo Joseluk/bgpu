@@ -1,0 +1,32 @@
+/// `bnaga-parity docs OUT_DIR FILE...`: parses each file with its doc comments kept, and writes
+/// `NAME.ir`, the packed module, or `NAME.err`, the error, for `naga-oracle docs` to compare.
+namespace bnaga_parity
+
+priv fn write_all_docs(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let done = 0u64
+    for i in 2..args.len() {
+        try {
+            write_docs(args[i], file_name(args[i]), args[1])?
+            done += 1
+        } catch {
+            std.sys.IoError { .. } => std.sys.Stdio.eprintln("${args[i]}: cannot be read or written")
+            std.Malformed { .. } => std.sys.Stdio.eprintln("${args[i]}: not UTF-8")
+        }
+    }
+    if done == 0 { 1 } else { 0 }
+}
+
+priv fn write_docs(path: str, name: str, dir: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let src = std.sys.Fs.read_text(path)?
+    let out = std.path.join(dir, name)
+    let said = ""
+    let module: Option<bnaga.Module> = try {
+        .Some(bnaga.lower(bnaga.wgsl.parse(src, bnaga.wgsl.Options { docs: true, capabilities: bnaga.CAP_ALL })?)?)
+    } catch {
+        e => {
+            said = e.render(src, name)
+            .None
+        }
+    }
+    if module is .Some(m) { std.sys.Fs.write("$out.ir", bnaga.pack_module(m))? } else { std.sys.write_text("$out.err", said)? }
+}

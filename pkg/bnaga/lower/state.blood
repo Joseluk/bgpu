@@ -57,6 +57,9 @@ priv fn lower_all(move a: bnaga.wgsl.Ast) -> Module fails { bnaga.wgsl.Error } {
     let names = a.locals.len()
     let l = Lower { a, decls: Vec.filled(words, .Nothing), locals: Vec.filled(names, .None) }
     lower_filters(mut l)
+    if l.a.module_docs.len > 0 {
+        l.b.m.doc_comments = .Some(DocComments { module: doc_lines(l, l.a.module_docs) })
+    }
     for i in order { lower_decl(mut l, l.a.decls[i])? }
     l.b.m
 }

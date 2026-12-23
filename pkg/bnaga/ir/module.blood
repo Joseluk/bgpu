@@ -276,6 +276,39 @@ pub struct DiagnosticFilter {
     pub parent: Option<u32>
 }
 
+/// The doc comments of one item, as they are written.
+@derive(bind.Pack)
+pub struct TypeDoc { pub ty: TypeId, pub lines: Vec<str> }
+
+@derive(bind.Pack)
+pub struct MemberDoc { pub ty: TypeId, pub index: u64, pub lines: Vec<str> }
+
+@derive(bind.Pack)
+pub struct EntryPointDoc { pub index: u64, pub lines: Vec<str> }
+
+@derive(bind.Pack)
+pub struct FunctionDoc { pub function: FnId, pub lines: Vec<str> }
+
+@derive(bind.Pack)
+pub struct ConstantDoc { pub constant: ConstId, pub lines: Vec<str> }
+
+@derive(bind.Pack)
+pub struct GlobalDoc { pub global: GlobalId, pub lines: Vec<str> }
+
+/// What [[bnaga.wgsl.Options]]`.docs` keeps. naga holds each list but the last as a map in insertion order,
+/// so no item is listed twice.
+@derive(bind.Pack)
+pub struct DocComments {
+    pub types: Vec<TypeDoc> = []
+    pub struct_members: Vec<MemberDoc> = []
+    pub entry_points: Vec<EntryPointDoc> = []
+    pub functions: Vec<FunctionDoc> = []
+    pub constants: Vec<ConstantDoc> = []
+    pub global_variables: Vec<GlobalDoc> = []
+    /// Those at the top of the module.
+    pub module: Vec<str> = []
+}
+
 pub struct Module {
     pub types: Types = Types {}
     pub special: SpecialTypes = SpecialTypes {}
@@ -287,4 +320,6 @@ pub struct Module {
     pub entry_points: Vec<EntryPoint> = []
     pub filters: Vec<DiagnosticFilter> = []
     pub filter: Option<u32> = .None
+    /// `None` unless they were asked for and there are some.
+    pub doc_comments: Option<DocComments> = .None
 }

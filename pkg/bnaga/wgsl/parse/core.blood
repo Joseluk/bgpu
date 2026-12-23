@@ -144,7 +144,9 @@ priv fn unexpected(p: Parser, t: Token, expected: str) -> Error {
     if t.kind is .UnterminatedComment {
         return error_at(t.span(), "unterminated block comment", "must be closed with `*/`")
     }
-    error_at(t.span(), "expected $expected, found ${quoted(p.ast.text(t.span()))}", "expected $expected")
+    // A string's token is what its quotes hold; the error is about all of it.
+    let span = if t.kind is .String { bnaga.Span { start: t.start - 1, end: t.end + 1 } } else { t.span() }
+    error_at(span, "expected $expected, found ${quoted(p.ast.text(span))}", "expected $expected")
 }
 
 /// `problem: ` and the source text at `s`.
@@ -188,12 +190,16 @@ priv fn commit(mut p: Parser, base: u64) -> bnaga.Run {
     run
 }
 
-/// Takes the doc comments right before the next token.
+/// Takes the doc comments right before the next token. One of the module's ends them, as it does in naga.
 priv fn take_docs(mut p: Parser) -> bnaga.Run {
     let start = p.ast.docs.len()
+    let ended = false
     while p.next_doc < p.docs.len() && p.docs[p.next_doc].before <= p.pos {
         let d = p.docs[p.next_doc]
-        if d.before == p.pos && !d.module { p.ast.docs.push(d.span) }
+        if d.before == p.pos {
+            ended = ended || d.module || d.cut
+            if !ended { p.ast.docs.push(d.span) }
+        }
         p.next_doc += 1
     }
     bnaga.Run { start: start.to_u32(), len: (p.ast.docs.len() - start).to_u32() }

@@ -4,7 +4,19 @@ namespace bnaga
 priv fn lower_decl(mut l: Lower, d: bnaga.wgsl.Decl) fails { bnaga.wgsl.Error } {
     l.b.mode = .Global
     match d.kind {
-        .Fn(i) => lower_function(mut l, i.to_u64(), d.span)?
+        .Fn(i) => {
+            lower_function(mut l, i.to_u64(), d.span)?
+            if d.docs.len > 0 {
+                let lines = doc_lines(l, d.docs)
+                let docs = take_docs(mut l.b.m)
+                if l.a.functions[i.to_u64()].entry.is_some() {
+                    docs.entry_points.push(EntryPointDoc { index: l.b.m.entry_points.len() - 1, lines })
+                } else {
+                    docs.functions.push(FunctionDoc { function: FnId { ix: (l.b.m.functions.len() - 1).to_u32() }, lines })
+                }
+                l.b.m.doc_comments = .Some(docs)
+            }
+        }
         .Var(i) => {
             let v = l.a.globals[i.to_u64()]
             let explicit: Option<TypeId> = if v.ty is .Some(t) { .Some(lower_type(mut l, t, .None)?) } else { .None }
@@ -19,7 +31,14 @@ priv fn lower_decl(mut l: Lower, d: bnaga.wgsl.Decl) fails { bnaga.wgsl.Error } 
             let space = var_space(l, v.space)?
             let memory: u8 = (if v.coherent { MEMORY_COHERENT } else { 0 }) | (if v.volatile { MEMORY_VOLATILE } else { 0 })
             l.b.m.globals.push(GlobalVariable { name: .Some(word_text(l, v.name)), space, binding, ty, init, memory, span: d.span })
-            l.decls[v.name.sym.to_u64()] = .Var(GlobalId { ix: (l.b.m.globals.len() - 1).to_u32() })
+            let id = GlobalId { ix: (l.b.m.globals.len() - 1).to_u32() }
+            l.decls[v.name.sym.to_u64()] = .Var(id)
+            if d.docs.len > 0 {
+                let lines = doc_lines(l, d.docs)
+                let docs = take_docs(mut l.b.m)
+                docs.global_variables.push(GlobalDoc { global: id, lines })
+                l.b.m.doc_comments = .Some(docs)
+            }
         }
         .Const(i) => {
             let c = l.a.consts[i.to_u64()]
@@ -27,7 +46,14 @@ priv fn lower_decl(mut l: Lower, d: bnaga.wgsl.Decl) fails { bnaga.wgsl.Error } 
             let (ty, value) = type_and_init(mut l, c.name, .Some(c.init), explicit, true)?
             let .Some(init) = value else { return }
             l.b.m.constants.push(Constant { name: .Some(word_text(l, c.name)), ty, init, span: d.span })
-            l.decls[c.name.sym.to_u64()] = .Const(ConstId { ix: (l.b.m.constants.len() - 1).to_u32() })
+            let id = ConstId { ix: (l.b.m.constants.len() - 1).to_u32() }
+            l.decls[c.name.sym.to_u64()] = .Const(id)
+            if d.docs.len > 0 {
+                let lines = doc_lines(l, d.docs)
+                let docs = take_docs(mut l.b.m)
+                docs.constants.push(ConstantDoc { constant: id, lines })
+                l.b.m.doc_comments = .Some(docs)
+            }
         }
         .Override(i) => {
             let o = l.a.overrides[i.to_u64()]
@@ -50,6 +76,12 @@ priv fn lower_decl(mut l: Lower, d: bnaga.wgsl.Decl) fails { bnaga.wgsl.Error } 
             let s = l.a.structs[i.to_u64()]
             let ty = lower_struct(mut l, s, d.span)?
             l.decls[s.name.sym.to_u64()] = .Type(ty)
+            if d.docs.len > 0 {
+                let lines = doc_lines(l, d.docs)
+                let docs = take_docs(mut l.b.m)
+                docs.types.push(TypeDoc { ty, lines })
+                l.b.m.doc_comments = .Some(docs)
+            }
         }
         .Alias(i) => {
             let t = l.a.aliases[i.to_u64()]
@@ -171,8 +203,25 @@ priv fn lower_struct(mut l: Lower, s: bnaga.wgsl.Struct, span: Span) -> TypeId f
     let len = members.len().to_u32()
     for m in move members { l.b.m.types.members.push(m) }
     let name = word_text(l, s.name)
-    l.b.m.types.insert(.Some(name), .Struct { members: Run { start, len }, span: round_up(struct_align, offset) }, span)
+    let ty = l.b.m.types.insert(.Some(name), .Struct { members: Run { start, len }, span: round_up(struct_align, offset) }, span)
+    for i in 0..s.members.len {
+        let written = l.a.members[(s.members.start + i).to_u64()].docs
+        if written.len == 0 { continue }
+        let lines = doc_lines(l, written)
+        let docs = take_docs(mut l.b.m)
+        docs.struct_members.push(MemberDoc { ty, index: i.to_u64(), lines })
+        l.b.m.doc_comments = .Some(docs)
+    }
+    ty
 }
+
+/// The doc comments in `run` of [[bnaga.wgsl.Ast]]`.docs`.
+priv fn doc_lines(l: Lower, run: Run) -> Vec<str> {
+    [l.a.text(l.a.docs[k.to_u64()]).to_owned() for k in run.start..run.start + run.len]
+}
+
+/// The module's doc comments, to add to and put back.
+priv fn take_docs(mut m: Module) -> DocComments { std.mem.replace(mut m.doc_comments, .None) ?? DocComments {} }
 
 // ---------------------------------------------------------------- functions
 

@@ -87,13 +87,7 @@ fn verdict(src: &str, capabilities: Capabilities) -> Option<Report> {
     let options = Options { parse_doc_comments: false, capabilities };
     let module = match Frontend::new_with_options(options).parse(src) {
         Ok(m) => m,
-        Err(e) => {
-            return Some(Report {
-                message: e.message().into(),
-                labels: e.labels().map(|(span, text)| (span, text.into())).collect(),
-                notes: e.notes().map(str::to_string).collect(),
-            })
-        }
+        Err(e) => return Some(parse_report(&e)),
     };
     let e = Validator::new(ValidationFlags::all(), capabilities).validate(&module).err()?;
     let mut notes = Vec::new();
@@ -127,6 +121,19 @@ pub fn compare(dir: &Path, capabilities: Capabilities, report: &Path) -> ExitCod
     }
     println!("{same} errors identical, {bad} not");
     ExitCode::from(u8::from(bad > 0 || same == 0))
+}
+
+fn parse_report(e: &naga::front::wgsl::ParseError) -> Report {
+    Report {
+        message: e.message().into(),
+        labels: e.labels().map(|(span, text)| (span, text.into())).collect(),
+        notes: e.notes().map(str::to_string).collect(),
+    }
+}
+
+/// An error of naga's WGSL front end as bnaga prints it.
+pub fn render_parse(e: &naga::front::wgsl::ParseError, src: &str, path: &str) -> String {
+    render(&parse_report(e), src, path)
 }
 
 /// The error for each file, whose path is cut down to its name. A list of the files with errors follows them.

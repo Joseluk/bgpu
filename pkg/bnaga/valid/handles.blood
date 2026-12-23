@@ -8,7 +8,7 @@ namespace bnaga
 
 /// What an id is one of.
 @derive(Copy)
-priv enum HandleKind { Type, Constant, Override, Expression, Function, Global, Local, Statement, Member, Filter }
+priv enum HandleKind { Type, Constant, Override, Expression, Function, Global, Local, Statement, Member, Filter, EntryPoint }
 
 priv fn HandleKind.path(k: HandleKind) -> str {
     match k {
@@ -22,6 +22,7 @@ priv fn HandleKind.path(k: HandleKind) -> str {
         .Statement => "naga::ir::Statement"
         .Member => "naga::ir::StructMember"
         .Filter => "naga::diagnostic_filter::DiagnosticFilterNode"
+        .EntryPoint => "EntryPoint"
     }
 }
 
@@ -32,11 +33,18 @@ priv enum BadId {
     Missing { index: u32, kind: HandleKind }
     Range { start: u64, end: u64, kind: HandleKind }
     Forward { subject: u32, dependency: u32, kind: HandleKind }
+    /// A doc comment on a member that type `ty` does not have.
+    NoMember { ty: u32 }
 }
 
 @cold
-priv fn handle_error(b: BadId) -> ValidationError {
+priv fn handle_error(m: Module, b: BadId) -> ValidationError {
     match b {
+        .NoMember { ty } => {
+            let t = m.types.items[ty.to_u64()]
+            let name = t.name ?? if t.inner is .Struct { .. } { "members length incorrect" } else { "Unknown" }
+            because(invalid("Type [$ty] '$name' is invalid"), invalid("Expected data type, found [$ty]"))
+        }
         .Missing { index, kind } => invalid("Handle $index of ${kind.path()} is either not present, or inaccessible yet")
         .Range { start, end, kind } => invalid("Handle range [$start..$end] of ${kind.path()} is either not present, or inaccessible yet")
         .Forward { subject, dependency, kind } => {
@@ -91,7 +99,7 @@ priv struct Counts {
 
 /// Fails at the first id in `m` that points at nothing, or at something it must not use.
 priv fn check_handles(m: Module) fails { ValidationError } {
-    try { walk_handles(m)? } catch { e => fail handle_error(e) }
+    try { walk_handles(m)? } catch { e => fail handle_error(m, e) }
 }
 
 priv fn walk_handles(m: Module) fails { BadId } {
@@ -144,9 +152,25 @@ priv fn walk_handles(m: Module) fails { BadId } {
         if m.filters[i].parent is .Some(p) { handle_after(i.to_u32(), p, .Filter)? }
     }
     if m.filter is .Some(f) { handle_within(f, n.filters, .Filter)? }
+    if m.doc_comments is .Some(docs) { check_doc_handles(m, n, docs)? }
     // All module-scope expressions, those that are no const-expressions too.
     let no_function = Function {}
     for i in 0..globals.items.len() { check_expr_handles(n, globals, i.to_u32(), no_function, .None)? }
+}
+
+/// In naga's order: the last four lists are looked at for each member that has a comment.
+priv fn check_doc_handles(m: Module, n: Counts, docs: DocComments) fails { BadId } {
+    for d in docs.types { handle_within(d.ty.ix, n.types, .Type)? }
+    for d in docs.struct_members {
+        handle_within(d.ty.ix, n.types, .Type)?
+        if !(m.types.inner(d.ty) is .Struct { members, .. } && d.index < members.len.to_u64()) { fail .NoMember { ty: d.ty.ix } }
+        for x in docs.functions { handle_within(x.function.ix, n.functions, .Function)? }
+        for x in docs.entry_points {
+            if x.index >= m.entry_points.len() { fail .Missing { index: x.index.to_u32(), kind: .EntryPoint } }
+        }
+        for x in docs.constants { handle_within(x.constant.ix, n.constants, .Constant)? }
+        for x in docs.global_variables { handle_within(x.global.ix, n.globals, .Global)? }
+    }
 }
 
 /// Types and module-scope expressions use each other, so both are walked at once: each type needs
@@ -255,7 +279,7 @@ priv fn expr_sound(n: Counts, e: Exprs, at: u32, f: Function, current: Option<u3
         .Access { base, index } => std.num.max(base.ix, index.ix)
         .Binary { left, right, .. } => std.num.max(left.ix, right.ix)
         _ => {
-            try { check_expr_handles(n, e, at, f, current)? } catch { BadId.Missing { .. } | BadId.Range { .. } | BadId.Forward { .. } => return false }
+            try { check_expr_handles(n, e, at, f, current)? } catch { BadId.Missing { .. } | BadId.Range { .. } | BadId.Forward { .. } | BadId.NoMember { .. } => return false }
             return true
         }
     }

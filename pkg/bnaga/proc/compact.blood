@@ -520,6 +520,27 @@ priv fn compact_types(mut c: Compactor, m: Module) -> Types {
     out
 }
 
+/// The new id of what had `old`, if it is kept.
+priv fn renumbered(set: Vec<u32>, old: u32) -> Option<u32> {
+    let i = old.to_u64()
+    if i < set.len() && set[i] != 0 { .Some(set[i] - 1) } else { .None }
+}
+
+/// Doc comments follow their items, and go with those that are dropped.
+priv fn compact_docs(c: Compactor, move d: DocComments) -> DocComments {
+    let out = DocComments { entry_points: d.entry_points.clone(), module: d.module.clone() }
+    for t in d.types { if renumbered(c.types, t.ty.ix) is .Some(ix) { out.types.push(TypeDoc { ty: TypeId { ix }, lines: t.lines.clone() }) } }
+    for t in d.struct_members {
+        if renumbered(c.types, t.ty.ix) is .Some(ix) { out.struct_members.push(MemberDoc { ty: TypeId { ix }, index: t.index, lines: t.lines.clone() }) }
+    }
+    for t in d.functions { if renumbered(c.functions, t.function.ix) is .Some(ix) { out.functions.push(FunctionDoc { function: FnId { ix }, lines: t.lines.clone() }) } }
+    for t in d.constants { if renumbered(c.constants, t.constant.ix) is .Some(ix) { out.constants.push(ConstantDoc { constant: ConstId { ix }, lines: t.lines.clone() }) } }
+    for t in d.global_variables {
+        if renumbered(c.globals, t.global.ix) is .Some(ix) { out.global_variables.push(GlobalDoc { global: GlobalId { ix }, lines: t.lines.clone() }) }
+    }
+    out
+}
+
 /// Drops the types, constants, variables and expressions `m` does not use. With `keep_unused`, that
 /// is only what has no name; without it, whatever no entry point reaches. Named constants with a
 /// concrete type always stay.
@@ -573,6 +594,8 @@ pub fn compact(mut m: Module, keep_unused: bool) {
     number(mut c.functions)
     number(mut c.global_exprs)
 
+    let docs = std.mem.replace(mut m.doc_comments, .None)
+    if docs is .Some(d) { m.doc_comments = .Some(compact_docs(c, d.clone())) }
     m.types = compact_types(mut c, m)
     use_special(mut c, mut m.special)
     c.exprs = c.global_exprs.clone()
