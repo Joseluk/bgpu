@@ -83,7 +83,7 @@ priv fn resolve_expr(m: Module, f: Function, past: Vec<Resolution>, x: Expr) -> 
             .Scalar(_) => scalar_type(target)
             .Vector { size, .. } => vector_type(size, target)
             .Matrix { columns, rows, .. } => .Value(.Matrix { columns, rows, scalar: target })
-            other => fail untyped("Incompatible operands: ${inner_name(m, other)} as ${scalar_name(target)}")
+            other => fail untyped("Incompatible operands: ${debug_inner(m, other)} as ${debug("$target")}")
         }
         .Bitcast { ty, .. } => .Stored(ty)
         .CallResult(id) => {
@@ -204,7 +204,7 @@ priv fn binary_type(m: Module, op: BinaryOp, left: Resolution, right: Resolution
         .Equal | .NotEqual | .Less | .LessEqual | .Greater | .GreaterEqual => match a {
             .Scalar(_) => scalar_type(BOOL)
             .Vector { size, .. } => vector_type(size, BOOL)
-            _ => fail untyped("Incompatible operands: ${bare_name("$op")}(${inner_name(m, a)}, _)")
+            _ => fail untyped("Incompatible operands: ${bare_name("$op")}(${debug_inner(m, a)}, _)")
         }
         .LogicalAnd | .LogicalOr => {
             if a != TypeInner.Scalar(BOOL) { fail untyped("Incompatible operands: ${bare_name("$op")}(${inner_name(m, a)}, _)") }
@@ -223,7 +223,7 @@ priv fn binary_type(m: Module, op: BinaryOp, left: Resolution, right: Resolution
             if a is .CooperativeMatrix { rows, scalar, role, .. } && b is .CooperativeMatrix { columns, .. } {
                 return .Value(.CooperativeMatrix { columns, rows, scalar, role })
             }
-            fail untyped("Incompatible operands: ${inner_name(m, a)} * ${inner_name(m, b)}")
+            fail untyped("Incompatible operands: ${debug_inner(m, a)} * ${debug_inner(m, b)}")
         }
     }
 }
