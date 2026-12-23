@@ -21,7 +21,7 @@ at every step. Only the packages that call a graphics driver use `unsafe`.
 ## Status
 
 Every part is compared with the original: given the same input, both have to give the same answer. CI runs
-those comparisons. Of the ones that need a GPU, it runs those of Metal, on a virtual one.
+those comparisons, and wgpu's GPU tests with every back end, on virtual or software GPUs.
 
 - **Shader compiler, done:** it reads WGSL, SPIR-V and GLSL, and writes SPIR-V, HLSL, Metal, GLSL and WGSL.
   The output is the same as naga's, byte for byte, for every shader in naga's tests and thousands of
