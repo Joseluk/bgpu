@@ -106,26 +106,30 @@ priv fn escaped(c: u32) -> bool {
 }
 
 /// A string in quotes, as `{:?}` writes it.
-fn Printer.string(mut p: Printer, text: str) {
-    p.out.push("\"")
+fn Printer.string(mut p: Printer, text: str) { p.out.push(debug_str(text)) }
+
+/// `text` in quotes, escaped as Rust's `{:?}` escapes a `str`.
+fn debug_str(text: view str) -> str {
+    let out = "\""
     for c in text.chars() {
         match c {
-            '"' => p.out.push("\\\"")
-            '\\' => p.out.push("\\\\")
-            '\n' => p.out.push("\\n")
-            '\r' => p.out.push("\\r")
-            '\t' => p.out.push("\\t")
-            '\0' => p.out.push("\\0")
+            '"' => out.push("\\\"")
+            '\\' => out.push("\\\\")
+            '\n' => out.push("\\n")
+            '\r' => out.push("\\r")
+            '\t' => out.push("\\t")
+            '\0' => out.push("\\0")
             _ => if escaped(c) {
                 let hex = std.bytes.Bytes.new()
                 hex.push_hex(c.to_u64(), 0, .Lower)
-                p.out.push("\\u{${hex.to_str() ?? ""}}")
+                out.push("\\u{${hex.to_str() ?? ""}}")
             } else {
-                std.text.push_char(mut p.out, c)
+                std.text.push_char(mut out, c)
             }
         }
     }
-    p.out.push("\"")
+    out.push("\"")
+    out
 }
 
 /// A set of flags as `bitflags` writes it, inside the struct that wraps it. `names` are by bit.

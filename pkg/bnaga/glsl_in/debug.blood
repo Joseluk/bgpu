@@ -2,40 +2,7 @@
 namespace bnaga.glsl_in
 
 /// A string as `{:?}` writes it, quotes and escapes included.
-priv fn quoted(s: str) -> str {
-    let out: Vec<u8> = ['"']
-    for i in 0..s.len() {
-        let c = s.byte(i)
-        if c == '"' || c == '\\' {
-            out.push('\\')
-            out.push(c)
-        } else if c == '\n' {
-            out.push('\\')
-            out.push('n')
-        } else if c == '\r' {
-            out.push('\\')
-            out.push('r')
-        } else if c == '\t' {
-            out.push('\\')
-            out.push('t')
-        } else if c == 0 {
-            out.push('\\')
-            out.push('0')
-        } else if c < 0x20 || c == 0x7F {
-            let hex = "0123456789abcdef"
-            out.push('\\')
-            out.push('u')
-            out.push('{')
-            if c >= 16 { out.push(hex.byte(c.to_u64() / 16)) }
-            out.push(hex.byte(c.to_u64() % 16))
-            out.push('}')
-        } else {
-            out.push(c)
-        }
-    }
-    out.push('"')
-    text_of(out)
-}
+priv fn quoted(s: str) -> str { bnaga.txt.debug_str(s) }
 
 priv fn kind_debug(k: bnaga.ScalarKind) -> str {
     match k {

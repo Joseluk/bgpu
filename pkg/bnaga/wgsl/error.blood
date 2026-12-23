@@ -111,34 +111,8 @@ pub fn extension_off(e: Extension, at: bnaga.Span) -> Error {
     err
 }
 
-/// `text` in quotes, with what a reader could not see spelled out.
-priv fn quoted(text: str) -> str {
-    let out = "\""
-    for c in text.chars() {
-        match c {
-            '"' => out.push("\\\"")
-            '\\' => out.push("\\\\")
-            '\n' => out.push("\\n")
-            '\r' => out.push("\\r")
-            '\t' => out.push("\\t")
-            _ => if is_invisible(c) {
-                let hex = std.bytes.Bytes.new()
-                hex.push_hex(c.to_u64(), 0, .Lower)
-                out.push("\\u{${hex.to_str() ?? ""}}")
-            } else {
-                std.text.push_char(mut out, c)
-            }
-        }
-    }
-    out.push("\"")
-    out
-}
-
-/// Controls, zero-width characters, direction marks and the byte order mark.
-priv fn is_invisible(c: u32) -> bool {
-    c < 32 || (c >= 0x7F && c < 0xA0) || (c >= 0x200B && c <= 0x200F) || (c >= 0x2028 && c <= 0x202E)
-        || (c >= 0x2060 && c <= 0x206F) || c == 0xFEFF
-}
+/// `text` in quotes, as naga puts it in a message.
+priv fn quoted(text: str) -> str { bnaga.txt.debug_str(text) }
 
 /// Where the first label is.
 pub fn Error.location(e: Error, src: view str) -> Option<bnaga.SourceLocation> {

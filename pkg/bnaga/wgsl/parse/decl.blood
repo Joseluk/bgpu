@@ -254,6 +254,12 @@ priv fn no_filters(a: DeclAttrs, what: str) fails { Error } {
     let e = Error { message: "`@diagnostic(…)` attribute(s) on $what are not supported" }
     for f in a.filters { e.labels.push(Label { span: f.span, text: "" }) }
     e.notes.push("`@diagnostic(…)` attributes are only permitted on `fn`s, some statements, and `switch`/`loop` bodies.")
+    // A filter before a `;` may have been meant for the whole module.
+    if what == "semicolons" {
+        e.notes.push("If you meant to declare a diagnostic filter that applies to the entire module, move this line to the top of the file and remove the `@` symbol.")
+    } else {
+        e.notes.push("These attributes are well-formed, you likely just need to move them.")
+    }
     fail e
 }
 
