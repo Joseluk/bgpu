@@ -139,8 +139,8 @@ fn Held.release(move h: Held, mut s: State, mut g: Gear) needs { bgpu_hal.Gpu } 
     for i in h.bundles { if s.bundles.let_go(i) { retire(mut s, mut g, .RenderBundle, i) } }
     for i in h.ray_pipelines { if s.ray_pipelines.let_go(i) { retire(mut s, mut g, .RayTracingPipeline, i) } }
     for i in h.tlases { if s.tlases.let_go(i) { retire(mut s, mut g, .Tlas, i) } }
-    for i in h.blases { if s.blases.let_go(i) { retire(mut s, mut g, .Blas, i) } }
-    for i in h.read_blases { if s.blases.let_go(i) { retire(mut s, mut g, .Blas, i) } }
+    release_blases(mut s, mut g, h.blases)
+    release_blases(mut s, mut g, h.read_blases)
     for i in h.buffers { if s.buffers.let_go(i) { retire(mut s, mut g, .Buffer, i) } }
     for i in h.textures { if s.textures.let_go(i) { retire(mut s, mut g, .Texture, i) } }
     for i in h.query_sets { if s.query_sets.let_go(i) { retire(mut s, mut g, .QuerySet, i) } }

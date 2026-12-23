@@ -89,5 +89,5 @@ fn free_tlas(mut s: State, mut g: Gear, i: u32) needs { bgpu_hal.Gpu } {
     if !was_valid { return }
     g.hal.destroy_acceleration_structure(t.raw)
     g.hal.destroy_buffer(t.instance_buffer)
-    for b in t.content.blases { release(mut s, mut g, .Blas, b) }
+    release_blases(mut s, mut g, t.content.blases)
 }

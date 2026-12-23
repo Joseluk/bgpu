@@ -80,15 +80,19 @@ struct State {
     render_pipelines: Table<RenderPipeline> = Table {}
     ray_pipelines: Table<RayTracingPipeline> = Table {}
     blases: Table<Blas> = Table {}
+    /// For each of them, what builds need of many.
+    blas_facts: Vec<BlasFacts> = []
     tlases: Table<Tlas> = Table {}
     /// The number for the next build of acceleration structures that is submitted. A structure is older than another if its
     /// number is less.
     next_build: u64 = 1
-    /// The number of the last top level structure that was gone through: see [[Blas.seen_in]].
+    /// The number of the last top level structure that was gone through: see [[BlasFacts.seen_in]].
     tlas_mark: u64 = 0
     /// Goes up with each command buffer that is submitted and each build in it. What was found out about a structure holds
     /// until then.
     ray_check: u64 = 0
+    /// Empty: only its memory is of use.
+    ray_undo: RayUndo = RayUndo {}
     /// How many times a compacted size was asked for.
     compact_requests: u64 = 0
     command_buffers: Table<CommandBuffer> = Table {}
