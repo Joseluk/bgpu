@@ -1,0 +1,104 @@
+diff --git a/examples/features/src/lib.rs b/examples/features/src/lib.rs
+--- a/examples/features/src/lib.rs
++++ b/examples/features/src/lib.rs
+@@ -80,6 +80,9 @@ fn all_tests() -> Vec<wgpu_test::GpuTestInitializer> {
+         timestamp_queries::tests::TIMESTAMPS_PASSES,
+         timestamp_queries::tests::TIMESTAMPS_PASS_BOUNDARIES,
+         water::TEST,
++        uniform_values::shot::TEST,
++        multiview::TEST,
++        render_with_compute::TEST,
+     ];
+ 
+     #[cfg(not(wasm_test))]
+diff --git a/examples/features/src/multiview/mod.rs b/examples/features/src/multiview/mod.rs
+--- a/examples/features/src/multiview/mod.rs
++++ b/examples/features/src/multiview/mod.rs
+@@ -184,3 +184,15 @@ impl crate::framework::Example for Example {
+ pub fn main() {
+     crate::framework::run::<Example>("multiview");
+ }
++
++#[cfg(test)]
++#[wgpu_test::apply(wgpu_test::gpu_test!)]
++pub static TEST: crate::framework::ExampleTestParams = crate::framework::ExampleTestParams {
++    name: "multiview",
++    image_path: "/examples/features/src/multiview/screenshot.png",
++    width: 1024, height: 768,
++    optional_features: wgpu::Features::empty(),
++    base_test_parameters: wgpu_test::TestParameters::default(),
++    comparisons: &[wgpu_test::ComparisonType::Mean(1.0)],
++    _phantom: std::marker::PhantomData::<Example>,
++};
+diff --git a/examples/features/src/render_with_compute/mod.rs b/examples/features/src/render_with_compute/mod.rs
+--- a/examples/features/src/render_with_compute/mod.rs
++++ b/examples/features/src/render_with_compute/mod.rs
+@@ -206,3 +206,15 @@ fn create_tv_and_bg(
+ pub fn main() {
+     crate::framework::run::<Example>("render-with-compute");
+ }
++
++#[cfg(test)]
++#[wgpu_test::apply(wgpu_test::gpu_test!)]
++pub static TEST: crate::framework::ExampleTestParams = crate::framework::ExampleTestParams {
++    name: "render-with-compute",
++    image_path: "/examples/features/src/render_with_compute/screenshot.png",
++    width: 1024, height: 768,
++    optional_features: wgpu::Features::empty(),
++    base_test_parameters: wgpu_test::TestParameters::default(),
++    comparisons: &[wgpu_test::ComparisonType::Mean(1.0)],
++    _phantom: std::marker::PhantomData::<Example>,
++};
+diff --git a/examples/features/src/uniform_values/mod.rs b/examples/features/src/uniform_values/mod.rs
+--- a/examples/features/src/uniform_values/mod.rs
++++ b/examples/features/src/uniform_values/mod.rs
+@@ -535,3 +535,6 @@ U, D: Increase / decrease sample count.",
+         }
+     }
+ }
++
++#[cfg(test)]
++pub mod shot;
+diff --git a/b/examples/features/src/uniform_values/shot.rs b/examples/features/src/uniform_values/shot.rs
+new file mode 100644
+--- /dev/null
++++ b/examples/features/src/uniform_values/shot.rs
+@@ -0,0 +1,38 @@
++struct Example { pipeline: wgpu::RenderPipeline, group: wgpu::BindGroup }
++impl crate::framework::Example for Example {
++    fn required_limits() -> wgpu::Limits { wgpu::Limits::downlevel_defaults() }
++    fn init(config: &wgpu::SurfaceConfiguration, _a: &wgpu::Adapter, device: &wgpu::Device, _q: &wgpu::Queue) -> Self {
++        let shader = device.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
++        let state = super::ShaderState::default();
++        let buffer = wgpu::util::DeviceExt::create_buffer_init(device, &wgpu::util::BufferInitDescriptor { label: None, contents: &state.as_wgsl_bytes().unwrap(), usage: wgpu::BufferUsages::UNIFORM });
++        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
++            label: None, layout: None,
++            vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), compilation_options: Default::default(), buffers: &[] },
++            fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some("fs_main"), compilation_options: Default::default(), targets: &[Some(config.format.into())] }),
++            primitive: Default::default(), depth_stencil: None, multisample: Default::default(), multiview_mask: None, cache: None,
++        });
++        let group = device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &pipeline.get_bind_group_layout(0), entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }] });
++        Self { pipeline, group }
++    }
++    fn resize(&mut self, _: &wgpu::SurfaceConfiguration, _: &wgpu::Device, _: &wgpu::Queue) {}
++    fn update(&mut self, _: winit::event::WindowEvent) {}
++    fn render(&mut self, view: &wgpu::TextureView, device: &wgpu::Device, queue: &wgpu::Queue) {
++        let mut encoder = device.create_command_encoder(&Default::default());
++        {
++            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
++                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::GREEN), store: wgpu::StoreOp::Store } })],
++                ..Default::default()
++            });
++            pass.set_pipeline(&self.pipeline);
++            pass.set_bind_group(0, Some(&self.group), &[]);
++            pass.draw(0..3, 0..1);
++        }
++        queue.submit([encoder.finish()]);
++    }
++}
++#[wgpu_test::apply(wgpu_test::gpu_test!)]
++pub static TEST: crate::framework::ExampleTestParams = crate::framework::ExampleTestParams {
++    name: "uniform-values", image_path: "/examples/features/src/uniform_values/screenshot.png", width: 896, height: 896,
++    optional_features: wgpu::Features::empty(), base_test_parameters: wgpu_test::TestParameters::default(),
++    comparisons: &[wgpu_test::ComparisonType::Mean(1.0)], _phantom: std::marker::PhantomData::<Example>,
++};

@@ -1,0 +1,84 @@
+/// Shows an example in a window for a moment, and checks it: that the window takes a new size and says so, and that what is
+/// shown is what the example draws on a texture of its own.
+namespace bgpu_examples
+
+/// The sizes of the window, which fit on small screens. Rows of these widths are multiples of 256 bytes.
+priv const CHECKED_SIZES: [(u32, u32); 2] = [(768, 512), (640, 448)]
+/// How long each size is shown for, and how long it may take.
+priv const SHOWN_NANOSECONDS: u64 = 700_000_000
+priv const LONGEST_NANOSECONDS: u64 = 20_000_000_000
+
+/// The example has to draw the same if nothing is pressed.
+fn check_window(name: str) needs { Compute, bgpu_window.System } fails { bgpu.Error, bgpu_window.Error } {
+    let window = bgpu_window.Window.open(title: name.clone(), width: CHECKED_SIZES[0].0, height: CHECKED_SIZES[0].1, takes_focus: false)?
+    defer window.close()
+    let instance = bgpu.Instance.from_env(window.handle().display)
+    defer instance.close()
+    let surface = instance.create_surface(window.handle())?
+    defer surface.close()
+    let adapter = instance.request_adapter_from_env(.Some(surface))?
+    defer adapter.close()
+    let device = adapter.request_device()?
+    defer device.close()
+    if surface.get_capabilities(adapter).usages & bgpu_types.TextureUsages.COPY_SRC == 0 { fail bgpu_window.Error { message: "the frames of this surface cannot be read" } }
+
+    let (width, height) = window.size()
+    let .Some(config) = surface.get_default_config(adapter, width, height) else { fail bgpu_window.Error { message: "the adapter cannot show anything in the window" } }
+    let format = config.format.add_srgb_suffix()
+    config.view_formats = [format]
+    config.usage = bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.COPY_SRC
+    surface.configure(device, config)
+    let example = Drawing.new(name, Target { width, height, format }, adapter, device)?
+    let frames = 0u32
+    for wanted in CHECKED_SIZES {
+        window.resize(wanted.0, wanted.1)
+        let start = std.sys.Clock.now()
+        let is_checked = false
+        while !is_checked {
+            while window.next_event() is .Some(e) {
+                let .Resized { width, height } = e else { continue }
+                config.width = std.num.max(width, 1)
+                config.height = std.num.max(height, 1)
+                surface.configure(device, config)
+                example.resize(Target { width: config.width, height: config.height, format }, device)
+            }
+            let elapsed = std.sys.Clock.now() - start
+            if elapsed > LONGEST_NANOSECONDS { fail bgpu_window.Error { message: "after 20 seconds the window is ${config.width} x ${config.height}, not ${wanted.0} x ${wanted.1}, or has no frames" } }
+            let frame = try { surface.get_current_texture(device)? } catch { why => {
+                if why is .Lost | .Validation { fail bgpu_window.Error { message: "there is no frame: $why" } }
+                if why is .Outdated { surface.configure(device, config) }
+                continue
+            } }
+            example.render(device.create_view(frame.texture(), .{ format: .Some(format) }), device)
+            frames += 1
+            if elapsed > SHOWN_NANOSECONDS && (config.width, config.height) == wanted {
+                let wrong = match try { wrong_pixels(mut example, frame.texture(), format, device)? } {
+                    .Ok(n) => n,
+                    .Err(e) => {
+                        frame.discard(surface, device)
+                        fail e
+                    }
+                }
+                if wrong != 0 {
+                    frame.discard(surface, device)
+                    fail bgpu_window.Error { message: "$wrong pixels of the window are wrong at ${wanted.0} x ${wanted.1}" }
+                }
+                is_checked = true
+            }
+            frame.present(surface, device)
+        }
+        print("$name in a window of ${wanted.0} x ${wanted.1}: every pixel is right")
+    }
+    print("$frames frames")
+}
+
+/// How many pixels of a frame are not those that the example draws on a texture like it.
+priv fn wrong_pixels(mut example: Drawing, frame: bgpu.Texture, format: bgpu_types.TextureFormat, d: bgpu.Device) -> u32 needs { Draw } fails { bgpu.Error } {
+    let same = d.create_texture(size: frame.size(), format: frame.format(), usage: frame.usage(), view_formats: [format])
+    example.render(d.create_view(same, .{ format: .Some(format) }), d)
+    let shown = read_pixels(d, frame)?
+    let expected = read_pixels(d, same)?
+    let wrong = 0u32
+    for i in 0..shown.len() / 4 { if shown[i * 4..i * 4 + 4] != expected[i * 4..i * 4 + 4] { wrong += 1 } }
+    wrong
+}

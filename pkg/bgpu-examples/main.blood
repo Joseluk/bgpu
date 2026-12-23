@@ -3,6 +3,7 @@
 /// - `bgpu-examples` lists them.
 /// - `bgpu-examples cube` shows one in a window, or prints what it works out.
 /// - `bgpu-examples cube out.rgba` writes the pixels of its first frame: 4 bytes each, by rows.
+/// - `bgpu-examples check-window cube` shows one for a moment, resizes it, and checks its pixels.
 ///
 /// `WGPU_BACKEND`, `WGPU_ADAPTER_NAME` and `WGPU_VALIDATION` choose what it runs on. `WGPU_TRACE` says where to write a trace.
 namespace bgpu_examples
@@ -35,6 +36,7 @@ priv fn run(name: str, path: Option<str>) -> bool needs { Compute, bgpu_window.S
         "hello-window" => hello_window()?,
         "hello-windows" => hello_windows()?,
         "hdr-surface" => hdr_surface(path)?,
+        "check-window" => check_window(path ?? "cube")?,
         "hello-compute" => hello_compute()?,
         "hello-workgroups" => hello_workgroups()?,
         "hello-synchronization" => hello_synchronization()?,
