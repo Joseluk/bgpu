@@ -249,8 +249,8 @@ priv fn handles_debug(p: Front, run: bnaga.Run) -> str {
 
 priv fn literal_debug(l: bnaga.Literal) -> str {
     match l {
-        .F64(v) => "F64($v)"
-        .F32(v) => "F32($v)"
+        .F64(v) => "F64(${bnaga.back.f64_debug(v)})"
+        .F32(v) => "F32(${bnaga.back.f32_debug(v)})"
         .F16(bits) => "F16(${std.f16.from_bits(bits).to_f32()})"
         .U16(v) => "U16($v)"
         .I16(v) => "I16($v)"
@@ -260,7 +260,7 @@ priv fn literal_debug(l: bnaga.Literal) -> str {
         .I64(v) => "I64($v)"
         .Bool(v) => "Bool($v)"
         .AbstractInt(v) => "AbstractInt($v)"
-        .AbstractFloat(v) => "AbstractFloat($v)"
+        .AbstractFloat(v) => "AbstractFloat(${bnaga.back.f64_debug(v)})"
     }
 }
 

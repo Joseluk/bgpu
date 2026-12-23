@@ -35,13 +35,9 @@ priv fn interface_leaf(mut p: Front, mut out: Interface, move name: Option<str>,
 }
 
 /// `apply_default_interpolation`, then flat for what is left without one.
-priv fn leaf_binding(binding: bnaga.Binding, inner: bnaga.TypeInner) -> bnaga.Binding {
+priv fn leaf_binding(given: bnaga.Binding, inner: bnaga.TypeInner) -> bnaga.Binding {
+    let binding = given.with_default_interpolation(inner)
     let .Location { location, interpolation, sampling, blend_src, per_primitive } = binding else { return binding }
-    let is_float = if made_of(inner) is .Some(s) { s.kind is .Float } else { false }
-    if interpolation.is_none() && is_float {
-        interpolation = .Some(.Perspective)
-        if sampling.is_none() { sampling = .Some(.Center) }
-    }
     if interpolation.is_none() { interpolation = .Some(.Flat) }
     if interpolation is .Some(.Flat) { sampling = .None }
     .Location { location, interpolation, sampling, blend_src, per_primitive }
