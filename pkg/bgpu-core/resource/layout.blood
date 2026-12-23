@@ -25,7 +25,7 @@ struct GroupLayout {
 /// `Empty` ones have the hal's layout of [[Internals]].
 @derive(Copy, Eq) enum LayoutOrigin { User, Derived, Empty }
 
-@derive(Copy, Eq) enum Exclusive { None, Render(WeakRef), Compute(WeakRef) }
+@derive(Copy, Eq) enum Exclusive { None, Render(WeakRef), Compute(WeakRef), RayTracing(WeakRef) }
 
 struct PipelineLayout {
     raw: bgpu_hal.PipelineLayout = bgpu_hal.PipelineLayout {}
@@ -46,6 +46,7 @@ fn State.exclusive_text(s: State, e: Exclusive) -> str {
         .None => "None",
         .Render(w) => if s.render_pipelines.is_there(w) { s.render_pipeline_ident(w.index).text() } else { "RenderPipeline" },
         .Compute(w) => if s.compute_pipelines.is_there(w) { s.compute_pipeline_ident(w.index).text() } else { "ComputePipeline" },
+        .RayTracing(w) => if s.ray_pipelines.is_there(w) { s.ray_pipeline_ident(w.index).text() } else { "RayTracingPipeline" },
     }
 }
 

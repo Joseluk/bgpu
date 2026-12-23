@@ -13,6 +13,8 @@ namespace bgpu_core
     TextureView(TextureViewId),
     TextureViewArray([TextureViewId]),
     ExternalTexture(ExternalTextureId),
+    AccelerationStructure(TlasId),
+    AccelerationStructureArray([TlasId]),
 }
 
 @derive(Copy) pub struct BindGroupEntry { pub binding: u32, pub resource: BindingResource }
@@ -29,6 +31,7 @@ struct BindGroup {
     views: Vec<u32> = []
     samplers: Vec<u32> = []
     externals: Vec<u32> = []
+    tlases: Vec<u32> = []
     /// How the views use their textures, by texture.
     textures: Vec<TextureUse> = []
     buffer_inits: Vec<BufferInitAction> = []
@@ -52,6 +55,7 @@ struct BindGroup {
     samplers: Vec<bgpu_hal.Sampler> = []
     textures: Vec<bgpu_hal.TextureBinding> = []
     externals: Vec<bgpu_hal.ExternalTextureBinding> = []
+    structures: Vec<bgpu_hal.AccelerationStructure> = []
     late: Vec<(u32, u64)> = []
 }
 
@@ -72,6 +76,7 @@ priv fn add_group(mut s: State, g: Gear, desc: BindGroupDescriptor) -> u32 needs
     scratch.samplers.clear()
     scratch.textures.clear()
     scratch.externals.clear()
+    scratch.structures.clear()
     scratch.late.clear()
     s.group_scratch = move scratch
     match move made {
@@ -99,6 +104,7 @@ priv fn State.keep_group(mut s: State, move made: BindGroup) -> u32 {
     for t in s.groups.items[at].textures { push_weak(mut s.textures.items[t.index.to_u64()].groups, s.groups, w) }
     for x in s.groups.items[at].samplers { s.samplers.hold(x) }
     for x in s.groups.items[at].externals { s.external_textures.hold(x) }
+    for x in s.groups.items[at].tlases { s.tlases.hold(x) }
     i
 }
 
@@ -125,7 +131,7 @@ priv fn make_group(mut s: State, g: Gear, desc: BindGroupDescriptor, mut to: Gro
     for i in 0..to.late.len() { if i + 1 == to.late.len() || to.late[i + 1].0 != to.late[i].0 { out.late_sizes.push(to.late[i].1) } }
     let hal_desc = bgpu_hal.BindGroupDescriptor {
         label: s.label(desc.label), layout: s.layouts.items[layout.to_u64()].raw, buffers: to.buffers, samplers: to.samplers, textures: to.textures,
-        entries: to.entries, acceleration_structures: [], external_textures: to.externals,
+        entries: to.entries, acceleration_structures: to.structures, external_textures: to.externals,
     }
     out.raw = try { g.hal.create_bind_group(hal_desc)? } catch { e => fail CreateBindGroupError.Device(s.hal_error(e)) }
     out
@@ -186,6 +192,16 @@ priv fn bind_resource(s: State, g: Gear, r: BindingResource, decl: bgpu_types.Bi
         .ExternalTexture(id) => {
             bind_external(s, g, id, decl, mut out, mut to)?
             (to.externals.len() - 1, 1)
+        }
+        .AccelerationStructure(id) => {
+            bind_structure(s, g, id, decl, mut out, mut to)?
+            (to.structures.len() - 1, 1)
+        }
+        .AccelerationStructureArray(all) => {
+            s.check_array(decl.count, all.len())?
+            let first = to.structures.len()
+            for id in all { bind_structure(s, g, id, decl, mut out, mut to)? }
+            (first, all.len())
         }
     }
 }
@@ -340,6 +356,15 @@ priv fn bind_external(s: State, g: Gear, id: ExternalTextureId, decl: bgpu_types
     to.externals.push(bgpu_hal.ExternalTextureBinding { planes: [planes[0], planes[1], planes[2]], params: bgpu_hal.BufferBinding { buffer: s.buffers.items[p.to_u64()].raw, size } })
 }
 
+priv fn bind_structure(s: State, g: Gear, id: TlasId, decl: bgpu_types.BindGroupLayoutEntry, mut out: BindGroup, mut to: GroupScratch) fails { CreateBindGroupError } {
+    let .Some(i) = s.tlas_at(id) else { fail bind_error(s.bad_id(g, .Tlas, id.at, .None, true)) }
+    if !s.tlases.is_valid(i) { fail CreateBindGroupError.InvalidResource(InvalidResource { res: s.tlas_ident(i) }) }
+    let .AccelerationStructure { vertex_return } = decl.ty else { fail CreateBindGroupError.WrongBindingType { binding: decl.binding, actual: decl.ty, expected: "Tlas" } }
+    if vertex_return && s.tlases.items[i.to_u64()].flags & bgpu_types.AccelerationStructureFlags.ALLOW_RAY_HIT_VERTEX_RETURN == 0 { fail CreateBindGroupError.MissingTLASVertexReturn { binding: decl.binding } }
+    out.tlases.push(i)
+    to.structures.push(s.tlases.items[i.to_u64()].raw)
+}
+
 /// The `TextureUses` bits of a view at a binding, if it can be there.
 priv fn view_state(s: State, i: u32, decl: bgpu_types.BindGroupLayoutEntry, expected: str) -> u32 fails { CreateBindGroupError } {
     let binding = decl.binding
@@ -415,5 +440,6 @@ fn free_group(mut s: State, mut g: Gear, i: u32) needs { bgpu_hal.Gpu } {
     for v in x.views { release(mut s, mut g, .TextureView, v) }
     for v in x.samplers { release(mut s, mut g, .Sampler, v) }
     for v in x.externals { release(mut s, mut g, .ExternalTexture, v) }
+    for v in x.tlases { release(mut s, mut g, .Tlas, v) }
     if x.layout is .Some(l) { release(mut s, mut g, .BindGroupLayout, l) }
 }

@@ -25,13 +25,19 @@ struct Submission {
     runs: Vec<Run>
     /// Buffers to map when it is done. They are held.
     mapped: Vec<u32> = []
+    /// Bottom level structures whose compacted size to read then. They are held.
+    compacted: Vec<CompactRequest> = []
 }
+
+/// `number` is the one in [[Compaction]]`.Waiting`.
+@derive(Copy) struct CompactRequest { blas: u32, number: u64 }
 
 struct Life {
     /// The submissions that may not have finished, by increasing number.
     active: Vec<Submission> = []
     /// Buffers to map at the next poll. They are held.
     ready_to_map: Vec<u32> = []
+    ready_to_compact: Vec<CompactRequest> = []
 }
 
 /// Where submission `index` is, if it may not have finished.
@@ -55,8 +61,9 @@ fn retire_submissions(mut s: State, mut g: Gear, done: u64) needs { bgpu_hal.Gpu
             rest.push(move x)
             continue
         }
-        let Submission { runs, mapped, .. } = move x
+        let Submission { runs, mapped, compacted, .. } = move x
         s.life.ready_to_map.append_copy(mapped)
+        s.life.ready_to_compact.append_copy(compacted)
         for r in move runs { r.retire(mut s, mut g) }
     }
     s.life.active = move rest

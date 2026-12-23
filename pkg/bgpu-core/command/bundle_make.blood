@@ -32,6 +32,8 @@ struct RenderBundle {
     /// What it reads that may never have been written.
     buffer_inits: Vec<BufferInitAction> = []
     texture_inits: Vec<TextureInitAction> = []
+    /// The acceleration structures that its shaders may read.
+    tlases: Vec<u32> = []
     /// How many things had been destroyed when all that it names was last seen to be there. At first that was never: it may
     /// have been made of what was already destroyed.
     destroys: Option<u64> = .None
@@ -261,6 +263,7 @@ priv fn flush_bundle(mut s: State, mut p: BundleProgress, pipeline: u32, with_ve
         if s.groups.items[k].flushed_in != p.number {
             for a in s.groups.items[k].buffer_inits { if s.buffers.items[a.index.to_u64()].init.check_action(a) is .Some(less) { p.out.buffer_inits.push(less) } }
             p.out.texture_inits.append_copy(s.groups.items[k].texture_inits)
+            p.out.tlases.append_copy(s.groups.items[k].tlases)
             s.groups.items[k].flushed_in = p.number
         }
         let offsets = p.state.binder.dynamic_offsets(i)

@@ -74,7 +74,7 @@ fn State.set_up_internals(mut s: State, mut g: Gear) needs { bgpu_hal.Gpu, std.L
     staging.mapping.clear(params.len(), staging.size - params.len())
     staging.flush(g)
     let to = s.internals.params_buffer
-    // `MAP_WRITE` is what wgpu says here, though it never was.
+    // `MAP_WRITE`, as wgpu has it.
     g.encoders[e].transition_buffers([barrier_of(to, bgpu_types.BufferUses.MAP_WRITE, bgpu_types.BufferUses.COPY_DST)])
     g.encoders[e].copy_buffer_to_buffer(staging.raw, to, [bgpu_hal.BufferCopy { size: staging.size }])
     s.pending.staging.push(staging.raw)

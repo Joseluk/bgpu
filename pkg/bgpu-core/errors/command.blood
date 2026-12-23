@@ -41,6 +41,8 @@ pub enum CommandEncoderError {
     TransitionResources(TransitionResourcesError),
     ComputePass(ComputePassError),
     RenderPass(RenderPassError),
+    RayTracingPass(RayTracingPassError),
+    BuildAccelerationStructure(BuildAccelerationStructureError),
 }
 
 pub fn CommandEncoderError.text(e: CommandEncoderError) -> str {
@@ -64,6 +66,8 @@ fn CommandEncoderError.report(e: CommandEncoderError, mut r: Report) {
         .TransitionResources(x) => x.report(mut r),
         .ComputePass(x) => x.report(mut r),
         .RenderPass(x) => x.report(mut r),
+        .RayTracingPass(x) => x.report(mut r),
+        .BuildAccelerationStructure(x) => x.report(mut r),
     }
 }
 
@@ -78,6 +82,8 @@ pub fn CommandEncoderError.error_type(e: CommandEncoderError) -> bgpu_types.Erro
         .TransitionResources(x) => x.error_type(),
         .ComputePass(x) => x.error_type(),
         .RenderPass(x) => x.error_type(),
+        .RayTracingPass(x) => x.error_type(),
+        .BuildAccelerationStructure(x) => x.error_type(),
         _ => .Validation,
     }
 }

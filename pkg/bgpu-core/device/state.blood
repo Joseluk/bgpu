@@ -61,6 +61,7 @@ struct State {
     buffer_clears: Vec<BufferClear> = []
     hal_buffer_barriers: Vec<bgpu_hal.BufferBarrier> = []
     hal_texture_barriers: Vec<bgpu_hal.TextureBarrier> = []
+    build_scratch: BuildScratch = BuildScratch {}
     pending: Pending
     internals: Internals
     buffers: Table<Buffer> = Table {}
@@ -77,6 +78,19 @@ struct State {
     group_scratch: GroupScratch = GroupScratch {}
     compute_pipelines: Table<ComputePipeline> = Table {}
     render_pipelines: Table<RenderPipeline> = Table {}
+    ray_pipelines: Table<RayTracingPipeline> = Table {}
+    blases: Table<Blas> = Table {}
+    tlases: Table<Tlas> = Table {}
+    /// The number for the next build of acceleration structures that is submitted. A structure is older than another if its
+    /// number is less.
+    next_build: u64 = 1
+    /// The number of the last top level structure that was gone through: see [[Blas.seen_in]].
+    tlas_mark: u64 = 0
+    /// Goes up with each command buffer that is submitted and each build in it. What was found out about a structure holds
+    /// until then.
+    ray_check: u64 = 0
+    /// How many times a compacted size was asked for.
+    compact_requests: u64 = 0
     command_buffers: Table<CommandBuffer> = Table {}
     /// The number of the last command buffer that was made: see [[Table.mark]].
     mark: u64 = 0

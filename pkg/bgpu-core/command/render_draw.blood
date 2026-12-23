@@ -40,7 +40,7 @@ priv fn flush_render_groups(mut s: State, mut g: Gear, mut w: Work, mut p: Rende
     }
 }
 
-/// Notes what a group reads that may never have been written.
+/// Notes what a group reads that may never have been written or built.
 fn PassState.note_group(mut p: PassState, s: State, mut w: Work, group: u32) {
     let x = s.groups.items[group.to_u64()]
     for a in x.buffer_inits { if s.buffers.items[a.index.to_u64()].init.check_action(a) is .Some(less) { w.buffer_inits.push(less) } }
@@ -48,6 +48,7 @@ fn PassState.note_group(mut p: PassState, s: State, mut w: Work, group: u32) {
         let t = s.textures.items[a.index.to_u64()]
         w.memory.register(mut p.discarded, t.init, a, t.desc.dimension is .D3, .None)
     }
+    for t in x.tlases { w.rays.push(.Bind(t)) }
 }
 
 @inline

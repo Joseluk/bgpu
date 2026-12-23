@@ -58,14 +58,18 @@ fn State.hold_held(mut s: State, h: Held) {
     for i in h.render_pipelines { s.render_pipelines.hold(i) }
     for i in h.views { s.views.hold(i) }
     for i in h.bundles { s.bundles.hold(i) }
+    for i in h.ray_pipelines { s.ray_pipelines.hold(i) }
+    for i in h.blases { s.blases.hold(i) }
+    for i in h.tlases { s.tlases.hold(i) }
 }
 
 priv fn encode(mut s: State, mut g: Gear, mut w: Work, t: EncoderTape) needs { bgpu_hal.Gpu, std.Log } fails { CommandEncoderError } {
     if !s.valid { fail CommandEncoderError.Device(.Lost) }
     let clock: u64 = 0
     let text: u64 = 0
-    // Checking indirect draws can take new buffers, which would be for nothing.
-    let is_costly = false
+    // Builds and the checks of indirect draws can take new buffers, which would be for nothing. All names are checked before, and then
+    // not again.
+    let is_costly = !t.rays.builds.is_empty()
     for r in t.render_passes { is_costly = is_costly || r.tape.has_indirect }
     if is_costly { check_names_from(s, g, t, 0, 0)? }
     for k in 0..t.commands.len() {
@@ -95,7 +99,18 @@ priv fn encode(mut s: State, mut g: Gear, mut w: Work, t: EncoderTape) needs { b
             }
             continue
         }
-        check_names(s, g, t, t.commands[k], clock)?
+        if t.commands[k] is .Rays(i) {
+            match move try { encode_ray_pass(mut s, mut g, mut w, t.ray_passes[i.to_u64()])? } {
+                .Ok(_) => (),
+                .Err(f) => {
+                    let RayFailure { error, is_first } = move f
+                    if !is_first { check_names_from(s, g, t, k + 1, clock)? }
+                    fail CommandEncoderError.RayTracingPass(move error)
+                }
+            }
+            continue
+        }
+        if !is_costly { check_names(s, g, t, t.commands[k], clock)? }
         match move try { encode_command(mut s, mut g, mut w, t, t.commands[k], clock, mut text)? } {
             .Ok(_) => (),
             .Err(e) => {
@@ -145,6 +160,9 @@ fn State.is_good(s: State, kind: ResourceKind, n: Name, clock: u64) -> bool {
         .ComputePipeline => s.compute_pipelines.is_good(n, clock),
         .RenderPipeline => s.render_pipelines.is_good(n, clock),
         .RenderBundle => s.bundles.is_good(n, clock),
+        .RayTracingPipeline => s.ray_pipelines.is_good(n, clock),
+        .Blas => s.blases.is_good(n, clock),
+        .Tlas => s.tlases.is_good(n, clock),
         _ => false,
     }
 }
@@ -197,6 +215,8 @@ fn check_names(s: State, g: Gear, t: EncoderTape, c: Command, clock: u64) fails 
             try { check_pass_names(s, g, run, 0, run.clock)? } catch { e => fail CommandEncoderError.ComputePass(move e) }
         }
         .Render(i) => try { check_render_names(s, g, t.render_passes[i.to_u64()], 0, t.render_passes[i.to_u64()].clock)? } catch { e => fail CommandEncoderError.RenderPass(move e) },
+        .Rays(i) => try { check_ray_names(s, g, t.ray_passes[i.to_u64()], 0, t.ray_passes[i.to_u64()].clock)? } catch { e => fail CommandEncoderError.RayTracingPass(move e) },
+        .Build(i) => try { check_build_names(s, g, m, t.rays, t.rays.builds[i.to_u64()], clock)? } catch { e => fail CommandEncoderError.BuildAccelerationStructure(.InvalidResource(move e)) },
     }
 }
 
@@ -240,7 +260,8 @@ priv fn encode_command(mut s: State, mut g: Gear, mut w: Work, t: EncoderTape, c
             text += n.to_u64()
         }
         .Transition { buffers, textures } => try { transition(mut s, mut g, mut w, t.more, buffers, textures)? } catch { x => fail CommandEncoderError.TransitionResources(move x) },
-        .Clock(_) | .ResolveQueries { .. } | .Compute(_) | .Render(_) => (),
+        .Clock(_) | .ResolveQueries { .. } | .Compute(_) | .Render(_) | .Rays(_) => (),
+        .Build(i) => try { encode_build(mut s, mut g, mut w, t.more, t.rays, t.rays.builds[i.to_u64()])? } catch { x => fail CommandEncoderError.BuildAccelerationStructure(move x) },
     }
 }
 

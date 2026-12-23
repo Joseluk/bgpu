@@ -8,6 +8,9 @@ struct Pending {
     /// What they write to, each once. Everything here is held.
     buffers: Vec<u32> = []
     textures: Vec<u32> = []
+    /// Structures that are copied, and pipelines whose tables are written.
+    blases: Vec<u32> = []
+    ray_pipelines: Vec<u32> = []
     /// Staging buffers that they read.
     staging: Vec<bgpu_hal.Buffer> = []
     /// The first barrier of each buffer. They all go together before the writes.
@@ -67,7 +70,7 @@ fn take_pending(mut s: State, mut g: Gear) -> Option<Run> needs { bgpu_hal.Gpu, 
     for i in buffers { s.buffers.items[i.to_u64()].is_pending = false }
     let textures = std.mem.take(mut s.pending.textures)
     for i in textures { s.textures.items[i.to_u64()].is_pending = false }
-    let held = Held { buffers: move buffers, textures: move textures }
+    let held = Held { buffers: move buffers, textures: move textures, blases: std.mem.take(mut s.pending.blases), ray_pipelines: std.mem.take(mut s.pending.ray_pipelines) }
     if !s.pending.is_recording {
         held.release(mut s, mut g)
         return .None

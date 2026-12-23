@@ -149,9 +149,50 @@ fn PassState.flush_groups(mut p: PassState, s: State, mut g: Gear, mut w: Work, 
             let t = s.textures.items[a.index.to_u64()]
             w.memory.register(mut p.discarded, t.init, a, t.desc.dimension is .D3, .None)
         }
+        for t in x.tlases { w.rays.push(.Bind(t)) }
         s.check_group_whole(group)?
         g.encoders[w.encoder.to_u64()].set_bind_group(s.pipeline_layouts.items[layout.to_u64()].raw, i, x.raw, p.binder.dynamic_offsets(i))
     }
+}
+
+/// Why a dispatch or a trace cannot use what is bound.
+enum UseFailure { Usage(ResourceUsage), Destroyed(DestroyedResource) }
+
+/// Brings everything the pipeline uses into its state for a dispatch or a trace, and tells the hal of new groups. `indirect`
+/// is the buffer with the arguments, which only gets a barrier if it `is_read`.
+fn flush_uses(s: State, mut g: Gear, mut w: Work, mut p: PassState, layout: u32, indirect: Option<u32>, is_read: bool) needs { bgpu_hal.Gpu } fails { UseFailure } {
+    let groups = s.pipeline_layouts.items[layout.to_u64()].group_count
+    try {
+        for i in 0..groups {
+            let .Some(group) = p.binder.active_group(i) else { continue }
+            let x = s.groups.items[group.to_u64()]
+            p.buffers.merge_uses(x.buffers)?
+            p.textures.merge_uses(x.textures)?
+        }
+        if indirect is .Some(b) { p.buffers.merge_single(b, bgpu_types.BufferUses.INDIRECT)? }
+    } catch { e => fail UseFailure.Usage(s.usage_error(e)) }
+    for i in 0..groups {
+        let .Some(group) = p.binder.active_group(i) else { continue }
+        let x = s.groups.items[group.to_u64()]
+        p.inner_buffers.set_and_remove_from_scope(mut p.buffers, x.buffers)
+        p.inner_textures.set_and_remove_from_scope(mut p.textures, x.textures)
+    }
+    if indirect is .Some(b) {
+        if is_read { p.inner_buffers.set_and_remove_from_scope(mut p.buffers, [BufferUse { index: b, state: bgpu_types.BufferUses.INDIRECT }]) } else { p.buffers.remove_usage(b, bgpu_types.BufferUses.INDIRECT) }
+    }
+    try { p.flush_groups(s, mut g, mut w, layout)? } catch { e => fail UseFailure.Destroyed(move e) }
+    p.flush_inner_barriers(s, mut g, mut w)
+}
+
+/// Ends what the pass was recorded into, and records what has to come before it: clears and barriers.
+fn record_before_pass(mut s: State, mut g: Gear, mut w: Work, p: PassState) needs { bgpu_hal.Gpu, std.Log } fails { DeviceError } {
+    w.close(mut s, mut g)?
+    w.open_new(mut s, mut g, "(wgpu internal) Pre Pass")?
+    try { clear_discarded(mut s, mut g, mut w, p.discarded)? } catch { e => fail (if e is .Device(x) { x.clone() } else { DeviceError.Lost }) }
+    w.buffers.set_from_tracker(p.inner_buffers)
+    w.textures.set_from_tracker(p.inner_textures)
+    w.flush_barriers(s, mut g)
+    w.close_at(mut s, mut g, w.list.len() - 1)?
 }
 
 /// Records the barriers that go before what comes next in a compute pass.

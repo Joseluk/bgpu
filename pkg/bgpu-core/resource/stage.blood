@@ -117,6 +117,17 @@ fn State.late_sizes(s: State, r: PipelineResources, layout: u32) -> Vec<Vec<u64>
 
 /// A pipeline layout for a pipeline: the one it was given, or none to derive it.
 fn State.given_layout(s: State, g: Gear, id: Option<PipelineLayoutId>) -> Option<u32> fails { CreatePipelineError } {
+    let layout = s.named_layout(g, id)?
+    if layout is .Some(i) { s.check_layout(i)? }
+    layout
+}
+
+fn State.check_layout(s: State, i: u32) fails { CreatePipelineError } {
+    if !s.pipeline_layouts.is_valid(i) { fail CreatePipelineError.InvalidResource(InvalidResource { res: s.pipeline_layout_ident(i) }) }
+}
+
+/// The same, though it may not be valid.
+fn State.named_layout(s: State, g: Gear, id: Option<PipelineLayoutId>) -> Option<u32> fails { CreatePipelineError } {
     let .Some(layout) = id else { return .None }
     let .Some(i) = s.pipeline_layout_at(layout) else {
         match s.bad_id(g, .PipelineLayout, layout.at, .None, false) {
@@ -125,7 +136,6 @@ fn State.given_layout(s: State, g: Gear, id: Option<PipelineLayoutId>) -> Option
             .Destroyed(e) => fail CreatePipelineError.InvalidResource(InvalidResource { res: e.res.clone() }),
         }
     }
-    if !s.pipeline_layouts.is_valid(i) { fail CreatePipelineError.InvalidResource(InvalidResource { res: s.pipeline_layout_ident(i) }) }
     .Some(i)
 }
 

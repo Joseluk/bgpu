@@ -75,3 +75,21 @@ fn rust_f32(v: f32) -> str {
 }
 
 fn rust_resource_binding(b: bnaga.ResourceBinding) -> str { "ResourceBinding { group: ${b.group}, binding: ${b.binding} }" }
+
+/// Text in quotes.
+fn rust_str(s: str) -> str {
+    let out = "\""
+    for c in s.chars() {
+        match c {
+            '"' => out.push("\\\"")
+            '\\' => out.push("\\\\")
+            '\n' => out.push("\\n")
+            '\r' => out.push("\\r")
+            '\t' => out.push("\\t")
+            0 => out.push("\\0")
+            _ => if c < 0x20 || c == 0x7F { out.push("\\u{${std.text.fmt_hex_u64(c.to_u64(), 1)}}") } else { std.text.push_char(mut out, c) }
+        }
+    }
+    out.push("\"")
+    out
+}

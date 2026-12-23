@@ -24,6 +24,9 @@ struct Work {
     /// The buffers that the indirect draws of its passes take their arguments from, and those of what to check.
     draw_buffers: Vec<DrawBuffer> = []
     draw_metadata: Vec<DrawBuffer> = []
+    /// What it does with acceleration structures.
+    rays: Vec<RayAction> = []
+    built: Vec<PlannedBuild> = []
     debug_depth: u32 = 0
     /// Barriers on their way to the hal.
     buffer_barriers: Vec<bgpu_hal.BufferBarrier> = []
@@ -76,6 +79,8 @@ fn State.recycle_work(mut s: State, move w: Work) {
     w.query_writes.clear()
     w.resolves.clear()
     w.debug_depth = 0
+    w.rays.clear()
+    w.built.clear()
     w.buffer_barriers.clear()
     w.texture_barriers.clear()
     s.spare_works.push(move w)

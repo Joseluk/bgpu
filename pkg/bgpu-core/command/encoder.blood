@@ -107,7 +107,7 @@ fn DeviceLink.new_time(l: DeviceLink, mut seen: u64) -> bool {
 }
 
 /// Takes down a command, if the encoder is recording.
-priv fn CommandEncoder.push(mut e: CommandEncoder, c: Command, fn_ident: str) {
+fn CommandEncoder.push(mut e: CommandEncoder, c: Command, fn_ident: str) {
     if !(e.state is .Recording) {
         e.refuse(fn_ident)
         return

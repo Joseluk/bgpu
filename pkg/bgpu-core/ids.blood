@@ -21,6 +21,9 @@ namespace bgpu_core
 @derive(Copy, Eq, Hash) pub struct BindGroupId { priv at: Ref = Ref {} }
 @derive(Copy, Eq, Hash) pub struct ComputePipelineId { priv at: Ref = Ref {} }
 @derive(Copy, Eq, Hash) pub struct RenderPipelineId { priv at: Ref = Ref {} }
+@derive(Copy, Eq, Hash) pub struct RayTracingPipelineId { priv at: Ref = Ref {} }
+@derive(Copy, Eq, Hash) pub struct BlasId { priv at: Ref = Ref {} }
+@derive(Copy, Eq, Hash) pub struct TlasId { priv at: Ref = Ref {} }
 @derive(Copy, Eq, Hash) pub struct RenderBundleId { priv at: Ref = Ref {} }
 @derive(Copy, Eq, Hash) pub struct PipelineCacheId { priv at: Ref = Ref {} }
 @derive(Copy, Eq, Hash) pub struct CommandBufferId { priv at: Ref = Ref {} }

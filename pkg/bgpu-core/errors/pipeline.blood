@@ -13,6 +13,7 @@ pub enum CreatePipelineError {
     MissingDownlevelFlags(MissingDownlevelFlags),
     InvalidResource(InvalidResource),
     Render(RenderError),
+    RayTracing(RayTracingPipelineError),
 }
 
 pub fn CreatePipelineError.text(e: CreatePipelineError) -> str {
@@ -48,6 +49,7 @@ fn CreatePipelineError.report(e: CreatePipelineError, mut r: Report) {
         .MissingDownlevelFlags(x) => x.report(mut r),
         .InvalidResource(x) => x.report(mut r),
         .Render(x) => x.report(mut r),
+        .RayTracing(x) => r.line(x.text()),
     }
 }
 

@@ -60,6 +60,7 @@ fn maintain(mut s: State, mut g: Gear, target: Option<u64>, reached: bool) -> bg
     let done = try { g.hal.get_fence_value(s.fence)? } catch { e => fail WaitIdleError.Device(s.hal_error(e)) }
     retire_submissions(mut s, mut g, done)
     finish_mappings(mut s, mut g)
+    finish_compactions(mut s, mut g)
     let is_empty = s.life.active.is_empty()
     if !s.valid && is_empty { release_gpu_resources(mut s, mut g) }
     if !s.valid && is_empty && s.lost is .None { s.lost = .Some(DeviceLost { reason: .Destroyed, message: "" }) }

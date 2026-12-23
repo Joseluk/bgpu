@@ -12,6 +12,11 @@ struct Held {
     /// Those that are drawn on.
     views: Vec<u32> = []
     bundles: Vec<u32> = []
+    ray_pipelines: Vec<u32> = []
+    blases: Vec<u32> = []
+    tlases: Vec<u32> = []
+    /// Those that are read through a top level structure. That it can be built with others by now is why they are here.
+    read_blases: Vec<u32> = []
 }
 
 fn Held.clear(mut h: Held) {
@@ -23,6 +28,10 @@ fn Held.clear(mut h: Held) {
     h.render_pipelines.clear()
     h.views.clear()
     h.bundles.clear()
+    h.ray_pipelines.clear()
+    h.blases.clear()
+    h.tlases.clear()
+    h.read_blases.clear()
 }
 
 /// Gives up a hold on a resource. If that was all it had, it goes.
@@ -43,6 +52,9 @@ fn release(mut s: State, mut g: Gear, kind: ResourceKind, i: u32) needs { bgpu_h
         .RenderPipeline => s.render_pipelines.let_go(i),
         .PipelineCache => s.caches.let_go(i),
         .RenderBundle => s.bundles.let_go(i),
+        .RayTracingPipeline => s.ray_pipelines.let_go(i),
+        .Blas => s.blases.let_go(i),
+        .Tlas => s.tlases.let_go(i),
         _ => false,
     }
     if is_loose { retire(mut s, mut g, kind, i) }
@@ -77,6 +89,9 @@ fn State.slot(mut s: State, kind: ResourceKind, i: u32, f: |mut Slot| -> u64 fro
         .RenderPipeline => .Some(f(mut s.render_pipelines.slots[i.to_u64()])),
         .PipelineCache => .Some(f(mut s.caches.slots[i.to_u64()])),
         .RenderBundle => .Some(f(mut s.bundles.slots[i.to_u64()])),
+        .RayTracingPipeline => .Some(f(mut s.ray_pipelines.slots[i.to_u64()])),
+        .Blas => .Some(f(mut s.blases.slots[i.to_u64()])),
+        .Tlas => .Some(f(mut s.tlases.slots[i.to_u64()])),
         _ => .None,
     }
 }
@@ -98,6 +113,9 @@ priv fn free_resource(mut s: State, mut g: Gear, kind: ResourceKind, i: u32) nee
         .RenderPipeline => free_render_pipeline(mut s, mut g, i),
         .PipelineCache => free_cache(mut s, g, i),
         .RenderBundle => free_bundle(mut s, mut g, i),
+        .RayTracingPipeline => free_ray_pipeline(mut s, mut g, i),
+        .Blas => free_blas(mut s, g, i),
+        .Tlas => free_tlas(mut s, mut g, i),
         _ => (),
     }
 }
@@ -119,6 +137,10 @@ fn Held.release(move h: Held, mut s: State, mut g: Gear) needs { bgpu_hal.Gpu } 
     for i in h.render_pipelines { if s.render_pipelines.let_go(i) { retire(mut s, mut g, .RenderPipeline, i) } }
     for i in h.views { if s.views.let_go(i) { retire(mut s, mut g, .TextureView, i) } }
     for i in h.bundles { if s.bundles.let_go(i) { retire(mut s, mut g, .RenderBundle, i) } }
+    for i in h.ray_pipelines { if s.ray_pipelines.let_go(i) { retire(mut s, mut g, .RayTracingPipeline, i) } }
+    for i in h.tlases { if s.tlases.let_go(i) { retire(mut s, mut g, .Tlas, i) } }
+    for i in h.blases { if s.blases.let_go(i) { retire(mut s, mut g, .Blas, i) } }
+    for i in h.read_blases { if s.blases.let_go(i) { retire(mut s, mut g, .Blas, i) } }
     for i in h.buffers { if s.buffers.let_go(i) { retire(mut s, mut g, .Buffer, i) } }
     for i in h.textures { if s.textures.let_go(i) { retire(mut s, mut g, .Texture, i) } }
     for i in h.query_sets { if s.query_sets.let_go(i) { retire(mut s, mut g, .QuerySet, i) } }
@@ -131,6 +153,7 @@ fn Held.note_use(h: Held, mut s: State, index: u64) {
     for i in h.buffers { s.buffers.slots[i.to_u64()].last_use = index }
     for i in h.textures { s.textures.slots[i.to_u64()].last_use = index }
     for i in h.query_sets { s.query_sets.slots[i.to_u64()].last_use = index }
+    for i in h.blases { s.blases.slots[i.to_u64()].last_use = index }
 }
 
 /// Where a good id leads.
@@ -155,6 +178,9 @@ fn State.find_at(s: State, kind: ResourceKind, at: Ref, now: u64) -> Option<u32>
         .RenderPipeline => s.render_pipelines.find(at, tag, now),
         .PipelineCache => s.caches.find(at, tag, now),
         .RenderBundle => s.bundles.find(at, tag, now),
+        .RayTracingPipeline => s.ray_pipelines.find(at, tag, now),
+        .Blas => s.blases.find(at, tag, now),
+        .Tlas => s.tlases.find(at, tag, now),
         _ => .None,
     }
 }
@@ -247,6 +273,9 @@ priv fn State.describe(s: State, kind: ResourceKind, at: Ref) -> Option<Foreign>
         .RenderPipeline => .Some(Foreign { device, label: s.render_pipelines.items[i.to_u64()].label.clone(), valid: s.render_pipelines.is_valid(i) }),
         .PipelineCache => .Some(Foreign { device, label: s.caches.items[i.to_u64()].label.clone(), valid: s.caches.is_valid(i) }),
         .RenderBundle => .Some(Foreign { device, label: s.bundles.items[i.to_u64()].label.clone(), valid: s.bundles.is_valid(i) }),
+        .RayTracingPipeline => .Some(Foreign { device, label: s.ray_pipelines.items[i.to_u64()].label.clone(), valid: s.ray_pipelines.is_valid(i) }),
+        .Blas => .Some(Foreign { device, label: s.blases.items[i.to_u64()].label.clone(), valid: s.blases.is_valid(i) }),
+        .Tlas => .Some(Foreign { device, label: s.tlases.items[i.to_u64()].label.clone(), valid: s.tlases.is_valid(i) }),
         _ => .None,
     }
 }
@@ -254,7 +283,7 @@ priv fn State.describe(s: State, kind: ResourceKind, at: Ref) -> Option<Foreign>
 /// Destroys every resource, whoever needs it. The GPU must be idle.
 fn free_all(mut s: State, mut g: Gear) needs { bgpu_hal.Gpu } {
     // What is made of others goes first, so that nothing is freed by letting go of it.
-    let kinds: [ResourceKind; 15] = [.CommandBuffer, .RenderBundle, .BindGroup, .RenderPipeline, .ComputePipeline, .PipelineCache, .PipelineLayout, .BindGroupLayout, .ShaderModule, .ExternalTexture, .TextureView, .Buffer, .Texture, .Sampler, .QuerySet]
+    let kinds: [ResourceKind; 18] = [.CommandBuffer, .RenderBundle, .BindGroup, .Tlas, .Blas, .RayTracingPipeline, .RenderPipeline, .ComputePipeline, .PipelineCache, .PipelineLayout, .BindGroupLayout, .ShaderModule, .ExternalTexture, .TextureView, .Buffer, .Texture, .Sampler, .QuerySet]
     for k in 0..kinds.len() {
         for i in 0..s.size_of(kinds[k]) {
             // Whoever still has a hold does not get to give it up.
@@ -281,6 +310,9 @@ priv fn State.size_of(s: State, kind: ResourceKind) -> u32 {
         .RenderPipeline => s.render_pipelines.size(),
         .PipelineCache => s.caches.size(),
         .RenderBundle => s.bundles.size(),
+        .RayTracingPipeline => s.ray_pipelines.size(),
+        .Blas => s.blases.size(),
+        .Tlas => s.tlases.size(),
         _ => 0,
     }
 }
@@ -297,6 +329,9 @@ fn State.ident(s: State, kind: ResourceKind, i: u32) -> ResourceIdent {
         .RenderPipeline => s.render_pipeline_ident(i),
         .PipelineCache => s.cache_ident(i),
         .RenderBundle => s.bundle_ident(i),
+        .RayTracingPipeline => s.ray_pipeline_ident(i),
+        .Blas => s.blas_ident(i),
+        .Tlas => s.tlas_ident(i),
         _ => ResourceIdent { kind, label: "" },
     }
 }

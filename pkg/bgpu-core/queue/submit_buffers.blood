@@ -60,16 +60,23 @@ priv fn submit_checked(mut s: State, mut g: Gear, commands: [CommandBufferId], m
 priv fn take_works(mut s: State, mut g: Gear, commands: [CommandBufferId]) -> Vec<Work> needs { bgpu_hal.Gpu } fails { QueueSubmitError } {
     let works: Vec<Work> = Vec.with_capacity(commands.len())
     let failed: Option<QueueSubmitError> = .None
+    let undo: Vec<RayUndo> = []
     for id in commands {
         match move try { take_work(mut s, g, id)? } {
             .Ok(w) => {
                 if failed.is_none() { failed = s.why_not_ready(w) }
+                if failed.is_none() { try { s.apply_rays(mut w, mut undo)? } catch { e => failed = .Some(.ValidateAsActions(move e)) } }
+                if failed.is_none() { s.tell_dependencies(w) }
                 works.push(move w)
             }
             .Err(e) => if failed.is_none() { failed = .Some(move e) },
         }
     }
-    let .Some(e) = move failed else { return works }
+    let .Some(e) = move failed else {
+        settle_rays(mut s, mut g, move undo)
+        return works
+    }
+    undo_rays(mut s, mut g, move undo)
     for w in move works { discard_work(mut s, mut g, move w) }
     fail e
 }

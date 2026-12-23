@@ -40,6 +40,7 @@ pub enum QueueSubmitError {
     BufferStillMapped(ResourceIdent),
     InvalidResource(InvalidResource),
     CommandEncoder(CommandEncoderError),
+    ValidateAsActions(ValidateAsActionsError),
 }
 
 pub fn QueueSubmitError.text(e: QueueSubmitError) -> str {
@@ -55,6 +56,7 @@ fn QueueSubmitError.report(e: QueueSubmitError, mut r: Report) {
         .BufferStillMapped(x) => r.line("${x.text()} is still mapped"),
         .InvalidResource(x) => x.report(mut r),
         .CommandEncoder(x) => x.report(mut r),
+        .ValidateAsActions(x) => x.report(mut r),
     }
 }
 

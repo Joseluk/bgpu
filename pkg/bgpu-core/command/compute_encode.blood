@@ -124,15 +124,7 @@ priv fn begin(mut s: State, mut g: Gear, mut w: Work, run: ComputeRun, set: Opti
 priv fn finish_pass(mut s: State, mut g: Gear, mut w: Work, mut p: ComputeProgress) needs { bgpu_hal.Gpu, std.Log } fails { ComputePassFault } {
     if p.debug_depth > 0 { fail pass_fault(.DebugGroupError(.MissingPop), .Pass) }
     g.encoders[w.encoder.to_u64()].end_compute_pass()
-    try {
-        w.close(mut s, mut g)?
-        w.open_new(mut s, mut g, "(wgpu internal) Pre Pass")?
-        try { clear_discarded(mut s, mut g, mut w, p.state.discarded)? } catch { e => fail (if e is .Device(x) { x.clone() } else { DeviceError.Lost }) }
-        w.buffers.set_from_tracker(p.state.inner_buffers)
-        w.textures.set_from_tracker(p.state.inner_textures)
-        w.flush_barriers(s, mut g)
-        w.close_at(mut s, mut g, w.list.len() - 1)?
-    } catch { e => fail pass_fault(.Device(move e), .Pass) }
+    try { record_before_pass(mut s, mut g, mut w, p.state)? } catch { e => fail pass_fault(.Device(move e), .Pass) }
 }
 
 priv fn encode_compute_command(mut s: State, mut g: Gear, mut w: Work, mut p: ComputeProgress, t: ComputeTape, c: ComputeCommand, clock: u64) needs { bgpu_hal.Gpu } fails { ComputePassFault } {
@@ -219,30 +211,12 @@ priv fn check_ready(s: State, p: ComputeProgress) -> u32 fails { DispatchError }
     i
 }
 
-/// Brings everything the pipeline uses into its state for a dispatch, and tells the hal of new groups. `indirect` is the
-/// buffer with the arguments, which only gets a barrier if it `is_read`.
+/// See [[flush_uses]].
 priv fn flush_dispatch(s: State, mut g: Gear, mut w: Work, mut p: PassState, layout: u32, indirect: Option<u32>, is_read: bool) needs { bgpu_hal.Gpu } fails { ComputePassErrorInner } {
-    let groups = s.pipeline_layouts.items[layout.to_u64()].group_count
-    try {
-        for i in 0..groups {
-            let .Some(group) = p.binder.active_group(i) else { continue }
-            let x = s.groups.items[group.to_u64()]
-            p.buffers.merge_uses(x.buffers)?
-            p.textures.merge_uses(x.textures)?
-        }
-        if indirect is .Some(b) { p.buffers.merge_single(b, bgpu_types.BufferUses.INDIRECT)? }
-    } catch { e => fail ComputePassErrorInner.ResourceUsageCompatibility(s.usage_error(e)) }
-    for i in 0..groups {
-        let .Some(group) = p.binder.active_group(i) else { continue }
-        let x = s.groups.items[group.to_u64()]
-        p.inner_buffers.set_and_remove_from_scope(mut p.buffers, x.buffers)
-        p.inner_textures.set_and_remove_from_scope(mut p.textures, x.textures)
-    }
-    if indirect is .Some(b) {
-        if is_read { p.inner_buffers.set_and_remove_from_scope(mut p.buffers, [BufferUse { index: b, state: bgpu_types.BufferUses.INDIRECT }]) } else { p.buffers.remove_usage(b, bgpu_types.BufferUses.INDIRECT) }
-    }
-    try { p.flush_groups(s, mut g, mut w, layout)? } catch { e => fail ComputePassErrorInner.DestroyedResource(move e) }
-    p.flush_inner_barriers(s, mut g, mut w)
+    try { flush_uses(s, mut g, mut w, mut p, layout, indirect, is_read)? } catch { e => match move e {
+        .Usage(x) => fail ComputePassErrorInner.ResourceUsageCompatibility(move x),
+        .Destroyed(x) => fail ComputePassErrorInner.DestroyedResource(move x),
+    } }
 }
 
 priv fn dispatch(s: State, mut g: Gear, mut w: Work, mut p: ComputeProgress, size: [u32; 3]) needs { bgpu_hal.Gpu } fails { ComputePassErrorInner } {
@@ -270,7 +244,7 @@ priv fn dispatch_indirect(s: State, mut g: Gear, mut w: Work, mut p: ComputeProg
     let e = w.encoder.to_u64()
     let layout = s.compute_pipelines.items[i.to_u64()].layout
     if s.internals.indirect is .Some(v) && s.buffers.items[b.to_u64()].validation is .Some(groups) {
-        record_dispatch_check(s, mut g, w, mut p.state, v, groups, b, offset)
+        record_dispatch_check(s, mut g, w, mut p.state, v.dispatch, groups, b, offset)
         // The pass goes on as it was.
         g.encoders[e].set_compute_pipeline(s.compute_pipelines.items[i.to_u64()].raw)
         p.state.immediates_dirty = true
@@ -291,15 +265,15 @@ priv fn dispatch_indirect(s: State, mut g: Gear, mut w: Work, mut p: ComputeProg
 }
 
 /// Has a shader copy the arguments to a buffer of the device, as zeros if they are too large.
-priv fn record_dispatch_check(s: State, mut g: Gear, w: Work, mut p: PassState, v: IndirectValidation, groups: ValidationGroups, b: u32, offset: u64) needs { bgpu_hal.Gpu } {
+fn record_dispatch_check(s: State, mut g: Gear, w: Work, mut p: PassState, v: DispatchCheck, groups: ValidationGroups, b: u32, offset: u64) needs { bgpu_hal.Gpu } {
     let e = w.encoder.to_u64()
     let at = IndirectDispatchOffsets.new(s.facts.limits, offset, s.buffers.items[b.to_u64()].size)
-    g.encoders[e].set_compute_pipeline(v.dispatch.shader.pipeline)
-    g.encoders[e].set_immediates(v.dispatch.shader.layout, 0, [(at.offset_remainder / 4).to_u32()])
-    g.encoders[e].set_bind_group(v.dispatch.shader.layout, 0, v.dispatch.group, [])
-    g.encoders[e].set_bind_group(v.dispatch.shader.layout, 1, groups.dispatch, [at.aligned_offset.to_u32()])
+    g.encoders[e].set_compute_pipeline(v.shader.pipeline)
+    g.encoders[e].set_immediates(v.shader.layout, 0, [(at.offset_remainder / 4).to_u32()])
+    g.encoders[e].set_bind_group(v.shader.layout, 0, v.group, [])
+    g.encoders[e].set_bind_group(v.shader.layout, 1, groups.dispatch, [at.aligned_offset.to_u32()])
     if p.inner_buffers.set_single(b, bgpu_types.BufferUses.STORAGE_READ_ONLY) is .Some(x) { g.encoders[e].transition_buffers([s.hal_buffer_barrier(x)]) }
-    g.encoders[e].transition_buffers([barrier_of(v.dispatch.buffer, bgpu_types.BufferUses.INDIRECT, bgpu_types.BufferUses.STORAGE_READ_WRITE)])
+    g.encoders[e].transition_buffers([barrier_of(v.buffer, bgpu_types.BufferUses.INDIRECT, bgpu_types.BufferUses.STORAGE_READ_WRITE)])
     g.encoders[e].dispatch_workgroups(1, 1, 1)
 }
 

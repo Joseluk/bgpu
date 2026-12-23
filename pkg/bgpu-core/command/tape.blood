@@ -88,6 +88,10 @@ fn Tape.clear(mut t: Tape) {
     Compute(u32),
     /// A place in [[EncoderTape.render_passes]].
     Render(u32),
+    /// A place in [[EncoderTape.ray_passes]].
+    Rays(u32),
+    /// A place in [[BuildTape.builds]].
+    Build(u32),
 }
 
 @derive(std.Default) struct EncoderTape {
@@ -101,6 +105,9 @@ fn Tape.clear(mut t: Tape) {
     render_passes: Vec<RenderRun> = []
     /// Those of passes that are gone, for the next.
     spare_render: Vec<RenderTape> = []
+    ray_passes: Vec<RayRun> = []
+    spare_rays: Vec<RayTape> = []
+    rays: BuildTape = BuildTape {}
 }
 
 fn EncoderTape.clear(mut t: EncoderTape) {
@@ -120,6 +127,13 @@ fn EncoderTape.clear(mut t: EncoderTape) {
         tape.clear()
         t.spare_render.push(move tape)
     }
+    let traced = std.mem.take(mut t.ray_passes)
+    for p in move traced {
+        let RayRun { tape, .. } = move p
+        tape.clear()
+        t.spare_rays.push(move tape)
+    }
+    t.rays.clear()
 }
 
 @derive(Copy) enum ComputeCommand {
