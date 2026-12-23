@@ -18,6 +18,7 @@ fn all_tests(mut t: Tests) needs { Test } {
     immediates(mut t)
     indexing(mut t)
     layout_tests_of_groups(mut t)
+    interop(mut t)
     life_cycle(mut t)
     mesh_shader(mut t)
     multi_draw(mut t)

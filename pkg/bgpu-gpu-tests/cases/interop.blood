@@ -1,0 +1,228 @@
+/// What goes between bgpu and the back ends or the native API.
+namespace bgpu_gpu_tests
+
+fn interop(mut t: Tests) needs { Test } {
+    if t.picks("adapter::dx12_adapter_luid_filter", only_on(Params {}, DX12)) { pick_by_luid(t.c()) }
+    if t.picks("dx12_device_from_raw::dx12_device_from_raw", only_on(Params {}, DX12)) { device_from_native(t.c()) }
+    // Only this back end has memory apart for what does not last.
+    if t.picks("transient_memory::transient_buffers_release_memory_blocks", only_on(Params {}, VULKAN)) { release_transient_blocks(t.c()) }
+    // The native commands leave the texture in another state than they found it in.
+    let mismatch = Params { limits: bgpu_types.Limits.downlevel_defaults(), failures: [on(DX12).validation("RESOURCE_BARRIER_BEFORE_AFTER_MISMATCH")] }
+    if t.picks("zero_init::mark_externally_initialized_skips_lazy_clear", only_on(move mismatch, VULKAN | DX12)) { for marks in [false, true] { write_from_outside(t.c(), marks) } }
+}
+
+priv fn luid_of(a: bgpu.Adapter) -> u64 needs { Test } {
+    try { (bgpu_hal.dx12.raw_adapter(a.as_hal()).as_adapter().get_desc()?).adapter_luid.bits() } catch { e => {
+        give_up("the adapter does not say what it is: ${e.result.raw}")
+        0
+    } }
+}
+
+priv fn pick_by_luid(c: Context) needs { Test } {
+    let luid = luid_of(c.adapter)
+    let found = try { c.instance.request_adapters(.{ dx12_luid: .Some(luid) })? } catch { e => {
+        give_up("the adapter is not found: ${e.message}")
+        return
+    } }
+    check_same(found.len_linear(), 1, "how many adapters there are")
+    check(luid_of(found[0]) == luid, "it is the one that was asked for")
+    check(found[0].get_info().name == c.info().name && found[0].get_info().device == c.info().device, "it is the same as this one")
+    found.drain_with(|move a: bgpu.Adapter| { a.close() })
+
+    let known: Vec<u64> = []
+    let all = c.instance.enumerate_adapters(DX12)
+    for i in 0..all.len_linear() { known.push(luid_of(all[i])) }
+    all.drain_with(|move a: bgpu.Adapter| { a.close() })
+    let unknown = luid
+    while known.contains(unknown) { unknown += 1 }
+    let none = move try { c.instance.request_adapters(.{ dx12_luid: .Some(unknown) })? }
+    match move none {
+        .Ok(some) => {
+            some.drain_with(|move a: bgpu.Adapter| { a.close() })
+            give_up("there should be no adapter with another number")
+        }
+        .Err(_) => (),
+    }
+}
+
+priv fn native_device(d: bgpu.Device) -> bgpu_d3d12.ID3D12Device needs { Test } { d.with_hal(|mut x: bgpu_core.Locked| -> bgpu_d3d12.ID3D12Device { bgpu_hal.dx12.raw_device(x.gear.hal) }) }
+
+priv fn native_queue(d: bgpu_d3d12.ID3D12Device, ty: bgpu_d3d12.D3D12_COMMAND_LIST_TYPE) -> bgpu_d3d12.ID3D12CommandQueue needs { Test } {
+    try { d.create_command_queue(bgpu_d3d12.D3D12_COMMAND_QUEUE_DESC { r#type: ty })? } catch { e => {
+        give_up("the queue cannot be made: ${e.result.raw}")
+        bgpu_d3d12.ID3D12CommandQueue {}
+    } }
+}
+
+/// Whether the hal takes a device and a queue that were made by other means.
+priv fn takes(c: Context, device: bgpu_d3d12.ID3D12Device, queue: bgpu_d3d12.ID3D12CommandQueue) -> bool needs { Test } {
+    let opened = move try { bgpu_hal.dx12.device_from_raw(c.adapter.as_hal(), device, queue, bgpu_types.Features {}, bgpu_types.Limits.downlevel_defaults(), .Performance)? }
+    match move opened {
+        .Ok(o) => {
+            let (hal, q) = bgpu_hal.OpenDevice.into_parts(move o)
+            bgpu_hal.Queue.close(move q)
+            bgpu_hal.Device.close(move hal)
+            true
+        }
+        .Err(_) => false,
+    }
+}
+
+priv fn references(q: bgpu_d3d12.ID3D12CommandQueue) -> u32 needs { Test } {
+    let _ = q.add_ref()
+    q.release()
+}
+
+priv fn device_from_native(c: Context) needs { Test } {
+    // That of the test, so that it comes from the same library as the adapter.
+    let device = native_device(c.device)
+    let queue = native_queue(device, bgpu_d3d12.D3D12_COMMAND_LIST_TYPE_DIRECT)
+    let of_compute = native_queue(device, bgpu_d3d12.D3D12_COMMAND_LIST_TYPE_COMPUTE)
+    check(!takes(c, device, of_compute), "a queue that only computes is refused")
+    let _ = of_compute.release()
+    refuse_other_adapter(c, device)
+
+    let before = references(queue)
+    let desc = bgpu_types.DeviceDescriptor { required_limits: bgpu_types.Limits.downlevel_defaults() }
+    let made = move try {
+        let opened = try { bgpu_hal.dx12.device_from_raw(c.adapter.as_hal(), device, queue, desc.required_features, desc.required_limits, .Performance)? } catch { _ => fail bgpu.Error { kind: .Internal, message: "the hal refuses it" } }
+        c.adapter.create_device_from_hal(move opened, desc)?
+    }
+    match move made {
+        .Ok(d) => {
+            check(native_device(d).raw == device.raw, "it is the same device")
+            let raw = d.with_hal(|mut x: bgpu_core.Locked| -> bgpu_d3d12.ID3D12CommandQueue { bgpu_hal.dx12.raw_queue(x.gear.queue) })
+            check(raw.raw == queue.raw, "it is the same queue")
+            let _ = d.submit([d.create_command_encoder().finish()])
+            try { let _ = d.poll()? } catch { e => give_up("the device cannot be waited for: ${e.text()}") }
+            d.close()
+        }
+        .Err(e) => give_up("the device cannot be made: ${e.message}"),
+    }
+    check_same(references(queue), before, "how many there are that need the queue")
+
+    // Both still work.
+    try {
+        let fence: bgpu_d3d12.ID3D12Fence = device.create_fence(0, bgpu_d3d12.D3D12_FENCE_FLAG_NONE)?
+        queue.signal(fence, 1)?
+        // Without an event it waits here.
+        fence.set_event_on_completion(1, bgpu_d3d12.HANDLE {})?
+        device.get_device_removed_reason()?
+        let _ = fence.release()
+    } catch { e => give_up("the device or the queue does not work any more: ${e.result.raw}") }
+    let _ = queue.release()
+}
+
+/// A device and a queue of another adapter are refused, if there is another one.
+priv fn refuse_other_adapter(c: Context, device: bgpu_d3d12.ID3D12Device) needs { Test } {
+    let luid = luid_of(c.adapter)
+    let all = c.instance.enumerate_adapters(DX12)
+    let is_done = false
+    for i in 0..all.len_linear() {
+        if is_done || luid_of(all[i]) == luid { continue }
+        match move try { all[i].request_device(required_limits: bgpu_types.Limits.downlevel_defaults())? } {
+            .Ok(d) => {
+                let other = native_device(d)
+                let queue = native_queue(other, bgpu_d3d12.D3D12_COMMAND_LIST_TYPE_DIRECT)
+                check(!takes(c, other, queue), "a device of another adapter is refused")
+                check(!takes(c, device, queue), "a queue of another adapter is refused")
+                let _ = queue.release()
+                d.close()
+                is_done = true
+            }
+            .Err(_) => (),
+        }
+    }
+    all.drain_with(|move a: bgpu.Adapter| { a.close() })
+    if !is_done { std.Log.warn("no second adapter, so that nothing of another one was tried") }
+}
+
+priv fn hal_buffer(c: Context, size: u64, flags: u32) -> bgpu_hal.Buffer needs { Test } {
+    let desc = bgpu_hal.BufferDescriptor { size, usage: bgpu_types.BufferUses.MAP_WRITE | bgpu_types.BufferUses.COPY_SRC, memory_flags: flags }
+    let made = c.device.with_hal(|mut x: bgpu_core.Locked| -> Option<bgpu_hal.Buffer> { try { (x.gear.hal.create_buffer(desc)?).0 } })
+    if made is .None { give_up("the hal cannot make a buffer") }
+    made ?? bgpu_hal.Buffer {}
+}
+
+priv fn destroy_hal_buffer(c: Context, b: bgpu_hal.Buffer) needs { Test } { c.device.with_hal(|mut x: bgpu_core.Locked| { x.gear.hal.destroy_buffer(b) }) }
+
+priv const MB: u64 = 1 << 20
+
+/// Buffers that last must not share blocks of memory with those that do not, or the blocks could not go.
+priv fn release_transient_blocks(c: Context) needs { Test } {
+    // Blocks start at 4 MiB and double. Each of these leaves 1 MiB, where two of those that last would fit.
+    let sizes = [3 * MB, 7 * MB, 15 * MB]
+    let transient = bgpu_hal.MemoryFlags.TRANSIENT
+    // The first block stays when it is empty.
+    destroy_hal_buffer(c, hal_buffer(c, sizes[0], transient))
+    let (blocks, used, reserved) = memory_of(c)
+    let short: Vec<bgpu_hal.Buffer> = [hal_buffer(c, s, transient) for s in sizes]
+    let (more, _, _) = memory_of(c)
+    check(more > blocks, "the buffers take more blocks")
+    let long: Vec<bgpu_hal.Buffer> = [hal_buffer(c, 384 * 1024, 0) for _ in 0..sizes.len() * 2]
+    // The last one first, so that the block that stays is the small one.
+    for i in 0..short.len() { destroy_hal_buffer(c, short[short.len() - 1 - i]) }
+    let (_, used_after, reserved_after) = memory_of(c)
+    check(used_after <= used + 1, "those that last share one block")
+    check(reserved_after.saturating_sub(reserved) <= 8 * MB, "the blocks went back to the driver")
+    for b in long { destroy_hal_buffer(c, b) }
+}
+
+/// How many blocks there are, how many have something in them, and how many bytes they are.
+priv fn memory_of(c: Context) -> (u64, u64, u64) needs { Test } {
+    let .Some(r) = c.device.generate_allocator_report() else {
+        give_up("there should be a report of the memory")
+        return (0, 0, 0)
+    }
+    let used: u64 = 0
+    for b in r.blocks { if b.allocations.start < b.allocations.end { used += 1 } }
+    (r.blocks.len(), used, r.total_reserved_bytes)
+}
+
+/// Writes a texture with native commands, which nothing else knows of, and reads it. It only keeps what was written if it is
+/// told so, and is all zeros otherwise.
+priv fn write_from_outside(c: Context, marks: bool) needs { Test } {
+    let size = bgpu_types.Extent3d { width: 64, height: 4 }
+    let bytes: u64 = 256 * 4
+    let texture = c.device.create_texture(label: "mark_externally_initialized target", size: size, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.COPY_SRC | bgpu_types.TextureUsages.COPY_DST)
+    let staging = hal_buffer(c, bytes, bgpu_hal.MemoryFlags.TRANSIENT | bgpu_hal.MemoryFlags.PREFER_COHERENT)
+    let range = bgpu_hal.MemoryRange { start: 0, end: bytes }
+    let is_filled = c.device.with_hal(|mut x: bgpu_core.Locked| -> bool {
+        let mapping: Option<bgpu_hal.BufferMapping> = try { x.gear.hal.map_buffer(staging, range)? }
+        let .Some(m) = mapping else { return false }
+        m.write(0, Vec.filled(bytes, 0xABu8))
+        if !m.is_coherent { x.gear.hal.flush_mapped_ranges(staging, [range]) }
+        x.gear.hal.unmap_buffer(staging)
+        true
+    })
+    check(is_filled, "the buffer can be mapped")
+
+    let to = c.device.texture_as_hal(texture) ?? bgpu_hal.Texture {}
+    let e = c.device.create_command_encoder()
+    let .Some(at) = e.open_hal() else {
+        e.discard()
+        give_up("the encoder takes no native commands")
+        return
+    }
+    let (new, written, read) = (bgpu_types.TextureUses.UNINITIALIZED, bgpu_types.TextureUses.COPY_DST, bgpu_types.TextureUses.COPY_SRC)
+    c.device.with_hal(|mut x: bgpu_core.Locked| {
+        let whole = bgpu_types.ImageSubresourceRange {}
+        x.gear.encoders[at].transition_textures([bgpu_hal.TextureBarrier { texture: to, range: whole, usage: bgpu_hal.StateTransition { from: new, to: written } }])
+        x.gear.encoders[at].copy_buffer_to_texture(staging, to, [bgpu_hal.BufferTextureCopy {
+            buffer_layout: bgpu_types.TexelCopyBufferLayout { bytes_per_row: .Some(256) },
+            texture_base: bgpu_hal.TextureCopyBase { aspect: bgpu_hal.FormatAspects.COLOR },
+            size: bgpu_hal.CopyExtent.from_extent(size),
+        }])
+        x.gear.encoders[at].transition_textures([bgpu_hal.TextureBarrier { texture: to, range: whole, usage: bgpu_hal.StateTransition { from: written, to: read } }])
+    })
+    submit(c, move e)
+    wait(c)
+    destroy_hal_buffer(c, staging)
+    if marks { c.device.mark_externally_initialized(texture) }
+
+    let readback = Readback.new(c, texture)
+    let e2 = c.device.create_command_encoder()
+    readback.copy_from(c, mut e2, texture)
+    submit(c, move e2)
+    readback.expect(c, Vec.filled(bytes, if marks { 0xABu8 } else { 0 }))
+}
