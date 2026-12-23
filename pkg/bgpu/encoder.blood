@@ -4,6 +4,7 @@ namespace bgpu
 /// Takes down commands, on one thread. A mistake in one is told by [[CommandEncoder.finish]].
 pub linear struct CommandEncoder { priv core: bgpu_core.CommandEncoder }
 
+/// Starts to take down commands. End it with [[CommandEncoder.finish]] or [[CommandEncoder.discard]].
 pub fn Device.create_command_encoder(d: Device, label: str = "") -> CommandEncoder needs { Gpu, std.Log } { CommandEncoder { core: d.core.create_command_encoder(label) } }
 
 /// Checks everything that was written down, and makes it ready for [[Device.submit]].
@@ -29,9 +30,11 @@ pub fn CommandEncoder.copy_buffer_to_buffer(mut e: CommandEncoder, src: Buffer, 
 pub fn CommandEncoder.copy_buffer_to_texture(mut e: CommandEncoder, src: bgpu_types.TexelCopyBufferInfo<Buffer>, dst: bgpu_types.TexelCopyTextureInfo<Texture>, size: bgpu_types.Extent3d) {
     e.core.copy_buffer_to_texture(buffer_info(src), texture_info(dst), size)
 }
+/// The other way round. The rows are 256 bytes apart, or a multiple of that.
 pub fn CommandEncoder.copy_texture_to_buffer(mut e: CommandEncoder, src: bgpu_types.TexelCopyTextureInfo<Texture>, dst: bgpu_types.TexelCopyBufferInfo<Buffer>, size: bgpu_types.Extent3d) {
     e.core.copy_texture_to_buffer(texture_info(src), buffer_info(dst), size)
 }
+/// Both must have the same format, or differ only in sRGB.
 pub fn CommandEncoder.copy_texture_to_texture(mut e: CommandEncoder, src: bgpu_types.TexelCopyTextureInfo<Texture>, dst: bgpu_types.TexelCopyTextureInfo<Texture>, size: bgpu_types.Extent3d) {
     e.core.copy_texture_to_texture(texture_info(src), texture_info(dst), size)
 }
@@ -51,7 +54,9 @@ pub fn CommandEncoder.resolve_query_set(mut e: CommandEncoder, set: QuerySet, qu
 
 /// Debuggers show what comes until [[CommandEncoder.pop_debug_group]] as one.
 pub fn CommandEncoder.push_debug_group(mut e: CommandEncoder, label: str) { e.core.push_debug_group(label) }
+/// Ends the last group that was pushed.
 pub fn CommandEncoder.pop_debug_group(mut e: CommandEncoder) { e.core.pop_debug_group() }
+/// Leaves a name at this point for debuggers.
 pub fn CommandEncoder.insert_debug_marker(mut e: CommandEncoder, label: str) { e.core.insert_debug_marker(label) }
 
 /// Puts resources in the states that a call to the native API will find them in.

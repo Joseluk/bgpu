@@ -15,6 +15,7 @@ namespace bgpu_window
 /// What windows need of the system.
 pub bundle System = { User32, Unix, Memory, Dispatcher }
 
+/// What [[Window.open]] takes.
 pub struct WindowOptions {
     pub title: str
     /// Of the part to draw in.
@@ -26,6 +27,7 @@ pub struct WindowOptions {
     pub display: LinuxDisplay = .Any
 }
 
+/// The two systems of windows that Linux has.
 @derive(Copy, Eq, Show) pub enum LinuxDisplay {
     /// Wayland if the compositor draws the frame of the window, with its title and buttons. If not X11, which most Wayland
     /// systems have too, and as a last resort Wayland without a frame.
@@ -38,6 +40,7 @@ pub struct WindowOptions {
 @derive(Eq) pub struct Error { pub message: str }
 pub fn Error.text(e: Error) -> str { e.message.clone() }
 
+/// Something that happened to a window.
 @derive(Copy, Eq) pub enum Event {
     /// The person asked to close it. The window stays until [[Window.close]].
     CloseRequested,
@@ -49,6 +52,7 @@ pub fn Error.text(e: Error) -> str { e.message.clone() }
     Scrolled(f32),
 }
 
+/// A key, by what it means in the layout of the person, without Shift.
 @derive(Copy, Eq) pub enum Key {
     Escape, Enter, Space, Tab, Backspace, Left, Right, Up, Down, Shift, Control, Alt,
     /// A digit, or a letter in capitals.
@@ -56,6 +60,7 @@ pub fn Error.text(e: Error) -> str { e.message.clone() }
     /// Any other, by the number the system gives it.
     Other(u32),
 }
+/// A button of the mouse.
 @derive(Copy, Eq, Show) pub enum MouseButton { Left, Right, Middle }
 
 /// An open window.
@@ -72,6 +77,7 @@ pub linear struct Window {
 }
 @derive(Copy) priv enum Kind { Win32, X11, Wayland }
 
+/// Opens a window and shows it.
 pub fn Window.open(options: WindowOptions) -> Window needs { System } fails { Error } {
     if std.os.target() is std.os.Os.Windows { return open_win32(options)? }
     if std.os.target() is std.os.Os.Linux { return open_linux(options)? }
@@ -99,6 +105,7 @@ priv fn open_linux(options: WindowOptions) -> Window needs { System } fails { Er
     }
 }
 
+/// Close the surface that is on it first.
 pub fn Window.close(move w: Window) needs { System } {
     let Window { kind, id, display, x11, wayland, .. } = move w
     match kind {

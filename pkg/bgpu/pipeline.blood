@@ -1,6 +1,7 @@
 /// Shaders and pipelines.
 namespace bgpu
 
+/// What [[Device.create_shader_module]] takes.
 pub struct ShaderModuleDescriptor {
     pub label: str = ""
     pub source: ShaderSource
@@ -8,6 +9,7 @@ pub struct ShaderModuleDescriptor {
     pub runtime_checks: bgpu_types.ShaderRuntimeChecks = bgpu_types.ShaderRuntimeChecks {}
 }
 
+/// A shader, in one of the languages that are read.
 @derive(Copy) pub enum ShaderSource {
     Wgsl(view str),
     /// The words of a SPIR-V module: see [[make_spirv]].
@@ -37,6 +39,7 @@ priv fn Device.add_shader(d: Device, label: view str, runtime_checks: bgpu_types
 /// What the compiler had to say of a shader.
 pub fn Device.get_compilation_info(d: Device, module: ShaderModule) -> bgpu_types.CompilationInfo { d.core.compilation_info(module.id) }
 
+/// What [[Device.create_compute_pipeline]] takes.
 pub struct ComputePipelineDescriptor {
     pub label: str = ""
     /// Without one, the layout is what the shader needs: see [[Device.get_bind_group_layout]].
@@ -67,6 +70,7 @@ pub struct FragmentState {
     pub targets: Vec<Option<bgpu_types.ColorTargetState>>
 }
 
+/// What [[Device.create_render_pipeline]] takes.
 pub struct RenderPipelineDescriptor {
     pub label: str = ""
     pub layout: Option<PipelineLayout> = .None
@@ -88,6 +92,7 @@ pub struct MeshStage {
     pub zero_initialize_workgroup_memory: bool = true
 }
 
+/// What [[Device.create_mesh_pipeline]] takes.
 pub struct MeshPipelineDescriptor {
     pub label: str = ""
     pub layout: Option<PipelineLayout> = .None
@@ -113,6 +118,7 @@ priv fn fragment_state(f: Option<FragmentState>) -> Option<bgpu_core.FragmentSta
     if f is .Some(x) { .Some(bgpu_core.FragmentState { stage: stage(x.module, x.entry_point, x.constants, true), targets: x.targets }) } else { .None }
 }
 
+/// Makes a pipeline that runs a compute shader. The driver compiles it here, which can take long.
 pub fn Device.create_compute_pipeline(d: Device, desc: ComputePipelineDescriptor) -> ComputePipeline needs { Gpu, std.Log } {
     let id = d.core.create_compute_pipeline(bgpu_core.ComputePipelineDescriptor {
         label: desc.label, layout: layout_id(desc.layout), stage: stage(desc.module, desc.entry_point, desc.constants, desc.zero_initialize_workgroup_memory), cache: cache_id(desc.cache),
@@ -121,6 +127,7 @@ pub fn Device.create_compute_pipeline(d: Device, desc: ComputePipelineDescriptor
     ComputePipeline { id }
 }
 
+/// Makes a pipeline that draws. The driver compiles it here, which can take long.
 pub fn Device.create_render_pipeline(d: Device, desc: RenderPipelineDescriptor) -> RenderPipeline needs { Gpu, std.Log } {
     let id = d.core.create_render_pipeline(bgpu_core.RenderPipelineDescriptor {
         label: desc.label, layout: layout_id(desc.layout),
@@ -143,6 +150,7 @@ pub fn Device.create_mesh_pipeline(d: Device, desc: MeshPipelineDescriptor) -> R
     RenderPipeline { id }
 }
 
+/// What [[Device.get_bind_group_layout]] takes.
 @derive(Copy) pub enum AnyPipeline { Compute(ComputePipeline), Render(RenderPipeline) }
 pub trait Pipeline { fn any_pipeline(p: Self) -> AnyPipeline }
 impl Pipeline for ComputePipeline { fn any_pipeline(p: ComputePipeline) -> AnyPipeline { .Compute(p) } }
@@ -158,6 +166,7 @@ pub fn Device.get_bind_group_layout<P: Pipeline>(d: Device, pipeline: P, group: 
     BindGroupLayout { id }
 }
 
+/// What [[Device.create_pipeline_cache]] takes.
 pub struct PipelineCacheDescriptor {
     pub label: str = ""
     /// What [[Device.get_pipeline_cache_data]] gave in an earlier run, unchanged.

@@ -59,15 +59,21 @@ pub fn Adapter.close(move a: Adapter) needs { Gpu, std.Log } {
     bgpu_core.Adapter.close(move core)
 }
 
+/// Its name, its maker, its driver and its API.
 pub fn Adapter.get_info(a: Adapter) -> view bgpu_types.AdapterInfo from { a } { a.core.info() }
+/// All that a device could be asked to have.
 pub fn Adapter.features(a: Adapter) -> bgpu_types.Features { a.core.features() }
+/// The best limits that a device could be asked to have.
 pub fn Adapter.limits(a: Adapter) -> view bgpu_types.Limits from { a } { a.core.limits() }
+/// What it lacks of what every WebGPU has, if anything.
 pub fn Adapter.get_downlevel_capabilities(a: Adapter) -> view bgpu_types.DownlevelCapabilities from { a } { a.core.downlevel_capabilities() }
 /// What textures of a format can be used for, which may be more than WebGPU promises.
 pub fn Adapter.get_texture_format_features(a: Adapter, format: bgpu_types.TextureFormat) -> bgpu_types.TextureFormatFeatures needs { Gpu } { a.core.get_texture_format_features(format) }
+/// The sizes and types of matrices that shaders can multiply. Empty without `Features.EXPERIMENTAL_COOPERATIVE_MATRIX`.
 pub fn Adapter.cooperative_matrix_properties(a: Adapter) -> [bgpu_types.CooperativeMatrixProperties] from { a } { a.core.cooperative_matrix_properties() }
 /// The time, on the clock that the system presents frames by.
 pub fn Adapter.get_presentation_timestamp(a: Adapter) -> bgpu_types.PresentationTimestamp needs { Gpu } { a.core.get_presentation_timestamp() }
+/// Whether it can show something there.
 pub fn Adapter.is_surface_supported(a: Adapter, s: Surface) -> bool needs { Gpu, std.Log } { a.core.is_surface_supported(s.core) }
 
 /// Opens a device, with the features and limits asked for and no more: by default those that every WebGPU has.
@@ -78,4 +84,5 @@ pub fn Adapter.request_device(a: Adapter, desc: bgpu_types.DeviceDescriptor = bg
 
 /// For the parts of bgpu below, such as `bgpu_hal`.
 pub fn Instance.as_core(i: Instance) -> view bgpu_core.Instance from { i } { i.core }
+/// For the parts of bgpu below.
 pub fn Adapter.as_core(a: Adapter) -> view bgpu_core.Adapter from { a } { a.core }

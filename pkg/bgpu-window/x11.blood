@@ -1,6 +1,7 @@
 /// Windows of X11, which Wayland systems show too. The library is loaded at run time, so that programs link without it.
 namespace bgpu_window
 
+/// What the windows of X11 and Wayland need. The functions without a name are found at run time.
 pub extern service Unix {
     @target(os: "linux") fn dlopen(name: std.ffi.CStr, flags: i32) -> u64 = "dlopen"
     @target(os: "linux") fn dlsym(library: u64, name: std.ffi.CStr) -> u64 = "dlsym"

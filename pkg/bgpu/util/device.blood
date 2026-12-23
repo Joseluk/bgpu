@@ -1,6 +1,7 @@
 /// Buffers and textures with their contents from the start, and other shortcuts.
 namespace bgpu
 
+/// What [[Device.create_buffer_init]] takes.
 pub struct BufferInitDescriptor { pub label: str = "", pub contents: [u8], pub usage: u64 }
 
 /// Makes a buffer that has `contents` in it, with zeros up to a multiple of 4.

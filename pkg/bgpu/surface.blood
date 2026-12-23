@@ -17,6 +17,7 @@ pub fn Surface.close(move s: Surface) needs { Gpu, std.Log } {
     bgpu_core.Surface.close(move core)
 }
 
+/// For the parts of bgpu below.
 pub fn Surface.as_core(s: Surface) -> view bgpu_core.Surface from { s } { s.core }
 
 /// What an adapter can show there. The format it likes best comes first.
@@ -36,11 +37,13 @@ pub fn Surface.configure(s: Surface, d: Device, config: bgpu_types.SurfaceConfig
     s.core.configure(d.core, config)
     d.check()
 }
+/// The last configuration, or `.None` if there was none.
 pub fn Surface.get_configuration(s: Surface) -> Option<bgpu_types.SurfaceConfiguration> { s.core.get_configuration() }
 
 /// A texture that will be shown. It has to end with [[SurfaceTexture.present]] or [[SurfaceTexture.discard]].
 pub linear struct SurfaceTexture { priv texture: Texture, priv is_suboptimal: bool }
 
+/// To draw on. It is good until the frame ends.
 pub fn SurfaceTexture.texture(t: SurfaceTexture) -> Texture { t.texture }
 /// It can be shown, but the surface should be configured again.
 pub fn SurfaceTexture.is_suboptimal(t: SurfaceTexture) -> bool { t.is_suboptimal }

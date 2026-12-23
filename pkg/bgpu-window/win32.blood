@@ -18,6 +18,7 @@ namespace bgpu_window
     small_icon: u64 = 0
 }
 
+/// What the windows of Windows need.
 pub extern service User32 {
     @target(os: "windows") fn module_handle(name: u64) -> u64 = "GetModuleHandleA"
     @target(os: "windows") fn register_class(c: WindowClass) -> u16 = "RegisterClassExA"

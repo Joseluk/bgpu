@@ -1,11 +1,13 @@
 /// What a device makes. Each is a small value that names something in the device, and copies.
 namespace bgpu
 
+/// Memory of the GPU.
 @derive(Copy, Eq, Hash) pub struct Buffer { priv id: bgpu_core.BufferId, priv size: u64, priv usage: u64 }
 pub fn Buffer.size(b: Buffer) -> u64 { b.size }
 /// `BufferUsages` bits.
 pub fn Buffer.usage(b: Buffer) -> u64 { b.usage }
 
+/// Pictures in the memory of the GPU: one or many, with mip levels.
 @derive(Copy, Eq, Hash) pub struct Texture {
     priv id: bgpu_core.TextureId
     priv size: bgpu_types.Extent3d
@@ -15,24 +17,36 @@ pub fn Buffer.usage(b: Buffer) -> u64 { b.usage }
     priv format: bgpu_types.TextureFormat
     priv usage: u32
 }
+/// The size of the first mip level, with the layers.
 pub fn Texture.size(t: Texture) -> bgpu_types.Extent3d { t.size }
+/// Of the first mip level.
 pub fn Texture.width(t: Texture) -> u32 { t.size.width }
+/// Of the first mip level.
 pub fn Texture.height(t: Texture) -> u32 { t.size.height }
+/// The depth if it is 3D, and otherwise how many layers there are.
 pub fn Texture.depth_or_array_layers(t: Texture) -> u32 { t.size.depth_or_array_layers }
+/// How many mip levels it has, with the full size.
 pub fn Texture.mip_level_count(t: Texture) -> u32 { t.mip_level_count }
+/// The samples of each pixel, 1 unless it is multisampled.
 pub fn Texture.sample_count(t: Texture) -> u32 { t.sample_count }
+/// Whether it is 1D, 2D or 3D.
 pub fn Texture.dimension(t: Texture) -> bgpu_types.TextureDimension { t.dimension }
+/// What each texel is made of.
 pub fn Texture.format(t: Texture) -> bgpu_types.TextureFormat { t.format }
 /// `TextureUsages` bits.
 pub fn Texture.usage(t: Texture) -> u32 { t.usage }
 
+/// Part of a texture, as shaders and passes see it.
 @derive(Copy, Eq, Hash) pub struct TextureView { priv id: bgpu_core.TextureViewId, priv texture: Texture }
 pub fn TextureView.texture(v: TextureView) -> Texture { v.texture }
 
+/// Room for the results of queries.
 @derive(Copy, Eq) pub struct QuerySet { priv id: bgpu_core.QuerySetId, priv ty: bgpu_types.QueryType, priv count: u32 }
 pub fn QuerySet.ty(q: QuerySet) -> bgpu_types.QueryType { q.ty }
+/// How many queries it has room for.
 pub fn QuerySet.count(q: QuerySet) -> u32 { q.count }
 
+/// Views of the planes of a picture, such as a frame of video, that shaders read as one.
 @derive(Copy, Eq, Hash) pub struct ExternalTexture { priv id: bgpu_core.ExternalTextureId }
 @derive(Copy, Eq, Hash) pub struct Sampler { priv id: bgpu_core.SamplerId }
 @derive(Copy, Eq, Hash) pub struct ShaderModule { priv id: bgpu_core.ShaderModuleId }
@@ -136,6 +150,7 @@ pub fn Device.destroy<T: Destroyable>(d: Device, x: T) needs { Gpu, std.Log } {
 /// ```
 pub linear struct Scope { priv held: Vec<AnyResource> = [] }
 
+/// One with nothing in it.
 pub fn Scope.new() -> Scope { Scope {} }
 
 /// Remembers `x`, and gives it back.

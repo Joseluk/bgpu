@@ -33,6 +33,7 @@ pub fn Device.map_async(d: Device, buffer: Buffer, mode: bgpu_types.MapMode, off
     index
 }
 
+/// How the last mapping that was asked for stands, as of the last poll.
 pub fn Device.map_status(d: Device, buffer: Buffer) -> MapStatus {
     match d.core.map_status(buffer.id) {
         .Unmapped => .Unmapped,

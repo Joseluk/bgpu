@@ -18,12 +18,16 @@ namespace bgpu
 /// All of a buffer.
 pub fn Buffer.as_entire_binding(b: Buffer) -> BindingResource { .Buffer(BufferBinding { buffer: b }) }
 
+/// What is at one binding of a group.
 @derive(Copy) pub struct BindGroupEntry { pub binding: u32, pub resource: BindingResource }
 
+/// `entries` has one for each binding of the layout, in any order.
 pub struct BindGroupDescriptor { pub label: str = "", pub layout: BindGroupLayout, pub entries: [BindGroupEntry] }
 
+/// `entries` has one for each binding, in any order.
 pub struct BindGroupLayoutDescriptor { pub label: str = "", pub entries: [bgpu_types.BindGroupLayoutEntry] }
 
+/// What [[Device.create_pipeline_layout]] takes.
 pub struct PipelineLayoutDescriptor {
     pub label: str = ""
     /// By index. A group that no pipeline uses may be left out.

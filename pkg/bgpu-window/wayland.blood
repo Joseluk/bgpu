@@ -2,6 +2,7 @@
 /// they come, and read by [[Window.next_event]].
 namespace bgpu_window
 
+/// What Wayland needs of the C library.
 pub extern service Memory {
     @target(os: "linux") fn calloc(count: u64, size: u64) -> u64 = "calloc"
     @target(os: "linux") fn realloc(p: u64, size: u64) -> u64 = "realloc"
