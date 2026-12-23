@@ -1,0 +1,91 @@
+/// Every feature, the operations on sets of them and the downlevel capabilities.
+namespace bgpu_types_parity
+
+priv fn feature_line(f: bgpu_types.Features) -> str { "${feature_bits(f)}[${f.text()}]" }
+
+priv fn optional_bits(f: Option<bgpu_types.Features>) -> str {
+    match f {
+        .Some(v) => "Some(\"${feature_bits(v)}\")",
+        .None => "None",
+    }
+}
+
+pub fn print_features(mut out: std.text.Builder) {
+    let named = bgpu_types.Features.all().iter_names()
+    out.push_line("E count=${named.len()}")
+    let candidates: Vec<str> = []
+    let fixed = ["", "bogus", "wgpu-", "shader-primitive-index", "wgpu-shader-primitive-index"]
+    for i in 0..fixed.len() { candidates.push(fixed[i].clone()) }
+    for i in 0..named.len() {
+        let name = named[i].name.clone()
+        let f = named[i].value
+        let webgpu = f.as_str()
+        out.push_line("E ${name}=${feature_bits(f)} as_str=${some_quoted(f.as_str())}")
+        let spelled = webgpu ?? ""
+        candidates.push(spelled.clone())
+        candidates.push(std.text.upper(spelled))
+        candidates.push(name)
+        if std.text.starts_with(spelled, "wgpu-") {
+            let bare: view str = spelled[5..]
+            candidates.push(bare.to_owned())
+        } else {
+            candidates.push("wgpu-${spelled}")
+        }
+    }
+    for i in 0..candidates.len() {
+        let c = candidates[i].clone()
+        out.push_line("E parse [${c}]=${optional_bits(bgpu_types.Features.from_str(c))} name=${optional_bits(bgpu_types.Features.from_name(c))}")
+    }
+    print_sets(mut out)
+    print_downlevel(mut out)
+}
+
+priv fn feature_set(i: u64) -> bgpu_types.Features {
+    let named = bgpu_types.Features.all().iter_names()
+    match i {
+        0 => bgpu_types.Features.empty(),
+        1 => bgpu_types.Features.all(),
+        2 => bgpu_types.Features.all_webgpu_mask(),
+        3 => bgpu_types.Features.all_native_mask(),
+        4 => bgpu_types.Features.all_experimental_mask(),
+        5 => bgpu_types.Features.ALLOWED_ON_WEB_BACKEND,
+        6 => named[0].value.union(named[1].value).union(named[40].value),
+        _ => named[0].value.union(named[50].value).union(named[81].value),
+    }
+}
+
+priv fn print_sets(mut out: std.text.Builder) {
+    for i in 0u64..8 {
+        let a = feature_set(i)
+        out.push_line("E set${i}=${feature_line(a)} empty=${a.is_empty()} all=${a.is_all()} complement=${feature_line(a.complement())}")
+        out.push_line("E set${i} as_str=${some_quoted(a.as_str())}")
+        let formats = a.allowed_vertex_formats_for_blas()
+        let blas = ""
+        for k in 0..formats.len() {
+            if k > 0 { blas.push(",") }
+            blas.push(variant(formats[k]))
+        }
+        out.push_line("E set${i} blas=${blas}")
+        for j in 0u64..8 {
+            let b = feature_set(j)
+            out.push_line("E set${i},${j} or=${feature_bits(a.union(b))} and=${feature_bits(a.intersection(b))} less=${feature_bits(a.difference(b))} xor=${feature_bits(a.symmetric_difference(b))} contains=${a.contains(b)} intersects=${a.intersects(b)}")
+        }
+    }
+}
+
+priv fn print_downlevel(mut out: std.text.Builder) {
+    let all = bgpu_types.DownlevelFlags.all()
+    let downlevel: [u32; 5] = [
+        0, all, bgpu_types.DownlevelFlags.compliant(), all ^ bgpu_types.DownlevelFlags.ANISOTROPIC_FILTERING,
+        all ^ bgpu_types.DownlevelFlags.COMPUTE_SHADERS,
+    ]
+    let models: [bgpu_types.ShaderModel; 3] = [.Sm2, .Sm4, .Sm5]
+    for i in 0..downlevel.len() {
+        for m in 0..3 {
+            let caps = bgpu_types.DownlevelCapabilities { flags: downlevel[i], shader_model: models[m] }
+            out.push_line("E downlevel ${downlevel[i]} ${variant(models[m])} compliant=${caps.is_webgpu_compliant()}")
+        }
+    }
+    let defaults = bgpu_types.DownlevelCapabilities.defaults()
+    out.push_line("E downlevel default ${defaults.flags} ${variant(defaults.shader_model)}")
+}

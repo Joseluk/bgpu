@@ -1,0 +1,74 @@
+/// The smaller items: alignment, defaults and one-line accessors.
+namespace bgpu_types_parity
+
+pub fn print_misc(mut out: std.text.Builder) {
+    print_alignment(mut out)
+    print_accessors(mut out)
+    print_defaults(mut out)
+}
+
+priv fn print_alignment(mut out: std.text.Builder) {
+    let alignments: [u64; 5] = [1, 2, 4, 8, 256]
+    let values: [u64; 9] = [0, 1, 3, 4, 5, 255, 256, 257, 1 << 40]
+    for a in 0..5 {
+        for v in 0..9 {
+            out.push_line("O ${bgpu_types.align_to(values[v], alignments[a])} ${bgpu_types.align_to_u32(values[v].to_u32(), alignments[a].to_u32())}")
+        }
+    }
+}
+
+priv fn print_accessors(mut out: std.text.Builder) {
+    let dynamic = bgpu_types.BindingType.Buffer { ty: bgpu_types.BufferBindingType.default(), has_dynamic_offset: true, min_binding_size: .None }
+    let sampler = bgpu_types.BindingType.Sampler(.Filtering)
+    let uniform = bgpu_types.BufferBindingType.default() is .Uniform
+    let shown = if uniform { "Uniform" } else { "Storage" }
+    out.push_line("O binding ${dynamic.has_dynamic_offset()} ${sampler.has_dynamic_offset()} ${shown}")
+    let t = bgpu_types.ExternalTextureTransferFunction.default()
+    let bits: Vec<u32> = [t.a.to_bits(), t.b.to_bits(), t.g.to_bits(), t.k.to_bits()]
+    out.push_line("O transfer ${bits}")
+    let formats: [bgpu_types.ExternalTextureFormat; 3] = [.Rgba, .Nv12, .Yu12]
+    for i in 0..3 {
+        let descriptor = bgpu_types.ExternalTextureDescriptor {
+            width: 1,
+            height: 1,
+            format: formats[i],
+            yuv_conversion_matrix: [0.0; 16],
+            gamut_conversion_matrix: [0.0; 9],
+            src_transfer_function: t,
+            dst_transfer_function: t,
+            sample_transform: [0.0; 6],
+            load_transform: [0.0; 6],
+        }
+        out.push_line("O planes ${descriptor.num_planes()}")
+    }
+    let wait: bgpu_types.PollType<u64> = bgpu_types.PollType.wait_indefinitely()
+    let poll: bgpu_types.PollType<u64> = .Poll
+    let mapped: bgpu_types.PollType<u64> = bgpu_types.PollType.map_index(wait, |i: u64| -> u64 { i })
+    out.push_line("O poll ${wait.is_wait()} ${poll.is_wait()} ${mapped.is_wait()}")
+    let fences: [bgpu_types.GlFenceBehavior; 2] = [.Normal, .AutoFinish]
+    let experimental: [bgpu_types.ExperimentalFeatures; 3] = [
+        bgpu_types.ExperimentalFeatures.disabled(), bgpu_types.ExperimentalFeatures.default(),
+        bgpu_types.ExperimentalFeatures.enabled(),
+    ]
+    out.push_line("O experimental ${experimental[0].is_enabled()} ${experimental[1].is_enabled()} ${experimental[2].is_enabled()}")
+    let copy = bgpu_types.TexelCopyBufferLayout.default()
+    out.push_line("O layout ${copy.offset} ${some(copy.bytes_per_row)} ${some(copy.rows_per_image)}")
+    let noop = bgpu_types.NoopBackendOptions.default()
+    let enabled = bgpu_types.NoopBackendOptions.enabled()
+    out.push_line("O noop ${noop.enable} ${noop.limits.is_none()} ${enabled.enable}")
+    for i in 0..2 { out.push_line("O fence ${fences[i].is_normal()} ${fences[i].is_auto_finish()}") }
+}
+
+priv fn print_defaults(mut out: std.text.Builder) {
+    let hints = match bgpu_types.MemoryHints.default() {
+        .Performance => "Performance",
+        .MemoryUsage => "MemoryUsage",
+        .Manual { .. } => "Manual",
+    }
+    out.push_line("O defaults ${hints} ${variant(bgpu_types.PowerPreference.default())} ${variant(bgpu_types.FeatureLevel.default())} ${variant(bgpu_types.RayTracingInvocationReorderMode.default())} ${variant(bgpu_types.Trace.default())}")
+    let kind = match bgpu_types.TextureSampleType.default() {
+        .Float { filterable } => "Float { filterable: ${filterable} }",
+        _ => "other",
+    }
+    out.push_line("O defaults ${variant(bgpu_types.TextureDataOrder.default())} ${variant(bgpu_types.TextureViewDimension.default())} ${variant(bgpu_types.TextureAspect.default())} ${kind}")
+}

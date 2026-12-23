@@ -1,0 +1,17 @@
+# Checks bgpu-types against the wgpu-types it is ported from. Not part of the Blood workspace.
+[package]
+name = "types-oracle"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+bitflags = "2.9"
+serde_json = "1"
+
+[dependencies.wgpu-types]
+git = "https://github.com/gfx-rs/wgpu"
+rev = "33b2d00cee3e58fe2b210d24bb84b57aae3c8036"
+features = ["serde"]
+
+[workspace]

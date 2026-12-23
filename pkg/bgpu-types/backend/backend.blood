@@ -1,7 +1,7 @@
 /// The graphics APIs that wgpu can run on.
 namespace bgpu_types
 
-@derive(Copy, Eq, Hash, Ord) pub enum Backend { Noop, Vulkan, Metal, Dx12, Gl, BrowserWebGpu }
+@derive(Copy, Eq, Hash, Ord, Show) pub enum Backend { Noop, Vulkan, Metal, Dx12, Gl, BrowserWebGpu }
 
 pub const Backend.COUNT: u64 = 6
 pub const Backend.ALL: [Backend; 6] = [.Noop, .Vulkan, .Metal, .Dx12, .Gl, .BrowserWebGpu]

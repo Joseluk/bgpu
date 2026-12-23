@@ -25,7 +25,7 @@ pub enum BlasGeometrySizeDescriptors {
     AABBs { descriptors: Vec<BlasAABBGeometrySizeDescriptor> },
 }
 
-@derive(Copy, Eq, Hash) pub enum AccelerationStructureUpdateMode { Build, PreferUpdate }
+@derive(Copy, Eq, Hash, Show) pub enum AccelerationStructureUpdateMode { Build, PreferUpdate }
 
 @derive(Eq, Hash) pub struct CreateBlasDescriptor {
     pub label: str = ""
@@ -42,6 +42,6 @@ pub enum BlasGeometrySizeDescriptors {
     pub update_mode: AccelerationStructureUpdateMode
 }
 
-@derive(Copy, Eq, Hash) pub enum AccelerationStructureCopy { Clone, Compact }
+@derive(Copy, Eq, Hash, Show) pub enum AccelerationStructureCopy { Clone, Compact }
 
-@derive(Copy, Eq, Hash) pub enum AccelerationStructureType { Triangles, AABBs, Instances }
+@derive(Copy, Eq, Hash, Show) pub enum AccelerationStructureType { Triangles, AABBs, Instances }

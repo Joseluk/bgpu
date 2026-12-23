@@ -22,7 +22,7 @@ pub struct DeviceDescriptor {
 pub fn MemoryHints.default() -> MemoryHints { .Performance }
 
 /// Tracing is not ported, so there is only the value that turns it off.
-@derive(Copy, Eq) pub enum Trace { Off }
+@derive(Copy, Eq, Show) pub enum Trace { Off }
 pub fn Trace.default() -> Trace { .Off }
 
 /// Whether experimental features may be requested. Turning them on is a promise that the caller accepts

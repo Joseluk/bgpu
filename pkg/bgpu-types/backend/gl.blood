@@ -26,7 +26,7 @@ pub fn GlBackendOptions.with_env(o: GlBackendOptions) -> GlBackendOptions needs 
     }
 }
 
-@derive(Copy, Eq) pub enum GlDebugFns { Auto, ForceEnabled, Disabled }
+@derive(Copy, Eq, Show) pub enum GlDebugFns { Auto, ForceEnabled, Disabled }
 pub fn GlDebugFns.default() -> GlDebugFns { .Auto }
 
 pub fn GlDebugFns.from_env() -> Option<GlDebugFns> needs { std.sys.Env } {
@@ -39,7 +39,7 @@ pub fn GlDebugFns.from_env() -> Option<GlDebugFns> needs { std.sys.Env } {
 
 pub fn GlDebugFns.with_env(v: GlDebugFns) -> GlDebugFns needs { std.sys.Env } { GlDebugFns.from_env() ?? v }
 
-@derive(Copy, Eq, Hash) pub enum Gles3MinorVersion { Automatic, Version0, Version1, Version2 }
+@derive(Copy, Eq, Hash, Show) pub enum Gles3MinorVersion { Automatic, Version0, Version1, Version2 }
 pub fn Gles3MinorVersion.default() -> Gles3MinorVersion { .Automatic }
 
 pub fn Gles3MinorVersion.from_env() -> Option<Gles3MinorVersion> needs { std.sys.Env } {
@@ -55,7 +55,7 @@ pub fn Gles3MinorVersion.with_env(v: Gles3MinorVersion) -> Gles3MinorVersion nee
     Gles3MinorVersion.from_env() ?? v
 }
 
-@derive(Copy, Eq) pub enum GlFenceBehavior { Normal, AutoFinish }
+@derive(Copy, Eq, Show) pub enum GlFenceBehavior { Normal, AutoFinish }
 pub fn GlFenceBehavior.default() -> GlFenceBehavior { .Normal }
 
 pub fn GlFenceBehavior.is_auto_finish(b: GlFenceBehavior) -> bool { b is .AutoFinish }

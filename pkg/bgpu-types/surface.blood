@@ -1,13 +1,13 @@
 /// Surfaces: how frames reach a screen.
 namespace bgpu_types
 
-@derive(Copy, Eq, Hash) pub enum PresentMode { AutoVsync, AutoNoVsync, Fifo, FifoRelaxed, Immediate, Mailbox }
+@derive(Copy, Eq, Hash, Show) pub enum PresentMode { AutoVsync, AutoNoVsync, Fifo, FifoRelaxed, Immediate, Mailbox }
 pub fn PresentMode.default() -> PresentMode { .Fifo }
 
-@derive(Copy, Eq, Hash) pub enum CompositeAlphaMode { Auto, Opaque, PreMultiplied, PostMultiplied, Inherit }
+@derive(Copy, Eq, Hash, Show) pub enum CompositeAlphaMode { Auto, Opaque, PreMultiplied, PostMultiplied, Inherit }
 pub fn CompositeAlphaMode.default() -> CompositeAlphaMode { .Auto }
 
-@derive(Copy, Eq, Hash) pub enum SurfaceColorSpace {
+@derive(Copy, Eq, Hash, Show) pub enum SurfaceColorSpace {
     Auto, Srgb, ExtendedSrgbLinear, DisplayP3, Bt2100Pq, Bt2100Hlg, ExtendedSrgb, ExtendedDisplayP3, PassThrough,
 }
 pub fn SurfaceColorSpace.default() -> SurfaceColorSpace { .Auto }
@@ -75,7 +75,7 @@ pub fn SurfaceCapabilities.color_spaces(c: SurfaceCapabilities, format: TextureF
     pub view_formats: Vec<TextureFormat>
 }
 
-@derive(Copy, Eq) pub enum SurfaceStatus { Good, Suboptimal, Timeout, Occluded, Outdated, Lost, Validation }
+@derive(Copy, Eq, Show) pub enum SurfaceStatus { Good, Suboptimal, Timeout, Occluded, Outdated, Lost, Validation }
 
 /// wgpu's 128 bit nanosecond count, as two halves.
 @derive(Copy, Eq, Ord, Hash) pub struct PresentationTimestamp {

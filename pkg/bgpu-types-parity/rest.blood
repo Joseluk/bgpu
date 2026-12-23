@@ -1,0 +1,218 @@
+/// Surfaces, texts, allocator reports and source locations.
+namespace bgpu_types_parity
+
+pub fn print_rest(mut out: std.text.Builder) needs { std.Log } {
+    print_state(mut out)
+    print_textures(mut out)
+    print_surfaces(mut out)
+    print_texts(mut out)
+    print_reports(mut out)
+    print_compilation(mut out)
+}
+
+priv fn print_surfaces(mut out: std.text.Builder) {
+    let spaces: [bgpu_types.SurfaceColorSpace; 9] = [
+        .Auto, .Srgb, .ExtendedSrgbLinear, .DisplayP3, .Bt2100Pq, .Bt2100Hlg, .ExtendedSrgb, .ExtendedDisplayP3,
+        .PassThrough,
+    ]
+    for i in 0..spaces.len() {
+        let s = spaces[i]
+        out.push_line("P space ${variant(s)} ${some(s.to_color_spaces())} ${s.is_hdr()}")
+    }
+    let defaults = bgpu_types.SurfaceCapabilities.default()
+    let modes = ""
+    for i in 0..defaults.alpha_modes.len() {
+        if i > 0 { modes.push(", ") }
+        modes.push(variant(defaults.alpha_modes[i]))
+    }
+    out.push_line("P capabilities ${defaults.formats.len()} [${modes}] ${defaults.usages}")
+    let capabilities = bgpu_types.SurfaceCapabilities.default()
+    capabilities.format_capabilities.push(bgpu_types.SurfaceFormatCapabilities { format: .Bgra8Unorm, color_spaces: bgpu_types.SurfaceColorSpaces.SRGB })
+    capabilities.format_capabilities.push(bgpu_types.SurfaceFormatCapabilities { format: .Rgba16Float, color_spaces: bgpu_types.SurfaceColorSpaces.BT2100_PQ })
+    capabilities.format_capabilities.push(bgpu_types.SurfaceFormatCapabilities { format: .Bgra8Unorm, color_spaces: bgpu_types.SurfaceColorSpaces.DISPLAY_P3 })
+    let asked: [bgpu_types.TextureFormat; 3] = [.Bgra8Unorm, .Rgba16Float, .R8Unorm]
+    for i in 0..3 { out.push_line("P spaces ${asked[i].name()} ${capabilities.color_spaces(asked[i])}") }
+    print_headroom(mut out)
+    out.push_line("P present ${variant(bgpu_types.PresentMode.default())} ${variant(bgpu_types.CompositeAlphaMode.default())} ${variant(bgpu_types.SurfaceColorSpace.default())}")
+}
+
+priv fn headroom_value(i: u64) -> Option<f32> {
+    match i {
+        0 => .None,
+        1 => .Some(0.0),
+        2 => .Some(80.0),
+        3 => .Some(1000.0),
+        4 => .Some(f32.INFINITY),
+        _ => .Some(f32.NAN),
+    }
+}
+
+priv fn print_headroom(mut out: std.text.Builder) {
+    let ranges: [Option<bool>; 3] = [.None, .Some(false), .Some(true)]
+    for c in 0u64..6 {
+        for m in 0u64..6 {
+            for s in 0u64..6 {
+                for h in 0..3 {
+                    let info = bgpu_types.DisplayHdrInfo {
+                        headroom: .Some(bgpu_types.DisplayHeadroom { current: headroom_value(c) }),
+                        luminance: .Some(bgpu_types.DisplayLuminance { max_nits: headroom_value(m), sdr_white_nits: headroom_value(s) }),
+                        coarse: .Some(bgpu_types.DisplayCoarseRange { high_dynamic_range: ranges[h] }),
+                    }
+                    let headroom: Option<u32> = match info.tone_map_headroom() {
+                        .Some(v) => .Some(v.to_bits()),
+                        .None => .None,
+                    }
+                    out.push_line("P headroom ${some(headroom)}")
+                }
+            }
+        }
+    }
+}
+
+priv fn print_texts(mut out: std.text.Builder) needs { std.Log } {
+    for i in 0..bgpu_types.Backend.ALL.len() {
+        let backend = bgpu_types.Backend.ALL[i]
+        out.push_line("M backend ${backend.text()} ${bgpu_types.Backends.from_backend(backend)}")
+    }
+    out.push_line("M count ${bgpu_types.Backend.COUNT}")
+    let lists = [
+        "", " ", "vulkan", "VK,DX12", "d3d12, metal ,mtl", "opengl,gles,gl", "webgpu,noop", "bogus", "vulkan,,gl",
+        "\u{a0}vk\u{2003},\tGL\n",
+    ]
+    for i in 0..lists.len() { out.push_line("M backends ${i}=${bgpu_types.Backends.from_comma_list(lists[i])}") }
+    let errors: [bgpu_types.PollError; 3] = [.Timeout, .WrongSubmissionIndex { requested: 7, successful: 3 }, .CantWait]
+    for i in 0..3 { out.push_line("M ${errors[i].text()}") }
+    let queries: [bgpu_types.QueryType; 3] = [.Occlusion, .Timestamp, .PipelineStatistics(bgpu_types.PipelineStatisticsTypes.all())]
+    for i in 0..3 { out.push_line("M ${queries[i].text()}") }
+    let statuses: [bgpu_types.PollStatus; 3] = [.QueueEmpty, .WaitSucceeded, .Poll]
+    for i in 0..3 { out.push_line("M ${statuses[i].is_queue_empty()} ${statuses[i].wait_finished()}") }
+    let not_set = bgpu_types.RequestAdapterError.EnvNotSet
+    out.push_line("M ${not_set.text()}")
+    print_adapter_errors(mut out)
+    print_descriptions(mut out)
+}
+
+priv fn next_backends(mut seed: u64) -> u32 {
+    seed = seed * 48271 % 0x7fff_ffff
+    (seed >> 8).to_u32() & bgpu_types.Backends.all()
+}
+
+priv fn print_adapter_errors(mut out: std.text.Builder) {
+    let seed: u64 = 1
+    for i in 0..200 {
+        let active_backends = next_backends(mut seed)
+        let requested_a = next_backends(mut seed)
+        let requested_b = next_backends(mut seed)
+        let supported_a = next_backends(mut seed)
+        let supported_b = next_backends(mut seed)
+        let no_fallback_backends = next_backends(mut seed)
+        let no_adapter_a = next_backends(mut seed)
+        let no_adapter_b = next_backends(mut seed)
+        let surface_a = next_backends(mut seed)
+        let surface_b = next_backends(mut seed)
+        let e = bgpu_types.RequestAdapterError.NotFound {
+            active_backends,
+            requested_backends: requested_a | requested_b,
+            supported_backends: supported_a | supported_b,
+            no_fallback_backends,
+            no_adapter_backends: no_adapter_a & no_adapter_b,
+            incompatible_surface_backends: surface_a & surface_b,
+        }
+        out.push_line("M ${e.text()}")
+    }
+}
+
+priv fn compiler(c: bgpu_types.Dx12Compiler) -> str {
+    match c {
+        .Fxc => "Fxc",
+        .DynamicDxc { dxc_path } => "DynamicDxc { dxc_path: \"${dxc_path}\" }",
+        .StaticDxc => "StaticDxc",
+        .Auto => "Auto",
+    }
+}
+
+priv fn print_descriptions(mut out: std.text.Builder) {
+    let a = bgpu_types.AdapterInfo.new(.Cpu, .Noop)
+    out.push_line("M adapter [${a.name}${a.driver}${a.driver_info}${a.device_pci_bus_id}] ${a.vendor} ${a.device} ${a.subgroup_min_size} ${a.subgroup_max_size} ${a.queue_families.len()}")
+    let checks: [bgpu_types.ShaderRuntimeChecks; 3] = [
+        bgpu_types.ShaderRuntimeChecks.checked(), bgpu_types.ShaderRuntimeChecks.unchecked(),
+        bgpu_types.ShaderRuntimeChecks.default(),
+    ]
+    for i in 0..3 {
+        let c = checks[i]
+        out.push_line("M checks ${c.bounds_checks} ${c.force_loop_bounding} ${c.ray_query_initialization_tracking} ${c.task_shader_dispatch_tracking} ${c.mesh_shader_primitive_indices_clamp} ${c.int_div_checks}")
+    }
+    for major in 0u32..8 {
+        for minor in 0u32..11 {
+            out.push_line("M dxc ${variant(bgpu_types.DxcShaderModel.from_parts(major, minor))} ${variant(bgpu_types.DxcShaderModel.from_dxc_version(major, minor))}")
+        }
+    }
+    let texts = ["", "dxc", "DynamicDXC", "staticdxc", "FXC", "auto", "C:/A/Dxc.dll"]
+    for i in 0..texts.len() { out.push_line("M compiler ${compiler(bgpu_types.Dx12Compiler.parse(texts[i]))}") }
+    out.push_line("M compiler ${compiler(bgpu_types.Dx12Compiler.default_dynamic_dxc())}")
+    out.push_line("M instance ${bgpu_types.InstanceFlags.debugging()} ${bgpu_types.InstanceFlags.advanced_debugging()} ${bgpu_types.InstanceFlags.from_build_config()}")
+}
+
+priv fn report_sizes() -> Vec<u64> {
+    let sizes: Vec<u64> = [0, 1, 1023, 1024, 1029, 1152, u64.MAX, u64.MAX - 1024]
+    for shift in 1u64..63 {
+        let base = 1u64 << shift
+        sizes.push(base - 1)
+        sizes.push(base)
+        sizes.push(base + base / 200)
+        sizes.push(base + base / 8)
+        sizes.push(base * 3 / 2 + 5)
+    }
+    let units: [u64; 4] = [1 << 10, 1 << 20, 1 << 30, 1 << 40]
+    for i in 0..4 {
+        for hundredths in 0u64..200 { sizes.push(units[i] + units[i] * hundredths / 200) }
+    }
+    sizes
+}
+
+priv fn print_reports(mut out: std.text.Builder) {
+    let sizes = report_sizes()
+    for i in 0..sizes.len() {
+        let a = bgpu_types.AllocationReport { name: "", offset: 0, size: sizes[i] }
+        out.push_line("N ${a.text()}")
+    }
+    let names = ["", "plain", "q\"uote", "back\\slash", "a\nb\tc\rd\0e", "\u{1}\u{7f}\u{85}", "é𝄞'"]
+    let allocations: Vec<bgpu_types.AllocationReport> = []
+    for i in 0..names.len() {
+        allocations.push(bgpu_types.AllocationReport { name: names[i].clone(), offset: i, size: (i % 3) * 4096 })
+    }
+    let blocks: Vec<bgpu_types.MemoryBlockReport> = []
+    blocks.push(bgpu_types.MemoryBlockReport { size: 1, allocations: bgpu_types.U64Range { start: 0, end: 7 } })
+    let report = bgpu_types.AllocatorReport { allocations, blocks, total_allocated_bytes: 123_456_789, total_reserved_bytes: 1 << 33 }
+    out.push_line("N ${report.text()}")
+    let limits: [u64; 4] = [0, 1, 4, 100]
+    for i in 0..4 { out.push_line("N ${report.text_limited(limits[i])}") }
+}
+
+priv fn print_compilation(mut out: std.text.Builder) needs { std.Log } {
+    let sources = ["", "plain\ntext", "é\n𝄞x = 1\n\n€", "\n\n𝄞𝄞\nab"]
+    for s in 0..sources.len() {
+        let source = sources[s].clone()
+        let bounds: Vec<u64> = []
+        for i in 0..source.len() + 1 {
+            if i == source.len() || source.byte(i) & 0xC0 != 0x80 { bounds.push(i) }
+        }
+        for a in 0..bounds.len() {
+            for b in a..bounds.len() {
+                let start = bounds[a]
+                let location = bgpu_types.SourceLocation {
+                    line_number: 1,
+                    line_position: 1,
+                    offset: start.to_u32(),
+                    length: (bounds[b] - start).to_u32(),
+                }
+                let wide = location.to_utf16(source)
+                let back = wide.to_utf8(source)
+                out.push_line("U ${wide.line_position} ${wide.offset} ${wide.length} / ${back.line_position} ${back.offset} ${back.length}")
+            }
+        }
+    }
+    let past = bgpu_types.Utf16SourceLocation { line_number: 1, line_position: 1, offset: 1, length: 9 }
+    let back = past.to_utf8("abc")
+    out.push_line("U ${back.line_position} ${back.offset} ${back.length}")
+}

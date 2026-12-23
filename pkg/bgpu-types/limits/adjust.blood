@@ -75,7 +75,7 @@ pub fn Limits.using_recommended_minimum_mesh_shader_values(l: Limits) -> Limits 
 /// Limits of downlevel adapters. There are none yet.
 @derive(Copy, Eq, Hash) pub struct DownlevelLimits {}
 
-@derive(Copy, Eq, Ord, Hash) pub enum ShaderModel { Sm2, Sm4, Sm5 }
+@derive(Copy, Eq, Ord, Hash, Show) pub enum ShaderModel { Sm2, Sm4, Sm5 }
 
 @derive(Copy, Eq, Hash) pub struct DownlevelCapabilities {
     pub flags: u32 = DownlevelFlags.ALL_BITS

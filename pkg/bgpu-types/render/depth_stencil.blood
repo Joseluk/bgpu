@@ -1,12 +1,12 @@
 /// Depth and stencil tests, and what a pass does with attachments.
 namespace bgpu_types
 
-@derive(Copy, Eq, Hash) pub enum StencilOperation {
+@derive(Copy, Eq, Hash, Show) pub enum StencilOperation {
     Keep, Zero, Replace, Invert, IncrementClamp, DecrementClamp, IncrementWrap, DecrementWrap,
 }
 pub fn StencilOperation.default() -> StencilOperation { .Keep }
 
-@derive(Copy, Eq, Hash) pub enum CompareFunction { Never, Less, Equal, LessEqual, Greater, NotEqual, GreaterEqual, Always }
+@derive(Copy, Eq, Hash, Show) pub enum CompareFunction { Never, Less, Equal, LessEqual, Greater, NotEqual, GreaterEqual, Always }
 pub fn CompareFunction.default() -> CompareFunction { .Always }
 
 pub fn CompareFunction.needs_ref_value(f: CompareFunction) -> bool { !(f is .Never | .Always) }
@@ -125,7 +125,7 @@ pub fn LoadOp.eq_variant<V, T>(a: LoadOp<V>, b: LoadOp<T>) -> bool {
     }
 }
 
-@derive(Copy, Eq, Hash) pub enum StoreOp { Store, Discard }
+@derive(Copy, Eq, Hash, Show) pub enum StoreOp { Store, Discard }
 pub fn StoreOp.default() -> StoreOp { .Store }
 
 @derive(Copy) pub struct Operations<V> {

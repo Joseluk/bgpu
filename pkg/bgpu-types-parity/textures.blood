@@ -1,0 +1,208 @@
+/// Extents, texture descriptors, views, samplers and copies.
+namespace bgpu_types_parity
+
+priv fn print_extents(mut out: std.text.Builder) {
+    let sizes: [(u32, u32, u32); 6] = [
+        (0, 0, 0), (1, 1, 1), (3, 200, 9), (256, 256, 256), (1023, 1, 2048),
+        (0xFFFF_FFFF, 0xFFFF_FFFF, 0xFFFF_FFFF),
+    ]
+    let dimensions: [bgpu_types.TextureDimension; 3] = [.D1, .D2, .D3]
+    let levels: [u32; 4] = [0, 1, 4, 31]
+    for s in 0..sizes.len() {
+        let (width, height, depth_or_array_layers) = sizes[s]
+        let e = bgpu_types.Extent3d { width, height, depth_or_array_layers }
+        for d in 0..3 {
+            let dim = dimensions[d]
+            let tag = extent(e)
+            out.push_line("X ${tag} ${variant(dim)} mips=${e.max_mips(dim)}")
+            for l in 0..levels.len() {
+                out.push_line("X ${tag} ${variant(dim)} ${levels[l]} ${extent(e.mip_level_size(levels[l], dim))}")
+            }
+        }
+    }
+    let xs: [u32; 5] = [0, 1, 9, 10, 0xFFFF_FFFF]
+    let widths: [u32; 3] = [0, 5, 0xFFFF_FFFF]
+    let rects: Vec<bgpu_types.Rect> = []
+    for i in 0..xs.len() {
+        for j in 0..widths.len() { rects.push(bgpu_types.Rect { x: xs[i], y: xs[i] / 2, w: widths[j], h: 7 }) }
+    }
+    for a in 0..rects.len() {
+        for b in 0..rects.len() {
+            match rects[a].intersect(rects[b]) {
+                .Some(r) => {
+                    let parts: Vec<u32> = [r.x, r.y, r.w, r.h]
+                    out.push_line("X rect Some(${parts})")
+                },
+                .None => out.push_line("X rect None"),
+            }
+        }
+    }
+    let flat = bgpu_types.Origin3d { x: 1, y: 2, z: 3 }
+    out.push_line("X ${bgpu_types.Origin2d.ZERO.to_3d(4).text()} ${flat.to_2d().text()}")
+    out.push_line("X ${bgpu_types.Origin3d.ZERO.text()} ${extent(bgpu_types.Extent3d.default())}")
+}
+
+priv fn print_descriptors(mut out: std.text.Builder) {
+    let formats: [bgpu_types.TextureFormat; 4] = [.Rgba8Unorm, .Bc1RgbaUnorm, .Depth32FloatStencil8, .NV12]
+    let dimensions: [bgpu_types.TextureDimension; 3] = [.D1, .D2, .D3]
+    let sizes: [(u32, u32, u32); 3] = [(64, 64, 1), (60, 36, 6), (13, 7, 12)]
+    let counts: [(u32, u32); 3] = [(1, 1), (4, 1), (1, 4)]
+    for f in 0..formats.len() {
+        for d in 0..3 {
+            for s in 0..3 {
+                for c in 0..3 {
+                    let format = formats[f]
+                    let dimension = dimensions[d]
+                    let (mips, samples) = counts[c]
+                    let (width, height, depth_or_array_layers) = sizes[s]
+                    let size = bgpu_types.Extent3d { width, height, depth_or_array_layers }
+                    let descriptor = bgpu_types.TextureDescriptor {
+                        size,
+                        mip_level_count: mips,
+                        sample_count: samples,
+                        dimension,
+                        format,
+                        usage: bgpu_types.TextureUsages.COPY_DST,
+                    }
+                    let tag = "T ${format.name()} ${variant(dimension)} ${sizes[s]} ${mips} ${samples}"
+                    print_descriptor(mut out, tag, descriptor)
+                }
+            }
+        }
+    }
+}
+
+priv fn print_descriptor(mut out: std.text.Builder, tag: str, d: bgpu_types.TextureDescriptor) {
+    out.push_line("${tag} layers=${d.array_layer_count()} footprint=${d.theoretical_memory_footprint()} view=${variant(d.default_view_dimension())}")
+    for level in 0u32..5 {
+        let mip = match d.mip_level_size(level) {
+            .Some(e) => "Some(\"${extent(e)}\")",
+            .None => "None",
+        }
+        out.push_line("${tag} ${level} mip=${mip}")
+    }
+    let planes: Vec<Option<u32>> = []
+    let count = d.format.planes() ?? 0
+    if count == 0 { planes.push(.None) }
+    for p in 0u32..count { planes.push(.Some(p)) }
+    let level: u32 = std.num.min(1u32, d.mip_level_count - 1)
+    for p in 0..planes.len() {
+        out.push_line("${tag} ${some(planes[p])} render=${extent(d.compute_render_extent(level, planes[p]))} plane=${extent(d.plane_size(level, planes[p]))}")
+    }
+}
+
+priv fn print_views(mut out: std.text.Builder) {
+    let views: [bgpu_types.TextureViewDimension; 6] = [.D1, .D2, .D2Array, .Cube, .CubeArray, .D3]
+    for i in 0..views.len() {
+        out.push_line("T view ${variant(views[i])} ${variant(views[i].compatible_texture_dimension())}")
+    }
+    for i in 0..ASPECTS.len() { out.push_line("T aspect ${variant(ASPECTS[i])} ${some(ASPECTS[i].to_plane())}") }
+    for plane in 0u32..5 { out.push_line("T plane ${plane} ${some_variant(bgpu_types.TextureAspect.from_plane(plane))}") }
+    let parts: [bgpu_types.ComponentSwizzle; 6] = [.Zero, .One, .R, .G, .B, .A]
+    let outer = bgpu_types.TextureComponentSwizzle { r: .B, g: .One, b: .Zero, a: .G }
+    for i in 0..6 {
+        for j in 0..6 {
+            let inner = bgpu_types.TextureComponentSwizzle { r: parts[i], g: parts[j], b: parts[i], a: parts[j] }
+            let c = outer.compose(inner)
+            out.push_line("T swizzle TextureComponentSwizzle { r: ${variant(c.r)}, g: ${variant(c.g)}, b: ${variant(c.b)}, a: ${variant(c.a)} }")
+        }
+    }
+    let s = bgpu_types.SamplerDescriptor.default()
+    out.push_line("T sampler ${variant(s.address_mode_u)} ${variant(s.address_mode_v)} ${variant(s.address_mode_w)} ${variant(s.mag_filter)} ${variant(s.min_filter)} ${variant(s.mipmap_filter)} ${s.lod_min_clamp.to_bits()} ${s.lod_max_clamp.to_bits()} ${some_variant(s.compare)} ${s.anisotropy_clamp} ${some_variant(s.border_color)}")
+}
+
+priv fn print_ranges(mut out: std.text.Builder) {
+    let bases: [u32; 3] = [0, 1, 3]
+    let mip_counts: [Option<u32>; 3] = [.None, .Some(1), .Some(4)]
+    let layers: [u32; 2] = [0, 2]
+    let layer_counts: [Option<u32>; 3] = [.None, .Some(1), .Some(6)]
+    let aspects: [bgpu_types.TextureAspect; 2] = [.All, .DepthOnly]
+    for a in 0..3 {
+        for b in 0..3 {
+            for c in 0..2 {
+                for d in 0..3 {
+                    for e in 0..2 {
+                        let r = bgpu_types.ImageSubresourceRange {
+                            aspect: aspects[e],
+                            base_mip_level: bases[a],
+                            mip_level_count: mip_counts[b],
+                            base_array_layer: layers[c],
+                            array_layer_count: layer_counts[d],
+                        }
+                        let mips = r.mip_range(4)
+                        let array = r.layer_range(6)
+                        out.push_line("T range ${mips.start}..${mips.end} ${array.start}..${array.end} ${r.is_full_resource(.Rgba8Unorm, 4, 6)} ${r.is_full_resource(.Depth24PlusStencil8, 1, 1)} ${r.is_full_resource(.Depth32Float, 4, 6)}")
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn copy_error(e: bgpu_types.BufferTextureCopyInfoError) -> str {
+    match e {
+        .InvalidBytesPerRow => "InvalidBytesPerRow",
+        .InvalidRowsPerImage => "InvalidRowsPerImage",
+        .ImageBytesOverflow(last) => "ImageBytesOverflow(${last})",
+        .ImageStrideOverflow => "ImageStrideOverflow",
+        .ArraySizeOverflow(last) => "ArraySizeOverflow(${last})",
+    }
+}
+
+priv fn print_copies(mut out: std.text.Builder) {
+    let every = bgpu_types.TextureFormat.all_formats()
+    let formats: Vec<bgpu_types.TextureFormat> = []
+    let at: u64 = 0
+    while at < every.len() {
+        formats.push(every[at])
+        at += 3
+    }
+    formats.push(.Depth24PlusStencil8)
+    formats.push(.NV12)
+    let sizes: [(u32, u32, u32); 9] = [
+        (0, 0, 0), (1, 1, 1), (7, 13, 1), (64, 4, 3), (16, 16, 0), (0xFFFF_FFFF, 0xFFFF_FFFF, 1),
+        (0x8000_0000, 0x8000_0000, 1), (0x1_0001, 0x1_0001, 0x3fff_8001), (0x1_0000, 0x1_0000, 0x8000_0000),
+    ]
+    let layouts: [bgpu_types.TexelCopyBufferLayout; 5] = [
+        bgpu_types.TexelCopyBufferLayout {},
+        bgpu_types.TexelCopyBufferLayout { offset: 4, bytes_per_row: .Some(256) },
+        bgpu_types.TexelCopyBufferLayout { bytes_per_row: .Some(16), rows_per_image: .Some(4) },
+        bgpu_types.TexelCopyBufferLayout { offset: 8, rows_per_image: .Some(0x8000_0000) },
+        bgpu_types.TexelCopyBufferLayout { bytes_per_row: .Some(0xFFFF_FFFF), rows_per_image: .Some(0xFFFF_FFFF) },
+    ]
+    let aspects: [bgpu_types.TextureAspect; 2] = [.All, .DepthOnly]
+    for f in 0..formats.len() {
+        let format = formats[f]
+        for i in 0..sizes.len() {
+            for j in 0..layouts.len() {
+                let (width, height, depth_or_array_layers) = sizes[i]
+                let size = bgpu_types.Extent3d { width, height, depth_or_array_layers }
+                for a in 0..2 {
+                    let aspect = aspects[a]
+                    if format.block_copy_size(.Some(aspect)).is_none() { continue }
+                    let text = match layouts[j].get_buffer_texture_copy_info(format, aspect, size) {
+                        .Ok(c) => {
+                            let values: Vec<u64> = [
+                                c.copy_width, c.copy_height, c.depth_or_array_layers, c.offset, c.block_size_bytes,
+                                c.block_width_texels, c.block_height_texels, c.width_blocks, c.height_blocks,
+                                c.row_bytes_dense, c.row_stride_bytes, c.image_stride_rows, c.image_stride_bytes,
+                                c.image_rows_dense, c.image_bytes_dense, c.bytes_in_copy,
+                            ]
+                            "${values}"
+                        },
+                        .Err(e) => copy_error(e),
+                    }
+                    out.push_line("Y ${format.name()} ${i} ${j} ${variant(aspect)} ${text}")
+                }
+            }
+        }
+    }
+}
+
+pub fn print_textures(mut out: std.text.Builder) {
+    print_extents(mut out)
+    print_descriptors(mut out)
+    print_views(mut out)
+    print_ranges(mut out)
+    print_copies(mut out)
+}

@@ -1,0 +1,71 @@
+/// `bgpu-types-parity` prints every table and rule of bgpu-types as lines of text, in the order and form of
+/// `tools/types-oracle`.
+namespace bgpu_types_parity
+
+pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let out = std.text.Builder.with_capacity(4 << 20)
+    provide { std.Log.Null } {
+        print_formats(mut out)
+        print_flags(mut out)
+        print_limits(mut out)
+        print_rest(mut out)
+        print_misc(mut out)
+        print_env(mut out)
+    }
+    std.sys.Stdio.write_out(out.finish())?
+    0
+}
+
+/// A value as Rust's `Debug` writes a unit variant: `Show` without the name of the enum.
+priv fn tail(shown: str) -> str {
+    for i in 0..shown.len() {
+        if shown.byte(i) == '.' {
+            let rest: view str = shown[i + 1..]
+            return rest.to_owned()
+        }
+    }
+    shown.clone()
+}
+
+pub fn variant<T: std.Show>(x: T) -> str { tail("${x}") }
+
+pub fn some<T: std.Show>(x: Option<T>) -> str {
+    match x {
+        .Some(v) => "Some(${v})",
+        .None => "None",
+    }
+}
+
+pub fn some_variant<T: std.Show>(x: Option<T>) -> str {
+    match x {
+        .Some(v) => "Some(${tail("${v}")})",
+        .None => "None",
+    }
+}
+
+pub fn some_quoted(x: Option<str>) -> str {
+    match x {
+        .Some(v) => "Some(\"${v}\")",
+        .None => "None",
+    }
+}
+
+pub fn hex(x: u64) -> str {
+    let out = std.text.Builder.new()
+    out.push_hex(x, 1, std.enc.Case.Lower)
+    out.finish()
+}
+
+pub fn feature_bits(f: bgpu_types.Features) -> str { "${hex(f.features_wgpu)}/${hex(f.features_webgpu)}" }
+
+pub fn sample(t: Option<bgpu_types.TextureSampleType>) -> str {
+    let .Some(kind) = t else { return "None" }
+    match kind {
+        .Float { filterable } => "Some(Float { filterable: ${filterable} })",
+        .Depth => "Some(Depth)",
+        .Sint => "Some(Sint)",
+        .Uint => "Some(Uint)",
+    }
+}
+
+pub fn extent(e: bgpu_types.Extent3d) -> str { "(${e.width}, ${e.height}, ${e.depth_or_array_layers})" }

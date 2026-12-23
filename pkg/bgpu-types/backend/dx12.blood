@@ -8,7 +8,7 @@ pub fn ForceShaderModelToken.default() -> ForceShaderModelToken { ForceShaderMod
 pub fn ForceShaderModelToken.with_shader_model(sm: DxcShaderModel) -> ForceShaderModelToken { ForceShaderModelToken { inner: .Some(sm) } }
 pub fn ForceShaderModelToken.get(t: ForceShaderModelToken) -> Option<DxcShaderModel> { t.inner }
 
-@derive(Copy, Eq) pub enum Dx12AgilitySDKLoadFailure { Fallback, Error }
+@derive(Copy, Eq, Show) pub enum Dx12AgilitySDKLoadFailure { Fallback, Error }
 pub fn Dx12AgilitySDKLoadFailure.default() -> Dx12AgilitySDKLoadFailure { .Fallback }
 
 pub fn Dx12AgilitySDKLoadFailure.from_env() -> Option<Dx12AgilitySDKLoadFailure> needs { std.sys.Env } {
@@ -82,7 +82,7 @@ pub fn Dx12BackendOptions.with_env(o: Dx12BackendOptions) -> Dx12BackendOptions 
     }
 }
 
-@derive(Copy, Eq) pub enum Dx12SwapchainKind { DxgiFromHwnd, DxgiFromVisual }
+@derive(Copy, Eq, Show) pub enum Dx12SwapchainKind { DxgiFromHwnd, DxgiFromVisual }
 pub fn Dx12SwapchainKind.default() -> Dx12SwapchainKind { .DxgiFromHwnd }
 
 pub fn Dx12SwapchainKind.from_env() -> Option<Dx12SwapchainKind> needs { std.sys.Env } {
@@ -111,7 +111,7 @@ pub fn VulkanBackendOptions.with_env(o: VulkanBackendOptions) -> VulkanBackendOp
     VulkanBackendOptions { swapchain_kind: o.swapchain_kind.with_env(), agility_sdk: agility_sdk_with_env(o.agility_sdk) }
 }
 
-@derive(Copy, Eq) pub enum VulkanSwapchainKind { Native, DxgiFromHwnd, DxgiFromVisual }
+@derive(Copy, Eq, Show) pub enum VulkanSwapchainKind { Native, DxgiFromHwnd, DxgiFromVisual }
 pub fn VulkanSwapchainKind.default() -> VulkanSwapchainKind { .Native }
 
 pub fn VulkanSwapchainKind.from_env() -> Option<VulkanSwapchainKind> needs { std.sys.Env } {
@@ -126,7 +126,7 @@ pub fn VulkanSwapchainKind.with_env(v: VulkanSwapchainKind) -> VulkanSwapchainKi
     VulkanSwapchainKind.from_env() ?? v
 }
 
-@derive(Copy, Eq) pub enum Dx12UseFrameLatencyWaitableObject { None, Wait, DontWait }
+@derive(Copy, Eq, Show) pub enum Dx12UseFrameLatencyWaitableObject { None, Wait, DontWait }
 pub fn Dx12UseFrameLatencyWaitableObject.default() -> Dx12UseFrameLatencyWaitableObject { .Wait }
 
 pub fn Dx12UseFrameLatencyWaitableObject.from_env() -> Option<Dx12UseFrameLatencyWaitableObject> needs { std.sys.Env } {

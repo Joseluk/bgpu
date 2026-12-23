@@ -23,7 +23,7 @@ pub fn TexelCopyTextureInfo.to_tagged<T>(move info: TexelCopyTextureInfo<T>, col
     CopyExternalImageDestInfo { texture, mip_level, origin, aspect, color_space, premultiplied_alpha }
 }
 
-@derive(Copy, Eq) pub enum PredefinedColorSpace { Srgb, DisplayP3 }
+@derive(Copy, Eq, Show) pub enum PredefinedColorSpace { Srgb, DisplayP3 }
 
 @derive(Copy) pub struct CopyExternalImageDestInfo<T> {
     pub texture: T

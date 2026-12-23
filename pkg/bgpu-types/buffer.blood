@@ -15,4 +15,4 @@ namespace bgpu_types
     pub state: u16
 }
 
-@derive(Copy, Eq) pub enum MapMode { Read, Write }
+@derive(Copy, Eq, Show) pub enum MapMode { Read, Write }

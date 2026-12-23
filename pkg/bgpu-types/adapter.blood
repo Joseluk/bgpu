@@ -7,7 +7,7 @@ namespace bgpu_types
     pub num_queues: u32
 }
 
-@derive(Copy, Eq, Hash) pub enum FeatureLevel { Core, Compatibility }
+@derive(Copy, Eq, Hash, Show) pub enum FeatureLevel { Core, Compatibility }
 pub fn FeatureLevel.default() -> FeatureLevel { .Core }
 
 @derive(Copy) pub struct RequestAdapterOptions<S> {
@@ -19,7 +19,7 @@ pub fn FeatureLevel.default() -> FeatureLevel { .Core }
 
 pub fn RequestAdapterOptions.default<S>() -> RequestAdapterOptions<S> { RequestAdapterOptions {} }
 
-@derive(Copy, Eq, Hash) pub enum PowerPreference { None, LowPower, HighPerformance }
+@derive(Copy, Eq, Hash, Show) pub enum PowerPreference { None, LowPower, HighPerformance }
 pub fn PowerPreference.default() -> PowerPreference { PowerPreference.None }
 
 pub fn PowerPreference.from_env() -> Option<PowerPreference> needs { std.sys.Env } {
@@ -30,7 +30,7 @@ pub fn PowerPreference.from_env() -> Option<PowerPreference> needs { std.sys.Env
     .None
 }
 
-@derive(Copy, Eq, Hash) pub enum DeviceType { Other, IntegratedGpu, DiscreteGpu, VirtualGpu, Cpu }
+@derive(Copy, Eq, Hash, Show) pub enum DeviceType { Other, IntegratedGpu, DiscreteGpu, VirtualGpu, Cpu }
 
 /// The values of the bucket an adapter was put in, before they were lowered to it.
 @derive(Eq) pub struct AdapterLimitBucketInfo {
@@ -59,7 +59,7 @@ pub struct AdapterInfo {
 
 pub fn AdapterInfo.new(device_type: DeviceType, backend: Backend) -> AdapterInfo { AdapterInfo { device_type, backend } }
 
-@derive(Copy, Eq, Hash) pub enum CooperativeScalarType { F32, F16, I32, U32 }
+@derive(Copy, Eq, Hash, Show) pub enum CooperativeScalarType { F32, F16, I32, U32 }
 
 @derive(Copy, Eq, Hash) pub struct CooperativeMatrixProperties {
     pub m_size: u32
@@ -70,7 +70,7 @@ pub fn AdapterInfo.new(device_type: DeviceType, backend: Backend) -> AdapterInfo
     pub saturating_accumulation: bool
 }
 
-@derive(Copy, Eq, Hash) pub enum RayTracingInvocationReorderMode { None, Reorder }
+@derive(Copy, Eq, Hash, Show) pub enum RayTracingInvocationReorderMode { None, Reorder }
 pub fn RayTracingInvocationReorderMode.default() -> RayTracingInvocationReorderMode { RayTracingInvocationReorderMode.None }
 
 /// The `Backends` fields say why each backend gave no adapter.

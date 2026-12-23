@@ -1,7 +1,7 @@
 /// External textures: images with planes and a color conversion.
 namespace bgpu_types
 
-@derive(Copy, Eq, Hash) pub enum ExternalTextureFormat { Rgba, Nv12, Yu12 }
+@derive(Copy, Eq, Hash, Show) pub enum ExternalTextureFormat { Rgba, Nv12, Yu12 }
 
 /// The parameters of a transfer function, defined by naga.
 @derive(Copy, Eq) pub struct ExternalTextureTransferFunction {

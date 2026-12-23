@@ -1,0 +1,539 @@
+/// Every set of flags, printed by one function per set since each has its own type. Generated text: the functions
+/// differ only in the type they name.
+namespace bgpu_types_parity
+
+/// Texts to read back as flags.
+priv fn inputs(names: Vec<str>) -> Vec<str> {
+    let fixed = ["", "   ", "bogus", "|", "0x", "0x1", " 0x3 | 0x4 ", "0x+2", "0xg"]
+    let list: Vec<str> = []
+    for i in 0..fixed.len() { list.push(fixed[i].clone()) }
+    for i in 0..names.len() {
+        let name = names[i].clone()
+        list.push(name.clone())
+        list.push("  ${name}  |${names[0]} ")
+        list.push("${name}|")
+        list.push(std.text.lower(name))
+    }
+    let joined = ""
+    for i in 0..names.len() {
+        if i > 0 { joined.push(" | ") }
+        joined.push(names[i])
+    }
+    list.push(joined)
+    list
+}
+
+priv fn flags_texture_channel(mut out: std.text.Builder) {
+    let names: Vec<str> = []
+    for i in 0..bgpu_types.TextureChannel.FLAGS.len() {
+        let flag = bgpu_types.TextureChannel.FLAGS[i].clone()
+        out.push_line("B TextureChannel ${flag.name}=${flag.bits}")
+        names.push(flag.name.clone())
+    }
+    let all = bgpu_types.TextureChannel.all().to_u64()
+    out.push_line("B TextureChannel all=${all}")
+    let values: Vec<u64> = []
+    values.push(0)
+    values.push(all)
+    for k in 0u64..16 {
+        values.push(1u64 << k)
+        values.push(all ^ (1u64 << k))
+    }
+    for i in 0..values.len() {
+        out.push_line("B TextureChannel text ${values[i]}=${bgpu_types.TextureChannel.text(values[i].to_u16())}")
+    }
+    let texts = inputs(names)
+    for i in 0..texts.len() {
+        out.push_line("B TextureChannel parse [${texts[i]}]=${some(bgpu_types.TextureChannel.parse(texts[i]))}")
+    }
+    names.push("bogus")
+    names.push("")
+    for i in 0..names.len() {
+        out.push_line("B TextureChannel named [${names[i]}]=${some(bgpu_types.TextureChannel.from_name(names[i]))}")
+    }
+}
+
+priv fn flags_texture_format_feature_flags(mut out: std.text.Builder) {
+    let names: Vec<str> = []
+    for i in 0..bgpu_types.TextureFormatFeatureFlags.FLAGS.len() {
+        let flag = bgpu_types.TextureFormatFeatureFlags.FLAGS[i].clone()
+        out.push_line("B TextureFormatFeatureFlags ${flag.name}=${flag.bits}")
+        names.push(flag.name.clone())
+    }
+    let all = bgpu_types.TextureFormatFeatureFlags.all().to_u64()
+    out.push_line("B TextureFormatFeatureFlags all=${all}")
+    let values: Vec<u64> = []
+    values.push(0)
+    values.push(all)
+    for k in 0u64..32 {
+        values.push(1u64 << k)
+        values.push(all ^ (1u64 << k))
+    }
+    for i in 0..values.len() {
+        out.push_line("B TextureFormatFeatureFlags text ${values[i]}=${bgpu_types.TextureFormatFeatureFlags.text(values[i].to_u32())}")
+    }
+    let texts = inputs(names)
+    for i in 0..texts.len() {
+        out.push_line("B TextureFormatFeatureFlags parse [${texts[i]}]=${some(bgpu_types.TextureFormatFeatureFlags.parse(texts[i]))}")
+    }
+    names.push("bogus")
+    names.push("")
+    for i in 0..names.len() {
+        out.push_line("B TextureFormatFeatureFlags named [${names[i]}]=${some(bgpu_types.TextureFormatFeatureFlags.from_name(names[i]))}")
+    }
+}
+
+priv fn flags_texture_usages(mut out: std.text.Builder) {
+    let names: Vec<str> = []
+    for i in 0..bgpu_types.TextureUsages.FLAGS.len() {
+        let flag = bgpu_types.TextureUsages.FLAGS[i].clone()
+        out.push_line("B TextureUsages ${flag.name}=${flag.bits}")
+        names.push(flag.name.clone())
+    }
+    let all = bgpu_types.TextureUsages.all().to_u64()
+    out.push_line("B TextureUsages all=${all}")
+    let values: Vec<u64> = []
+    values.push(0)
+    values.push(all)
+    for k in 0u64..32 {
+        values.push(1u64 << k)
+        values.push(all ^ (1u64 << k))
+    }
+    for i in 0..values.len() {
+        out.push_line("B TextureUsages text ${values[i]}=${bgpu_types.TextureUsages.text(values[i].to_u32())}")
+    }
+    let texts = inputs(names)
+    for i in 0..texts.len() {
+        out.push_line("B TextureUsages parse [${texts[i]}]=${some(bgpu_types.TextureUsages.parse(texts[i]))}")
+    }
+    names.push("bogus")
+    names.push("")
+    for i in 0..names.len() {
+        out.push_line("B TextureUsages named [${names[i]}]=${some(bgpu_types.TextureUsages.from_name(names[i]))}")
+    }
+}
+
+priv fn flags_texture_uses(mut out: std.text.Builder) {
+    let names: Vec<str> = []
+    for i in 0..bgpu_types.TextureUses.FLAGS.len() {
+        let flag = bgpu_types.TextureUses.FLAGS[i].clone()
+        out.push_line("B TextureUses ${flag.name}=${flag.bits}")
+        names.push(flag.name.clone())
+    }
+    let all = bgpu_types.TextureUses.all().to_u64()
+    out.push_line("B TextureUses all=${all}")
+    let values: Vec<u64> = []
+    values.push(0)
+    values.push(all)
+    for k in 0u64..32 {
+        values.push(1u64 << k)
+        values.push(all ^ (1u64 << k))
+    }
+    for i in 0..values.len() {
+        out.push_line("B TextureUses text ${values[i]}=${bgpu_types.TextureUses.text(values[i].to_u32())}")
+    }
+    let texts = inputs(names)
+    for i in 0..texts.len() {
+        out.push_line("B TextureUses parse [${texts[i]}]=${some(bgpu_types.TextureUses.parse(texts[i]))}")
+    }
+    names.push("bogus")
+    names.push("")
+    for i in 0..names.len() {
+        out.push_line("B TextureUses named [${names[i]}]=${some(bgpu_types.TextureUses.from_name(names[i]))}")
+    }
+}
+
+priv fn flags_backends(mut out: std.text.Builder) {
+    let names: Vec<str> = []
+    for i in 0..bgpu_types.Backends.FLAGS.len() {
+        let flag = bgpu_types.Backends.FLAGS[i].clone()
+        out.push_line("B Backends ${flag.name}=${flag.bits}")
+        names.push(flag.name.clone())
+    }
+    let all = bgpu_types.Backends.all().to_u64()
+    out.push_line("B Backends all=${all}")
+    let values: Vec<u64> = []
+    values.push(0)
+    values.push(all)
+    for k in 0u64..32 {
+        values.push(1u64 << k)
+        values.push(all ^ (1u64 << k))
+    }
+    for i in 0..values.len() {
+        out.push_line("B Backends text ${values[i]}=${bgpu_types.Backends.text(values[i].to_u32())}")
+    }
+    let texts = inputs(names)
+    for i in 0..texts.len() {
+        out.push_line("B Backends parse [${texts[i]}]=${some(bgpu_types.Backends.parse(texts[i]))}")
+    }
+    names.push("bogus")
+    names.push("")
+    for i in 0..names.len() {
+        out.push_line("B Backends named [${names[i]}]=${some(bgpu_types.Backends.from_name(names[i]))}")
+    }
+}
+
+priv fn flags_instance_flags(mut out: std.text.Builder) {
+    let names: Vec<str> = []
+    for i in 0..bgpu_types.InstanceFlags.FLAGS.len() {
+        let flag = bgpu_types.InstanceFlags.FLAGS[i].clone()
+        out.push_line("B InstanceFlags ${flag.name}=${flag.bits}")
+        names.push(flag.name.clone())
+    }
+    let all = bgpu_types.InstanceFlags.all().to_u64()
+    out.push_line("B InstanceFlags all=${all}")
+    let values: Vec<u64> = []
+    values.push(0)
+    values.push(all)
+    for k in 0u64..32 {
+        values.push(1u64 << k)
+        values.push(all ^ (1u64 << k))
+    }
+    for i in 0..values.len() {
+        out.push_line("B InstanceFlags text ${values[i]}=${bgpu_types.InstanceFlags.text(values[i].to_u32())}")
+    }
+    let texts = inputs(names)
+    for i in 0..texts.len() {
+        out.push_line("B InstanceFlags parse [${texts[i]}]=${some(bgpu_types.InstanceFlags.parse(texts[i]))}")
+    }
+    names.push("bogus")
+    names.push("")
+    for i in 0..names.len() {
+        out.push_line("B InstanceFlags named [${names[i]}]=${some(bgpu_types.InstanceFlags.from_name(names[i]))}")
+    }
+}
+
+priv fn flags_downlevel_flags(mut out: std.text.Builder) {
+    let names: Vec<str> = []
+    for i in 0..bgpu_types.DownlevelFlags.FLAGS.len() {
+        let flag = bgpu_types.DownlevelFlags.FLAGS[i].clone()
+        out.push_line("B DownlevelFlags ${flag.name}=${flag.bits}")
+        names.push(flag.name.clone())
+    }
+    let all = bgpu_types.DownlevelFlags.all().to_u64()
+    out.push_line("B DownlevelFlags all=${all}")
+    let values: Vec<u64> = []
+    values.push(0)
+    values.push(all)
+    for k in 0u64..32 {
+        values.push(1u64 << k)
+        values.push(all ^ (1u64 << k))
+    }
+    for i in 0..values.len() {
+        out.push_line("B DownlevelFlags text ${values[i]}=${bgpu_types.DownlevelFlags.text(values[i].to_u32())}")
+    }
+    let texts = inputs(names)
+    for i in 0..texts.len() {
+        out.push_line("B DownlevelFlags parse [${texts[i]}]=${some(bgpu_types.DownlevelFlags.parse(texts[i]))}")
+    }
+    names.push("bogus")
+    names.push("")
+    for i in 0..names.len() {
+        out.push_line("B DownlevelFlags named [${names[i]}]=${some(bgpu_types.DownlevelFlags.from_name(names[i]))}")
+    }
+}
+
+priv fn flags_queue_flags(mut out: std.text.Builder) {
+    let names: Vec<str> = []
+    for i in 0..bgpu_types.QueueFlags.FLAGS.len() {
+        let flag = bgpu_types.QueueFlags.FLAGS[i].clone()
+        out.push_line("B QueueFlags ${flag.name}=${flag.bits}")
+        names.push(flag.name.clone())
+    }
+    let all = bgpu_types.QueueFlags.all().to_u64()
+    out.push_line("B QueueFlags all=${all}")
+    let values: Vec<u64> = []
+    values.push(0)
+    values.push(all)
+    for k in 0u64..32 {
+        values.push(1u64 << k)
+        values.push(all ^ (1u64 << k))
+    }
+    for i in 0..values.len() {
+        out.push_line("B QueueFlags text ${values[i]}=${bgpu_types.QueueFlags.text(values[i].to_u32())}")
+    }
+    let texts = inputs(names)
+    for i in 0..texts.len() {
+        out.push_line("B QueueFlags parse [${texts[i]}]=${some(bgpu_types.QueueFlags.parse(texts[i]))}")
+    }
+    names.push("bogus")
+    names.push("")
+    for i in 0..names.len() {
+        out.push_line("B QueueFlags named [${names[i]}]=${some(bgpu_types.QueueFlags.from_name(names[i]))}")
+    }
+}
+
+priv fn flags_color_writes(mut out: std.text.Builder) {
+    let names: Vec<str> = []
+    for i in 0..bgpu_types.ColorWrites.FLAGS.len() {
+        let flag = bgpu_types.ColorWrites.FLAGS[i].clone()
+        out.push_line("B ColorWrites ${flag.name}=${flag.bits}")
+        names.push(flag.name.clone())
+    }
+    let all = bgpu_types.ColorWrites.all().to_u64()
+    out.push_line("B ColorWrites all=${all}")
+    let values: Vec<u64> = []
+    values.push(0)
+    values.push(all)
+    for k in 0u64..32 {
+        values.push(1u64 << k)
+        values.push(all ^ (1u64 << k))
+    }
+    for i in 0..values.len() {
+        out.push_line("B ColorWrites text ${values[i]}=${bgpu_types.ColorWrites.text(values[i].to_u32())}")
+    }
+    let texts = inputs(names)
+    for i in 0..texts.len() {
+        out.push_line("B ColorWrites parse [${texts[i]}]=${some(bgpu_types.ColorWrites.parse(texts[i]))}")
+    }
+    names.push("bogus")
+    names.push("")
+    for i in 0..names.len() {
+        out.push_line("B ColorWrites named [${names[i]}]=${some(bgpu_types.ColorWrites.from_name(names[i]))}")
+    }
+}
+
+priv fn flags_pipeline_statistics_types(mut out: std.text.Builder) {
+    let names: Vec<str> = []
+    for i in 0..bgpu_types.PipelineStatisticsTypes.FLAGS.len() {
+        let flag = bgpu_types.PipelineStatisticsTypes.FLAGS[i].clone()
+        out.push_line("B PipelineStatisticsTypes ${flag.name}=${flag.bits}")
+        names.push(flag.name.clone())
+    }
+    let all = bgpu_types.PipelineStatisticsTypes.all().to_u64()
+    out.push_line("B PipelineStatisticsTypes all=${all}")
+    let values: Vec<u64> = []
+    values.push(0)
+    values.push(all)
+    for k in 0u64..8 {
+        values.push(1u64 << k)
+        values.push(all ^ (1u64 << k))
+    }
+    for i in 0..values.len() {
+        out.push_line("B PipelineStatisticsTypes text ${values[i]}=${bgpu_types.PipelineStatisticsTypes.text(values[i].to_u8())}")
+    }
+    let texts = inputs(names)
+    for i in 0..texts.len() {
+        out.push_line("B PipelineStatisticsTypes parse [${texts[i]}]=${some(bgpu_types.PipelineStatisticsTypes.parse(texts[i]))}")
+    }
+    names.push("bogus")
+    names.push("")
+    for i in 0..names.len() {
+        out.push_line("B PipelineStatisticsTypes named [${names[i]}]=${some(bgpu_types.PipelineStatisticsTypes.from_name(names[i]))}")
+    }
+}
+
+priv fn flags_surface_color_spaces(mut out: std.text.Builder) {
+    let names: Vec<str> = []
+    for i in 0..bgpu_types.SurfaceColorSpaces.FLAGS.len() {
+        let flag = bgpu_types.SurfaceColorSpaces.FLAGS[i].clone()
+        out.push_line("B SurfaceColorSpaces ${flag.name}=${flag.bits}")
+        names.push(flag.name.clone())
+    }
+    let all = bgpu_types.SurfaceColorSpaces.all().to_u64()
+    out.push_line("B SurfaceColorSpaces all=${all}")
+    let values: Vec<u64> = []
+    values.push(0)
+    values.push(all)
+    for k in 0u64..32 {
+        values.push(1u64 << k)
+        values.push(all ^ (1u64 << k))
+    }
+    for i in 0..values.len() {
+        out.push_line("B SurfaceColorSpaces text ${values[i]}=${bgpu_types.SurfaceColorSpaces.text(values[i].to_u32())}")
+    }
+    let texts = inputs(names)
+    for i in 0..texts.len() {
+        out.push_line("B SurfaceColorSpaces parse [${texts[i]}]=${some(bgpu_types.SurfaceColorSpaces.parse(texts[i]))}")
+    }
+    names.push("bogus")
+    names.push("")
+    for i in 0..names.len() {
+        out.push_line("B SurfaceColorSpaces named [${names[i]}]=${some(bgpu_types.SurfaceColorSpaces.from_name(names[i]))}")
+    }
+}
+
+priv fn flags_buffer_uses(mut out: std.text.Builder) {
+    let names: Vec<str> = []
+    for i in 0..bgpu_types.BufferUses.FLAGS.len() {
+        let flag = bgpu_types.BufferUses.FLAGS[i].clone()
+        out.push_line("B BufferUses ${flag.name}=${flag.bits}")
+        names.push(flag.name.clone())
+    }
+    let all = bgpu_types.BufferUses.all().to_u64()
+    out.push_line("B BufferUses all=${all}")
+    let values: Vec<u64> = []
+    values.push(0)
+    values.push(all)
+    for k in 0u64..16 {
+        values.push(1u64 << k)
+        values.push(all ^ (1u64 << k))
+    }
+    for i in 0..values.len() {
+        out.push_line("B BufferUses text ${values[i]}=${bgpu_types.BufferUses.text(values[i].to_u16())}")
+    }
+    let texts = inputs(names)
+    for i in 0..texts.len() {
+        out.push_line("B BufferUses parse [${texts[i]}]=${some(bgpu_types.BufferUses.parse(texts[i]))}")
+    }
+    names.push("bogus")
+    names.push("")
+    for i in 0..names.len() {
+        out.push_line("B BufferUses named [${names[i]}]=${some(bgpu_types.BufferUses.from_name(names[i]))}")
+    }
+}
+
+priv fn flags_acceleration_structure_flags(mut out: std.text.Builder) {
+    let names: Vec<str> = []
+    for i in 0..bgpu_types.AccelerationStructureFlags.FLAGS.len() {
+        let flag = bgpu_types.AccelerationStructureFlags.FLAGS[i].clone()
+        out.push_line("B AccelerationStructureFlags ${flag.name}=${flag.bits}")
+        names.push(flag.name.clone())
+    }
+    let all = bgpu_types.AccelerationStructureFlags.all().to_u64()
+    out.push_line("B AccelerationStructureFlags all=${all}")
+    let values: Vec<u64> = []
+    values.push(0)
+    values.push(all)
+    for k in 0u64..8 {
+        values.push(1u64 << k)
+        values.push(all ^ (1u64 << k))
+    }
+    for i in 0..values.len() {
+        out.push_line("B AccelerationStructureFlags text ${values[i]}=${bgpu_types.AccelerationStructureFlags.text(values[i].to_u8())}")
+    }
+    let texts = inputs(names)
+    for i in 0..texts.len() {
+        out.push_line("B AccelerationStructureFlags parse [${texts[i]}]=${some(bgpu_types.AccelerationStructureFlags.parse(texts[i]))}")
+    }
+    names.push("bogus")
+    names.push("")
+    for i in 0..names.len() {
+        out.push_line("B AccelerationStructureFlags named [${names[i]}]=${some(bgpu_types.AccelerationStructureFlags.from_name(names[i]))}")
+    }
+}
+
+priv fn flags_acceleration_structure_geometry_flags(mut out: std.text.Builder) {
+    let names: Vec<str> = []
+    for i in 0..bgpu_types.AccelerationStructureGeometryFlags.FLAGS.len() {
+        let flag = bgpu_types.AccelerationStructureGeometryFlags.FLAGS[i].clone()
+        out.push_line("B AccelerationStructureGeometryFlags ${flag.name}=${flag.bits}")
+        names.push(flag.name.clone())
+    }
+    let all = bgpu_types.AccelerationStructureGeometryFlags.all().to_u64()
+    out.push_line("B AccelerationStructureGeometryFlags all=${all}")
+    let values: Vec<u64> = []
+    values.push(0)
+    values.push(all)
+    for k in 0u64..8 {
+        values.push(1u64 << k)
+        values.push(all ^ (1u64 << k))
+    }
+    for i in 0..values.len() {
+        out.push_line("B AccelerationStructureGeometryFlags text ${values[i]}=${bgpu_types.AccelerationStructureGeometryFlags.text(values[i].to_u8())}")
+    }
+    let texts = inputs(names)
+    for i in 0..texts.len() {
+        out.push_line("B AccelerationStructureGeometryFlags parse [${texts[i]}]=${some(bgpu_types.AccelerationStructureGeometryFlags.parse(texts[i]))}")
+    }
+    names.push("bogus")
+    names.push("")
+    for i in 0..names.len() {
+        out.push_line("B AccelerationStructureGeometryFlags named [${names[i]}]=${some(bgpu_types.AccelerationStructureGeometryFlags.from_name(names[i]))}")
+    }
+}
+
+priv fn flags_acceleration_structure_instance_flags(mut out: std.text.Builder) {
+    let names: Vec<str> = []
+    for i in 0..bgpu_types.AccelerationStructureInstanceFlags.FLAGS.len() {
+        let flag = bgpu_types.AccelerationStructureInstanceFlags.FLAGS[i].clone()
+        out.push_line("B AccelerationStructureInstanceFlags ${flag.name}=${flag.bits}")
+        names.push(flag.name.clone())
+    }
+    let all = bgpu_types.AccelerationStructureInstanceFlags.all().to_u64()
+    out.push_line("B AccelerationStructureInstanceFlags all=${all}")
+    let values: Vec<u64> = []
+    values.push(0)
+    values.push(all)
+    for k in 0u64..8 {
+        values.push(1u64 << k)
+        values.push(all ^ (1u64 << k))
+    }
+    for i in 0..values.len() {
+        out.push_line("B AccelerationStructureInstanceFlags text ${values[i]}=${bgpu_types.AccelerationStructureInstanceFlags.text(values[i].to_u8())}")
+    }
+    let texts = inputs(names)
+    for i in 0..texts.len() {
+        out.push_line("B AccelerationStructureInstanceFlags parse [${texts[i]}]=${some(bgpu_types.AccelerationStructureInstanceFlags.parse(texts[i]))}")
+    }
+    names.push("bogus")
+    names.push("")
+    for i in 0..names.len() {
+        out.push_line("B AccelerationStructureInstanceFlags named [${names[i]}]=${some(bgpu_types.AccelerationStructureInstanceFlags.from_name(names[i]))}")
+    }
+}
+
+priv fn flags_shader_stages(mut out: std.text.Builder) {
+    for i in 0..bgpu_types.ShaderStages.FLAGS.len() {
+        out.push_line("B ShaderStages ${bgpu_types.ShaderStages.FLAGS[i].name}=${bgpu_types.ShaderStages.FLAGS[i].bits}")
+    }
+    let all = bgpu_types.ShaderStages.all()
+    out.push_line("B ShaderStages all=${all}")
+    let values: Vec<u64> = []
+    values.push(0)
+    values.push(all)
+    for k in 0u64..40 {
+        values.push(1u64 << k)
+        values.push(all ^ (1u64 << k))
+    }
+    for i in 0..values.len() {
+        out.push_line("B ShaderStages text ${values[i]}=${bgpu_types.ShaderStages.text(values[i])}")
+    }
+    for i in 0..bgpu_types.ShaderStages.FLAGS.len() {
+        let name = bgpu_types.ShaderStages.FLAGS[i].name.clone()
+        out.push_line("B ShaderStages named [${name}]=${some(bgpu_types.ShaderStages.from_name(name))}")
+    }
+}
+
+priv fn flags_buffer_usages(mut out: std.text.Builder) {
+    for i in 0..bgpu_types.BufferUsages.FLAGS.len() {
+        out.push_line("B BufferUsages ${bgpu_types.BufferUsages.FLAGS[i].name}=${bgpu_types.BufferUsages.FLAGS[i].bits}")
+    }
+    let all = bgpu_types.BufferUsages.all()
+    out.push_line("B BufferUsages all=${all}")
+    let values: Vec<u64> = []
+    values.push(0)
+    values.push(all)
+    for k in 0u64..40 {
+        values.push(1u64 << k)
+        values.push(all ^ (1u64 << k))
+    }
+    for i in 0..values.len() {
+        out.push_line("B BufferUsages text ${values[i]}=${bgpu_types.BufferUsages.text(values[i])}")
+    }
+    for i in 0..bgpu_types.BufferUsages.FLAGS.len() {
+        let name = bgpu_types.BufferUsages.FLAGS[i].name.clone()
+        out.push_line("B BufferUsages named [${name}]=${some(bgpu_types.BufferUsages.from_name(name))}")
+    }
+}
+
+pub fn print_flags(mut out: std.text.Builder) {
+    flags_texture_channel(mut out)
+    flags_texture_format_feature_flags(mut out)
+    flags_texture_usages(mut out)
+    flags_texture_uses(mut out)
+    flags_backends(mut out)
+    flags_instance_flags(mut out)
+    flags_downlevel_flags(mut out)
+    flags_queue_flags(mut out)
+    flags_color_writes(mut out)
+    flags_pipeline_statistics_types(mut out)
+    flags_surface_color_spaces(mut out)
+    flags_buffer_uses(mut out)
+    flags_acceleration_structure_flags(mut out)
+    flags_acceleration_structure_geometry_flags(mut out)
+    flags_acceleration_structure_instance_flags(mut out)
+    flags_shader_stages(mut out)
+    flags_buffer_usages(mut out)
+    print_features(mut out)
+}

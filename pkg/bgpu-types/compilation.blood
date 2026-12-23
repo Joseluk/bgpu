@@ -11,7 +11,7 @@ pub fn CompilationInfo.default() -> CompilationInfo { CompilationInfo {} }
     pub location: Option<SourceLocation>
 }
 
-@derive(Copy, Eq) pub enum CompilationMessageType { Error, Warning, Info }
+@derive(Copy, Eq, Show) pub enum CompilationMessageType { Error, Warning, Info }
 
 /// A span of the source, counted in UTF-8 bytes.
 @derive(Copy, Eq) pub struct SourceLocation {

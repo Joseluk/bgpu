@@ -76,7 +76,7 @@ pub fn PollError.text(e: PollError) -> str {
     }
 }
 
-@derive(Copy, Eq) pub enum PollStatus { QueueEmpty, WaitSucceeded, Poll }
+@derive(Copy, Eq, Show) pub enum PollStatus { QueueEmpty, WaitSucceeded, Poll }
 
 pub fn PollStatus.is_queue_empty(s: PollStatus) -> bool { s is .QueueEmpty }
 pub fn PollStatus.wait_finished(s: PollStatus) -> bool { s is .WaitSucceeded | .QueueEmpty }
@@ -100,7 +100,7 @@ pub fn QueryType.text(t: QueryType) -> str {
     }
 }
 
-@derive(Copy, Eq) pub enum DeviceLostReason { Unknown, Destroyed }
+@derive(Copy, Eq, Show) pub enum DeviceLostReason { Unknown, Destroyed }
 
 @derive(Copy, Eq) pub struct Color {
     pub r: f64 = 0.0

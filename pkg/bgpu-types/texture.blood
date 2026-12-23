@@ -1,12 +1,12 @@
 /// Textures and views of them.
 namespace bgpu_types
 
-@derive(Copy, Eq, Hash) pub enum TextureDimension { D1, D2, D3 }
+@derive(Copy, Eq, Hash, Show) pub enum TextureDimension { D1, D2, D3 }
 
-@derive(Copy, Eq, Hash) pub enum TextureDataOrder { LayerMajor, MipMajor }
+@derive(Copy, Eq, Hash, Show) pub enum TextureDataOrder { LayerMajor, MipMajor }
 pub fn TextureDataOrder.default() -> TextureDataOrder { .LayerMajor }
 
-@derive(Copy, Eq, Hash) pub enum TextureViewDimension { D1, D2, D2Array, Cube, CubeArray, D3 }
+@derive(Copy, Eq, Hash, Show) pub enum TextureViewDimension { D1, D2, D2Array, Cube, CubeArray, D3 }
 pub fn TextureViewDimension.default() -> TextureViewDimension { .D2 }
 
 pub fn TextureViewDimension.compatible_texture_dimension(d: TextureViewDimension) -> TextureDimension {
@@ -17,7 +17,7 @@ pub fn TextureViewDimension.compatible_texture_dimension(d: TextureViewDimension
     }
 }
 
-@derive(Copy, Eq, Hash) pub enum TextureAspect { All, StencilOnly, DepthOnly, Plane0, Plane1, Plane2 }
+@derive(Copy, Eq, Hash, Show) pub enum TextureAspect { All, StencilOnly, DepthOnly, Plane0, Plane1, Plane2 }
 pub fn TextureAspect.default() -> TextureAspect { .All }
 
 pub fn TextureAspect.from_plane(plane: u32) -> Option<TextureAspect> {
@@ -58,9 +58,9 @@ pub fn TextureAspect.to_plane(a: TextureAspect) -> Option<u32> {
 
 pub fn TextureSampleType.default() -> TextureSampleType { .Float { filterable: true } }
 
-@derive(Copy, Eq, Hash) pub enum StorageTextureAccess { WriteOnly, ReadOnly, ReadWrite, Atomic }
+@derive(Copy, Eq, Hash, Show) pub enum StorageTextureAccess { WriteOnly, ReadOnly, ReadWrite, Atomic }
 
-@derive(Copy, Eq, Hash) pub enum ComponentSwizzle { Zero, One, R, G, B, A }
+@derive(Copy, Eq, Hash, Show) pub enum ComponentSwizzle { Zero, One, R, G, B, A }
 
 @derive(Copy, Eq, Hash) pub struct TextureComponentSwizzle {
     pub r: ComponentSwizzle = .R
@@ -157,16 +157,16 @@ pub fn TextureDescriptor.default_view_dimension(d: TextureDescriptor) -> Texture
     }
 }
 
-@derive(Copy, Eq, Hash) pub enum AddressMode { ClampToEdge, Repeat, MirrorRepeat, ClampToBorder }
+@derive(Copy, Eq, Hash, Show) pub enum AddressMode { ClampToEdge, Repeat, MirrorRepeat, ClampToBorder }
 pub fn AddressMode.default() -> AddressMode { .ClampToEdge }
 
-@derive(Copy, Eq, Hash) pub enum FilterMode { Nearest, Linear }
+@derive(Copy, Eq, Hash, Show) pub enum FilterMode { Nearest, Linear }
 pub fn FilterMode.default() -> FilterMode { .Nearest }
 
-@derive(Copy, Eq, Hash) pub enum MipmapFilterMode { Nearest, Linear }
+@derive(Copy, Eq, Hash, Show) pub enum MipmapFilterMode { Nearest, Linear }
 pub fn MipmapFilterMode.default() -> MipmapFilterMode { .Nearest }
 
-@derive(Copy, Eq, Hash) pub enum SamplerBorderColor { TransparentBlack, OpaqueBlack, OpaqueWhite, Zero }
+@derive(Copy, Eq, Hash, Show) pub enum SamplerBorderColor { TransparentBlack, OpaqueBlack, OpaqueWhite, Zero }
 
 @derive(Eq) pub struct SamplerDescriptor {
     pub label: str = ""

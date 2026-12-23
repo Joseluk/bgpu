@@ -1,7 +1,7 @@
 /// Which HLSL compiler Direct3D 12 uses.
 namespace bgpu_types
 
-@derive(Copy, Eq) pub enum DxcShaderModel { V6_0, V6_1, V6_2, V6_3, V6_4, V6_5, V6_6, V6_7, V6_8, V6_9 }
+@derive(Copy, Eq, Show) pub enum DxcShaderModel { V6_0, V6_1, V6_2, V6_3, V6_4, V6_5, V6_6, V6_7, V6_8, V6_9 }
 
 pub fn DxcShaderModel.from_dxc_version(major: u32, minor: u32) -> DxcShaderModel {
     if major > 1 { DxcShaderModel.V6_9 } else { DxcShaderModel.from_parts(6, minor) }

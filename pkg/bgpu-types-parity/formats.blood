@@ -1,0 +1,84 @@
+/// Every texture format, for every aspect and several feature sets.
+namespace bgpu_types_parity
+
+pub const ASPECTS: [bgpu_types.TextureAspect; 6] = [.All, .StencilOnly, .DepthOnly, .Plane0, .Plane1, .Plane2]
+
+/// No features, all of them, then each one alone.
+priv fn feature_sets() -> Vec<bgpu_types.Features> {
+    let sets: Vec<bgpu_types.Features> = []
+    sets.push(bgpu_types.Features.empty())
+    sets.push(bgpu_types.Features.all())
+    let named = bgpu_types.Features.all().iter_names()
+    for i in 0..named.len() { sets.push(named[i].value) }
+    sets
+}
+
+pub fn print_formats(mut out: std.text.Builder) {
+    let formats = bgpu_types.TextureFormat.all_formats()
+    let sets = feature_sets()
+    for i in 0..formats.len() {
+        let f = formats[i]
+        let n = f.name()
+        print_properties(mut out, f, formats)
+        print_aspects(mut out, f)
+        print_sizes(mut out, f)
+        for s in 0..sets.len() {
+            let set = sets[s]
+            let g = f.guaranteed_format_features(set)
+            let kind = sample(f.sample_type(.None, .Some(set)))
+            let depth = sample(f.sample_type(.Some(.DepthOnly), .Some(set)))
+            let counts = bgpu_types.TextureFormatFeatureFlags.supported_sample_counts(g.flags)
+            out.push_line("G ${n} ${s} usages=${g.allowed_usages} flags=${g.flags} sample=${kind} depth=${depth} counts=${counts}")
+        }
+    }
+    let counts: [u32; 8] = [0, 1, 2, 3, 4, 8, 16, 32]
+    for bits in 0u32..1024 {
+        let supported: Vec<bool> = []
+        for i in 0..counts.len() {
+            supported.push(bgpu_types.TextureFormatFeatureFlags.sample_count_supported(bits, counts[i]))
+        }
+        out.push_line("S ${bits} ${supported} ${bgpu_types.TextureFormatFeatureFlags.supported_sample_counts(bits)}")
+    }
+}
+
+priv fn print_properties(mut out: std.text.Builder, f: bgpu_types.TextureFormat, formats: Vec<bgpu_types.TextureFormat>) {
+    let n = f.name()
+    out.push_line("F ${n} read=${bgpu_types.TextureFormat.from_name(n) == .Some(f)}")
+    out.push_line("F ${n} planes=${some(f.planes())} channels=${f.channels()} color=${f.has_color_aspect()} depth=${f.has_depth_aspect()} stencil=${f.has_stencil_aspect()}")
+    out.push_line("F ${n} combined=${f.is_combined_depth_stencil_format()} depth_stencil=${f.is_depth_stencil_format()} multi=${f.is_multi_planar_format()} compressed=${f.is_compressed()} bcn=${f.is_bcn()} astc=${f.is_astc()}")
+    out.push_line("F ${n} block=${f.block_dimensions()} multiple=${f.size_multiple_requirement()} copy=${some(f.block_copy_size(.None))} size=${some(f.block_size(.None))} requires=${feature_bits(f.required_features())}")
+    let kind = sample(f.sample_type(.None, .None))
+    let linear = f.remove_srgb_suffix().name()
+    let srgb = f.add_srgb_suffix().name()
+    out.push_line("F ${n} sample=${kind} linear=${linear} srgb=${srgb} has_srgb=${f.has_srgb_suffix()} cost=${some(f.target_pixel_byte_cost())} align=${some(f.target_component_alignment())} components=${f.components()}")
+    if !f.is_multi_planar_format() { out.push_line("F ${n} factors=${f.subsampling_factors(.None)}") }
+    for plane in 0u32..(f.planes() ?? 0) {
+        out.push_line("F ${n} factors${plane}=${f.subsampling_factors(.Some(plane))}")
+    }
+    for i in 0..formats.len() {
+        if f.is_depth_stencil_component(formats[i]) { out.push_line("F ${n} part_of=${formats[i].name()}") }
+    }
+}
+
+priv fn print_aspects(mut out: std.text.Builder, f: bgpu_types.TextureFormat) {
+    let n = f.name()
+    for i in 0..ASPECTS.len() {
+        let aspect = ASPECTS[i]
+        let specific = match f.aspect_specific_format(aspect) {
+            .Some(s) => s.name(),
+            .None => "none",
+        }
+        let kind = sample(f.sample_type(.Some(aspect), .None))
+        out.push_line("A ${n} ${variant(aspect)} format=${specific} copy=${some(f.block_copy_size(.Some(aspect)))} size=${some(f.block_size(.Some(aspect)))} sample=${kind} components=${f.components_with_aspect(aspect)}")
+    }
+}
+
+priv fn print_sizes(mut out: std.text.Builder, f: bgpu_types.TextureFormat) {
+    let n = f.name()
+    let sizes: [(u32, u32, u32); 4] = [(1, 1, 1), (7, 5, 3), (256, 256, 6), (4095, 17, 1)]
+    for i in 0..sizes.len() {
+        let (width, height, layers) = sizes[i]
+        let size = bgpu_types.Extent3d { width, height, depth_or_array_layers: layers }
+        out.push_line("F ${n} ${width}x${height}x${layers} footprint=${f.theoretical_memory_footprint(size)} physical=${extent(size.physical_size(f))}")
+    }
+}

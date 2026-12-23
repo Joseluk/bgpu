@@ -1,7 +1,7 @@
 /// How fragments are blended into color targets.
 namespace bgpu_types
 
-@derive(Copy, Eq, Hash) pub enum BlendFactor {
+@derive(Copy, Eq, Hash, Show) pub enum BlendFactor {
     Zero, One, Src, OneMinusSrc, SrcAlpha, OneMinusSrcAlpha, Dst, OneMinusDst, DstAlpha, OneMinusDstAlpha,
     SrcAlphaSaturated, Constant, OneMinusConstant, Src1, OneMinusSrc1, Src1Alpha, OneMinusSrc1Alpha,
 }
@@ -14,7 +14,7 @@ pub fn BlendFactor.uses_source_alpha(f: BlendFactor) -> bool {
     f is .SrcAlpha | .OneMinusSrcAlpha | .SrcAlphaSaturated | .Src1Alpha | .OneMinusSrc1Alpha
 }
 
-@derive(Copy, Eq, Hash) pub enum BlendOperation { Add, Subtract, ReverseSubtract, Min, Max }
+@derive(Copy, Eq, Hash, Show) pub enum BlendOperation { Add, Subtract, ReverseSubtract, Min, Max }
 pub fn BlendOperation.default() -> BlendOperation { .Add }
 
 @derive(Copy, Eq, Hash) pub struct BlendComponent {

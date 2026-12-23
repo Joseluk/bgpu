@@ -1,9 +1,9 @@
 /// Errors a device reports.
 namespace bgpu_types
 
-@derive(Copy, Eq) pub enum ErrorType { Internal, OutOfMemory, Validation, DeviceLost }
+@derive(Copy, Eq, Show) pub enum ErrorType { Internal, OutOfMemory, Validation, DeviceLost }
 
-@derive(Copy, Eq, Ord) pub enum ErrorFilter { OutOfMemory, Validation, Internal }
+@derive(Copy, Eq, Ord, Show) pub enum ErrorFilter { OutOfMemory, Validation, Internal }
 
 /// `source` is the message of the error underneath.
 @derive(Eq) pub enum Error {

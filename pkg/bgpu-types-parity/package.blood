@@ -1,0 +1,8 @@
+/// `bgpu-types-parity`: prints what bgpu-types answers, for `tools/types-oracle` to compare with wgpu-types.
+Package {
+    name: "bgpu-types-parity"
+    src: "."
+    entry: "bgpu_types_parity.main"
+    deps: [Dep { name: "bgpu-types", caps: [.Env] }]
+    caps: [.Env, .Stdio]
+}

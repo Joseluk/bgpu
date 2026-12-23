@@ -36,7 +36,7 @@ pub fn DisplayHdrInfo.default() -> DisplayHdrInfo { DisplayHdrInfo {} }
     pub gamut: Option<DisplayGamut> = .None
 }
 
-@derive(Copy, Eq, Hash) pub enum DisplayGamut { Srgb, DisplayP3, Rec2020 }
+@derive(Copy, Eq, Hash, Show) pub enum DisplayGamut { Srgb, DisplayP3, Rec2020 }
 
 /// How far above SDR white a tone mapper may go, from the best information there is.
 pub fn DisplayHdrInfo.tone_map_headroom(info: DisplayHdrInfo) -> Option<f32> {

@@ -31,7 +31,7 @@ pub fn BackendOptions.with_env(o: BackendOptions) -> BackendOptions needs { std.
     }
 }
 
-@derive(Copy, Eq, Hash, Ord) pub enum MetalShadingLanguageVersion {
+@derive(Copy, Eq, Hash, Ord, Show) pub enum MetalShadingLanguageVersion {
     Version1_0, Version1_1, Version1_2, Version2_0, Version2_1, Version2_2, Version2_3, Version2_4,
     Version3_0, Version3_1, Version3_2, Version4_0,
 }

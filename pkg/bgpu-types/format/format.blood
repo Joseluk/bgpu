@@ -2,9 +2,9 @@
 namespace bgpu_types
 
 /// The block size of an ASTC format, in texels.
-@derive(Copy, Eq, Hash) pub enum AstcBlock { B4x4, B5x4, B5x5, B6x5, B6x6, B8x5, B8x6, B8x8, B10x5, B10x6, B10x8, B10x10, B12x10, B12x12 }
+@derive(Copy, Eq, Hash, Show) pub enum AstcBlock { B4x4, B5x4, B5x5, B6x5, B6x6, B8x5, B8x6, B8x8, B10x5, B10x6, B10x8, B10x10, B12x10, B12x12 }
 
-@derive(Copy, Eq, Hash) pub enum AstcChannel { Unorm, UnormSrgb, Hdr }
+@derive(Copy, Eq, Hash, Show) pub enum AstcChannel { Unorm, UnormSrgb, Hdr }
 
 @derive(Copy, Eq, Hash) pub enum TextureFormat {
     R8Unorm,

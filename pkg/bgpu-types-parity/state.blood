@@ -1,0 +1,170 @@
+/// Constants, vertex formats and the state of a render pipeline.
+namespace bgpu_types_parity
+
+priv fn print_constants(mut out: std.text.Builder) {
+    out.push_line("C ${bgpu_types.COPY_BYTES_PER_ROW_ALIGNMENT} ${bgpu_types.QUERY_RESOLVE_BUFFER_ALIGNMENT} ${bgpu_types.COPY_BUFFER_ALIGNMENT} ${bgpu_types.MAP_ALIGNMENT} ${bgpu_types.VERTEX_ALIGNMENT} ${bgpu_types.VERTEX_STRIDE_ALIGNMENT} ${bgpu_types.IMMEDIATE_DATA_ALIGNMENT} ${bgpu_types.STORAGE_BINDING_SIZE_ALIGNMENT} ${bgpu_types.QUERY_SET_MAX_QUERIES} ${bgpu_types.QUERY_SIZE} ${bgpu_types.MINIMUM_SUBGROUP_MIN_SIZE} ${bgpu_types.MAXIMUM_SUBGROUP_MAX_SIZE}")
+    out.push_line("C ${bgpu_types.AABB_GEOMETRY_MIN_STRIDE} ${bgpu_types.TRANSFORM_BUFFER_ALIGNMENT} ${bgpu_types.INSTANCE_BUFFER_ALIGNMENT}")
+    let colors: [bgpu_types.Color; 7] = [
+        bgpu_types.Color.TRANSPARENT, bgpu_types.Color.BLACK, bgpu_types.Color.WHITE, bgpu_types.Color.RED,
+        bgpu_types.Color.GREEN, bgpu_types.Color.BLUE, bgpu_types.Color {},
+    ]
+    for i in 0..colors.len() {
+        let c = colors[i]
+        let bits: Vec<u64> = [c.r.to_bits(), c.g.to_bits(), c.b.to_bits(), c.a.to_bits()]
+        out.push_line("C color ${bits}")
+    }
+}
+
+priv fn print_vertex_formats(mut out: std.text.Builder) {
+    let formats: [bgpu_types.VertexFormat; 46] = [
+        .Uint8, .Uint8x2, .Uint8x4, .Sint8, .Sint8x2, .Sint8x4, .Unorm8, .Unorm8x2, .Unorm8x4, .Snorm8, .Snorm8x2,
+        .Snorm8x4, .Uint16, .Uint16x2, .Uint16x4, .Sint16, .Sint16x2, .Sint16x4, .Unorm16, .Unorm16x2, .Unorm16x4,
+        .Snorm16, .Snorm16x2, .Snorm16x4, .Float16, .Float16x2, .Float16x4, .Float32, .Float32x2, .Float32x3,
+        .Float32x4, .Uint32, .Uint32x2, .Uint32x3, .Uint32x4, .Sint32, .Sint32x2, .Sint32x3, .Sint32x4, .Float64,
+        .Float64x2, .Float64x3, .Float64x4, .Unorm10_10_10_2, .Unorm8x4Bgra, .Snorm10_10_10_2,
+    ]
+    for i in 0..formats.len() {
+        let f = formats[i]
+        let built_from = f is .Float16x2 | .Snorm16x2 | .Float32x3 | .Float32x2 | .Float16x4 | .Snorm16x4
+        let stride: Option<u64> = .None
+        let alignment: Option<u64> = .None
+        if built_from {
+            stride = .Some(f.min_acceleration_structure_vertex_stride())
+            alignment = .Some(f.acceleration_structure_stride_alignment())
+        }
+        out.push_line("V ${variant(f)} size=${f.size()} stride=${some(stride)} alignment=${some(alignment)}")
+    }
+}
+
+priv fn print_blend(mut out: std.text.Builder) {
+    let factors: [bgpu_types.BlendFactor; 17] = [
+        .Zero, .One, .Src, .OneMinusSrc, .SrcAlpha, .OneMinusSrcAlpha, .Dst, .OneMinusDst, .DstAlpha,
+        .OneMinusDstAlpha, .SrcAlphaSaturated, .Constant, .OneMinusConstant, .Src1, .OneMinusSrc1, .Src1Alpha,
+        .OneMinusSrc1Alpha,
+    ]
+    for i in 0..factors.len() {
+        let f = factors[i]
+        let component = bgpu_types.BlendComponent { src_factor: f }
+        let other = bgpu_types.BlendComponent { dst_factor: f }
+        out.push_line("R factor ${i} ${f.uses_second_blend_source()} ${f.uses_source_alpha()} ${component.uses_constant()} ${other.uses_constant()}")
+    }
+    let blends: [bgpu_types.BlendState; 4] = [
+        bgpu_types.BlendState.REPLACE, bgpu_types.BlendState.ALPHA_BLENDING,
+        bgpu_types.BlendState.PREMULTIPLIED_ALPHA_BLENDING, bgpu_types.BlendState.ADDITIVE,
+    ]
+    for i in 0..blends.len() {
+        let parts: [bgpu_types.BlendComponent; 2] = [blends[i].color, blends[i].alpha]
+        for j in 0..2 {
+            let c = parts[j]
+            out.push_line("R blend ${i} ${variant(c.src_factor)} ${variant(c.dst_factor)} ${variant(c.operation)}")
+        }
+    }
+    let target = bgpu_types.ColorTargetState.from_format(.Rgba8Unorm)
+    out.push_line("R target ${target.blend.is_none()} ${target.write_mask}")
+}
+
+priv fn print_primitive(mut out: std.text.Builder) {
+    let topologies: [bgpu_types.PrimitiveTopology; 5] = [.PointList, .LineList, .LineStrip, .TriangleList, .TriangleStrip]
+    for i in 0..topologies.len() {
+        let t = topologies[i]
+        out.push_line("R topology ${variant(t)} ${t.is_strip()} ${t.is_triangles()}")
+    }
+    let p = bgpu_types.PrimitiveState.default()
+    out.push_line("R primitive ${variant(p.topology)} ${some_variant(p.strip_index_format)} ${variant(p.front_face)} ${some_variant(p.cull_mode)} ${p.unclipped_depth} ${variant(p.polygon_mode)} ${p.conservative}")
+    let m = bgpu_types.MultisampleState.default()
+    out.push_line("R multisample ${m.count} ${m.mask} ${m.alpha_to_coverage_enabled}")
+    let short = bgpu_types.IndexFormat.Uint16
+    let long = bgpu_types.IndexFormat.Uint32
+    out.push_line("R index ${short.byte_size()} ${long.byte_size()} ${variant(bgpu_types.IndexFormat.default())}")
+}
+
+priv fn faces() -> Vec<bgpu_types.StencilFaceState> {
+    let compares: [bgpu_types.CompareFunction; 3] = [.Never, .Less, .Always]
+    let operations: [bgpu_types.StencilOperation; 3] = [.Keep, .Replace, .Invert]
+    let out: Vec<bgpu_types.StencilFaceState> = []
+    for c in 0..3 {
+        for f in 0..3 {
+            for d in 0..3 {
+                for p in 0..3 {
+                    out.push(bgpu_types.StencilFaceState {
+                        compare: compares[c],
+                        fail_op: operations[f],
+                        depth_fail_op: operations[d],
+                        pass_op: operations[p],
+                    })
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn print_stencil(mut out: std.text.Builder) {
+    let compares: [bgpu_types.CompareFunction; 8] = [
+        .Never, .Less, .Equal, .LessEqual, .Greater, .NotEqual, .GreaterEqual, .Always,
+    ]
+    for c in 0..compares.len() { out.push_line("R compare ${c} ${compares[c].needs_ref_value()}") }
+    let all = faces()
+    for i in 0..all.len() { out.push_line("R face ${i} ${all[i].needs_ref_value()} ${all[i].is_read_only()}") }
+    let masks: [(u32, u32); 3] = [(0, 0), (1, 0), (0, 1)]
+    let i: u64 = 0
+    while i < all.len() {
+        let j: u64 = 0
+        while j < all.len() {
+            for k in 0..3 {
+                let (read_mask, write_mask) = masks[k]
+                let s = bgpu_types.StencilState { front: all[i], back: all[j], read_mask, write_mask }
+                out.push_line("R stencil ${i},${j},${read_mask},${write_mask} ${s.is_enabled()} ${s.needs_ref_value()} ${s.is_read_only(.None)} ${s.is_read_only(.Some(.Front))} ${s.is_read_only(.Some(.Back))}")
+            }
+            j += 5
+        }
+        i += 4
+    }
+}
+
+priv fn print_depth(mut out: std.text.Builder) {
+    let biases: [(i32, f32); 5] = [(0, 0.0), (1, 0.0), (0, 0.5), (0, -0.0), (-1, 1.0)]
+    for i in 0..biases.len() {
+        let (constant, slope_scale) = biases[i]
+        let bias = bgpu_types.DepthBiasState { constant, slope_scale }
+        out.push_line("R bias ${constant},${slope_scale.to_bits()} ${bias.is_enabled()} ${bias == bgpu_types.DepthBiasState.default()}")
+    }
+    let writes: [Option<bool>; 3] = [.None, .Some(false), .Some(true)]
+    let compares: [Option<bgpu_types.CompareFunction>; 3] = [.None, .Some(.Always), .Some(.Less)]
+    for w in 0..3 {
+        for c in 0..3 {
+            let d = bgpu_types.DepthStencilState {
+                format: .Depth24PlusStencil8,
+                depth_write_enabled: writes[w],
+                depth_compare: compares[c],
+            }
+            out.push_line("R depth ${some(writes[w])} ${some_variant(compares[c])} ${d.is_depth_enabled()} ${d.is_depth_read_only()} ${d.is_stencil_read_only(.None)}")
+        }
+    }
+    for a in 0..3 {
+        for b in 0..3 { out.push_line("R load ${load(a).eq_variant(load(b))}") }
+    }
+    let direct = bgpu_types.DrawIndirectArgs { vertex_count: 3, instance_count: 0x0102_0304, first_vertex: 5, first_instance: u32.MAX }
+    let indexed = bgpu_types.DrawIndexedIndirectArgs { index_count: 6, instance_count: 1, first_index: 2, base_vertex: -7, first_instance: 9 }
+    let dispatch = bgpu_types.DispatchIndirectArgs { x: 1, y: 2, z: 3 }
+    out.push_line("R indirect ${direct.as_bytes()}")
+    out.push_line("R indirect ${indexed.as_bytes()}")
+    out.push_line("R indirect ${dispatch.as_bytes()}")
+}
+
+priv fn load(i: u64) -> bgpu_types.LoadOp<u32> {
+    match i {
+        0 => .Clear(1),
+        1 => .Load,
+        _ => .DontCare(bgpu_types.LoadOpDontCare.enabled()),
+    }
+}
+
+pub fn print_state(mut out: std.text.Builder) {
+    print_constants(mut out)
+    print_vertex_formats(mut out)
+    print_blend(mut out)
+    print_primitive(mut out)
+    print_stencil(mut out)
+    print_depth(mut out)
+}

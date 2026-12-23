@@ -7,7 +7,7 @@ namespace bgpu_types
 }
 pub fn BufferBindingType.default() -> BufferBindingType { .Uniform }
 
-@derive(Copy, Eq, Hash) pub enum SamplerBindingType { Filtering, NonFiltering, Comparison }
+@derive(Copy, Eq, Hash, Show) pub enum SamplerBindingType { Filtering, NonFiltering, Comparison }
 
 @derive(Copy, Eq, Hash) pub enum BindingType {
     Buffer { ty: BufferBindingType, has_dynamic_offset: bool, min_binding_size: Option<u64> },
