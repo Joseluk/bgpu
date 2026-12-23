@@ -1,0 +1,48 @@
+# Checks the logic of bgpu-core against the wgpu-core it is ported from. Not part of the Blood workspace.
+[package]
+name = "core-logic-oracle"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[features]
+# Makes the copied trackers check what they assume.
+strict_asserts = ["wgt/strict_asserts"]
+
+[dependencies]
+arrayvec = "0.7.1"
+bit-vec = "0.10"
+bitflags = "2.9"
+smallvec = "1.14"
+thiserror = "2.0.12"
+
+[dependencies.naga]
+git = "https://github.com/gfx-rs/wgpu"
+rev = "33b2d00cee3e58fe2b210d24bb84b57aae3c8036"
+features = ["wgsl-in"]
+
+[dependencies.wgpu-core]
+git = "https://github.com/gfx-rs/wgpu"
+rev = "33b2d00cee3e58fe2b210d24bb84b57aae3c8036"
+features = ["noop", "wgsl"]
+
+[dependencies.hal]
+package = "wgpu-hal"
+git = "https://github.com/gfx-rs/wgpu"
+rev = "33b2d00cee3e58fe2b210d24bb84b57aae3c8036"
+
+[dependencies.wgt]
+package = "wgpu-types"
+git = "https://github.com/gfx-rs/wgpu"
+rev = "33b2d00cee3e58fe2b210d24bb84b57aae3c8036"
+
+[workspace]
+
+[profile.release]
+debug = 1
+
+# As fast as Cargo can make it, for `core-logic-oracle bench`.
+[profile.fastest]
+inherits = "release"
+lto = "fat"
+codegen-units = 1

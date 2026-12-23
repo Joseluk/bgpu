@@ -1,0 +1,45 @@
+/// Writes what the logic of bgpu-core answers, for `tools/core-logic-oracle` to compare.
+///
+/// `bgpu-core-parity track SEED STEPS FILE` and `bgpu-core-parity init SEED STEPS FILE` do the same random things as the
+/// oracle: see [[run_tracking]] and [[run_initialization]].
+namespace bgpu_core_parity
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() == 4 && (args[0] == "track" || args[0] == "init") {
+        let seed = number(args[1])
+        let steps = number(args[2]).to_u32()
+        let text = if args[0] == "track" { run_tracking(seed, steps) } else { run_initialization(seed, steps) }
+        return write(args[3], text)
+    }
+    std.sys.Stdio.eprintln("usage: bgpu-core-parity track|init SEED STEPS FILE")
+    2
+}
+
+priv fn number(s: str) -> u64 { try { std.num.parse_u64(s)? } catch { std.Malformed { .. } | std.Overflow { .. } => 0 } }
+
+priv fn write(path: str, text: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    try { std.sys.write_text(path, text)? } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("$path: cannot be written")
+            return 1
+        }
+    }
+    0
+}
+
+/// The same pseudorandom numbers the oracle draws.
+@derive(Copy) struct Random { state: u64 }
+
+fn Random.new(seed: u64) -> Random { Random { state: seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1 } }
+
+/// A number below `n`.
+@overflow(wrap)
+fn Random.below(mut r: Random, n: u32) -> u32 {
+    r.state = r.state ^ (r.state << 13)
+    r.state = r.state ^ (r.state >> 7)
+    r.state = r.state ^ (r.state << 17)
+    ((r.state >> 20) % n.to_u64()).to_u32()
+}
+
+fn Random.one_in(mut r: Random, n: u32) -> bool { r.below(n) == 0 }

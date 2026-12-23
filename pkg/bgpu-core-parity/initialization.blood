@@ -1,0 +1,68 @@
+/// Random reads, writes and discards, as in the oracle's `initialization.rs`.
+namespace bgpu_core_parity
+
+priv fn part(mut r: Random, size: u32) -> bgpu_hal.IndexRange {
+    let a = r.below(size + 1)
+    let b = r.below(size + 1)
+    bgpu_hal.IndexRange { start: std.num.min(a, b), end: std.num.max(a, b) }
+}
+
+priv fn wide(r: bgpu_hal.IndexRange) -> bgpu_hal.MemoryRange { bgpu_hal.MemoryRange { start: r.start.to_u64(), end: r.end.to_u64() } }
+
+priv fn push_ranges(mut out: std.text.Builder, list: Vec<bgpu_hal.MemoryRange>) {
+    let parts: Vec<str> = ["${r.start}..${r.end}" for r in list]
+    out.push_str("[${std.text.join(parts, ", ")}]\n")
+}
+
+pub fn run_initialization(seed: u64, steps: u32) -> str {
+    let r = Random.new(seed)
+    let out = std.text.Builder.new()
+    let size = 1 + r.below(200)
+    let buffer = bgpu_core.BufferInitTracker.new(size.to_u64())
+    let mips: u32 = 0
+    let layers: u32 = 0
+    let texture = bgpu_core.TextureInitTracker.new(0, 0)
+    for step in 0..steps {
+        if step % 40 == 0 {
+            size = 1 + r.below(200)
+            buffer = bgpu_core.BufferInitTracker.new(size.to_u64())
+            mips = 1 + r.below(16)
+            let most: u32 = if r.one_in(3) { 200 } else { 5 }
+            layers = 1 + r.below(most)
+            texture = bgpu_core.TextureInitTracker.new(mips, layers)
+        }
+        let query = part(mut r, size)
+        let found = if buffer.check(wide(query)) is .Some(f) { "Some(${f.start}..${f.end})" } else { "None" }
+        out.push_str("$step: $found\n")
+        push_ranges(mut out, buffer.uninitialized(wide(query)))
+        if r.one_in(2) {
+            query = part(mut r, size)
+            if r.below(4) > 0 { query.end = std.num.min(query.end, query.start + 8) }
+            let list: Vec<bgpu_hal.MemoryRange> = []
+            buffer.drain(mut list, wide(query))
+            push_ranges(mut out, list)
+        }
+        let mip_range = part(mut r, mips)
+        let range = bgpu_core.TextureInitRange { mips: mip_range, layers: part(mut r, layers) }
+        let action = bgpu_core.TextureInitAction { index: 0, range, kind: .NeedsInitializedMemory }
+        let text = if texture.check_action(action) is .Some(a) {
+            "Some((${a.range.mips.start}..${a.range.mips.end}, ${a.range.layers.start}..${a.range.layers.end}))"
+        } else { "None" }
+        out.push_str("$text\n")
+        for mip in range.mips.start..range.mips.end {
+            if r.one_in(3) {
+                let some = range.layers
+                if r.one_in(2) { some.end = std.num.min(some.end, some.start + 5) }
+                let list: Vec<bgpu_hal.IndexRange> = []
+                texture.drain(mut list, mip, some)
+                out.push_str("$mip ")
+                push_ranges(mut out, [wide(l) for l in list])
+            }
+        }
+        for _ in 0..r.below(5) {
+            let mip = r.below(mips)
+            texture.discard(mip, r.below(layers))
+        }
+    }
+    out.finish()
+}

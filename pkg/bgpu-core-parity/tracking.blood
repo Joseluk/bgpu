@@ -1,0 +1,227 @@
+/// Random uses, merges and submissions, as in the oracle's `tracking.rs`.
+namespace bgpu_core_parity
+
+priv const BUFFERS: u32 = 300
+priv const TEXTURES: u32 = 200
+priv const SCOPES: u32 = 4
+priv const TRACKERS: u32 = 3
+
+priv struct World {
+    r: Random
+    extents: Vec<bgpu_core.TextureExtent> = []
+    out: std.text.Builder
+}
+
+priv struct Scope { buffers: bgpu_core.BufferScope = bgpu_core.BufferScope.new(), textures: bgpu_core.TextureScope = bgpu_core.TextureScope.new() }
+priv struct Tracker { buffers: bgpu_core.BufferTracker, textures: bgpu_core.TextureTracker }
+
+priv const SHARED_BUFFER_USES: [u32; 8] = [0, 2, 4, 5, 6, 7, 9, 12]
+priv const SHARED_TEXTURE_USES: [u32; 5] = [2, 4, 6, 8, 10]
+
+priv fn buffer_use(mut r: Random) -> u16 {
+    let bit = if r.below(8) <= 5 { SHARED_BUFFER_USES[r.below(8).to_u64()] } else { r.below(16) }
+    (1u32 << bit).to_u16()
+}
+
+priv fn texture_use(mut r: Random) -> u32 {
+    let k = r.below(16)
+    if k <= 8 { return 1u32 << SHARED_TEXTURE_USES[r.below(5).to_u64()] }
+    match k {
+        9 => bgpu_types.TextureUses.RESOURCE | bgpu_types.TextureUses.DEPTH_READ | bgpu_types.TextureUses.DEPTH_SAMPLED,
+        10 => bgpu_types.TextureUses.RESOURCE | bgpu_types.TextureUses.STENCIL_READ | bgpu_types.TextureUses.STENCIL_SAMPLED,
+        11 => bgpu_types.TextureUses.DEPTH_WRITE | bgpu_types.TextureUses.STENCIL_READ,
+        12 => bgpu_types.TextureUses.STENCIL_WRITE | bgpu_types.TextureUses.DEPTH_READ,
+        _ => 1u32 << r.below(14),
+    }
+}
+
+/// Mostly all of the texture.
+priv fn selector(mut r: Random, e: bgpu_core.TextureExtent) -> bgpu_types.TextureSelector {
+    if r.below(5) < 2 { return e.selector() }
+    let mip = r.below(e.mips)
+    let mips = bgpu_types.MipRange { start: mip, end: mip + 1 + r.below(e.mips - mip) }
+    let layer = r.below(e.layers)
+    let layers = bgpu_types.MipRange { start: layer, end: layer + 1 + r.below(e.layers - layer) }
+    bgpu_types.TextureSelector { mips, layers }
+}
+
+priv fn World.texture(mut w: World) -> u32 {
+    let n: u32 = if w.r.one_in(2) { 12 } else { TEXTURES }
+    w.r.below(n)
+}
+
+priv fn World.extent(w: World, index: u32) -> bgpu_core.TextureExtent { w.extents[index.to_u64()] }
+
+priv fn World.conflict(mut w: World, c: bgpu_core.UsageConflict) {
+    let label = match c { .Buffer { index, .. } => "b$index", .Texture { index, .. } => "t$index" }
+    let text = c.text(label)
+    w.out.push_str("conflict: $text\n")
+}
+
+priv fn World.buffer_barriers(mut w: World, mut list: Vec<bgpu_core.BufferBarrier>) {
+    for b in list { w.out.push_str("buffer ${b.index} ${b.from}>${b.to}\n") }
+    list.clear()
+}
+
+priv fn World.texture_barriers(mut w: World, mut list: Vec<bgpu_core.TextureBarrier>) {
+    for b in list {
+        let s = b.selector
+        w.out.push_str("texture ${b.index} ${s.mips.start}..${s.mips.end} ${s.layers.start}..${s.layers.end} ${b.from}>${b.to}\n")
+    }
+    list.clear()
+}
+
+priv fn World.merge_buffer(mut w: World, mut s: Scope, index: u32, state: u16) {
+    try { s.buffers.merge_single(index, state)? } catch { e => w.conflict(e) }
+}
+
+priv fn World.merge_texture(mut w: World, mut s: Scope, use_: bgpu_core.TextureUse) {
+    try { s.textures.merge_single(use_)? } catch { e => w.conflict(e) }
+}
+
+priv fn list_text(list: Vec<u32>) -> str {
+    let parts: Vec<str> = ["$x" for x in list]
+    "[${std.text.join(parts, ", ")}]"
+}
+
+pub fn run_tracking(seed: u64, steps: u32) -> str {
+    let w = World { r: Random.new(seed), out: std.text.Builder.new() }
+    for _ in 0..TEXTURES {
+        let most: u32 = if w.r.one_in(4) { 16 } else { 4 }
+        let mips = 1 + w.r.below(most)
+        most = if w.r.one_in(3) { 9 } else { 2 }
+        let layers = 1 + w.r.below(most)
+        w.extents.push(bgpu_core.TextureExtent { mips, layers })
+    }
+    let ordered_buffers = bgpu_types.BufferUses.INCLUSIVE
+    let ordered_textures = bgpu_types.TextureUses.INCLUSIVE
+    if seed % 2 == 0 {
+        ordered_buffers |= bgpu_types.BufferUses.MAP_WRITE
+        ordered_textures |= bgpu_types.TextureUses.COLOR_TARGET | bgpu_types.TextureUses.DEPTH_WRITE | bgpu_types.TextureUses.STENCIL_WRITE
+    }
+    let scopes: Vec<Scope> = [Scope {} for _ in 0..SCOPES]
+    let trackers: Vec<Tracker> = [Tracker { buffers: bgpu_core.BufferTracker.new(ordered_buffers), textures: bgpu_core.TextureTracker.new(ordered_textures) } for _ in 0..TRACKERS]
+    let device_buffers = bgpu_core.DeviceBufferTracker.new(ordered_buffers)
+    let device_textures = bgpu_core.DeviceTextureTracker.new(ordered_textures)
+    for i in 0..BUFFERS { device_buffers.insert(i, 0) }
+    for i in 0..TEXTURES { device_textures.insert(i, w.extent(i), bgpu_types.TextureUses.UNINITIALIZED) }
+    for step in 0..steps {
+        let op = w.r.below(20)
+        w.out.push_str("$step: $op\n")
+        let s = w.r.below(SCOPES).to_u64()
+        let t = w.r.below(TRACKERS).to_u64()
+        match op {
+            0 | 1 | 2 => for _ in 0..w.r.below(6) {
+                let b = w.r.below(BUFFERS)
+                let state = buffer_use(mut w.r)
+                w.merge_buffer(mut scopes[s], b, state)
+            },
+            3 | 4 | 5 => for _ in 0..w.r.below(6) {
+                let index = w.texture()
+                let extent = w.extent(index)
+                let part = selector(mut w.r, extent)
+                w.merge_texture(mut scopes[s], bgpu_core.TextureUse { index, extent, selector: part, state: texture_use(mut w.r) })
+            },
+            6 => {
+                let state = buffer_use(mut w.r)
+                let from = w.r.below(BUFFERS)
+                let to = from + w.r.below(BUFFERS - from + 1)
+                for i in from..to { w.merge_buffer(mut scopes[s], i, state) }
+                let all = texture_use(mut w.r)
+                from = w.r.below(TEXTURES)
+                to = from + w.r.below(TEXTURES - from + 1)
+                for i in from..to {
+                    let extent = w.extent(i)
+                    w.merge_texture(mut scopes[s], bgpu_core.TextureUse { index: i, extent, selector: extent.selector(), state: all })
+                }
+            }
+            7 | 8 => {
+                let other = (s + 1 + w.r.below(SCOPES - 1).to_u64()) % SCOPES.to_u64()
+                let from = std.mem.replace(mut scopes[other], Scope {})
+                try { scopes[s].buffers.merge_scope(from.buffers)? } catch { e => w.conflict(e) }
+                try { scopes[s].textures.merge_scope(from.textures)? } catch { e => w.conflict(e) }
+                scopes[other] = from
+            }
+            9 => {
+                let b = w.r.below(BUFFERS)
+                let state = buffer_use(mut w.r)
+                if trackers[t].buffers.set_single(b, state) is .Some(made) { trackers[t].buffers.barriers.push(made) }
+                w.buffer_barriers(mut trackers[t].buffers.barriers)
+                let index = w.texture()
+                let extent = w.extent(index)
+                let part = selector(mut w.r, extent)
+                trackers[t].textures.set_single(bgpu_core.TextureUse { index, extent, selector: part, state: texture_use(mut w.r) })
+                w.texture_barriers(mut trackers[t].textures.barriers)
+            }
+            10 | 11 => {
+                trackers[t].buffers.set_from_scope(scopes[s].buffers)
+                w.buffer_barriers(mut trackers[t].buffers.barriers)
+                trackers[t].textures.set_from_scope(scopes[s].textures)
+                w.texture_barriers(mut trackers[t].textures.barriers)
+            }
+            12 | 13 => {
+                let other = (t + 1 + w.r.below(TRACKERS - 1).to_u64()) % TRACKERS.to_u64()
+                let new = Tracker { buffers: bgpu_core.BufferTracker.new(ordered_buffers), textures: bgpu_core.TextureTracker.new(ordered_textures) }
+                let from = std.mem.replace(mut trackers[other], move new)
+                trackers[t].buffers.set_from_tracker(from.buffers)
+                w.buffer_barriers(mut trackers[t].buffers.barriers)
+                trackers[t].textures.set_from_tracker(from.textures)
+                w.texture_barriers(mut trackers[t].textures.barriers)
+                trackers[other] = from
+            }
+            14 | 15 => {
+                let buffers: Vec<bgpu_core.BufferUse> = []
+                let textures: Vec<bgpu_core.TextureUse> = []
+                for _ in 0..w.r.below(20) {
+                    buffers.push(bgpu_core.BufferUse { index: w.r.below(BUFFERS), state: bgpu_types.BufferUses.UNIFORM })
+                    let index = w.texture()
+                    let extent = w.extent(index)
+                    let part = selector(mut w.r, extent)
+                    textures.push(bgpu_core.TextureUse { index, extent, selector: part, state: bgpu_types.TextureUses.RESOURCE })
+                }
+                try { scopes[s].buffers.merge_uses(buffers)? } catch { e => w.conflict(e) }
+                try { scopes[s].textures.merge_uses(textures)? } catch { e => w.conflict(e) }
+                trackers[t].buffers.set_and_remove_from_scope(mut scopes[s].buffers, buffers)
+                w.buffer_barriers(mut trackers[t].buffers.barriers)
+                trackers[t].textures.set_and_remove_from_scope(mut scopes[s].textures, textures)
+                w.texture_barriers(mut trackers[t].textures.barriers)
+            }
+            16 => {
+                device_buffers.set_from_tracker(trackers[t].buffers)
+                w.buffer_barriers(mut device_buffers.barriers)
+                device_textures.set_from_tracker(trackers[t].textures)
+                w.texture_barriers(mut device_textures.barriers)
+                trackers[t].buffers.clear()
+                trackers[t].textures.clear()
+            }
+            17 => {
+                device_textures.set_from_scope(scopes[s].textures)
+                w.texture_barriers(mut device_textures.barriers)
+                let b = w.r.below(BUFFERS)
+                let state = buffer_use(mut w.r)
+                if device_buffers.set_single(b, state) is .Some(made) { device_buffers.barriers.push(made) }
+                w.buffer_barriers(mut device_buffers.barriers)
+                let index = w.texture()
+                let extent = w.extent(index)
+                let part = selector(mut w.r, extent)
+                device_textures.set_single(bgpu_core.TextureUse { index, extent, selector: part, state: texture_use(mut w.r) })
+                w.texture_barriers(mut device_textures.barriers)
+            }
+            18 => {
+                scopes[s].buffers.clear()
+                scopes[s].textures.clear()
+            }
+            _ => {
+                let b = w.r.below(BUFFERS)
+                let state = buffer_use(mut w.r)
+                scopes[s].buffers.remove_usage(b, state)
+                let index = w.texture()
+                w.out.push_str("${trackers[t].buffers.contains(b)} ${trackers[t].textures.contains(index)} ${scopes[s].textures.is_empty()} ${list_text(trackers[t].buffers.indices())}\n")
+                w.out.push_str("${list_text(trackers[t].textures.indices())}\n")
+                device_textures.insert(index, w.extent(index), bgpu_types.TextureUses.UNINITIALIZED)
+                device_buffers.insert(b, 0)
+            }
+        }
+    }
+    w.out.finish()
+}

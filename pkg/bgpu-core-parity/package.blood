@@ -1,0 +1,14 @@
+/// `bgpu-core-parity`: writes what the logic of bgpu-core answers, for `tools/core-logic-oracle` to compare.
+Package {
+    name: "bgpu-core-parity"
+    src: "."
+    entry: "bgpu_core_parity.main"
+    deps: [
+        Dep { name: "bgpu-core", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu-hal", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu-types", caps: [.Env] }
+        Dep { name: "bnaga" }
+    ]
+    caps: [.Clock, .Env, .Fs, .Stdio]
+    ffi: Ffi {}
+}
