@@ -4,6 +4,11 @@
 /// Vulkan registry, Copyright 2015-2024 The Khronos Group Inc., Apache-2.0 OR MIT.
 namespace bgpu_vk
 
+/// `vkDestroySamplerYcbcrConversion`.
+pub fn Device.destroy_sampler_ycbcr_conversion(self_: Device, ycbcr_conversion: SamplerYcbcrConversion) needs { Vk } {
+    Vk.destroy_sampler_ycbcr_conversion(self_.destroy_sampler_ycbcr_conversion_fp, self_.handle, ycbcr_conversion, self_.allocator)
+}
+
 /// `vkCreateDescriptorUpdateTemplate`.
 pub fn Device.create_descriptor_update_template(self_: Device, create_info: DescriptorUpdateTemplateCreateInfo) -> DescriptorUpdateTemplate needs { Vk } fails { Error } {
     if self_.create_descriptor_update_template_fp == 0 { fail Error.missing() }

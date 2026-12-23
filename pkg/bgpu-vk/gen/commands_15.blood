@@ -48,6 +48,18 @@ pub struct Instance {
 pub fn Instance.load(entry: Entry, handle: InstanceHandle, api_version: u32) -> Instance needs { Vk } fails { LoadError } {
     let l = Lookup.instance(entry.get_instance_proc_addr, handle)
     let t = Instance { handle, get_instance_proc_addr: entry.get_instance_proc_addr }
+    Instance.fill(mut t, mut l, api_version)
+    l.finish()?
+    t
+}
+/// Loads what is there and leaves the rest at zero.
+pub fn Instance.load_partial(entry: Entry, handle: InstanceHandle, api_version: u32) -> Instance needs { Vk } {
+    let l = Lookup.instance(entry.get_instance_proc_addr, handle)
+    let t = Instance { handle, get_instance_proc_addr: entry.get_instance_proc_addr }
+    Instance.fill(mut t, mut l, api_version)
+    t
+}
+priv fn Instance.fill(mut t: Instance, mut l: Lookup, api_version: u32) needs { Vk } {
     t.destroy_instance_fp = l.get(c"vkDestroyInstance")
     t.enumerate_physical_devices_fp = l.get(c"vkEnumeratePhysicalDevices")
     t.get_physical_device_features_fp = l.get(c"vkGetPhysicalDeviceFeatures")
@@ -77,8 +89,6 @@ pub fn Instance.load(entry: Entry, handle: InstanceHandle, api_version: u32) -> 
     if api_version >= API_VERSION_1_3 {
         t.get_physical_device_tool_properties_fp = l.get(c"vkGetPhysicalDeviceToolProperties")
     }
-    l.finish()?
-    t
 }
 
 /// `vkDestroyInstance`.

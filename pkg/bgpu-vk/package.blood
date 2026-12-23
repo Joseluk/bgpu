@@ -8,7 +8,7 @@ Package {
         symbols: [
             "@indirect", "bgpu_vk_at", "bgpu_vk_test_*", "memcpy", "memmove", "memset", "calloc", "free",
             "LoadLibraryExA", "GetProcAddress", "FreeLibrary",
-            "dlopen", "dlsym", "dlclose",
+            "dlopen", "dlsym", "dlclose", "_write", "write",
         ]
     }
 }

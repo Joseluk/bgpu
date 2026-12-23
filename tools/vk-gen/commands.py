@@ -184,14 +184,19 @@ def loader(title, level, versions, of, core):
                 lines.append("    }")
         body = "\n".join(lines)
         if level == "Instance":
-            return (f"/// Loads the instance-level functions of `api_version`; fails if one of them is missing.\n"
-                    f"pub fn Instance.load(entry: Entry, handle: InstanceHandle, api_version: u32) -> Instance needs {{ Vk }} fails {{ LoadError }} {{\n"
-                    f"    let l = Lookup.instance(entry.get_instance_proc_addr, handle)\n"
-                    f"    let t = Instance {{ handle, get_instance_proc_addr: entry.get_instance_proc_addr }}\n{body}\n    l.finish()?\n    t\n}}")
-        return (f"/// Loads the device-level functions of `api_version`; fails if one of them is missing.\n"
-                f"pub fn Device.load(instance: Instance, handle: DeviceHandle, api_version: u32) -> Device needs {{ Vk }} fails {{ LoadError }} {{\n"
-                f"    let l = Lookup.device(instance.get_device_proc_addr_fp, handle)\n"
-                f"    let t = Device {{ handle }}\n{body}\n    l.finish()?\n    t\n}}")
+            args = "entry: Entry, handle: InstanceHandle, api_version: u32"
+            look, first = "Lookup.instance(entry.get_instance_proc_addr, handle)", "handle, get_instance_proc_addr: entry.get_instance_proc_addr"
+        else:
+            args = "instance: Instance, handle: DeviceHandle, api_version: u32"
+            look, first = "Lookup.device(instance.get_device_proc_addr_fp, handle)", "handle"
+        fill = f"{level}.fill(mut t, mut l, api_version)"
+        return (f"/// Loads the {level.lower()}-level functions of `api_version`; fails if one of them is missing.\n"
+                f"pub fn {level}.load({args}) -> {level} needs {{ Vk }} fails {{ LoadError }} {{\n"
+                f"    let l = {look}\n    let t = {level} {{ {first} }}\n    {fill}\n    l.finish()?\n    t\n}}\n"
+                f"/// Loads what is there and leaves the rest at zero.\n"
+                f"pub fn {level}.load_partial({args}) -> {level} needs {{ Vk }} {{\n"
+                f"    let l = {look}\n    let t = {level} {{ {first} }}\n    {fill}\n    t\n}}\n"
+                f"priv fn {level}.fill(mut t: {level}, mut l: Lookup, api_version: u32) needs {{ Vk }} {{\n{body}\n}}")
     body = "\n".join(f'    t.{method(f, of)}_fp = l.get(c"{c}")' for _, fs in versions for f, c, _ in fs)
     if level == "Instance":
         args, look, call = "instance: Instance", "Lookup.instance(instance.get_instance_proc_addr, instance.handle)", "instance"

@@ -19,6 +19,8 @@ pub shareable extern service Library {
     @target(os: "linux", os: "macos") priv fn dlopen(@ptr name: [u8], flags: i32) -> u64 = "dlopen"
     @target(os: "linux", os: "macos") priv fn dlsym(library: u64, name: CStrPtr) -> u64 = "dlsym"
     @target(os: "linux", os: "macos") priv fn dlclose(library: u64) -> i32 = "dlclose"
+    @target(os: "windows") priv fn write_crt(fd: i32, @ptr text: [u8], n: u32) -> i32 = "_write"
+    @target(os: "linux", os: "macos") priv fn write_posix(fd: i32, @ptr text: [u8], n: u64) -> i64 = "write"
     @c_symbol("bgpu_vk_at") priv fn at_symbol() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> Option<std.ffi.Ptr<u8>>>
 }
 
@@ -97,6 +99,9 @@ pub fn Entry.load_from(path: str) -> Entry needs { Vk, Library } fails { LoadErr
 /// Unloads the library. Nothing loaded through this entry may be used again.
 pub fn Entry.close(move entry: Entry) needs { Library } { close_library(entry.library) }
 
+/// The same without giving the entry up, for one that is part of something else.
+pub fn Entry.unload(entry: Entry) needs { Library } { close_library(entry.library) }
+
 /// The version of Vulkan the library supports: 1.0 if it is too old to say.
 pub fn Entry.instance_version(entry: Entry) -> u32 needs { Vk } fails { Error } {
     if entry.enumerate_instance_version_fp == 0 { return API_VERSION_1_0 }
@@ -133,4 +138,13 @@ pub fn Lookup.get(mut l: Lookup, name: std.ffi.CStr) -> u64 needs { Vk } {
 
 pub fn Lookup.finish(l: Lookup) fails { LoadError } {
     if l.missing is .Some(name) { fail LoadError.MissingFunction { name: name.to_str() ?? "?" } }
+}
+
+/// Writes to the standard error, for a callback that Vulkan calls: no service of Blood's reaches it there.
+pub fn print_error(text: [u8]) needs { Library } {
+    if std.os.target() is std.os.Os.Windows {
+        let _ = Library.write_crt(2, text, text.len().to_u32())
+    } else if std.os.target() is std.os.Os.Linux | std.os.Os.MacOs {
+        let _ = Library.write_posix(2, text, text.len())
+    }
 }

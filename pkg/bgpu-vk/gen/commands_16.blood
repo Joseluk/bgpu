@@ -199,6 +199,18 @@ pub struct Device {
 pub fn Device.load(instance: Instance, handle: DeviceHandle, api_version: u32) -> Device needs { Vk } fails { LoadError } {
     let l = Lookup.device(instance.get_device_proc_addr_fp, handle)
     let t = Device { handle }
+    Device.fill(mut t, mut l, api_version)
+    l.finish()?
+    t
+}
+/// Loads what is there and leaves the rest at zero.
+pub fn Device.load_partial(instance: Instance, handle: DeviceHandle, api_version: u32) -> Device needs { Vk } {
+    let l = Lookup.device(instance.get_device_proc_addr_fp, handle)
+    let t = Device { handle }
+    Device.fill(mut t, mut l, api_version)
+    t
+}
+priv fn Device.fill(mut t: Device, mut l: Lookup, api_version: u32) needs { Vk } {
     t.destroy_device_fp = l.get(c"vkDestroyDevice")
     t.get_device_queue_fp = l.get(c"vkGetDeviceQueue")
     t.queue_submit_fp = l.get(c"vkQueueSubmit")
@@ -390,8 +402,6 @@ pub fn Device.load(instance: Instance, handle: DeviceHandle, api_version: u32) -
         t.get_device_image_memory_requirements_fp = l.get(c"vkGetDeviceImageMemoryRequirements")
         t.get_device_image_sparse_memory_requirements_fp = l.get(c"vkGetDeviceImageSparseMemoryRequirements")
     }
-    l.finish()?
-    t
 }
 
 /// `vkDestroyDevice`.
@@ -592,12 +602,4 @@ pub fn Device.set_event(self_: Device, event: Event) needs { Vk } fails { Error 
 pub fn Device.reset_event(self_: Device, event: Event) needs { Vk } fails { Error } {
     if self_.reset_event_fp == 0 { fail Error.missing() }
     Error.check(Vk.reset_event(self_.reset_event_fp, self_.handle, event))?
-}
-
-/// `vkCreateQueryPool`.
-pub fn Device.create_query_pool(self_: Device, create_info: QueryPoolCreateInfo) -> QueryPool needs { Vk } fails { Error } {
-    if self_.create_query_pool_fp == 0 { fail Error.missing() }
-    let query_pool: QueryPool = QueryPool {}
-    Error.check(Vk.create_query_pool(self_.create_query_pool_fp, self_.handle, create_info, self_.allocator, mut query_pool))?
-    query_pool
 }

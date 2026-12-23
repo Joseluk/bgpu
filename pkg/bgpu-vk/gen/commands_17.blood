@@ -4,6 +4,14 @@
 /// Vulkan registry, Copyright 2015-2024 The Khronos Group Inc., Apache-2.0 OR MIT.
 namespace bgpu_vk
 
+/// `vkCreateQueryPool`.
+pub fn Device.create_query_pool(self_: Device, create_info: QueryPoolCreateInfo) -> QueryPool needs { Vk } fails { Error } {
+    if self_.create_query_pool_fp == 0 { fail Error.missing() }
+    let query_pool: QueryPool = QueryPool {}
+    Error.check(Vk.create_query_pool(self_.create_query_pool_fp, self_.handle, create_info, self_.allocator, mut query_pool))?
+    query_pool
+}
+
 /// `vkDestroyQueryPool`.
 pub fn Device.destroy_query_pool(self_: Device, query_pool: QueryPool) needs { Vk } {
     Vk.destroy_query_pool(self_.destroy_query_pool_fp, self_.handle, query_pool, self_.allocator)
@@ -590,9 +598,4 @@ pub fn Device.create_sampler_ycbcr_conversion(self_: Device, create_info: Sample
     let ycbcr_conversion: SamplerYcbcrConversion = SamplerYcbcrConversion {}
     Error.check(Vk.create_sampler_ycbcr_conversion(self_.create_sampler_ycbcr_conversion_fp, self_.handle, create_info, self_.allocator, mut ycbcr_conversion))?
     ycbcr_conversion
-}
-
-/// `vkDestroySamplerYcbcrConversion`.
-pub fn Device.destroy_sampler_ycbcr_conversion(self_: Device, ycbcr_conversion: SamplerYcbcrConversion) needs { Vk } {
-    Vk.destroy_sampler_ycbcr_conversion(self_.destroy_sampler_ycbcr_conversion_fp, self_.handle, ycbcr_conversion, self_.allocator)
 }
