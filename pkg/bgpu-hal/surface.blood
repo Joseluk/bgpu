@@ -5,10 +5,13 @@ namespace bgpu_hal
 /// the caller must keep those from overlapping with anything else on that queue. `Surface.close` it before its instance.
 pub linear struct Surface {
     priv backend: Backend
+    /// One, or none if the back end is another.
+    priv vulkan: Vec<bgpu_hal.vulkan.Surface>
 }
 
 pub fn Surface.close(move s: Surface) needs { Gpu } {
-    let Surface { .. } = move s
+    let Surface { vulkan: v, .. } = move s
+    v.drain_with(|move x: bgpu_hal.vulkan.Surface| { bgpu_hal.vulkan.Surface.close(move x) })
 }
 
 /// Makes the surface ready to give textures to `device`.
@@ -19,6 +22,7 @@ pub fn Surface.close(move s: Surface) needs { Gpu } {
 pub fn Surface.configure(s: Surface, device: Device, config: SurfaceConfiguration) needs { Gpu, std.Log } fails { SurfaceError } {
     match s.backend {
         .Noop => (),
+        .Vulkan => s.vulkan[0].configure(device.vulkan[0], config)?,
     }
 }
 
@@ -26,6 +30,7 @@ pub fn Surface.configure(s: Surface, device: Device, config: SurfaceConfiguratio
 pub fn Surface.unconfigure(s: Surface, device: Device) needs { Gpu } {
     match s.backend {
         .Noop => (),
+        .Vulkan => s.vulkan[0].unconfigure(device.vulkan[0]),
     }
 }
 
@@ -40,6 +45,7 @@ pub fn Surface.unconfigure(s: Surface, device: Device) needs { Gpu } {
 pub fn Surface.acquire_texture(s: Surface, timeout: Option<std.time.Duration>, fence: Fence) -> AcquiredSurfaceTexture needs { Gpu, std.Log } fails { SurfaceError } {
     match s.backend {
         .Noop => fail SurfaceError.Timeout,
+        .Vulkan => s.vulkan[0].acquire_texture(timeout, fence)?,
     }
 }
 
@@ -47,5 +53,6 @@ pub fn Surface.acquire_texture(s: Surface, timeout: Option<std.time.Duration>, f
 pub fn Surface.discard_texture(s: Surface, texture: SurfaceTexture) needs { Gpu, std.Log } {
     match s.backend {
         .Noop => (),
+        .Vulkan => s.vulkan[0].discard_texture(texture),
     }
 }

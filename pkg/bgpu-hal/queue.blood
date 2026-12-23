@@ -5,17 +5,25 @@ namespace bgpu_hal
 pub linear struct Queue {
     priv backend: Backend
     priv noop: Vec<bgpu_hal.noop.Queue>
+    priv vulkan: Vec<bgpu_hal.vulkan.Queue>
 }
 
 fn Queue.from_noop(move q: bgpu_hal.noop.Queue) -> Queue {
     let one: Vec<bgpu_hal.noop.Queue> = Vec.new_linear()
     one.push_linear(move q)
-    Queue { backend: .Noop, noop: move one }
+    Queue { backend: .Noop, noop: move one, vulkan: Vec.new_linear() }
+}
+
+fn Queue.from_vulkan(move q: bgpu_hal.vulkan.Queue) -> Queue {
+    let one: Vec<bgpu_hal.vulkan.Queue> = Vec.new_linear()
+    one.push_linear(move q)
+    Queue { backend: .Vulkan, noop: Vec.new_linear(), vulkan: move one }
 }
 
 pub fn Queue.close(move q: Queue) needs { Gpu } {
-    let Queue { noop: n, .. } = move q
+    let Queue { noop: n, vulkan: v, .. } = move q
     n.drain_with(|move x: bgpu_hal.noop.Queue| { bgpu_hal.noop.Queue.close(move x) })
+    v.drain_with(|move x: bgpu_hal.vulkan.Queue| { bgpu_hal.vulkan.Queue.close(move x) })
 }
 
 /// Runs `command_buffers` in order, and sets `fence` to `value` when they are done.
@@ -32,6 +40,7 @@ pub fn Queue.close(move q: Queue) needs { Gpu } {
 pub fn Queue.submit(q: Queue, command_buffers: [CommandBuffer], surface_textures: [SurfaceTexture], fence: Fence, value: u64) needs { Gpu, std.Log } fails { DeviceError } {
     match q.backend {
         .Noop => q.noop[0].submit(command_buffers, fence, value),
+        .Vulkan => q.vulkan[0].submit(command_buffers, surface_textures, fence, value)?,
     }
 }
 
@@ -46,6 +55,7 @@ pub fn Queue.submit(q: Queue, command_buffers: [CommandBuffer], surface_textures
 pub fn Queue.present(q: Queue, surface: Surface, texture: SurfaceTexture, damage_rects: [bgpu_types.Rect]) needs { Gpu, std.Log } fails { SurfaceError } {
     match q.backend {
         .Noop => (),
+        .Vulkan => q.vulkan[0].present(surface.vulkan[0], texture, damage_rects)?,
     }
 }
 
@@ -53,6 +63,7 @@ pub fn Queue.present(q: Queue, surface: Surface, texture: SurfaceTexture, damage
 pub fn Queue.wait_for_idle(q: Queue) needs { Gpu, std.Log } fails { DeviceError } {
     match q.backend {
         .Noop => (),
+        .Vulkan => q.vulkan[0].wait_for_idle()?,
     }
 }
 
@@ -60,5 +71,6 @@ pub fn Queue.wait_for_idle(q: Queue) needs { Gpu, std.Log } fails { DeviceError 
 pub fn Queue.get_timestamp_period(q: Queue) -> f32 {
     match q.backend {
         .Noop => 1.0,
+        .Vulkan => q.vulkan[0].get_timestamp_period(),
     }
 }

@@ -1,0 +1,95 @@
+//! The formats of textures.
+
+use wgpu_types::*;
+
+/// Every format, in the order of `TextureFormat.all_formats()`.
+pub fn all_formats() -> Vec<TextureFormat> {
+    use TextureFormat::*;
+    let mut all = vec![
+        R8Unorm,
+        R8Snorm,
+        R8Uint,
+        R8Sint,
+        R16Uint,
+        R16Sint,
+        R16Unorm,
+        R16Snorm,
+        R16Float,
+        Rg8Unorm,
+        Rg8Snorm,
+        Rg8Uint,
+        Rg8Sint,
+        R32Uint,
+        R32Sint,
+        R32Float,
+        Rg16Uint,
+        Rg16Sint,
+        Rg16Unorm,
+        Rg16Snorm,
+        Rg16Float,
+        Rgba8Unorm,
+        Rgba8UnormSrgb,
+        Rgba8Snorm,
+        Rgba8Uint,
+        Rgba8Sint,
+        Bgra8Unorm,
+        Bgra8UnormSrgb,
+        Rgb10a2Uint,
+        Rgb10a2Unorm,
+        Rg11b10Ufloat,
+        R64Uint,
+        Rg32Uint,
+        Rg32Sint,
+        Rg32Float,
+        Rgba16Uint,
+        Rgba16Sint,
+        Rgba16Unorm,
+        Rgba16Snorm,
+        Rgba16Float,
+        Rgba32Uint,
+        Rgba32Sint,
+        Rgba32Float,
+        Stencil8,
+        Depth32Float,
+        Depth16Unorm,
+        Depth32FloatStencil8,
+        Depth24Plus,
+        Depth24PlusStencil8,
+        NV12,
+        P010,
+        Rgb9e5Ufloat,
+        Bc1RgbaUnorm,
+        Bc1RgbaUnormSrgb,
+        Bc2RgbaUnorm,
+        Bc2RgbaUnormSrgb,
+        Bc3RgbaUnorm,
+        Bc3RgbaUnormSrgb,
+        Bc4RUnorm,
+        Bc4RSnorm,
+        Bc5RgUnorm,
+        Bc5RgSnorm,
+        Bc6hRgbUfloat,
+        Bc6hRgbFloat,
+        Bc7RgbaUnorm,
+        Bc7RgbaUnormSrgb,
+        Etc2Rgb8Unorm,
+        Etc2Rgb8UnormSrgb,
+        Etc2Rgb8A1Unorm,
+        Etc2Rgb8A1UnormSrgb,
+        Etc2Rgba8Unorm,
+        Etc2Rgba8UnormSrgb,
+        EacR11Unorm,
+        EacR11Snorm,
+        EacRg11Unorm,
+        EacRg11Snorm,
+    ];
+    use AstcBlock::*;
+    for block in [
+        B4x4, B5x4, B5x5, B6x5, B6x6, B8x5, B8x6, B8x8, B10x5, B10x6, B10x8, B10x10, B12x10, B12x12,
+    ] {
+        for channel in [AstcChannel::Unorm, AstcChannel::UnormSrgb, AstcChannel::Hdr] {
+            all.push(Astc { block, channel });
+        }
+    }
+    all
+}

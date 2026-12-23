@@ -9,6 +9,6 @@ Package {
     ]
     // Only for `bgpu-types`, which can read options from the environment.
     caps: [.Env]
-    // Its functions call C through `bgpu-vk`, and its tests have to wire that.
-    ffi: Ffi {}
+    // Vulkan calls it back, and its tests have to wire the C that `bgpu-vk` calls.
+    ffi: Ffi { symbols: ["bgpu_hal_debug_callback", "clock_gettime"] }
 }

@@ -1,0 +1,131 @@
+/// Prints all that each adapter reports, one line per fact, in the words of tools/hal-oracle.
+namespace bgpu_hal_examples
+
+/// One line per limit, in the order of wgpu's struct. Generated from the fields of `Limits`.
+priv fn limit_lines(mut out: std.text.Builder, tag: str, l: bgpu_types.Limits) {
+    out.push_line("L ${tag} max_texture_dimension_1d: ${l.max_texture_dimension_1d}")
+    out.push_line("L ${tag} max_texture_dimension_2d: ${l.max_texture_dimension_2d}")
+    out.push_line("L ${tag} max_texture_dimension_3d: ${l.max_texture_dimension_3d}")
+    out.push_line("L ${tag} max_texture_array_layers: ${l.max_texture_array_layers}")
+    out.push_line("L ${tag} max_bind_groups: ${l.max_bind_groups}")
+    out.push_line("L ${tag} max_bind_groups_plus_vertex_buffers: ${l.max_bind_groups_plus_vertex_buffers}")
+    out.push_line("L ${tag} max_bindings_per_bind_group: ${l.max_bindings_per_bind_group}")
+    out.push_line("L ${tag} max_dynamic_uniform_buffers_per_pipeline_layout: ${l.max_dynamic_uniform_buffers_per_pipeline_layout}")
+    out.push_line("L ${tag} max_dynamic_storage_buffers_per_pipeline_layout: ${l.max_dynamic_storage_buffers_per_pipeline_layout}")
+    out.push_line("L ${tag} max_sampled_textures_per_shader_stage: ${l.max_sampled_textures_per_shader_stage}")
+    out.push_line("L ${tag} max_samplers_per_shader_stage: ${l.max_samplers_per_shader_stage}")
+    out.push_line("L ${tag} max_storage_buffers_per_shader_stage: ${l.max_storage_buffers_per_shader_stage}")
+    out.push_line("L ${tag} max_storage_buffers_in_vertex_stage: ${l.max_storage_buffers_in_vertex_stage}")
+    out.push_line("L ${tag} max_storage_buffers_in_fragment_stage: ${l.max_storage_buffers_in_fragment_stage}")
+    out.push_line("L ${tag} max_storage_textures_per_shader_stage: ${l.max_storage_textures_per_shader_stage}")
+    out.push_line("L ${tag} max_storage_textures_in_vertex_stage: ${l.max_storage_textures_in_vertex_stage}")
+    out.push_line("L ${tag} max_storage_textures_in_fragment_stage: ${l.max_storage_textures_in_fragment_stage}")
+    out.push_line("L ${tag} max_uniform_buffers_per_shader_stage: ${l.max_uniform_buffers_per_shader_stage}")
+    out.push_line("L ${tag} max_binding_array_elements_per_shader_stage: ${l.max_binding_array_elements_per_shader_stage}")
+    out.push_line("L ${tag} max_binding_array_acceleration_structure_elements_per_shader_stage: ${l.max_binding_array_acceleration_structure_elements_per_shader_stage}")
+    out.push_line("L ${tag} max_binding_array_sampler_elements_per_shader_stage: ${l.max_binding_array_sampler_elements_per_shader_stage}")
+    out.push_line("L ${tag} max_uniform_buffer_binding_size: ${l.max_uniform_buffer_binding_size}")
+    out.push_line("L ${tag} max_storage_buffer_binding_size: ${l.max_storage_buffer_binding_size}")
+    out.push_line("L ${tag} max_vertex_buffers: ${l.max_vertex_buffers}")
+    out.push_line("L ${tag} max_buffer_size: ${l.max_buffer_size}")
+    out.push_line("L ${tag} max_vertex_attributes: ${l.max_vertex_attributes}")
+    out.push_line("L ${tag} max_vertex_buffer_array_stride: ${l.max_vertex_buffer_array_stride}")
+    out.push_line("L ${tag} max_inter_stage_shader_variables: ${l.max_inter_stage_shader_variables}")
+    out.push_line("L ${tag} min_uniform_buffer_offset_alignment: ${l.min_uniform_buffer_offset_alignment}")
+    out.push_line("L ${tag} min_storage_buffer_offset_alignment: ${l.min_storage_buffer_offset_alignment}")
+    out.push_line("L ${tag} max_color_attachments: ${l.max_color_attachments}")
+    out.push_line("L ${tag} max_color_attachment_bytes_per_sample: ${l.max_color_attachment_bytes_per_sample}")
+    out.push_line("L ${tag} max_compute_workgroup_storage_size: ${l.max_compute_workgroup_storage_size}")
+    out.push_line("L ${tag} max_compute_invocations_per_workgroup: ${l.max_compute_invocations_per_workgroup}")
+    out.push_line("L ${tag} max_compute_workgroup_size_x: ${l.max_compute_workgroup_size_x}")
+    out.push_line("L ${tag} max_compute_workgroup_size_y: ${l.max_compute_workgroup_size_y}")
+    out.push_line("L ${tag} max_compute_workgroup_size_z: ${l.max_compute_workgroup_size_z}")
+    out.push_line("L ${tag} max_compute_workgroups_per_dimension: ${l.max_compute_workgroups_per_dimension}")
+    out.push_line("L ${tag} max_immediate_size: ${l.max_immediate_size}")
+    out.push_line("L ${tag} max_non_sampler_bindings: ${l.max_non_sampler_bindings}")
+    out.push_line("L ${tag} max_task_workgroup_total_count: ${l.max_task_workgroup_total_count}")
+    out.push_line("L ${tag} max_task_workgroups_per_dimension: ${l.max_task_workgroups_per_dimension}")
+    out.push_line("L ${tag} max_mesh_workgroup_total_count: ${l.max_mesh_workgroup_total_count}")
+    out.push_line("L ${tag} max_mesh_workgroups_per_dimension: ${l.max_mesh_workgroups_per_dimension}")
+    out.push_line("L ${tag} max_task_invocations_per_workgroup: ${l.max_task_invocations_per_workgroup}")
+    out.push_line("L ${tag} max_task_invocations_per_dimension: ${l.max_task_invocations_per_dimension}")
+    out.push_line("L ${tag} max_mesh_invocations_per_workgroup: ${l.max_mesh_invocations_per_workgroup}")
+    out.push_line("L ${tag} max_mesh_invocations_per_dimension: ${l.max_mesh_invocations_per_dimension}")
+    out.push_line("L ${tag} max_task_payload_size: ${l.max_task_payload_size}")
+    out.push_line("L ${tag} max_mesh_output_vertices: ${l.max_mesh_output_vertices}")
+    out.push_line("L ${tag} max_mesh_output_primitives: ${l.max_mesh_output_primitives}")
+    out.push_line("L ${tag} max_mesh_output_layers: ${l.max_mesh_output_layers}")
+    out.push_line("L ${tag} max_mesh_multiview_view_count: ${l.max_mesh_multiview_view_count}")
+    out.push_line("L ${tag} max_blas_primitive_count: ${l.max_blas_primitive_count}")
+    out.push_line("L ${tag} max_blas_geometry_count: ${l.max_blas_geometry_count}")
+    out.push_line("L ${tag} max_tlas_instance_count: ${l.max_tlas_instance_count}")
+    out.push_line("L ${tag} max_acceleration_structures_per_shader_stage: ${l.max_acceleration_structures_per_shader_stage}")
+    out.push_line("L ${tag} max_buffers_and_acceleration_structures_per_shader_stage: ${l.max_buffers_and_acceleration_structures_per_shader_stage}")
+    out.push_line("L ${tag} max_multiview_view_count: ${l.max_multiview_view_count}")
+    out.push_line("L ${tag} max_ray_dispatch_count: ${l.max_ray_dispatch_count}")
+    out.push_line("L ${tag} max_ray_recursion_depth: ${l.max_ray_recursion_depth}")
+}
+
+/// A value as Rust's `Debug` writes a variant: `Show` without the name of the enum.
+priv fn variant<T: std.Show>(x: T) -> str {
+    let shown = "$x"
+    let parts = shown.split(".")
+    parts[parts.len() - 1].clone()
+}
+
+priv fn info_lines(mut out: std.text.Builder, i: u64, info: bgpu_types.AdapterInfo) {
+    out.push_line("A $i name ${info.name}")
+    out.push_line("A $i vendor ${info.vendor}")
+    out.push_line("A $i device ${info.device}")
+    out.push_line("A $i type ${variant(info.device_type)}")
+    out.push_line("A $i bus ${info.device_pci_bus_id}")
+    out.push_line("A $i driver ${info.driver}")
+    out.push_line("A $i driver_info ${info.driver_info}")
+    out.push_line("A $i subgroups ${info.subgroup_min_size}..${info.subgroup_max_size}")
+    let saves = match info.transient_saves_memory {
+        .Some(x) => "Some($x)",
+        .None => "None",
+    }
+    out.push_line("A $i transient_saves_memory $saves")
+    for f in info.queue_families { out.push_line("Q $i ${f.capabilities} ${f.num_queues}") }
+}
+
+priv fn capability_lines(mut out: std.text.Builder, i: u64, c: bgpu_hal.Capabilities) {
+    limit_lines(mut out, "$i", c.limits)
+    for name in bgpu_types.DownlevelFlags.text(c.downlevel.flags).split(" | ") { out.push_line("D $i $name") }
+    out.push_line("D $i ${variant(c.downlevel.shader_model)}")
+    let a = c.alignments
+    out.push_line("S $i buffer_copy_offset ${a.buffer_copy_offset}")
+    out.push_line("S $i buffer_copy_pitch ${a.buffer_copy_pitch}")
+    out.push_line("S $i uniform_bounds_check_alignment ${a.uniform_bounds_check_alignment}")
+    out.push_line("S $i raw_tlas_instance_size ${a.raw_tlas_instance_size}")
+    out.push_line("S $i scratch ${a.ray_tracing_scratch_buffer_alignment}")
+    out.push_line("S $i group_data_size ${a.ray_tracing_pipeline_group_data_size}")
+    out.push_line("S $i group_data_alignment ${a.ray_tracing_pipeline_group_data_alignment}")
+    out.push_line("S $i data_offset_alignment ${a.ray_tracing_pipeline_data_offset_alignment}")
+    out.push_line("R $i ${variant(c.ray_tracing_invocation_reorder_mode)}")
+    for m in c.cooperative_matrix_properties { out.push_line("M $i ${m.m_size}x${m.n_size}x${m.k_size} ${variant(m.ab_type)} ${variant(m.cr_type)} ${m.saturating_accumulation}") }
+}
+
+pub fn print_adapters() needs { bgpu_hal.Gpu, std.Log, std.sys.Stdio } fails { Failed } {
+    let options = bgpu_types.BackendOptions {}
+    let instance = try {
+        bgpu_hal.Instance.init(.Vulkan, bgpu_hal.InstanceDescriptor {
+            name: "bgpu-hal-examples", flags: 0, memory_budget_thresholds: bgpu_types.MemoryBudgetThresholds {}, backend_options: options,
+        })?
+    } catch { bgpu_hal.InstanceError { message } => fail .Instance(message) }
+    let out = std.text.Builder.new()
+    let adapters = instance.enumerate_adapters(.None)
+    let formats = bgpu_types.TextureFormat.all_formats()
+    for i in 0..adapters.len() {
+        info_lines(mut out, i, adapters[i].info)
+        let features = adapters[i].features.iter_names()
+        for f in features { out.push_line("F $i ${f.name}") }
+        capability_lines(mut out, i, adapters[i].capabilities)
+        for f in formats { out.push_line("T $i ${f.name()} ${adapters[i].adapter.texture_format_capabilities(f)}") }
+        for e in bgpu_hal.vulkan.required_device_extensions(adapters[i].adapter, adapters[i].features) { out.push_line("E $i $e") }
+        out.push_line("P $i ${bgpu_hal.vulkan.private_text(adapters[i].adapter)}")
+    }
+    bgpu_hal.Instance.close(move instance)
+    try { std.sys.Stdio.write_out(out.finish())? } catch { _ => fail .Output }
+}

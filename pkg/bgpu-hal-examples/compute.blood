@@ -1,0 +1,100 @@
+/// Counts the steps of the Collatz conjecture for many numbers on the GPU, and checks them on the CPU.
+namespace bgpu_hal_examples
+
+priv const COLLATZ: str = "
+@group(0) @binding(0) var<storage, read_write> numbers: array<u32>;
+override FACTOR: u32 = 1u;
+
+fn steps(first: u32) -> u32 {
+    var n = first;
+    var i = 0u;
+    while n > 1u {
+        if n % 2u == 0u { n = n / 2u; } else { n = 3u * n + 1u; }
+        i++;
+    }
+    return i;
+}
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) { numbers[id.x] = steps(numbers[id.x]) * FACTOR; }
+"
+
+priv const COUNT: u64 = 65536
+
+priv fn steps(first: u32) -> u32 {
+    let n = first.to_u64()
+    let i: u32 = 0
+    while n > 1 {
+        n = if n % 2 == 0 { n / 2 } else { 3 * n + 1 }
+        i += 1
+    }
+    i
+}
+
+/// Says how many numbers came back wrong.
+pub fn collatz(mut s: Session) -> u64 needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let bytes = COUNT * 4
+    let upload = s.buffer("upload", bytes, bgpu_types.BufferUses.MAP_WRITE | bgpu_types.BufferUses.COPY_SRC)?
+    let numbers = s.buffer("numbers", bytes, bgpu_types.BufferUses.STORAGE_READ_WRITE | bgpu_types.BufferUses.COPY_SRC | bgpu_types.BufferUses.COPY_DST)?
+    let download = s.buffer("download", bytes, bgpu_types.BufferUses.MAP_READ | bgpu_types.BufferUses.COPY_DST)?
+    let input: Vec<u32> = [i.to_u32() + 1 for i in 0..COUNT]
+    s.map(upload, bytes)?.write_u32(0, input)
+    s.device.unmap_buffer(upload)
+
+    let module = s.shader(COLLATZ)?
+    let d = s.device
+    let entries: [bgpu_types.BindGroupLayoutEntry; 1] = [bgpu_types.BindGroupLayoutEntry {
+        binding: 0, visibility: bgpu_types.ShaderStages.COMPUTE,
+        ty: .Buffer { ty: .Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: .None },
+    }]
+    let layout = try { d.create_bind_group_layout(bgpu_hal.BindGroupLayoutDescriptor { label: .Some("numbers"), entries })? } catch { e => fail .Device(e) }
+    let layouts: [Option<bgpu_hal.BindGroupLayout>; 1] = [.Some(layout)]
+    let pipeline_layout = try { d.create_pipeline_layout(bgpu_hal.PipelineLayoutDescriptor { bind_group_layouts: layouts })? } catch { e => fail .Device(e) }
+    let constants: Vec<bnaga.PipelineConstant> = []
+    constants.push(bnaga.PipelineConstant { key: "FACTOR", value: 3.0 })
+    let pipeline = try {
+        d.create_compute_pipeline(bgpu_hal.ComputePipelineDescriptor {
+            label: .Some("collatz"), layout: pipeline_layout, stage: bgpu_hal.ProgrammableStage { module, entry_point: "main", constants },
+        })?
+    } catch { e => fail .Pipeline(e.text()) }
+    let buffers: [bgpu_hal.BufferBinding; 1] = [bgpu_hal.BufferBinding { buffer: numbers, size: bytes }]
+    let samplers: [bgpu_hal.Sampler; 0] = []
+    let textures: [bgpu_hal.TextureBinding; 0] = []
+    let structures: [bgpu_hal.AccelerationStructure; 0] = []
+    let external: [bgpu_hal.ExternalTextureBinding; 0] = []
+    let bound: [bgpu_hal.BindGroupEntry; 1] = [binding(0)]
+    let group = try {
+        d.create_bind_group(bgpu_hal.BindGroupDescriptor {
+            label: .Some("numbers"), layout, buffers, samplers, textures, entries: bound, acceleration_structures: structures, external_textures: external,
+        })?
+    } catch { e => fail .Device(e) }
+
+    s.begin("collatz")?
+    let all: [bgpu_hal.BufferCopy; 1] = [bgpu_hal.BufferCopy { size: bytes }]
+    s.encoder.copy_buffer_to_buffer(upload, numbers, all)
+    s.change_buffer(numbers, bgpu_types.BufferUses.COPY_DST, bgpu_types.BufferUses.STORAGE_READ_WRITE)
+    s.encoder.begin_compute_pass(bgpu_hal.ComputePassDescriptor { label: .Some("collatz") })
+    s.encoder.set_compute_pipeline(pipeline)
+    let no_offsets: [u32; 0] = []
+    s.encoder.set_bind_group(pipeline_layout, 0, group, no_offsets)
+    s.encoder.dispatch_workgroups((COUNT / 64).to_u32(), 1, 1)
+    s.encoder.end_compute_pass()
+    s.change_buffer(numbers, bgpu_types.BufferUses.STORAGE_READ_WRITE, bgpu_types.BufferUses.COPY_SRC)
+    s.encoder.copy_buffer_to_buffer(numbers, download, all)
+    s.change_buffer(download, bgpu_types.BufferUses.COPY_DST, bgpu_types.BufferUses.MAP_READ)
+    s.run()?
+
+    let output: Vec<u32> = Vec.filled(COUNT, 0)
+    s.map(download, bytes)?.read_u32(0, mut output)
+    s.device.unmap_buffer(download)
+    let wrong: u64 = 0
+    for i in 0..COUNT { if output[i] != steps(input[i]) * 3 { wrong += 1 } }
+
+    s.device.destroy_bind_group(group)
+    s.device.destroy_compute_pipeline(pipeline)
+    s.device.destroy_pipeline_layout(pipeline_layout)
+    s.device.destroy_bind_group_layout(layout)
+    s.device.destroy_shader_module(module)
+    for b in [upload, numbers, download] { s.device.destroy_buffer(b) }
+    wrong
+}

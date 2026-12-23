@@ -104,6 +104,12 @@ pub struct SurfaceConfiguration {
 /// A device and its queue. Close both.
 pub linear struct OpenDevice { pub device: Device, pub queue: Queue }
 
+/// Takes them apart, which only this package may do with a pattern.
+pub fn OpenDevice.split(move o: OpenDevice) -> (Device, Queue) {
+    let OpenDevice { device, queue } = move o
+    (move device, move queue)
+}
+
 fn OpenDevice.new(move device: Device, move queue: Queue) -> OpenDevice { OpenDevice { device: move device, queue: move queue } }
 
 /// Both, for whoever keeps them apart. Another package cannot take a linear struct to pieces.

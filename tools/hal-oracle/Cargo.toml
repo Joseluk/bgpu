@@ -1,0 +1,29 @@
+# Checks bgpu-hal against the wgpu-hal it is ported from. Not part of the Blood workspace.
+[package]
+name = "hal-oracle"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+serde_json = "1"
+
+[dependencies.wgpu-hal]
+git = "https://github.com/gfx-rs/wgpu"
+rev = "33b2d00cee3e58fe2b210d24bb84b57aae3c8036"
+features = ["vulkan"]
+
+[dependencies.wgpu-types]
+git = "https://github.com/gfx-rs/wgpu"
+rev = "33b2d00cee3e58fe2b210d24bb84b57aae3c8036"
+features = ["serde"]
+
+[dependencies.naga]
+git = "https://github.com/gfx-rs/wgpu"
+rev = "33b2d00cee3e58fe2b210d24bb84b57aae3c8036"
+features = ["wgsl-in"]
+
+[profile.release]
+debug-assertions = false
+
+[workspace]

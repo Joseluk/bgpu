@@ -1,0 +1,14 @@
+/// `bgpu-hal-examples`: programs that use a GPU through `bgpu-hal`, and prove that it does what wgpu-hal does.
+Package {
+    name: "bgpu-hal-examples"
+    src: "."
+    entry: "bgpu_hal_examples.main"
+    deps: [
+        Dep { name: "bgpu-hal", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu-types", caps: [.Env] }
+        Dep { name: "bgpu-vk", allow_ffi: true }
+        Dep { name: "bnaga" }
+    ]
+    caps: [.Stdio, .Env, .Fs, .Clock]
+    ffi: Ffi {}
+}

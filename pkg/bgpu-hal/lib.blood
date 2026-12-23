@@ -16,7 +16,7 @@
 namespace bgpu_hal
 
 /// What it takes to call a GPU.
-pub bundle Gpu = { bgpu_vk.Driver }
+pub bundle Gpu = { bgpu_vk.Driver, bgpu_hal.vulkan.System }
 
 /// The most shader stages one bind group can be visible to at once.
 pub const MAX_CONCURRENT_SHADER_STAGES: u64 = 3
@@ -32,11 +32,12 @@ pub const EXTERNAL_TEXTURE_PARAMS_SIZE: u64 = 208
 pub const UNIVERSAL_BUFFER_SIZE_ALIGNMENT: u64 = 256
 
 /// A back end this package has.
-@derive(Copy, Eq, Show) pub enum Backend { Noop }
+@derive(Copy, Eq, Show) pub enum Backend { Noop, Vulkan }
 
 pub fn Backend.to_types(b: Backend) -> bgpu_types.Backend {
     match b {
         .Noop => .Noop,
+        .Vulkan => .Vulkan,
     }
 }
 

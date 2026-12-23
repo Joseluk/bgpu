@@ -1,0 +1,83 @@
+/// Programs that use a GPU through `bgpu-hal`. See `USAGE`.
+namespace bgpu_hal_examples
+
+priv const USAGE: str = "usage: bgpu-hal-examples COMMAND [--validate]
+
+  adapters   print all that each Vulkan adapter reports, as tools/hal-oracle does
+  compute    count Collatz steps on the GPU and check them
+  triangle FILE, scene FILE
+             draw off screen and write the pixels, to compare with tools/hal-oracle
+  halmark FILE
+             the same for 60 frames of 4096 bouncing bunnies
+  record     measure how long 100,000 draws take to record"
+
+/// Where the shaders are, from the root of the repository. tools/hal-oracle uses the same ones.
+priv const SHADERS: str = "pkg/bgpu-hal-examples/shaders"
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let args = std.os.args()
+    let validate = args.contains("--validate")
+    let command = if args.len() > 0 { args[0].clone() } else { "" }
+    let file = if args.len() > 1 { args[1].clone() } else { "" }
+    provide { std.Unsafe } { provide { bgpu_hal.Gpu, LogToStderr } {
+        try { run(command, file, validate)? } catch {
+            e => {
+                say("bgpu-hal-examples: ${e.text()}")
+                1
+            }
+        }
+    } }
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
+
+priv fn shader(name: str) -> str needs { std.sys.Fs } fails { Failed } {
+    let path = "$SHADERS/$name.wgsl"
+    try { std.sys.Fs.read_text(path)? } catch { _ => fail .Shader("cannot read $path: run this from the root of the repository") }
+}
+
+priv fn write(file: str, pixels: Vec<u8>) needs { std.sys.Fs } fails { Failed } { try { std.sys.Fs.write(file, pixels)? } catch { _ => fail .Output } }
+
+priv fn run(command: str, file: str, validate: bool) -> u8 needs { bgpu_hal.Gpu, std.Log, std.sys.Stdio, std.sys.Fs, std.sys.Clock } fails { Failed } {
+    match command {
+        "adapters" => print_adapters()?
+        "compute" => {
+            let s = Session.open(.None, validate)?
+            defer Session.close(move s)
+            let wrong = collatz(mut s)?
+            say("compute: $wrong of 65536 wrong")
+            if wrong != 0 { return 1 }
+        }
+        "triangle" => {
+            let s = Session.open(.None, validate)?
+            defer Session.close(move s)
+            write(file, triangle(mut s, shader("triangle")?)?)?
+        }
+        "scene" => {
+            let s = Session.open(.None, validate)?
+            defer Session.close(move s)
+            let (pixels, passed) = scene(mut s, shader("scene")?)?
+            write(file, pixels)?
+            say("scene: ${passed[0]} and ${passed[1]} samples passed")
+        }
+        "halmark" => {
+            let s = Session.open(.None, validate)?
+            defer Session.close(move s)
+            let (pixels, frame) = halmark(mut s, shader("halmark")?, 4096, 60)?
+            write(file, pixels)?
+            say("halmark: ${frame / 1000} us a frame")
+        }
+        "record" => {
+            let s = Session.open(.None, validate)?
+            defer Session.close(move s)
+            let plain = record(mut s, shader("halmark")?, 100_000, 200, false)?
+            let bound = record(mut s, shader("halmark")?, 100_000, 200, true)?
+            say("record: ${plain / 1000} us for 100000 draws, ${bound / 1000} us with a bind group before each")
+        }
+        _ => {
+            say(USAGE)
+            return 2
+        }
+    }
+    0
+}

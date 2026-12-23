@@ -1,0 +1,267 @@
+/// wgpu-hal's `halmark`: a crowd of bunnies that bounce, one draw each. Here they are drawn off screen, and where they
+/// start does not depend on the time, so that every run gives the same pixels.
+namespace bgpu_hal_examples
+
+pub const HALMARK_WIDTH: u32 = 1024
+pub const HALMARK_HEIGHT: u32 = 768
+priv const BUNNY_SIZE: f32 = 38.4
+priv const GRAVITY: f32 = -980.0
+priv const MAX_VELOCITY: f32 = 750.0
+priv const TARGET_FORMAT: bgpu_types.TextureFormat = .Bgra8UnormSrgb
+
+/// What a draw reads: 256 bytes apart in the buffer, with zeros after it.
+@derive(Copy) priv struct Bunny { x: f32, y: f32, vx: f32, vy: f32, color: u32 }
+
+/// An encoder and what the frame recorded with it needs until it is done.
+priv linear struct FrameContext { encoder: bgpu_hal.CommandEncoder, fence: bgpu_hal.Fence, fence_value: u64, used: Vec<bgpu_hal.CommandBuffer> = [] }
+
+priv fn FrameContext.new(d: bgpu_hal.Device) -> FrameContext needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
+    let fence = d.create_fence()?
+    errdefer d.destroy_fence(fence)
+    FrameContext { encoder: d.create_command_encoder(.Some("frame"))?, fence, fence_value: 0 }
+}
+
+priv fn FrameContext.wait_and_clear(mut c: FrameContext, d: bgpu_hal.Device) needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
+    let _ = d.wait(c.fence, c.fence_value, .None)?
+    c.encoder.reset_all(c.used)
+    c.used.clear()
+}
+
+priv fn FrameContext.close(move c: FrameContext, d: bgpu_hal.Device) needs { bgpu_hal.Gpu } {
+    let FrameContext { encoder, fence, .. } = move c
+    bgpu_hal.CommandEncoder.close(move encoder)
+    d.destroy_fence(fence)
+}
+
+/// What stays the same from frame to frame.
+@derive(Copy) priv struct Halmark {
+    module: bgpu_hal.ShaderModule
+    texture: bgpu_hal.Texture
+    texture_view: bgpu_hal.TextureView
+    sampler: bgpu_hal.Sampler
+    globals: bgpu_hal.Buffer
+    locals: bgpu_hal.Buffer
+    global_layout: bgpu_hal.BindGroupLayout
+    local_layout: bgpu_hal.BindGroupLayout
+    global_group: bgpu_hal.BindGroup
+    local_group: bgpu_hal.BindGroup
+    layout: bgpu_hal.PipelineLayout
+    pipeline: bgpu_hal.RenderPipeline
+    target: bgpu_hal.Texture
+    target_view: bgpu_hal.TextureView
+}
+
+priv fn bind(d: bgpu_hal.Device, layout: bgpu_hal.BindGroupLayout, buffer: bgpu_hal.Buffer, size: u64, samplers: [bgpu_hal.Sampler], textures: [bgpu_hal.TextureBinding]) -> bgpu_hal.BindGroup needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
+    let buffers: [bgpu_hal.BufferBinding; 1] = [bgpu_hal.BufferBinding { buffer, size }]
+    let structures: [bgpu_hal.AccelerationStructure; 0] = []
+    let external: [bgpu_hal.ExternalTextureBinding; 0] = []
+    let all: [bgpu_hal.BindGroupEntry; 3] = [binding(0), binding(1), binding(2)]
+    d.create_bind_group(bgpu_hal.BindGroupDescriptor {
+        layout, buffers, samplers, textures, entries: all[0..1 + samplers.len() + textures.len()], acceleration_structures: structures, external_textures: external,
+    })?
+}
+
+/// A white texel, to be tinted.
+priv fn white_texture(mut s: Session) -> (bgpu_hal.Texture, bgpu_hal.TextureView) needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let staging = s.buffer("stage", 4, bgpu_types.BufferUses.MAP_WRITE | bgpu_types.BufferUses.COPY_SRC)?
+    let white: [u8; 4] = [255; 4]
+    s.map(staging, 4)?.write(0, white)
+    s.device.unmap_buffer(staging)
+    let (texture, v) = s.target("white", .Rgba8UnormSrgb, 1, 1, 1, bgpu_types.TextureUses.COPY_DST | bgpu_types.TextureUses.RESOURCE)?
+    s.begin("init")?
+    s.change_buffer(staging, 0, bgpu_types.BufferUses.COPY_SRC)
+    s.change(texture, bgpu_types.TextureUses.UNINITIALIZED, bgpu_types.TextureUses.COPY_DST)
+    let copy: [bgpu_hal.BufferTextureCopy; 1] = [bgpu_hal.BufferTextureCopy {
+        buffer_layout: bgpu_types.TexelCopyBufferLayout { offset: 0, bytes_per_row: .Some(4), rows_per_image: .None },
+        texture_base: bgpu_hal.TextureCopyBase { aspect: bgpu_hal.FormatAspects.COLOR }, size: bgpu_hal.CopyExtent { width: 1, height: 1, depth: 1 },
+    }]
+    s.encoder.copy_buffer_to_texture(staging, texture, copy)
+    s.change(texture, bgpu_types.TextureUses.COPY_DST, bgpu_types.TextureUses.RESOURCE)
+    s.run()?
+    s.device.destroy_buffer(staging)
+    (texture, v)
+}
+
+/// `count` is the most bunnies there will be.
+priv fn Halmark.new(mut s: Session, wgsl: str, count: u64) -> Halmark needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let module = s.shader(wgsl)?
+    let (texture, texture_view) = white_texture(mut s)?
+    let (target, target_view) = s.target("target", TARGET_FORMAT, HALMARK_WIDTH, HALMARK_HEIGHT, 1, bgpu_types.TextureUses.COLOR_TARGET | bgpu_types.TextureUses.COPY_SRC)?
+    let uniform = bgpu_types.BufferUses.MAP_WRITE | bgpu_types.BufferUses.UNIFORM
+    let globals = s.buffer("global", 80, uniform)?
+    let locals = s.buffer("local", count * 256, uniform)?
+    let numbers: [f32; 20] = [
+        2.0 / HALMARK_WIDTH.to_f32(), 0.0, 0.0, 0.0, 0.0, 2.0 / HALMARK_HEIGHT.to_f32(), 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, -1.0, 0.0, 1.0,
+        BUNNY_SIZE, BUNNY_SIZE, 0.0, 0.0,
+    ]
+    s.map(globals, 80)?.write_f32(0, numbers)
+    s.device.unmap_buffer(globals)
+
+    let d = s.device
+    let vertex = bgpu_types.ShaderStages.VERTEX
+    let fragment = bgpu_types.ShaderStages.FRAGMENT
+    let global_entries: [bgpu_types.BindGroupLayoutEntry; 3] = [
+        bgpu_types.BindGroupLayoutEntry { binding: 0, visibility: vertex, ty: .Buffer { ty: .Uniform, has_dynamic_offset: false, min_binding_size: .Some(80) } },
+        bgpu_types.BindGroupLayoutEntry { binding: 1, visibility: fragment, ty: .Texture { sample_type: .Float { filterable: true }, view_dimension: .D2, multisampled: false } },
+        bgpu_types.BindGroupLayoutEntry { binding: 2, visibility: fragment, ty: .Sampler(.Filtering) },
+    ]
+    let local_entries: [bgpu_types.BindGroupLayoutEntry; 1] = [
+        bgpu_types.BindGroupLayoutEntry { binding: 0, visibility: vertex, ty: .Buffer { ty: .Uniform, has_dynamic_offset: true, min_binding_size: .Some(256) } },
+    ]
+    try {
+        let sampler = d.create_sampler(bgpu_hal.SamplerDescriptor { mag_filter: .Linear })?
+        let global_layout = d.create_bind_group_layout(bgpu_hal.BindGroupLayoutDescriptor { entries: global_entries })?
+        let local_layout = d.create_bind_group_layout(bgpu_hal.BindGroupLayoutDescriptor { entries: local_entries })?
+        let samplers: [bgpu_hal.Sampler; 1] = [sampler]
+        let textures: [bgpu_hal.TextureBinding; 1] = [bgpu_hal.TextureBinding { view: texture_view, usage: bgpu_types.TextureUses.RESOURCE }]
+        let global_group = bind(d, global_layout, globals, 80, samplers, textures)?
+        let local_group = bind(d, local_layout, locals, 256, samplers[0..0], textures[0..0])?
+        let layouts: [Option<bgpu_hal.BindGroupLayout>; 2] = [.Some(global_layout), .Some(local_layout)]
+        let layout = d.create_pipeline_layout(bgpu_hal.PipelineLayoutDescriptor { bind_group_layouts: layouts })?
+        let pipeline = halmark_pipeline(d, layout, module)?
+        Halmark { module, texture, texture_view, sampler, globals, locals, global_layout, local_layout, global_group, local_group, layout, pipeline, target, target_view }
+    } catch { e => fail .Device(e) }
+}
+
+priv fn halmark_pipeline(d: bgpu_hal.Device, layout: bgpu_hal.PipelineLayout, module: bgpu_hal.ShaderModule) -> bgpu_hal.RenderPipeline needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
+    let none: Vec<bnaga.PipelineConstant> = []
+    let no_buffers: [Option<bgpu_hal.VertexBufferLayout>; 0] = []
+    let targets: [Option<bgpu_types.ColorTargetState>; 1] = [.Some(bgpu_types.ColorTargetState { format: TARGET_FORMAT, blend: .Some(bgpu_types.BlendState.ALPHA_BLENDING) })]
+    try {
+        d.create_render_pipeline(bgpu_hal.RenderPipelineDescriptor {
+            layout, vertex_processor: .Standard { vertex_buffers: no_buffers, vertex_stage: stage(module, "vs_main", none) },
+            primitive: bgpu_types.PrimitiveState { topology: .TriangleStrip }, fragment_stage: .Some(stage(module, "fs_main", none)), color_targets: targets,
+        })?
+    } catch {
+        e => {
+            std.Log.error(e.text())
+            fail bgpu_hal.DeviceError.Unexpected
+        }
+    }
+}
+
+priv fn Halmark.destroy(h: Halmark, d: bgpu_hal.Device) needs { bgpu_hal.Gpu } {
+    d.destroy_bind_group(h.local_group)
+    d.destroy_bind_group(h.global_group)
+    d.destroy_buffer(h.locals)
+    d.destroy_buffer(h.globals)
+    d.destroy_texture_view(h.texture_view)
+    d.destroy_texture(h.texture)
+    d.destroy_sampler(h.sampler)
+    d.destroy_shader_module(h.module)
+    d.destroy_render_pipeline(h.pipeline)
+    d.destroy_bind_group_layout(h.local_layout)
+    d.destroy_bind_group_layout(h.global_layout)
+    d.destroy_pipeline_layout(h.layout)
+    d.destroy_texture_view(h.target_view)
+    d.destroy_texture(h.target)
+}
+
+priv fn spawn(count: u64) -> Vec<Bunny> {
+    [Bunny { x: 0.0, y: 100.0 + (i * 13 % 601).to_f32(), vx: (i * 37 % 256).to_f32() / 255.0 * MAX_VELOCITY - MAX_VELOCITY * 0.5, vy: 0.0, color: 0xFF00_0000 | (i * 2_654_435 % 0x100_0000).to_u32() } for i in 0..count]
+}
+
+priv fn Bunny.bounce(mut b: Bunny) {
+    let delta: f32 = 0.01
+    b.x += b.vx * delta
+    b.y += b.vy * delta
+    b.vy += GRAVITY * delta
+    if (b.vx > 0.0 && b.x + 0.5 * BUNNY_SIZE > HALMARK_WIDTH.to_f32()) || (b.vx < 0.0 && b.x - 0.5 * BUNNY_SIZE < 0.0) { b.vx *= -1.0 }
+    if b.vy < 0.0 && b.y < 0.5 * BUNNY_SIZE { b.vy *= -1.0 }
+}
+
+/// Begins a pass over the target, as each frame does.
+priv fn begin_frame_pass(mut e: bgpu_hal.CommandEncoder, h: Halmark) needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
+    let attachments: [Option<bgpu_hal.ColorAttachment>; 1] = [.Some(whole_target(h.target_view, bgpu_types.Color { r: 0.1, g: 0.2, b: 0.3, a: 1.0 }))]
+    e.begin_render_pass(bgpu_hal.RenderPassDescriptor {
+        extent: bgpu_types.Extent3d { width: HALMARK_WIDTH, height: HALMARK_HEIGHT, depth_or_array_layers: 1 }, color_attachments: attachments,
+    })?
+    e.set_render_pipeline(h.pipeline)
+    let no_offsets: [u32; 0] = []
+    e.set_bind_group(h.layout, 0, h.global_group, no_offsets)
+}
+
+priv fn draw_bunnies(mut e: bgpu_hal.CommandEncoder, h: Halmark, count: u32) needs { bgpu_hal.Gpu } {
+    for i in 0..count {
+        let offset: [u32; 1] = [i * 256]
+        e.set_bind_group(h.layout, 1, h.local_group, offset)
+        e.draw(0, 4, 0, 1)
+    }
+}
+
+/// Draws `frames` frames of `count` bunnies. Gives the pixels of the last one, and how long a frame took, in nanoseconds.
+pub fn halmark(mut s: Session, wgsl: str, count: u64, frames: u64) -> (Vec<u8>, u64) needs { bgpu_hal.Gpu, std.Log, std.sys.Clock } fails { Failed } {
+    let h = Halmark.new(mut s, wgsl, count)?
+    let bunnies = spawn(count)
+    let first = try { FrameContext.new(s.device)? } catch { e => fail .Device(e) }
+    let second = try { FrameContext.new(s.device)? } catch {
+        e => {
+            FrameContext.close(move first, s.device)
+            fail .Device(e)
+        }
+    }
+    let start = std.sys.Clock.now()
+    let done: Result<(), bgpu_hal.DeviceError> = .Ok(())
+    for frame in 0..frames {
+        for b in mut bunnies { b.bounce() }
+        done = if frame % 2 == 0 { try render_frame(s, h, bunnies, mut first, mut second, frame) } else { try render_frame(s, h, bunnies, mut second, mut first, frame) }
+        if done is .Err(_) { break }
+    }
+    let spent = std.sys.Clock.now() - start
+    let idle = try s.queue.wait_for_idle()
+    FrameContext.close(move first, s.device)
+    FrameContext.close(move second, s.device)
+    try {
+        (move done)?
+        (move idle)?
+    } catch { e => fail .Device(e) }
+    let pixels = s.read_pixels(h.target, bgpu_types.TextureUses.COLOR_TARGET, HALMARK_WIDTH, HALMARK_HEIGHT)?
+    h.destroy(s.device)
+    (move pixels, spent / frames)
+}
+
+/// Records and submits a frame with `c`, then waits until the other context is done with its own. The buffer of the
+/// bunnies is shared, so as in the original a frame may see the positions of the next.
+priv fn render_frame(s: Session, h: Halmark, bunnies: Vec<Bunny>, mut c: FrameContext, mut other: FrameContext, frame: u64) needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
+    c.fence_value = frame + 1
+    let m = s.device.map_buffer(h.locals, bgpu_hal.MemoryRange { start: 0, end: bunnies.len() * 256 })?
+    for i in 0..bunnies.len() {
+        let b = bunnies[i]
+        let words: [u32; 5] = [b.x.to_bits(), b.y.to_bits(), b.vx.to_bits(), b.vy.to_bits(), b.color]
+        m.write_u32(i * 256, words)
+    }
+    s.device.unmap_buffer(h.locals)
+
+    c.encoder.begin_encoding(.Some("frame"))?
+    let before: [bgpu_hal.TextureBarrier; 1] = [bgpu_hal.TextureBarrier { texture: h.target, usage: bgpu_hal.StateTransition { from: bgpu_types.TextureUses.UNINITIALIZED, to: bgpu_types.TextureUses.COLOR_TARGET } }]
+    c.encoder.transition_textures(before)
+    begin_frame_pass(mut c.encoder, h)?
+    draw_bunnies(mut c.encoder, h, bunnies.len().to_u32())
+    c.encoder.end_render_pass()
+    let commands: [bgpu_hal.CommandBuffer; 1] = [c.encoder.end_encoding()?]
+    let none: [bgpu_hal.SurfaceTexture; 0] = []
+    s.queue.submit(commands, none, c.fence, c.fence_value)?
+    c.used.push(commands[0])
+    other.wait_and_clear(s.device)?
+}
+
+/// How long it takes to record `count` draws, in nanoseconds: the best of `rounds` times. `rebinds` sets a bind group
+/// before each draw, as `halmark` does.
+pub fn record(mut s: Session, wgsl: str, count: u32, rounds: u64, rebinds: bool) -> u64 needs { bgpu_hal.Gpu, std.Log, std.sys.Clock } fails { Failed } {
+    let h = Halmark.new(mut s, wgsl, count.to_u64())?
+    let best = u64.MAX
+    for _ in 0..rounds {
+        s.begin("record")?
+        try { begin_frame_pass(mut s.encoder, h)? } catch { e => fail .Device(e) }
+        let offset: [u32; 1] = [0]
+        s.encoder.set_bind_group(h.layout, 1, h.local_group, offset)
+        let start = std.sys.Clock.now()
+        if rebinds { draw_bunnies(mut s.encoder, h, count) } else { for _ in 0..count { s.encoder.draw(0, 4, 0, 1) } }
+        best = std.num.min(best, std.sys.Clock.now() - start)
+        s.encoder.end_render_pass()
+        // The commands are never submitted: only recording is measured.
+        try { let commands: [bgpu_hal.CommandBuffer; 1] = [s.encoder.end_encoding()?]; s.encoder.reset_all(commands) } catch { e => fail .Device(e) }
+    }
+    h.destroy(s.device)
+    best
+}

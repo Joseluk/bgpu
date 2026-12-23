@@ -1,0 +1,169 @@
+/// What every example starts with: a device to use, shaders from WGSL, and pixels read back.
+namespace bgpu_hal_examples
+
+/// Why an example gave up.
+pub enum Failed {
+    Instance(str),
+    /// No adapter can be used.
+    NoAdapter,
+    Device(bgpu_hal.DeviceError),
+    Shader(str),
+    Pipeline(str),
+    Surface(str),
+    /// The output could not be written.
+    Output,
+}
+
+pub fn Failed.text(f: Failed) -> str {
+    match f {
+        .Instance(why) => why.clone(),
+        .NoAdapter => "no adapter",
+        .Device(e) => e.text(),
+        .Shader(why) => "shader: $why",
+        .Pipeline(why) => "pipeline: $why",
+        .Surface(why) => "surface: $why",
+        .Output => "cannot write",
+    }
+}
+
+/// Warnings and errors go to the standard error.
+layer LogToStderr: std.Log needs { std.sys.Stdio } {
+    fn enabled(level: std.log.Level, _target: str) -> bool { level is .Warn | .Error }
+    fn emit(level: std.log.Level, _target: str, _ctx: Option<std.log.SpanContext>, msg: str, _fields: [std.log.Field]) {
+        if level is .Warn | .Error { std.sys.Stdio.eprintln("[$level] $msg") }
+    }
+    fn begin_span(_level: std.log.Level, _target: str, _parent: Option<std.log.SpanContext>, _name: str, _fields: [std.log.Field]) -> Option<std.log.SpanOpen> { .None }
+    fn end_span(move open: std.log.SpanOpen, _status: std.log.SpanStatus, _fields: [std.log.Field]) { let _ = std.log.SpanOpen.into_parts(move open) }
+}
+
+/// An open device with one encoder and one fence. `last` is the value of the last submission.
+pub linear struct Session {
+    pub instance: bgpu_hal.Instance
+    pub device: bgpu_hal.Device
+    pub queue: bgpu_hal.Queue
+    pub encoder: bgpu_hal.CommandEncoder
+    pub fence: bgpu_hal.Fence
+    pub last: u64
+}
+
+/// Opens the first adapter with `features`, or with all it has. `validate` turns the validation layer on, if there is one.
+pub fn Session.open(features: Option<bgpu_types.Features>, validate: bool) -> Session needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let options = bgpu_types.BackendOptions {}
+    let flags = if validate { bgpu_types.InstanceFlags.VALIDATION | bgpu_types.InstanceFlags.DEBUG } else { 0u32 }
+    let desc = bgpu_hal.InstanceDescriptor { name: "bgpu-hal-examples", flags, memory_budget_thresholds: bgpu_types.MemoryBudgetThresholds {}, backend_options: options }
+    let instance = try { bgpu_hal.Instance.init(.Vulkan, desc)? } catch { bgpu_hal.InstanceError { message } => fail .Instance(message) }
+    let adapters = instance.enumerate_adapters(.None)
+    if adapters.is_empty() { fail .NoAdapter }
+    let limits = adapters[0].capabilities.limits.clone()
+    let opened = try { adapters[0].adapter.open(features ?? adapters[0].features, limits, .MemoryUsage, 0)? } catch { e => fail .Device(e) }
+    let (d, queue) = bgpu_hal.OpenDevice.split(move opened)
+    let encoder = try { d.create_command_encoder(.Some("example"))? } catch {
+        e => {
+            bgpu_hal.Queue.close(move queue)
+            bgpu_hal.Device.close(move d)
+            fail .Device(e)
+        }
+    }
+    let fence = try { d.create_fence()? } catch {
+        e => {
+            bgpu_hal.CommandEncoder.close(move encoder)
+            bgpu_hal.Queue.close(move queue)
+            bgpu_hal.Device.close(move d)
+            fail .Device(e)
+        }
+    }
+    Session { instance: move instance, device: move d, queue: move queue, encoder: move encoder, fence, last: 0 }
+}
+
+/// Everything made with the device must have been destroyed.
+pub fn Session.close(move s: Session) needs { bgpu_hal.Gpu } {
+    let Session { instance, device: d, queue, encoder, fence, .. } = move s
+    bgpu_hal.CommandEncoder.close(move encoder)
+    d.destroy_fence(fence)
+    bgpu_hal.Queue.close(move queue)
+    bgpu_hal.Device.close(move d)
+    bgpu_hal.Instance.close(move instance)
+}
+
+/// Ends the commands that are being recorded, submits them, and waits until the GPU is done.
+pub fn Session.run(mut s: Session) needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    try {
+        let commands: [bgpu_hal.CommandBuffer; 1] = [s.encoder.end_encoding()?]
+        let none: [bgpu_hal.SurfaceTexture; 0] = []
+        s.last += 1
+        s.queue.submit(commands, none, s.fence, s.last)?
+        let _ = s.device.wait(s.fence, s.last, .None)?
+        s.encoder.reset_all(commands)
+    } catch { e => fail .Device(e) }
+}
+
+pub fn Session.begin(mut s: Session, label: str) needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    try { s.encoder.begin_encoding(.Some(label))? } catch { e => fail .Device(e) }
+}
+
+pub fn Session.shader(s: Session, wgsl: str) -> bgpu_hal.ShaderModule needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let module = try { bnaga.lower(bnaga.wgsl.parse(wgsl, bnaga.wgsl.Options { capabilities: bnaga.CAP_ALL })?)? } catch { e => fail .Shader(e.render(wgsl, "example.wgsl")) }
+    let info = try { bnaga.validate(module, bnaga.ValidationOptions { capabilities: bnaga.CAP_ALL })? } catch { e => fail .Shader(std.text.join(e.chain, ": ")) }
+    let input: bgpu_hal.ShaderInput = .Naga(bgpu_hal.NagaShader { module: move module, info: move info })
+    try { s.device.create_shader_module(bgpu_hal.ShaderModuleDescriptor {}, move input)? } catch { e => fail .Shader(e.text()) }
+}
+
+pub fn Session.buffer(s: Session, label: str, size: u64, usage: u16) -> bgpu_hal.Buffer needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let (made, _) = try { s.device.create_buffer(bgpu_hal.BufferDescriptor { label: .Some(label), size, usage, memory_flags: bgpu_hal.MemoryFlags.PREFER_COHERENT })? } catch { e => fail .Device(e) }
+    made
+}
+
+/// The mapped bytes of a buffer the CPU can reach.
+pub fn Session.map(s: Session, buffer: bgpu_hal.Buffer, size: u64) -> bgpu_hal.BufferMapping needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    try { s.device.map_buffer(buffer, bgpu_hal.MemoryRange { start: 0, end: size })? } catch { e => fail .Device(e) }
+}
+
+/// A 2D texture to draw on, and copy from.
+pub fn Session.target(s: Session, label: str, format: bgpu_types.TextureFormat, width: u32, height: u32, sample_count: u32, usage: u32) -> (bgpu_hal.Texture, bgpu_hal.TextureView) needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let none: [bgpu_types.TextureFormat; 0] = []
+    let size = bgpu_types.Extent3d { width, height, depth_or_array_layers: 1 }
+    try {
+        let t = s.device.create_texture(bgpu_hal.TextureDescriptor { label: .Some(label), size, format, sample_count, usage, view_formats: none })?
+        let v = s.device.create_texture_view(t, bgpu_hal.TextureViewDescriptor { label: .Some(label), format, usage: usage & ~(bgpu_types.TextureUses.COPY_SRC | bgpu_types.TextureUses.COPY_DST) })?
+        (t, v)
+    } catch { e => fail .Device(e) }
+}
+
+pub fn Session.change(mut s: Session, texture: bgpu_hal.Texture, from_: u32, to: u32) needs { bgpu_hal.Gpu } {
+    let barriers: [bgpu_hal.TextureBarrier; 1] = [bgpu_hal.TextureBarrier { texture, usage: bgpu_hal.StateTransition { from: from_, to } }]
+    s.encoder.transition_textures(barriers)
+}
+
+pub fn Session.change_buffer(mut s: Session, buffer: bgpu_hal.Buffer, from_: u16, to: u16) needs { bgpu_hal.Gpu } {
+    let barriers: [bgpu_hal.BufferBarrier; 1] = [bgpu_hal.BufferBarrier { buffer, usage: bgpu_hal.StateTransition { from: from_, to } }]
+    s.encoder.transition_buffers(barriers)
+}
+
+/// Copies a texture of 4 byte texels, last used as `usage`, and gives its rows without padding.
+pub fn Session.read_pixels(mut s: Session, texture: bgpu_hal.Texture, usage: u32, width: u32, height: u32) -> Vec<u8> needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let pitch = (width * 4 + 255) & ~255u32
+    let size = pitch.to_u64() * height.to_u64()
+    let out = s.buffer("pixels", size, bgpu_types.BufferUses.MAP_READ | bgpu_types.BufferUses.COPY_DST)?
+    s.begin("read")?
+    s.change(texture, usage, bgpu_types.TextureUses.COPY_SRC)
+    let regions: [bgpu_hal.BufferTextureCopy; 1] = [bgpu_hal.BufferTextureCopy {
+        buffer_layout: bgpu_types.TexelCopyBufferLayout { offset: 0, bytes_per_row: .Some(pitch), rows_per_image: .None },
+        texture_base: bgpu_hal.TextureCopyBase { aspect: bgpu_hal.FormatAspects.COLOR },
+        size: bgpu_hal.CopyExtent { width, height, depth: 1 },
+    }]
+    s.encoder.copy_texture_to_buffer(texture, bgpu_types.TextureUses.COPY_SRC, out, regions)
+    s.change_buffer(out, bgpu_types.BufferUses.COPY_DST, bgpu_types.BufferUses.MAP_READ)
+    s.run()?
+    let m = s.map(out, size)?
+    let pixels: Vec<u8> = Vec.with_capacity((width * height * 4).to_u64())
+    let row: Vec<u8> = Vec.filled(width.to_u64() * 4, 0)
+    for y in 0..height.to_u64() {
+        m.read(y * pitch.to_u64(), mut row)
+        pixels.append_copy(row)
+    }
+    s.device.unmap_buffer(out)
+    s.device.destroy_buffer(out)
+    pixels
+}
+
+pub fn binding(i: u32) -> bgpu_hal.BindGroupEntry { bgpu_hal.BindGroupEntry { binding: i, resource_index: 0 } }

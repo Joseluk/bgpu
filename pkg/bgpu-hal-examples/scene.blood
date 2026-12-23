@@ -1,0 +1,237 @@
+/// A drawing that uses most of what a render pass has: many samples and what they resolve to, depth, stencil, a texture
+/// with mips, dynamic offsets, immediates, instances, indirect draws, blending, scissor, viewport and queries.
+namespace bgpu_hal_examples
+
+priv const DEPTH_FORMAT: bgpu_types.TextureFormat = .Depth24PlusStencil8
+priv const DEPTH: u32 = bgpu_types.TextureUses.DEPTH_WRITE | bgpu_types.TextureUses.STENCIL_WRITE
+
+/// All the buffers, which the CPU fills.
+@derive(Copy) priv struct Buffers { vertices: bgpu_hal.Buffer, shifts: bgpu_hal.Buffer, indices: bgpu_hal.Buffer, indirect: bgpu_hal.Buffer, tints: bgpu_hal.Buffer, texels: bgpu_hal.Buffer, results: bgpu_hal.Buffer }
+
+priv fn texel_bytes() -> Vec<u8> {
+    let bytes: Vec<u8> = Vec.filled(1024, 0)
+    for y in 0..4 {
+        for x in 0..4 {
+            let at: u64 = y * 128 + x * 4
+            let texel: [u8; 4] = if (x + y) % 2 == 0 { [255, 255, 255, 255] } else { [40, 60 + 40 * y.to_u8(), 90, 255] }
+            for k in 0..4 { bytes[at + k] = texel[k] }
+        }
+    }
+    for i in 0..4 {
+        let at: u64 = 512 + (i / 2) * 128 + (i % 2) * 4
+        let texel: [u8; 4] = [200, 30 * i.to_u8(), 0, 255]
+        for k in 0..4 { bytes[at + k] = texel[k] }
+    }
+    bytes
+}
+
+priv fn Buffers.new(s: Session) -> Buffers needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let map = bgpu_types.BufferUses.MAP_WRITE
+    let b = Buffers {
+        vertices: s.buffer("vertices", 64, map | bgpu_types.BufferUses.VERTEX)?,
+        shifts: s.buffer("shifts", 24, map | bgpu_types.BufferUses.VERTEX)?,
+        indices: s.buffer("indices", 12, map | bgpu_types.BufferUses.INDEX)?,
+        indirect: s.buffer("indirect", 40, map | bgpu_types.BufferUses.INDIRECT)?,
+        tints: s.buffer("tints", 512, map | bgpu_types.BufferUses.UNIFORM)?,
+        texels: s.buffer("texels", 1024, map | bgpu_types.BufferUses.COPY_SRC)?,
+        results: s.buffer("results", 16, bgpu_types.BufferUses.MAP_READ | bgpu_types.BufferUses.COPY_DST)?,
+    }
+    // Corners and texture coordinates of a square.
+    let corners: [f32; 16] = [-0.5, -0.5, 0.0, 1.0, 0.5, -0.5, 1.0, 1.0, 0.5, 0.5, 1.0, 0.0, -0.5, 0.5, 0.0, 0.0]
+    s.map(b.vertices, 64)?.write_f32(0, corners)
+    let shifts: [f32; 6] = [0.0, 0.0, 0.3, 0.2, -0.4, 0.5]
+    s.map(b.shifts, 24)?.write_f32(0, shifts)
+    let indices: [u8; 12] = [0, 0, 1, 0, 2, 0, 2, 0, 3, 0, 0, 0]
+    s.map(b.indices, 12)?.write(0, indices)
+    let indirect: [u32; 9] = [3, 1, 0, 0, 0, 6, 1, 0, 0]
+    let last: [u32; 1] = [2]
+    s.map(b.indirect, 40)?.write_u32(0, indirect)
+    s.map(b.indirect, 40)?.write_u32(36, last)
+    let first: [f32; 4] = [1.0, 0.8, 0.6, 1.0]
+    let second: [f32; 4] = [0.3, 0.9, 1.0, 0.5]
+    s.map(b.tints, 512)?.write_f32(0, first)
+    s.map(b.tints, 512)?.write_f32(256, second)
+    s.map(b.texels, 1024)?.write(0, texel_bytes())
+    b
+}
+
+priv fn Buffers.destroy(b: Buffers, s: Session) needs { bgpu_hal.Gpu } {
+    for x in [b.vertices, b.shifts, b.indices, b.indirect, b.tints, b.texels, b.results] { s.device.destroy_buffer(x) }
+}
+
+@derive(Copy) priv struct Bound { texture: bgpu_hal.Texture, v: bgpu_hal.TextureView, sampler: bgpu_hal.Sampler, group_layout: bgpu_hal.BindGroupLayout, group: bgpu_hal.BindGroup, layout: bgpu_hal.PipelineLayout }
+
+priv fn Bound.new(s: Session, tints: bgpu_hal.Buffer) -> Bound needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
+    let d = s.device
+    let none: [bgpu_types.TextureFormat; 0] = []
+    let texture = d.create_texture(bgpu_hal.TextureDescriptor {
+        label: .Some("texture"), size: bgpu_types.Extent3d { width: 4, height: 4, depth_or_array_layers: 1 }, mip_level_count: 2, format: .Rgba8UnormSrgb,
+        usage: bgpu_types.TextureUses.COPY_DST | bgpu_types.TextureUses.RESOURCE, view_formats: none,
+    })?
+    let v = d.create_texture_view(texture, bgpu_hal.TextureViewDescriptor { format: .Rgba8UnormSrgb, usage: bgpu_types.TextureUses.RESOURCE })?
+    let sampler = d.create_sampler(bgpu_hal.SamplerDescriptor {
+        address_modes: [.Repeat, .MirrorRepeat, .ClampToEdge], mag_filter: .Linear, min_filter: .Linear, mipmap_filter: .Linear, anisotropy_clamp: 4,
+    })?
+    let fragment = bgpu_types.ShaderStages.FRAGMENT
+    let entries: [bgpu_types.BindGroupLayoutEntry; 3] = [
+        bgpu_types.BindGroupLayoutEntry { binding: 0, visibility: fragment, ty: .Buffer { ty: .Uniform, has_dynamic_offset: true, min_binding_size: .None } },
+        bgpu_types.BindGroupLayoutEntry { binding: 1, visibility: fragment, ty: .Texture { sample_type: .Float { filterable: true }, view_dimension: .D2, multisampled: false } },
+        bgpu_types.BindGroupLayoutEntry { binding: 2, visibility: fragment, ty: .Sampler(.Filtering) },
+    ]
+    let group_layout = d.create_bind_group_layout(bgpu_hal.BindGroupLayoutDescriptor { entries })?
+    let buffers: [bgpu_hal.BufferBinding; 1] = [bgpu_hal.BufferBinding { buffer: tints, size: 16 }]
+    let samplers: [bgpu_hal.Sampler; 1] = [sampler]
+    let textures: [bgpu_hal.TextureBinding; 1] = [bgpu_hal.TextureBinding { view: v, usage: bgpu_types.TextureUses.RESOURCE }]
+    let structures: [bgpu_hal.AccelerationStructure; 0] = []
+    let external: [bgpu_hal.ExternalTextureBinding; 0] = []
+    let bound: [bgpu_hal.BindGroupEntry; 3] = [binding(0), binding(1), binding(2)]
+    let group = d.create_bind_group(bgpu_hal.BindGroupDescriptor {
+        label: .Some("scene"), layout: group_layout, buffers, samplers, textures, entries: bound, acceleration_structures: structures, external_textures: external,
+    })?
+    let layouts: [Option<bgpu_hal.BindGroupLayout>; 1] = [.Some(group_layout)]
+    let layout = d.create_pipeline_layout(bgpu_hal.PipelineLayoutDescriptor { bind_group_layouts: layouts, immediate_size: 16 })?
+    Bound { texture, v, sampler, group_layout, group, layout }
+}
+
+priv fn Bound.destroy(b: Bound, s: Session) needs { bgpu_hal.Gpu } {
+    s.device.destroy_pipeline_layout(b.layout)
+    s.device.destroy_bind_group(b.group)
+    s.device.destroy_bind_group_layout(b.group_layout)
+    s.device.destroy_sampler(b.sampler)
+    s.device.destroy_texture_view(b.v)
+    s.device.destroy_texture(b.texture)
+}
+
+priv fn scene_pipeline(s: Session, layout: bgpu_hal.PipelineLayout, module: bgpu_hal.ShaderModule, face: bgpu_types.StencilFaceState, writes_depth: bool, blend: Option<bgpu_types.BlendState>, constants: Vec<bnaga.PipelineConstant>) -> bgpu_hal.RenderPipeline needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let none: Vec<bnaga.PipelineConstant> = []
+    let corner: [bgpu_types.VertexAttribute; 2] = [
+        bgpu_types.VertexAttribute { format: .Float32x2, offset: 0, shader_location: 0 }, bgpu_types.VertexAttribute { format: .Float32x2, offset: 8, shader_location: 1 },
+    ]
+    let shift: [bgpu_types.VertexAttribute; 1] = [bgpu_types.VertexAttribute { format: .Float32x2, offset: 0, shader_location: 2 }]
+    let vertex_buffers: [Option<bgpu_hal.VertexBufferLayout>; 2] = [
+        .Some(bgpu_hal.VertexBufferLayout { array_stride: 16, attributes: corner }),
+        .Some(bgpu_hal.VertexBufferLayout { array_stride: 8, step_mode: .Instance, attributes: shift }),
+    ]
+    let targets: [Option<bgpu_types.ColorTargetState>; 1] = [.Some(bgpu_types.ColorTargetState { format: .Rgba8Unorm, blend })]
+    try {
+        s.device.create_render_pipeline(bgpu_hal.RenderPipelineDescriptor {
+            label: .Some("scene"),
+            layout,
+            vertex_processor: .Standard { vertex_buffers, vertex_stage: stage(module, "vs_main", none) },
+            primitive: bgpu_types.PrimitiveState { cull_mode: .Some(.Back) },
+            depth_stencil: .Some(bgpu_types.DepthStencilState {
+                format: DEPTH_FORMAT, depth_write_enabled: .Some(writes_depth), depth_compare: .Some(.LessEqual),
+                stencil: bgpu_types.StencilState { front: face, back: face, read_mask: 0xFF, write_mask: 0xFF },
+                bias: bgpu_types.DepthBiasState { constant: 2, slope_scale: 1.0 },
+            }),
+            multisample: bgpu_types.MultisampleState { count: 4 },
+            fragment_stage: .Some(stage(module, "fs_main", constants)),
+            color_targets: targets,
+        })?
+    } catch { e => fail .Pipeline(e.text()) }
+}
+
+priv fn upload(mip_level: u32, offset: u64, size: u32) -> bgpu_hal.BufferTextureCopy {
+    bgpu_hal.BufferTextureCopy {
+        buffer_layout: bgpu_types.TexelCopyBufferLayout { offset, bytes_per_row: .Some(128), rows_per_image: .None },
+        texture_base: bgpu_hal.TextureCopyBase { mip_level, aspect: bgpu_hal.FormatAspects.COLOR },
+        size: bgpu_hal.CopyExtent { width: size, height: size, depth: 1 },
+    }
+}
+
+/// The offset, scale and depth of what is drawn next.
+priv fn place(mut s: Session, layout: bgpu_hal.PipelineLayout, x: f32, y: f32, scale: f32, depth: f32) needs { bgpu_hal.Gpu } {
+    let data: [u32; 4] = [x.to_bits(), y.to_bits(), scale.to_bits(), depth.to_bits()]
+    s.encoder.set_immediates(layout, 0, data)
+}
+
+priv fn draw_scene(mut s: Session, b: Buffers, x: Bound, solid: bgpu_hal.RenderPipeline, glass: bgpu_hal.RenderPipeline, queries: bgpu_hal.QuerySet) needs { bgpu_hal.Gpu } {
+    let first: [u32; 1] = [0]
+    let second: [u32; 1] = [256]
+    s.encoder.set_vertex_buffer(0, bgpu_hal.BufferBinding { buffer: b.vertices, size: 64 })
+    s.encoder.set_vertex_buffer(1, bgpu_hal.BufferBinding { buffer: b.shifts, size: 24 })
+    s.encoder.set_index_buffer(bgpu_hal.BufferBinding { buffer: b.indices, size: 12 }, .Uint16)
+    s.encoder.set_render_pipeline(solid)
+    s.encoder.set_stencil_reference(0)
+    s.encoder.set_bind_group(x.layout, 0, x.group, first)
+    place(mut s, x.layout, 0.1, -0.2, 0.9, 0.2)
+    s.encoder.begin_query(queries, 0)
+    s.encoder.draw_indexed(0, 6, 0, 0, 3)
+    s.encoder.end_query(queries, 0)
+    place(mut s, x.layout, -0.5, 0.4, 0.5, 0.1)
+    s.encoder.draw_indirect(b.indirect, 0, 1)
+    s.encoder.set_scissor_rect(bgpu_hal.Rect { x: 20u32, y: 30u32, w: 200u32, h: 180u32 })
+    s.encoder.set_render_pipeline(glass)
+    s.encoder.set_stencil_reference(1)
+    let constant: [f32; 4] = [0.5, 0.25, 0.75, 1.0]
+    s.encoder.set_blend_constants(constant)
+    s.encoder.set_bind_group(x.layout, 0, x.group, second)
+    place(mut s, x.layout, 0.0, 0.0, 1.6, 0.0)
+    s.encoder.begin_query(queries, 1)
+    s.encoder.draw_indexed(0, 6, 0, 0, 1)
+    s.encoder.end_query(queries, 1)
+    s.encoder.set_viewport(bgpu_hal.Rect { x: 128.0f32, y: 0.0f32, w: 128.0f32, h: 96.0f32 }, 0.0, 0.5)
+    s.encoder.set_stencil_reference(0)
+    s.encoder.draw_indexed_indirect(b.indirect, 20, 1)
+}
+
+/// The pixels, and how many samples passed the tests in each of two queries.
+pub fn scene(mut s: Session, wgsl: str) -> (Vec<u8>, [u64; 2]) needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let color = bgpu_types.TextureUses.COLOR_TARGET
+    let (many, many_view) = s.target("many samples", .Rgba8Unorm, SIZE, SIZE, 4, color)?
+    let (target, v) = s.target("target", .Rgba8Unorm, SIZE, SIZE, 1, color | bgpu_types.TextureUses.COPY_SRC)?
+    let (depth, depth_view) = s.target("depth", DEPTH_FORMAT, SIZE, SIZE, 4, DEPTH)?
+    let module = s.shader(wgsl)?
+    let b = Buffers.new(s)?
+    let x = try { Bound.new(s, b.tints)? } catch { e => fail .Device(e) }
+    let none: Vec<bnaga.PipelineConstant> = []
+    let bias: Vec<bnaga.PipelineConstant> = []
+    bias.push(bnaga.PipelineConstant { key: "BIAS", value: 0.05 })
+    let marks = bgpu_types.StencilFaceState { pass_op: .IncrementClamp }
+    let solid = scene_pipeline(s, x.layout, module, marks, true, .None, none)?
+    let reads = bgpu_types.StencilFaceState { compare: .Less }
+    let mix = bgpu_types.BlendState { color: bgpu_types.BlendComponent { src_factor: .Constant, dst_factor: .OneMinusConstant }, alpha: bgpu_types.BlendComponent.OVER }
+    let glass = scene_pipeline(s, x.layout, module, reads, false, .Some(mix), bias)?
+    let queries = try { s.device.create_query_set(bgpu_types.QuerySetDescriptor { label: "samples", ty: .Occlusion, count: 2 })? } catch { e => fail .Device(e) }
+
+    s.begin("scene")?
+    s.change(x.texture, bgpu_types.TextureUses.UNINITIALIZED, bgpu_types.TextureUses.COPY_DST)
+    let mips: [bgpu_hal.BufferTextureCopy; 2] = [upload(0, 0, 4), upload(1, 512, 2)]
+    s.encoder.copy_buffer_to_texture(b.texels, x.texture, mips)
+    s.change(x.texture, bgpu_types.TextureUses.COPY_DST, bgpu_types.TextureUses.RESOURCE)
+    s.change(many, bgpu_types.TextureUses.UNINITIALIZED, color)
+    s.change(target, bgpu_types.TextureUses.UNINITIALIZED, color)
+    s.change(depth, bgpu_types.TextureUses.UNINITIALIZED, DEPTH)
+    s.encoder.reset_queries(queries, bgpu_hal.IndexRange { start: 0, end: 2 })
+    let forget = bgpu_hal.AttachmentOps.LOAD_CLEAR | bgpu_hal.AttachmentOps.STORE_DISCARD
+    let attachments: [Option<bgpu_hal.ColorAttachment>; 1] = [.Some(bgpu_hal.ColorAttachment {
+        target: bgpu_hal.Attachment { view: many_view, usage: color }, resolve_target: .Some(bgpu_hal.Attachment { view: v, usage: color }),
+        ops: forget, clear_value: bgpu_types.Color { r: 0.05, g: 0.1, b: 0.15, a: 1.0 },
+    })]
+    try {
+        s.encoder.begin_render_pass(bgpu_hal.RenderPassDescriptor {
+            label: .Some("scene"), extent: bgpu_types.Extent3d { width: SIZE, height: SIZE, depth_or_array_layers: 1 }, sample_count: 4, color_attachments: attachments,
+            depth_stencil_attachment: .Some(bgpu_hal.DepthStencilAttachment {
+                target: bgpu_hal.Attachment { view: depth_view, usage: DEPTH }, depth_ops: forget, stencil_ops: forget, clear_depth: 1.0,
+            }),
+            occlusion_query_set: .Some(queries),
+        })?
+    } catch { e => fail .Device(e) }
+    draw_scene(mut s, b, x, solid, glass, queries)
+    s.encoder.end_render_pass()
+    s.encoder.copy_query_results(queries, bgpu_hal.IndexRange { start: 0, end: 2 }, b.results, 0, 8)
+    s.change_buffer(b.results, bgpu_types.BufferUses.COPY_DST, bgpu_types.BufferUses.MAP_READ)
+    s.run()?
+    let words: [u32; 4] = [0; 4]
+    s.map(b.results, 16)?.read_u32(0, mut words)
+    let pixels = s.read_pixels(target, color, SIZE, SIZE)?
+
+    s.device.destroy_query_set(queries)
+    for p in [solid, glass] { s.device.destroy_render_pipeline(p) }
+    x.destroy(s)
+    b.destroy(s)
+    s.device.destroy_shader_module(module)
+    for k in [many_view, v, depth_view] { s.device.destroy_texture_view(k) }
+    for t in [many, target, depth] { s.device.destroy_texture(t) }
+    (move pixels, [words[0].to_u64() | words[1].to_u64() << 32, words[2].to_u64() | words[3].to_u64() << 32])
+}

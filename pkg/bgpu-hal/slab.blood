@@ -25,4 +25,9 @@ fn Slab.remove<T: std.Storable>(mut s: Slab<T>, at: u32) -> Option<T> {
     old
 }
 
+/// Takes out what is at `at`, and puts the last one in its place.
+fn take_at<T: std.Copy>(mut v: Vec<T>, at: u64) {
+    if v.try_pop() is .Some(last) { if at < v.len() { v[at] = last } }
+}
+
 fn Slab.len<T>(s: Slab<T>) -> u64 { s.items.len() - s.free.len() }
