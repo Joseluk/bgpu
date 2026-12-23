@@ -1,0 +1,143 @@
+/// Copies to a part of a texture that was never written: the rest must be zeros. And buffers, down to the bytes that nobody
+/// asked for.
+namespace bgpu_gpu_tests
+
+fn zero_init_copies(mut t: Tests) needs { Test } {
+    let depth32 = Params { features: bgpu_types.Features.DEPTH32FLOAT_STENCIL8, downlevel: bgpu_types.DownlevelFlags.DEPTH_TEXTURE_AND_BUFFER_COPIES, limits: bgpu_types.Limits.downlevel_defaults() }
+    let nv12 = Params { features: bgpu_types.Features.TEXTURE_FORMAT_NV12, ..plain_params() }
+    let p010 = Params { features: bgpu_types.Features.TEXTURE_FORMAT_P010.union(bgpu_types.Features.TEXTURE_FORMAT_16BIT_NORM), ..plain_params() }
+    if t.picks("zero_init::write_texture_stencil_leaves_depth_uninit_depth32float_stencil8", depth32.clone()) { write_one_aspect(t.c(), .Depth32FloatStencil8, .StencilOnly, .DepthOnly, false) }
+    if t.picks("zero_init::copy_buffer_to_texture_stencil_leaves_depth_uninit_depth32float_stencil8", depth32) { write_one_aspect(t.c(), .Depth32FloatStencil8, .StencilOnly, .DepthOnly, true) }
+    if t.picks("zero_init::write_texture_plane0_leaves_plane1_uninit_nv12", nv12.clone()) { write_one_aspect(t.c(), .NV12, .Plane0, .Plane1, false) }
+    if t.picks("zero_init::write_texture_plane1_leaves_plane0_uninit_nv12", nv12.clone()) { write_one_aspect(t.c(), .NV12, .Plane1, .Plane0, false) }
+    if t.picks("zero_init::write_texture_plane0_leaves_plane1_uninit_p010", p010.clone()) { write_one_aspect(t.c(), .P010, .Plane0, .Plane1, false) }
+    if t.picks("zero_init::write_texture_plane1_leaves_plane0_uninit_p010", p010) { write_one_aspect(t.c(), .P010, .Plane1, .Plane0, false) }
+    if t.picks("zero_init::copy_buffer_to_texture_plane0_leaves_plane1_uninit_nv12", nv12.clone()) { write_one_aspect(t.c(), .NV12, .Plane0, .Plane1, true) }
+    let depth = Params { downlevel: bgpu_types.DownlevelFlags.DEPTH_TEXTURE_AND_BUFFER_COPIES | bgpu_types.DownlevelFlags.COMPUTE_SHADERS, limits: bgpu_types.Limits.downlevel_defaults() }
+    if t.picks("zero_init::write_texture_stencil_leaves_depth_uninit_depth24plus_stencil8", depth) {
+        let c = t.c()
+        let texture = plain_texture(c, 256, 192, .Depth24PlusStencil8, bgpu_types.TextureUsages.COPY_DST | bgpu_types.TextureUsages.COPY_SRC | bgpu_types.TextureUsages.TEXTURE_BINDING)
+        c.device.write_texture(.{ texture: texture, aspect: .StencilOnly }, Vec.filled(256 * 192, 0u8), .{ bytes_per_row: .Some(256), rows_per_image: .Some(192) }, texture.size())
+        expect_zeros(c, texture)
+    }
+    if t.picks("zero_init::zero_init_multiplanar_texture", Params { features: bgpu_types.Features.TEXTURE_FORMAT_NV12 }) {
+        let texture = plain_texture(t.c(), 256, 256, .NV12, bgpu_types.TextureUsages.COPY_SRC)
+        check_list(read_aspect(t.c(), texture, .Plane1), Vec.filled(256 * 128, 0u8), "the second plane")
+    }
+    if t.picks("zero_init::zero_init_multiplanar_render_attachment", nv12) {
+        expect_zeros(t.c(), t.c().device.create_texture(size: .{ width: 256, height: 192, depth_or_array_layers: 2 }, format: .NV12, usage: bgpu_types.TextureUsages.COPY_SRC | bgpu_types.TextureUsages.RENDER_ATTACHMENT))
+    }
+    if t.picks("zero_init::copy_texture_to_buffer_3d_source_origin_z_uninit", plain_params()) {
+        let c = t.c()
+        let to = readable(c, 256 * 2 * 3)
+        let e = c.device.create_command_encoder()
+        e.copy_texture_to_buffer(.{ texture: volume(c, 4), origin: .{ x: 0, y: 0, z: 1 } }, .{ buffer: to, layout: .{ bytes_per_row: .Some(256), rows_per_image: .Some(2) } }, .{ width: 256, height: 2, depth_or_array_layers: 3 })
+        submit(c, move e)
+        check_list(bytes_in(c, to), Vec.filled(256 * 2 * 3, 0u8), "the slices")
+    }
+    if t.picks("zero_init::copy_texture_to_texture_3d_source_origin_z_uninit", plain_params()) {
+        let c = t.c()
+        let to = volume(c, 3)
+        let e = c.device.create_command_encoder()
+        e.copy_texture_to_texture(.{ texture: volume(c, 4), origin: .{ x: 0, y: 0, z: 1 } }, .{ texture: to }, .{ width: 256, height: 2, depth_or_array_layers: 3 })
+        submit(c, move e)
+        expect_zeros(c, to)
+    }
+    if t.picks("zero_init::copy_buffer_to_texture_3d_dest_origin_z_partial", plain_params()) { fill_one_slice(t.c(), true) }
+    if t.picks("zero_init::copy_texture_to_texture_3d_dest_origin_z_partial", plain_params()) { fill_one_slice(t.c(), false) }
+    if t.picks("zero_init::copy_texture_to_buffer_unaligned_offset_row_padding_init", plain_params()) { look_at_padding(t.c(), .Rgba8Unorm, .{ width: 1, height: 512 }, 512) }
+    if t.picks("zero_init::copy_texture_to_buffer_unaligned_offset_image_padding_init", plain_params()) { look_at_padding(t.c(), .R8Unorm, .{ width: 3, height: 8, depth_or_array_layers: 3 }, 12) }
+}
+
+priv fn expect_zeros(c: Context, texture: bgpu.Texture) needs { Test } {
+    let readback = Readback.new(c, texture)
+    let e = c.device.create_command_encoder()
+    readback.copy_from(c, mut e, texture)
+    submit(c, move e)
+    check(readback.is_zero(c), "the texture is all zeros")
+}
+
+/// The size of an aspect of a texture of 256 texels across, and the bytes of each of its rows.
+priv fn aspect_layout(texture: bgpu.Texture, aspect: bgpu_types.TextureAspect) -> (bgpu_types.Extent3d, bgpu_types.TexelCopyBufferLayout) {
+    let format = texture.format()
+    let (across, down) = if format.is_multi_planar_format() { format.subsampling_factors(aspect.to_plane()) } else { (1u32, 1u32) }
+    let size = bgpu_types.Extent3d { width: texture.width() / across, height: texture.height() / down }
+    (size, .{ bytes_per_row: .Some(size.width * (format.block_copy_size(.Some(aspect)) ?? 1)), rows_per_image: .Some(size.height) })
+}
+
+/// The bytes of an aspect whose rows are multiples of 256.
+priv fn read_aspect(c: Context, texture: bgpu.Texture, aspect: bgpu_types.TextureAspect) -> Vec<u8> needs { Test } {
+    let (size, layout) = aspect_layout(texture, aspect)
+    let to = readable(c, (layout.bytes_per_row ?? 0).to_u64() * size.height.to_u64())
+    let e = c.device.create_command_encoder()
+    e.copy_texture_to_buffer(.{ texture: texture, aspect: aspect }, .{ buffer: to, layout: layout }, size)
+    submit(c, move e)
+    bytes_in(c, to)
+}
+
+/// Fills all of an aspect. That says nothing of the other one, which was never written.
+priv fn write_one_aspect(c: Context, format: bgpu_types.TextureFormat, written: bgpu_types.TextureAspect, other: bgpu_types.TextureAspect, from_buffer: bool) needs { Test } {
+    let texture = plain_texture(c, 256, 192, format, bgpu_types.TextureUsages.COPY_DST | bgpu_types.TextureUsages.COPY_SRC)
+    let (size, layout) = aspect_layout(texture, written)
+    let data = Vec.filled((layout.bytes_per_row ?? 0).to_u64() * size.height.to_u64(), 0xAAu8)
+    if from_buffer {
+        let from_ = c.device.create_buffer_init(contents: data, usage: bgpu_types.BufferUsages.COPY_SRC)
+        let e = c.device.create_command_encoder()
+        e.copy_buffer_to_texture(.{ buffer: from_, layout: layout }, .{ texture: texture, aspect: written }, size)
+        submit(c, move e)
+    } else { c.device.write_texture(.{ texture: texture, aspect: written }, data, layout, size) }
+    let got = read_aspect(c, texture, other)
+    check_list(got, Vec.filled(got.len(), 0u8), "the other aspect")
+}
+
+/// 256 by 2, and so many slices.
+priv fn volume(c: Context, depth: u32) -> bgpu.Texture needs { Test } {
+    c.device.create_texture(size: .{ width: 256, height: 2, depth_or_array_layers: depth }, dimension: .D3, format: .R8Uint, usage: bgpu_types.TextureUsages.COPY_SRC | bgpu_types.TextureUsages.COPY_DST)
+}
+
+/// Copies to the second of four slices.
+priv fn fill_one_slice(c: Context, from_buffer: bool) needs { Test } {
+    let to = volume(c, 4)
+    let data = Vec.filled(512, 0xAAu8)
+    let layout = bgpu_types.TexelCopyBufferLayout { bytes_per_row: .Some(256), rows_per_image: .Some(2) }
+    let one = bgpu_types.Extent3d { width: 256, height: 2 }
+    let e = c.device.create_command_encoder()
+    if from_buffer { e.copy_buffer_to_texture(.{ buffer: c.device.create_buffer_init(contents: data, usage: bgpu_types.BufferUsages.COPY_SRC), layout: layout }, .{ texture: to, origin: .{ x: 0, y: 0, z: 1 } }, one) } else {
+        let from_ = volume(c, 1)
+        c.device.write_texture(.{ texture: from_ }, data, layout, one)
+        e.copy_texture_to_texture(.{ texture: from_ }, .{ texture: to, origin: .{ x: 0, y: 0, z: 1 } }, one)
+    }
+    submit(c, move e)
+    let readback = Readback.new(c, to)
+    let copy = c.device.create_command_encoder()
+    readback.copy_from(c, mut copy, to)
+    submit(c, move copy)
+    let wanted: Vec<u8> = [if i / 512 == 1 { 0xAAu8 } else { 0 } for i in 0u64..2048]
+    readback.expect(c, wanted)
+}
+
+/// Copies a new texture to places of a buffer that are not multiples of 512. What goes between the rows and the images must be
+/// zeros too, and not what buffers that are gone left behind.
+priv fn look_at_padding(c: Context, format: bgpu_types.TextureFormat, size: bgpu_types.Extent3d, rows: u32) needs { Test } {
+    let row = size.width.to_u64() * (format.block_copy_size(.None) ?? 1).to_u64()
+    let footprint = (size.depth_or_array_layers.to_u64() - 1) * 256 * rows.to_u64() + 256 * (size.height.to_u64() - 1) + row
+    let stride = bgpu_types.align_to(footprint, 512)
+    let marks: Vec<u32> = [0xA73C0001u32 + i.to_u32() for i in 0..(footprint + 3) / 4]
+    let seeds: Vec<bgpu.Buffer> = [c.device.create_buffer_init(contents: bgpu.bytes_of(marks), usage: bgpu_types.BufferUsages.COPY_SRC) for _ in 0..8]
+    let nothing: [bgpu.CommandBuffer; 0] = []
+    let _ = c.device.submit(nothing)
+    wait(c)
+    for s in seeds {
+        c.device.destroy(s)
+        c.device.drop(s)
+    }
+    let _ = c.device.submit(nothing)
+    wait(c)
+    let texture = c.device.create_texture(size: size, format: format, usage: bgpu_types.TextureUsages.COPY_SRC)
+    let to = readable(c, 4 + stride * 8)
+    let e = c.device.create_command_encoder()
+    for i in 0..8 { e.copy_texture_to_buffer(.{ texture: texture }, .{ buffer: to, layout: .{ offset: 4 + stride * i, bytes_per_row: .Some(256), rows_per_image: .Some(rows) } }, size) }
+    submit(c, move e)
+    let got = bytes_in(c, to)
+    check_list(got, Vec.filled(got.len(), 0u8), "the buffer")
+}

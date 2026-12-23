@@ -38,4 +38,5 @@ fn all_tests(mut t: Tests) needs { Test } {
     vertex_formats(mut t)
     vertex_indices(mut t)
     vertex_state(mut t)
+    zero_init(mut t)
 }

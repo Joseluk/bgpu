@@ -1,0 +1,139 @@
+/// Buffers that were never written are zeros, also past their end, and so is what is read through empty bindings.
+namespace bgpu_gpu_tests
+
+fn zero_init_buffers(mut t: Tests) needs { Test } {
+    if t.picks("zero_init::dynamic_offset_buffer_binding_init", compute_params()) { read_at_offset(t.c()) }
+    let stores = Params { features: bgpu_types.Features.VERTEX_WRITABLE_STORAGE, ..plain_params() }
+    let maps = Params { features: bgpu_types.Features.VERTEX_WRITABLE_STORAGE.union(bgpu_types.Features.MAPPABLE_PRIMARY_BUFFERS), ..plain_params() }
+    if t.picks("zero_init::vertex_buffer_tail_init_plain", stores.clone()) { for writes in [false, true] { read_past_end(t.c(), false, false, writes) } }
+    if t.picks("zero_init::vertex_buffer_tail_init_map_write", maps.clone()) { for writes in [false, true] { read_past_end(t.c(), true, false, writes) } }
+    if t.picks("zero_init::vertex_buffer_tail_init_mapped_at_creation", stores.clone()) { for writes in [false, true] { read_past_end(t.c(), false, true, writes) } }
+    if t.picks("zero_init::vertex_buffer_tail_init_map_write_mapped_at_creation", maps) { for writes in [false, true] { read_past_end(t.c(), true, true, writes) } }
+    if t.picks("zero_init::zero_size_vertex_binding_at_end", stores.clone()) { bind_no_vertices(t.c(), 0, 16) }
+    if t.picks("zero_init::zero_size_vertex_binding_at_beginning", stores.clone()) { bind_no_vertices(t.c(), 0, 0) }
+    if t.picks("zero_init::zero_size_vertex_binding_unaligned_buffer_size", stores.clone()) { for extra in 1u64..4 { bind_no_vertices(t.c(), extra, 0) } }
+    if t.picks("zero_init::zero_size_index_binding_at_end", stores.clone()) { bind_no_indices(t.c(), 0, 16) }
+    if t.picks("zero_init::zero_size_index_binding_unaligned_buffer_size", stores.clone()) { for extra in 1u64..4 { bind_no_indices(t.c(), extra, 0) } }
+    stores.downlevel = bgpu_types.DownlevelFlags.INDIRECT_EXECUTION
+    stores.no_instance_flags = bgpu_types.InstanceFlags.VALIDATION_INDIRECT_CALL
+    stores.failures = [on(GL)]
+    if t.picks("zero_init::zero_size_index_binding_not_at_end", stores) { read_no_indices(t.c()) }
+}
+
+/// The offset is in the group call, and the part of the buffer that it leads to was never written.
+priv fn read_at_offset(c: Context) needs { Test } {
+    let source = "@group(0) @binding(0) var<storage, read> input: array<u32, 1>;
+@group(0) @binding(1) var<storage, read_write> output: array<u32, 1>;
+
+@compute @workgroup_size(1)
+fn main() {
+    output[0] = input[0];
+}"
+    let stage = bgpu_types.ShaderStages.COMPUTE
+    let layout = c.device.create_bind_group_layout(entries: [.{ binding: 0, visibility: stage, ty: .Buffer { ty: .Storage { read_only: true }, has_dynamic_offset: true, min_binding_size: .Some(4) } }, storage_entry(1, stage, false, .Some(4))])
+    let input = c.device.create_buffer(size: 4096, usage: bgpu_types.BufferUsages.STORAGE)
+    let output = c.device.create_buffer(size: 4, usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)
+    let pipeline = compute_pipeline(c, source, "main", .Some(layout_of(c, [layout])))
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_compute_pass()
+    pass.set_pipeline(pipeline)
+    pass.set_bind_group(0, group_of(c, layout, [.Buffer(.{ buffer: input, size: .Some(4) }), output.as_entire_binding()]), [256])
+    pass.dispatch_workgroups(1)
+    pass.end(mut e)
+    submit(c, move e)
+    check_list(bgpu.to_u32s(download(c, output)), [0], "the word")
+}
+
+/// Each vertex writes the number that it has to a buffer, at its own place.
+priv const COPIES_VERTICES: str = "
+@group(0) @binding(0) var<storage, read_write> result: array<u32>;
+
+@vertex
+fn vs_main(@builtin(vertex_index) ix: u32, @location(0) value: u32) -> @builtin(position) vec4f {
+    result[ix] = value;
+    return vec4f(0.0, 0.0, 0.0, 1.0);
+}
+
+@fragment
+fn fs_main() -> @location(0) vec4f {
+    return vec4f(0.0, 0.0, 0.0, 0.0);
+}
+"
+
+/// Part of a buffer.
+@derive(Copy) struct Part { buffer: bgpu.Buffer, offset: u64 = 0, size: Option<u64> = .None }
+
+/// Draws points and gives what they wrote. Places that no vertex wrote are full of 0xDE.
+priv fn draw_points(c: Context, vertices: Part, indices: Part, count: u64, indirect: Option<bgpu.Buffer> = .None, room: u64 = 8) -> Vec<u32> needs { Test } {
+    let layout = c.device.create_bind_group_layout(entries: [storage_entry(0, bgpu_types.ShaderStages.VERTEX)])
+    let result = c.device.create_buffer_init(contents: Vec.filled(room * 4, 0xDEu8), usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)
+    let module = c.device.create_shader_module(source: .Wgsl(COPIES_VERTICES))
+    let attributes: Vec<bgpu_types.VertexAttribute> = [.{ format: .Uint32, offset: 0, shader_location: 0 }]
+    let pipeline = c.device.create_render_pipeline(
+        layout: .Some(layout_of(c, [layout])),
+        vertex: .{ module: module, buffers: [.Some(.{ array_stride: 4, step_mode: .Vertex, attributes: attributes })] },
+        primitive: .{ topology: .PointList },
+        fragment: .Some(.{ module: module, targets: [.Some(.{ format: .Rgba8Unorm })] }),
+    )
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_render_pass(color_attachments: [.Some(cleared(dummy_target(c)))])
+    pass.set_pipeline(pipeline)
+    pass.set_bind_group(0, group_of(c, layout, [result.as_entire_binding()]))
+    pass.set_vertex_buffer(0, vertices.buffer, vertices.offset, vertices.size)
+    pass.set_index_buffer(indices.buffer, .Uint32, indices.offset, indices.size)
+    if indirect is .Some(b) { pass.draw_indexed_indirect(b) } else { pass.draw_indexed(0..count) }
+    pass.end(mut e)
+    submit(c, move e)
+    bgpu.to_u32s(download(c, result))
+}
+
+/// Four vertices, and a fifth that is past the end of the buffer.
+priv fn read_past_end(c: Context, can_map: bool, at_creation: bool, writes: bool) needs { Test } {
+    let data: Vec<u32> = [0xA0A00000, 0xA0A00001, 0xA0A00002, 0xA0A00003]
+    let usage = bgpu_types.BufferUsages.VERTEX
+    if can_map { usage |= bgpu_types.BufferUsages.MAP_WRITE } else if writes && !at_creation { usage |= bgpu_types.BufferUsages.COPY_DST }
+    let vertices = c.device.create_buffer(size: 16, usage: usage, mapped_at_creation: at_creation)
+    if writes && !at_creation && !can_map { c.device.write_buffer(vertices, 0, bgpu.bytes_of(data)) } else if writes || at_creation {
+        if !at_creation {
+            let _ = c.device.map_async(vertices, .Write)
+            wait(c)
+        }
+        if writes { try { c.device.write_mapped(vertices, 0, bgpu.bytes_of(data))? } catch { e => give_up(e.message) } }
+        c.device.unmap(vertices)
+    }
+    let indices = c.device.create_buffer_init(contents: bgpu.bytes_of([0u32, 1, 2, 3, 4]), usage: bgpu_types.BufferUsages.INDEX)
+    let got = draw_points(c, .{ buffer: vertices }, .{ buffer: indices }, 5, .None, 5)
+    let wanted: Vec<u32> = if writes { data } else { [0, 0, 0, 0] }
+    wanted.push(0)
+    check_list(got, wanted, "the vertices, mappable: $can_map, mapped at creation: $at_creation, written: $writes")
+}
+
+/// A buffer with these words and `extra` bytes more.
+priv fn odd_buffer(c: Context, data: [u32], usage: u64, extra: u64) -> bgpu.Buffer needs { Test } {
+    let b = c.device.create_buffer(size: data.len() * 4 + extra, usage: usage | bgpu_types.BufferUsages.COPY_DST)
+    c.device.write_buffer(b, 0, bgpu.bytes_of(data))
+    b
+}
+
+/// Four vertices of a binding with none: they are zeros, and not what the buffer has.
+priv fn bind_no_vertices(c: Context, extra: u64, offset: u64) needs { Test } {
+    let vertices = odd_buffer(c, [0xB0B00000, 0xB0B00001, 0xB0B00002, 0xB0B00003], bgpu_types.BufferUsages.VERTEX, extra)
+    let indices = odd_buffer(c, [0, 1, 2, 3], bgpu_types.BufferUsages.INDEX, 0)
+    check_list(draw_points(c, .{ buffer: vertices, offset: offset, size: .Some(0) }, .{ buffer: indices }, 4, .None, 4), [0, 0, 0, 0], "the vertices")
+}
+
+/// Nothing can be drawn with no indices, but they can be bound.
+priv fn bind_no_indices(c: Context, extra: u64, offset: u64) needs { Test } {
+    let vertices = odd_buffer(c, [0xB0B00000, 0xB0B00001, 0xB0B00002, 0xB0B00003], bgpu_types.BufferUsages.VERTEX, 0)
+    let indices = odd_buffer(c, [0, 1, 2, 3], bgpu_types.BufferUsages.INDEX, extra)
+    check_list(draw_points(c, .{ buffer: vertices }, .{ buffer: indices, offset: offset, size: .Some(0) }, 0, .None, 4), Vec.filled(4, 0xDEDEDEDEu32), "what nobody wrote")
+}
+
+/// Draws four indices of a binding with none, which only goes unnoticed because the numbers are in a buffer that nobody looks
+/// at. The indices of the buffer all name the last vertex, which must not appear.
+priv fn read_no_indices(c: Context) needs { Test } {
+    let vertices = odd_buffer(c, [0xB0B00000, 0xB0B00001, 0xB0B00002, 0xB0B00003, 0xB0B00004, 0xB0B00005, 0xB0B00006, 0xB0B00007], bgpu_types.BufferUsages.VERTEX, 0)
+    let indices = odd_buffer(c, Vec.filled(8, 7u32), bgpu_types.BufferUsages.INDEX, 0)
+    let indirect = c.device.create_buffer_init(contents: bgpu.bytes_of([4u32, 1, 0, 0, 0]), usage: bgpu_types.BufferUsages.INDIRECT)
+    for x in draw_points(c, .{ buffer: vertices }, .{ buffer: indices, size: .Some(0) }, 0, .Some(indirect)) { check(x != 0xB0B00007, "the indices of the buffer are not used") }
+}

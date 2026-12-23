@@ -1,0 +1,240 @@
+/// Textures that were never written, or were discarded, are read as zeros: which parts are known to be so.
+namespace bgpu_gpu_tests
+
+fn zero_init(mut t: Tests) needs { Test } {
+    let depth = Params { downlevel: bgpu_types.DownlevelFlags.DEPTH_TEXTURE_AND_BUFFER_COPIES | bgpu_types.DownlevelFlags.COMPUTE_SHADERS, limits: bgpu_types.Limits.downlevel_defaults() }
+    let depth32 = Params { features: bgpu_types.Features.DEPTH32FLOAT_STENCIL8, downlevel: bgpu_types.DownlevelFlags.DEPTH_TEXTURE_AND_BUFFER_COPIES, limits: bgpu_types.Limits.downlevel_defaults() }
+    if t.picks("zero_init::discarding_color_target_resets_texture_init_state", Params {}) { discard_whole(t.c(), .Rgba8UnormSrgb) }
+    if t.picks("zero_init::discarding_depth_target_resets_texture_init_state", depth.clone()) { for f in PLAIN_DEPTHS { discard_whole(t.c(), f) } }
+    if t.picks("zero_init::discarding_depth_target_resets_texture_init_state_depth32float_stencil8", depth32.clone()) { discard_whole(t.c(), .Depth32FloatStencil8) }
+    if t.picks("zero_init::discarding_either_depth_or_stencil_aspect_test", depth.clone()) {
+        for f in PLAIN_DEPTHS {
+            let target = Target.new(t.c(), f, .D2, 1, 1, true)
+            for ops in [keep_stencil(), keep_depth()] { target.pass(t.c(), [(.{}, ops)]) }
+            target.expect(t.c(), |_: Subresource| false)
+        }
+    }
+    if t.picks("zero_init::render_pass_store_inits_only_target_color_subresource", Params {}) {
+        for dimension in [bgpu_types.TextureViewDimension.D2, .D2Array] {
+            for place in [Subresource {}, .{ mip: 1, index: 1 }, .{ mip: 2, index: 2 }, .{ mip: 2 }] { for at_once in [false, true] { store_one(t.c(), .Rgba8Uint, dimension, place, at_once) } }
+        }
+    }
+    if t.picks("zero_init::render_pass_store_inits_only_target_depth_stencil_subresource", depth.clone()) {
+        for f in PLAIN_DEPTHS { for place in [Subresource {}, .{ mip: 1, index: 1 }, .{ mip: 2, index: 2 }] { store_one(t.c(), f, .D2, place, false) } }
+    }
+    let new_target = on(DX12).validation("RENDER_TARGET_OR_DEPTH_STENCIL_RESOUCE_NOT_INITIALIZED")
+    if t.picks("zero_init::render_pass_store_inits_only_target_3d_mip", Params { failures: [new_target.clone()] }) { store_one(t.c(), .Rgba8Uint, .D3, .{ mip: 2 }, false) }
+    if t.picks("zero_init::render_pass_store_to_3d_depth_slice_inits_other_slices", Params { failures: [new_target.clone()] }) { store_one(t.c(), .Rgba8Uint, .D3, .{ index: 2 }, false) }
+    if t.picks("zero_init::render_pass_load_inits_whole_3d_mip", Params { failures: [new_target] }) {
+        for is_written in [false, true] { for place in [Subresource { index: 2 }, .{ mip: 1, index: 1 }] {
+            let target = Target.new(t.c(), .Rgba8Uint, .D3, 3, 4, is_written)
+            target.pass(t.c(), [(place, Ops {})])
+            target.expect(t.c(), |_: Subresource| is_written)
+        } }
+    }
+    if t.picks("zero_init::discarding_color_target_at_nonzero_mip_and_layer", Params {}) {
+        for place in DEEP_PLACES { for clears in [false, true] { for at_once in [false, true] { discard_one(t.c(), .Rgba8Uint, .D2, place, clears, at_once) } } }
+    }
+    if t.picks("zero_init::discarding_depth_target_at_nonzero_mip_and_layer", depth.clone()) {
+        for f in PLAIN_DEPTHS { for place in DEEP_PLACES { for at_once in [false, true] { discard_one(t.c(), f, .D2, place, false, at_once) } } }
+    }
+    if t.picks("zero_init::discarding_depth_target_at_nonzero_mip_and_layer_depth32float_stencil8", depth32) {
+        for place in DEEP_PLACES { for at_once in [false, true] { discard_one(t.c(), .Depth32FloatStencil8, .D2, place, false, at_once) } }
+    }
+    if t.picks("zero_init::discarding_3d_depth_slice_preserves_other_slices", Params {}) {
+        for clears in [false, true] { for at_once in [false, true] { discard_one(t.c(), .Rgba8Uint, .D3, .{ index: 2 }, clears, at_once) } }
+    }
+    let middle = Subresource { mip: 1, index: 1 }
+    if t.picks("zero_init::discarding_either_depth_or_stencil_aspect_at_nonzero_mip_and_layer", depth.clone()) {
+        let target = Target.new(t.c(), .Depth24PlusStencil8, .D2, 3, 3, true)
+        for ops in [keep_stencil(), keep_depth()] { target.pass(t.c(), [(middle, ops)]) }
+        target.expect(t.c(), |p: Subresource| p != middle)
+    }
+    if t.picks("zero_init::discarding_both_depth_and_stencil_with_diverging_load_ops", depth) {
+        let target = Target.new(t.c(), .Depth24PlusStencil8, .D2, 3, 3, true)
+        target.pass(t.c(), [(middle, Ops { depth: .Zero, discards_depth: true, discards_stencil: true })])
+        target.expect(t.c(), |p: Subresource| p != middle)
+    }
+    if t.picks("zero_init::discarding_color_target_then_loading_it_in_same_encoder", Params {}) {
+        let target = Target.new(t.c(), .Rgba8Uint, .D2, 3, 3, true)
+        let e = t.c().device.create_command_encoder()
+        target.record(t.c(), mut e, [(middle, discard(false))])
+        target.record(t.c(), mut e, [(middle, Ops {})])
+        target.readback.copy_from(t.c(), mut e, target.texture)
+        submit(t.c(), move e)
+        target.expect_copied(t.c(), |p: Subresource| p != middle)
+    }
+    if t.picks("zero_init::discarding_3d_depth_slice_alongside_another_slice_in_same_pass", Params {}) {
+        // The first is cleared to a color, so that a clear to zero before the pass does not pass for the one after it.
+        for other in [Ops { color: .Mark }, Ops {}] {
+            let target = Target.new(t.c(), .Rgba8Uint, .D3, 3, 4, true)
+            target.pass(t.c(), [(.{}, discard(true)), (.{ index: 1 }, other)])
+            target.expect(t.c(), |p: Subresource| p != Subresource {})
+        }
+    }
+    zero_init_copies(mut t)
+    zero_init_buffers(mut t)
+}
+
+/// Those that need no feature.
+priv const PLAIN_DEPTHS: [bgpu_types.TextureFormat; 5] = [.Stencil8, .Depth16Unorm, .Depth24Plus, .Depth24PlusStencil8, .Depth32Float]
+priv const DEEP_PLACES: [Subresource; 2] = [Subresource { mip: 1, index: 1 }, Subresource { mip: 2, index: 2 }]
+
+/// A level, and its layer or slice.
+@derive(Copy, Eq) struct Subresource { mip: u32 = 0, index: u32 = 0 }
+
+/// Whether what is there is kept, or cleared to the mark or to zero.
+@derive(Copy, Eq) enum Load { Keep, Mark, Zero }
+
+@derive(Copy) struct Ops { color: Load = .Keep, depth: Load = .Keep, stencil: Load = .Keep, discards_color: bool = false, discards_depth: bool = false, discards_stencil: bool = false }
+
+priv fn discard(clears: bool) -> Ops {
+    let load: Load = if clears { .Mark } else { .Keep }
+    Ops { color: load, depth: load, stencil: load, discards_color: true, discards_depth: true, discards_stencil: true }
+}
+priv fn keep_stencil() -> Ops { Ops { stencil: .Zero, discards_color: true, discards_depth: true } }
+priv fn keep_depth() -> Ops { Ops { depth: .Zero, discards_color: true, discards_stencil: true } }
+priv fn mark() -> Ops { Ops { color: .Mark, depth: .Mark, stencil: .Mark } }
+
+/// A value that is not zero and that each format holds exactly, and its bytes in each aspect.
+priv struct Mark { color: bgpu_types.Color, depth: f32, bytes: Vec<u8> }
+priv const STENCIL_MARK: u32 = 0xAB
+
+priv fn mark_of(format: bgpu_types.TextureFormat) -> Mark {
+    let none = bgpu_types.Color.TRANSPARENT
+    match format {
+        .Rgba8Uint => Mark { color: .{ r: 17.0, g: 34.0, b: 51.0, a: 68.0 }, depth: 0.0, bytes: [17, 34, 51, 68] },
+        .Rgba8UnormSrgb => Mark { color: bgpu_types.Color.WHITE, depth: 0.0, bytes: [255, 255, 255, 255] },
+        .Stencil8 => Mark { color: none, depth: 0.0, bytes: [0xAB] },
+        .Depth16Unorm => Mark { color: none, depth: 0.75, bytes: [0xFF, 0xBF] },
+        // These may have 24 bits or a float.
+        .Depth24Plus | .Depth24PlusStencil8 => Mark { color: none, depth: 1.0, bytes: bgpu.bytes_of([1.0f32]) },
+        _ => Mark { color: none, depth: 0.75, bytes: bgpu.bytes_of([0.75f32]) },
+    }
+}
+
+/// The texture that passes draw on, 256 by 4.
+struct Target { texture: bgpu.Texture, dimension: bgpu_types.TextureViewDimension, readback: Readback }
+
+fn Target.new(c: Context, format: bgpu_types.TextureFormat, dimension: bgpu_types.TextureViewDimension, mips: u32, layers: u32, is_marked: bool) -> Target needs { Test } {
+    let usage = bgpu_types.TextureUsages.COPY_DST | bgpu_types.TextureUsages.COPY_SRC | bgpu_types.TextureUsages.RENDER_ATTACHMENT
+    if format is .Depth24Plus | .Depth24PlusStencil8 { usage |= bgpu_types.TextureUsages.TEXTURE_BINDING }
+    let texture = c.device.create_texture(size: .{ width: 256, height: 4, depth_or_array_layers: layers }, mip_level_count: mips, dimension: if dimension is .D3 { .D3 } else { .D2 }, format: format, usage: usage)
+    let out = Target { texture, dimension, readback: Readback.new(c, texture) }
+    if is_marked { out.write_mark(c) }
+    out
+}
+
+/// Colors are written and not cleared, because some drivers forget what was only cleared when it is discarded.
+priv fn Target.write_mark(t: Target, c: Context) needs { Test } {
+    let is_depth = t.texture.format().is_depth_stencil_format()
+    let e = c.device.create_command_encoder()
+    for mip in 0u32..t.texture.mip_level_count() {
+        let size = t.texture.size().mip_level_size(mip, t.texture.dimension())
+        if is_depth { for index in 0..size.depth_or_array_layers { t.record(c, mut e, [(.{ mip: mip, index: index }, mark())]) } } else {
+            let bytes = mark_of(t.texture.format()).bytes
+            let data: Vec<u8> = []
+            for _ in 0..size.width.to_u64() * size.height.to_u64() * size.depth_or_array_layers.to_u64() { data.append_copy(bytes) }
+            c.device.write_texture(.{ texture: t.texture, mip_level: mip }, data, .{ bytes_per_row: .Some(size.width * 4), rows_per_image: .Some(size.height) }, size)
+        }
+    }
+    submit(c, move e)
+}
+
+priv fn store_of(discards: bool) -> bgpu_types.StoreOp { if discards { .Discard } else { .Store } }
+
+/// A pass that draws nothing: what counts is how it loads and stores. Only colors may have several places.
+fn Target.record(t: Target, c: Context, mut e: bgpu.CommandEncoder, places: [(Subresource, Ops)]) needs { Test } {
+    let format = t.texture.format()
+    let m = mark_of(format)
+    let desc = bgpu.RenderPassDescriptor { color_attachments: [] }
+    let colors: Vec<Option<bgpu.RenderPassColorAttachment>> = []
+    for (place, ops) in places {
+        let is_3d = t.dimension is .D3
+        let seen = c.device.create_view(t.texture, .{
+            format: .Some(format), dimension: .Some(t.dimension), usage: .Some(bgpu_types.TextureUsages.RENDER_ATTACHMENT), base_mip_level: place.mip, mip_level_count: .Some(1),
+            base_array_layer: if is_3d { 0 } else { place.index }, array_layer_count: .Some(1),
+        })
+        if format.is_depth_stencil_format() {
+            let attachment = bgpu.RenderPassDepthStencilAttachment { view: seen }
+            if format.has_depth_aspect() {
+                attachment.depth_ops = .Some(.{ load: match ops.depth { .Keep => .Load, .Mark => .Clear(m.depth), .Zero => .Clear(0.0) }, store: store_of(ops.discards_depth) })
+            }
+            if format.has_stencil_aspect() {
+                attachment.stencil_ops = .Some(.{ load: match ops.stencil { .Keep => .Load, .Mark => .Clear(STENCIL_MARK), .Zero => .Clear(0) }, store: store_of(ops.discards_stencil) })
+            }
+            desc.depth_stencil_attachment = .Some(attachment)
+        } else {
+            let load: bgpu_types.LoadOp<bgpu_types.Color> = match ops.color { .Keep => .Load, .Mark => .Clear(m.color), .Zero => .Clear(bgpu_types.Color.TRANSPARENT) }
+            colors.push(.Some(.{ view: seen, depth_slice: if is_3d { .Some(place.index) } else { .None }, ops: .{ load: load, store: store_of(ops.discards_color) } }))
+        }
+    }
+    desc.color_attachments = colors
+    e.begin_render_pass(desc).end(mut e)
+}
+
+/// The same in a submission of its own.
+fn Target.pass(t: Target, c: Context, places: [(Subresource, Ops)]) needs { Test } {
+    let e = c.device.create_command_encoder()
+    t.record(c, mut e, places)
+    submit(c, move e)
+}
+
+/// Copies the texture and requires each place to hold the mark if `is_marked`, or else zeros.
+fn Target.expect(t: Target, c: Context, is_marked: (Subresource) -> bool) needs { Test } {
+    let e = c.device.create_command_encoder()
+    t.readback.copy_from(c, mut e, t.texture)
+    submit(c, move e)
+    t.expect_copied(c, is_marked)
+}
+
+fn Target.expect_copied(t: Target, c: Context, is_marked: (Subresource) -> bool) needs { Test } {
+    for a in t.readback.aspects {
+        let bytes: Vec<u8> = if a.aspect is .StencilOnly { [STENCIL_MARK.to_u8()] } else { mark_of(t.texture.format()).bytes }
+        let got = t.readback.read(c, a.aspect)
+        let at: u64 = 0
+        for mip in 0..a.layouts.len() { for index in 0u32..a.layouts[mip].size.depth_or_array_layers {
+            let marked = is_marked(Subresource { mip: mip.to_u32(), index })
+            for i in 0..a.layouts[mip].layer_size() {
+                let wanted = if marked { bytes[i % bytes.len()] } else { 0u8 }
+                if got[at + i] != wanted { give_up("${t.texture.format().name()}, aspect ${a.aspect}, level $mip, layer or slice $index: byte $i is ${got[at + i]} and not $wanted") }
+            }
+            at += a.layouts[mip].layer_size()
+        } }
+    }
+}
+
+/// Discards all of a texture, and copies it in the same encoder or in the next.
+priv fn discard_whole(c: Context, format: bgpu_types.TextureFormat) needs { Test } {
+    for at_once in [false, true] {
+        let target = Target.new(c, format, .D2, 1, 1, true)
+        target.change(c, .{}, discard(false), at_once)
+        target.expect_copied(c, |_: Subresource| false)
+    }
+}
+
+/// A pass and the copy, in one submission or in two.
+priv fn Target.change(t: Target, c: Context, place: Subresource, ops: Ops, at_once: bool) needs { Test } {
+    let e = c.device.create_command_encoder()
+    t.record(c, mut e, [(place, ops)])
+    if !at_once {
+        submit(c, move e)
+        e = c.device.create_command_encoder()
+    }
+    t.readback.copy_from(c, mut e, t.texture)
+    submit(c, move e)
+}
+
+/// Marks one place of a new texture. All the others must be zeros.
+priv fn store_one(c: Context, format: bgpu_types.TextureFormat, dimension: bgpu_types.TextureViewDimension, place: Subresource, at_once: bool) needs { Test } {
+    let target = Target.new(c, format, dimension, 3, if dimension is .D3 { 4 } else { 3 }, false)
+    target.change(c, place, mark(), at_once)
+    target.expect_copied(c, |p: Subresource| p == place)
+}
+
+/// Discards one place of a texture that is marked all over. All the others must keep the mark.
+priv fn discard_one(c: Context, format: bgpu_types.TextureFormat, dimension: bgpu_types.TextureViewDimension, place: Subresource, clears: bool, at_once: bool) needs { Test } {
+    let target = Target.new(c, format, dimension, 3, if dimension is .D3 { 4 } else { 3 }, true)
+    target.change(c, place, discard(clears), at_once)
+    target.expect_copied(c, |p: Subresource| p != place)
+}
