@@ -1,0 +1,171 @@
+/// Two squares, whose textures and samplers are arrays that the shader indexes: with a number of each vertex if the
+/// adapter can, and with one of each draw if not.
+namespace bgpu_examples
+
+struct TextureArrays { pipeline: bgpu.RenderPipeline, textures: bgpu.BindGroup, index: bgpu.BindGroup, vertices: bgpu.Buffer, indices: bgpu.Buffer, is_uniform: bool }
+
+fn TextureArrays.new(t: Target, d: bgpu.Device, only_uniform: bool) -> TextureArrays needs { Draw } {
+    let is_uniform = only_uniform || !d.features().contains(bgpu_types.Features.SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING)
+    let module = d.create_shader_module(source: .Wgsl(INDEXING_SHADER))
+    // The position, the texture coordinates and the index into the arrays of each corner.
+    let data: Vec<u8> = []
+    for (left, index) in [(-1.0f32, 0u32), (0.0f32, 1u32)] {
+        for (x, y) in [(0.0f32, -1.0f32), (0.0f32, 1.0f32), (1.0f32, 1.0f32), (1.0f32, -1.0f32)] {
+            for v in [left + x, y, x, (1.0 - y) * 0.5] { v.push_to(mut data) }
+            index.push_to(mut data)
+        }
+    }
+    let vertices = d.create_buffer_init(label: "Vertex Buffer", contents: data, usage: bgpu_types.BufferUsages.VERTEX)
+    let indices = d.create_buffer_init(label: "Index Buffer", contents: bgpu.bytes_of([0u16, 1, 2, 2, 0, 3, 4, 5, 6, 6, 4, 7]), usage: bgpu_types.BufferUsages.INDEX)
+    // The index of each draw, 256 bytes apart.
+    let numbers = [0u32; 128]
+    numbers[64] = 1
+    let number_buffer = d.create_buffer_init(contents: bgpu.bytes_of(numbers), usage: bgpu_types.BufferUsages.UNIFORM)
+
+    let views: Vec<bgpu.TextureView> = []
+    for color in [[255u8, 0, 0, 255], [0u8, 255, 0, 255], [0u8, 0, 255, 255], [255u8, 255, 255, 255]] {
+        views.push(d.create_view(d.create_texture_with_data(bgpu_types.TextureDescriptor { size: .{}, format: .Rgba8UnormSrgb, usage: bgpu_types.TextureUsages.TEXTURE_BINDING }, color)))
+    }
+    let sampler = d.create_sampler()
+    let layout = d.create_bind_group_layout(label: "bind group layout", entries: [
+        .{ binding: 0, visibility: bgpu_types.ShaderStages.FRAGMENT, ty: colors_2d(true), count: .Some(2) },
+        .{ binding: 1, visibility: bgpu_types.ShaderStages.FRAGMENT, ty: colors_2d(true), count: .Some(2) },
+        .{ binding: 2, visibility: bgpu_types.ShaderStages.FRAGMENT, ty: .Sampler(.Filtering), count: .Some(2) },
+    ])
+    let index_layout = d.create_bind_group_layout(label: "uniform bind group layout", entries: [.{ binding: 0, visibility: bgpu_types.ShaderStages.FRAGMENT, ty: dynamic_uniform(4) }])
+    let samplers = [sampler, sampler]
+    let textures = d.create_bind_group(label: "bind group", layout: layout, entries: [
+        .{ binding: 0, resource: .TextureViewArray(views[0..2]) },
+        .{ binding: 1, resource: .TextureViewArray(views[2..4]) },
+        .{ binding: 2, resource: .SamplerArray(samplers) },
+    ])
+    let index = d.create_bind_group(label: "uniform bind group", layout: index_layout, entries: [.{ binding: 0, resource: .Buffer(.{ buffer: number_buffer, size: .Some(4) }) }])
+    let pipeline_layout = d.create_pipeline_layout(label: "main", bind_group_layouts: [.Some(layout), .Some(index_layout)])
+    let fragment_module = if is_uniform { module } else { d.create_shader_module(source: .Wgsl(NON_UNIFORM_SHADER)) }
+    let attributes = bgpu.vertex_attributes([(0, .Float32x2), (1, .Float32x2), (2, .Sint32)])
+    let pipeline = d.create_render_pipeline(
+        layout: .Some(pipeline_layout),
+        vertex: .{ module: module, entry_point: "vert_main", buffers: [.Some(.{ array_stride: 20, attributes: attributes })] },
+        fragment: .Some(.{ module: fragment_module, entry_point: if is_uniform { "uniform_main" } else { "non_uniform_main" }, targets: [.Some(.{ format: t.format })] }),
+    )
+    TextureArrays { pipeline, textures, index, vertices, indices, is_uniform }
+}
+
+fn TextureArrays.render(e: TextureArrays, view_: bgpu.TextureView, d: bgpu.Device) needs { Draw } {
+    let encoder = d.create_command_encoder("primary")
+    let pass = encoder.begin_render_pass(color_attachments: [.Some(.{ view: view_, ops: .{ load: .Clear(bgpu_types.Color.BLACK) } })])
+    pass.set_pipeline(e.pipeline)
+    pass.set_vertex_buffer(0, e.vertices)
+    pass.set_index_buffer(e.indices, .Uint16)
+    pass.set_bind_group(0, e.textures)
+    pass.set_bind_group(1, e.index, [0])
+    if e.is_uniform {
+        pass.draw_indexed(0..6)
+        pass.set_bind_group(1, e.index, [256])
+        pass.draw_indexed(6..12)
+    } else { pass.draw_indexed(0..12) }
+    pass.end(mut encoder)
+    let _ = d.submit([encoder.finish()])
+}
+
+priv const INDEXING_SHADER: str = "
+enable wgpu_binding_array;
+struct VertexInput {
+    @location(0) position: vec2<f32>,
+    @location(1) tex_coord: vec2<f32>,
+    @location(2) index: i32,
+}
+
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) tex_coord: vec2<f32>,
+    @location(1) @interpolate(flat) index: i32,
+}
+
+@vertex
+fn vert_main(vertex: VertexInput) -> VertexOutput {
+    var outval: VertexOutput;
+    outval.position = vec4<f32>(vertex.position.x, vertex.position.y, 0.0, 1.0);
+    outval.tex_coord = vertex.tex_coord;
+    outval.index = vertex.index;
+    return outval;
+}
+
+struct FragmentInput {
+    @location(0) tex_coord: vec2<f32>,
+    @location(1) @interpolate(flat) index: i32,
+}
+
+@group(0) @binding(0)
+var texture_array_top: binding_array<texture_2d<f32>>;
+@group(0) @binding(1)
+var texture_array_bottom: binding_array<texture_2d<f32>>;
+@group(0) @binding(2)
+var sampler_array: binding_array<sampler>;
+
+struct Uniforms {
+    index: u32,
+}
+
+@group(1) @binding(0)
+var<uniform> uniforms: Uniforms;
+
+@fragment
+fn uniform_main(fragment: FragmentInput) -> @location(0) vec4<f32> {
+    var outval: vec3<f32>;
+    if fragment.tex_coord.y <= 0.5 {
+        outval = textureSampleLevel(
+            texture_array_top[uniforms.index],
+            sampler_array[uniforms.index],
+            fragment.tex_coord,
+            0.0
+        ).rgb;
+    } else {
+        outval = textureSampleLevel(
+            texture_array_bottom[uniforms.index],
+            sampler_array[uniforms.index],
+            fragment.tex_coord,
+            0.0
+        ).rgb;
+    }
+
+    return vec4<f32>(outval.x, outval.y, outval.z, 1.0);
+}
+"
+
+priv const NON_UNIFORM_SHADER: str = "
+enable wgpu_binding_array;
+struct FragmentInput {
+    @location(0) tex_coord: vec2<f32>,
+    @location(1) @interpolate(flat) index: i32,
+}
+
+@group(0) @binding(0)
+var texture_array_top: binding_array<texture_2d<f32>>;
+@group(0) @binding(1)
+var texture_array_bottom: binding_array<texture_2d<f32>>;
+@group(0) @binding(2)
+var sampler_array: binding_array<sampler>;
+
+@fragment
+fn non_uniform_main(fragment: FragmentInput) -> @location(0) vec4<f32> {
+    var outval: vec3<f32>;
+    if fragment.tex_coord.y <= 0.5 {
+        outval = textureSampleLevel(
+            texture_array_top[fragment.index],
+            sampler_array[fragment.index],
+            fragment.tex_coord,
+            0.0
+        ).rgb;
+    } else {
+        outval = textureSampleLevel(
+            texture_array_bottom[fragment.index],
+            sampler_array[fragment.index],
+            fragment.tex_coord,
+            0.0
+        ).rgb;
+    }
+
+    return vec4<f32>(outval.x, outval.y, outval.z, 1.0);
+}
+"

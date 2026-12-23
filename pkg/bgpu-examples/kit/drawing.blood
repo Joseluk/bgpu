@@ -1,8 +1,8 @@
 /// The examples that draw a picture: what each needs, and how to draw it off screen or in a window.
 namespace bgpu_examples
 
-/// What it takes to draw.
-bundle Draw = { bgpu.Gpu, std.Log }
+/// What it takes to draw. Some examples read files.
+bundle Draw = { bgpu.Gpu, std.Log, std.sys.Fs, std.sys.Env }
 
 /// What an example draws on.
 @derive(Copy) struct Target { width: u32, height: u32, format: bgpu_types.TextureFormat }
@@ -24,32 +24,73 @@ struct Picture {
 
 enum Drawing {
     Boids(Boids),
+    Bunnymark(Bunnymark),
+    ConservativeRaster(ConservativeRaster),
     Cube(Cube),
+    MeshShader(MeshShader),
+    Mipmap(Mipmap),
     MsaaLine(MsaaLine),
+    MultipleRenderTargets(MultipleRenderTargets),
+    Shadow(Shadow),
+    Skybox(Skybox),
     SrgbBlend(SrgbBlend),
     StencilTriangles(StencilTriangles),
+    TextureArrays(TextureArrays),
+    Water(Water),
 }
 
 fn pictures() -> Vec<Picture> {
     let lines = bgpu_types.Features.POLYGON_MODE_LINE
     let any_samples = bgpu_types.Features.TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
+    let queries = bgpu_types.Features.TIMESTAMP_QUERY.union(bgpu_types.Features.TIMESTAMP_QUERY_INSIDE_PASSES).union(bgpu_types.Features.PIPELINE_STATISTICS_QUERY)
+    let (astc, etc2, bc) = (bgpu_types.Features.TEXTURE_COMPRESSION_ASTC, bgpu_types.Features.TEXTURE_COMPRESSION_ETC2, bgpu_types.Features.TEXTURE_COMPRESSION_BC)
+    let compressed = astc.union(etc2).union(bc)
+    let arrays = bgpu_types.Features.TEXTURE_BINDING_ARRAY
+    let non_uniform = bgpu_types.Features.SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING
+    let array_limits = bgpu_types.Limits.downlevel_defaults()
+    array_limits.max_binding_array_elements_per_shader_stage = 6
+    array_limits.max_binding_array_sampler_elements_per_shader_stage = 2
     [
         Picture { name: "boids", limits: bgpu_types.Limits.downlevel_defaults() },
+        Picture { name: "bunnymark" },
+        Picture { name: "conservative-raster", required_features: bgpu_types.Features.CONSERVATIVE_RASTERIZATION, optional_features: lines },
         Picture { name: "cube", optional_features: lines },
         Picture { name: "cube-lines", optional_features: lines, test_features: lines },
+        Picture { name: "mesh_shader", required_features: bgpu_types.Features.EXPERIMENTAL_MESH_SHADER, limits: bgpu_types.Limits.defaults().using_recommended_minimum_mesh_shader_values() },
+        Picture { name: "mipmap", optional_features: queries },
+        Picture { name: "mipmap-query", optional_features: queries, test_features: queries },
         Picture { name: "msaa-line", optional_features: any_samples, test_features: any_samples },
+        Picture { name: "multiple_render_targets" },
+        Picture { name: "shadow", optional_features: bgpu_types.Features.DEPTH_CLIP_CONTROL },
+        Picture { name: "skybox", optional_features: compressed },
+        Picture { name: "skybox-bc7", optional_features: bc, test_features: bc },
+        Picture { name: "skybox-etc2", optional_features: etc2, test_features: etc2 },
+        Picture { name: "skybox-astc", optional_features: astc, test_features: astc },
         Picture { name: "srgb-blend-srg", width: 192, height: 192 },
         Picture { name: "srgb-blend-linear", width: 192, height: 192, is_srgb: false },
         Picture { name: "stencil-triangles" },
+        Picture { name: "texture-arrays", required_features: arrays, optional_features: non_uniform, limits: array_limits.clone() },
+        Picture { name: "texture-arrays-uniform", required_features: arrays, limits: array_limits.clone() },
+        Picture { name: "texture-arrays-non-uniform", required_features: arrays, optional_features: non_uniform, test_features: non_uniform, limits: array_limits },
+        Picture { name: "water" },
     ]
 }
 
-fn Drawing.new(name: str, t: Target, a: bgpu.Adapter, d: bgpu.Device) -> Drawing needs { Draw } {
+fn Drawing.new(name: str, t: Target, a: bgpu.Adapter, d: bgpu.Device) -> Drawing needs { Draw } fails { bgpu.Error } {
     match name {
         "boids" => .Boids(Boids.new(t, d)),
+        "bunnymark" => .Bunnymark(Bunnymark.new(t, d)?),
+        "conservative-raster" => .ConservativeRaster(ConservativeRaster.new(t, d)),
         "cube" | "cube-lines" => .Cube(Cube.new(t, d)),
+        "mesh_shader" => .MeshShader(MeshShader.new(t, d)),
+        "mipmap" | "mipmap-query" => .Mipmap(Mipmap.new(t, d)),
         "msaa-line" => .MsaaLine(MsaaLine.new(t, a, d)),
+        "multiple_render_targets" => .MultipleRenderTargets(MultipleRenderTargets.new(t, d)),
+        "shadow" => .Shadow(Shadow.new(t, a, d)),
+        "skybox" | "skybox-bc7" | "skybox-etc2" | "skybox-astc" => .Skybox(Skybox.new(t, d)?),
         "srgb-blend-srg" | "srgb-blend-linear" => .SrgbBlend(SrgbBlend.new(t, d)),
+        "texture-arrays" | "texture-arrays-uniform" | "texture-arrays-non-uniform" => .TextureArrays(TextureArrays.new(t, d, name == "texture-arrays-uniform")),
+        "water" => .Water(Water.new(t, d)),
         _ => .StencilTriangles(StencilTriangles.new(t, d)),
     }
 }
@@ -60,13 +101,41 @@ fn Drawing.render(mut x: Drawing, view_: bgpu.TextureView, d: bgpu.Device) needs
             e.render(view_, d)
             .Boids(move e)
         }
+        .Bunnymark(e) => {
+            e.render(view_, d)
+            .Bunnymark(move e)
+        }
+        .ConservativeRaster(e) => {
+            e.render(view_, d)
+            .ConservativeRaster(move e)
+        }
         .Cube(e) => {
             e.render(view_, d)
             .Cube(move e)
         }
+        .MeshShader(e) => {
+            e.render(view_, d)
+            .MeshShader(move e)
+        }
+        .Mipmap(e) => {
+            e.render(view_, d)
+            .Mipmap(move e)
+        }
         .MsaaLine(e) => {
             e.render(view_, d)
             .MsaaLine(move e)
+        }
+        .MultipleRenderTargets(e) => {
+            e.render(view_, d)
+            .MultipleRenderTargets(move e)
+        }
+        .Shadow(e) => {
+            e.render(view_, d)
+            .Shadow(move e)
+        }
+        .Skybox(e) => {
+            e.render(view_, d)
+            .Skybox(move e)
         }
         .SrgbBlend(e) => {
             e.render(view_, d)
@@ -76,22 +145,58 @@ fn Drawing.render(mut x: Drawing, view_: bgpu.TextureView, d: bgpu.Device) needs
             e.render(view_, d)
             .StencilTriangles(move e)
         }
+        .TextureArrays(e) => {
+            e.render(view_, d)
+            .TextureArrays(move e)
+        }
+        .Water(e) => {
+            e.render(view_, d)
+            .Water(move e)
+        }
     }
 }
 
 fn Drawing.resize(mut x: Drawing, t: Target, d: bgpu.Device) needs { Draw } {
     x = match move x {
+        .Bunnymark(e) => {
+            e.resize(t, d)
+            .Bunnymark(move e)
+        }
+        .ConservativeRaster(e) => {
+            e.resize(t, d)
+            .ConservativeRaster(move e)
+        }
         .Cube(e) => {
             e.resize(t, d)
             .Cube(move e)
+        }
+        .Mipmap(e) => {
+            e.resize(t, d)
+            .Mipmap(move e)
         }
         .MsaaLine(e) => {
             e.resize(t, d)
             .MsaaLine(move e)
         }
+        .MultipleRenderTargets(e) => {
+            e.resize(t, d)
+            .MultipleRenderTargets(move e)
+        }
+        .Shadow(e) => {
+            e.resize(t, d)
+            .Shadow(move e)
+        }
+        .Skybox(e) => {
+            e.resize(t, d)
+            .Skybox(move e)
+        }
         .StencilTriangles(e) => {
             e.resize(t, d)
             .StencilTriangles(move e)
+        }
+        .Water(e) => {
+            e.resize(t, d)
+            .Water(move e)
         }
         other => move other,
     }
@@ -100,9 +205,24 @@ fn Drawing.resize(mut x: Drawing, t: Target, d: bgpu.Device) needs { Draw } {
 /// Tells of a key that was pressed.
 fn Drawing.press(mut x: Drawing, key: bgpu_window.Key) {
     x = match move x {
+        .Bunnymark(e) => {
+            e.press(key)
+            .Bunnymark(move e)
+        }
         .MsaaLine(e) => {
             e.press(key)
             .MsaaLine(move e)
+        }
+        other => move other,
+    }
+}
+
+/// Tells where the mouse is.
+fn Drawing.point(mut x: Drawing, at_x: f32, at_y: f32) {
+    x = match move x {
+        .Skybox(e) => {
+            e.point(at_x, at_y)
+            .Skybox(move e)
         }
         other => move other,
     }

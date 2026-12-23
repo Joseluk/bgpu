@@ -25,7 +25,7 @@ priv fn failed(message: str) -> u8 needs { std.sys.Stdio } {
 }
 
 /// Whether there was something to run and the adapter could.
-priv fn run(name: str, path: Option<str>) -> bool needs { Draw, bgpu_window.System, std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { bgpu.Error, bgpu_window.Error, std.sys.IoError } {
+priv fn run(name: str, path: Option<str>) -> bool needs { Draw, bgpu_window.System, std.sys.Stdio } fails { bgpu.Error, bgpu_window.Error, std.sys.IoError } {
     if name == "hello-window" {
         hello_window()?
         return true

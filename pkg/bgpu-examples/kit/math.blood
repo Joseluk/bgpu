@@ -7,6 +7,7 @@ const AXIS_Z: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 1.0 }
 const ORIGIN: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
 
 fn vec3(x: f32, y: f32, z: f32) -> Vec3 { Vec3 { x, y, z } }
+fn Vec3.add(a: Vec3, b: Vec3) -> Vec3 { vec3(a.x + b.x, a.y + b.y, a.z + b.z) }
 fn Vec3.sub(a: Vec3, b: Vec3) -> Vec3 { vec3(a.x - b.x, a.y - b.y, a.z - b.z) }
 fn Vec3.dot(a: Vec3, b: Vec3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
 fn Vec3.cross(a: Vec3, b: Vec3) -> Vec3 { vec3(a.y * b.z - b.y * a.z, a.z * b.x - b.z * a.x, a.x * b.y - b.x * a.y) }
@@ -41,6 +42,44 @@ fn look_at(eye: Vec3, center: Vec3, up: Vec3) -> Mat4 {
     let u = s.cross(f)
     Mat4 { cols: [[s.x, u.x, -f.x, 0.0], [s.y, u.y, -f.y, 0.0], [s.z, u.z, -f.z, 0.0], [-eye.dot(s), -eye.dot(u), eye.dot(f), 1.0]] }
 }
+
+/// For a depth between 0 and 1, looking towards -z.
+fn orthographic(left: f32, right: f32, bottom: f32, top: f32, near: f32, far: f32) -> Mat4 {
+    let (w, h, d) = (1.0 / (right - left), 1.0 / (top - bottom), 1.0 / (far - near))
+    Mat4 { cols: [[w + w, 0.0, 0.0, 0.0], [0.0, h + h, 0.0, 0.0], [0.0, 0.0, -d, 0.0], [-(left + right) * w, -(top + bottom) * h, -near * d, 1.0]] }
+}
+
+/// The inverse of what [[perspective]] gives.
+fn Mat4.inverse_perspective(m: Mat4) -> Mat4 {
+    let (a, b, c, d) = (m.cols[0][0], m.cols[1][1], m.cols[2][2], m.cols[3][2])
+    let k = 1.0 / (a * (b * d))
+    Mat4 { cols: [[b * d * k, 0.0, 0.0, 0.0], [0.0, a * d * k, 0.0, 0.0], [0.0, 0.0, 0.0, a * b * k], [0.0, 0.0, -(a * (b * d)) * k, a * (b * c) * k]] }
+}
+
+fn scaling(k: Vec3) -> Mat4 { Mat4 { cols: [[k.x, 0.0, 0.0, 0.0], [0.0, k.y, 0.0, 0.0], [0.0, 0.0, k.z, 0.0], [0.0, 0.0, 0.0, 1.0]] } }
+
+fn rotation_x(angle: f32) -> Mat4 {
+    let (s, c) = angle.sin_cos()
+    Mat4 { cols: [[1.0, 0.0, 0.0, 0.0], [0.0, c, s, 0.0], [0.0, -s, c, 0.0], [0.0, 0.0, 0.0, 1.0]] }
+}
+
+/// Scales, then turns around `axis`, then moves.
+fn placing(scale: f32, axis: Vec3, angle: f32, at: Vec3) -> Mat4 {
+    let (sine, cosine) = (angle * 0.5).to_f64().sin_cos()
+    let (s, w) = (sine.to_f32(), cosine.to_f32())
+    let v = axis.scale(s)
+    let (x2, y2, z2) = (v.x + v.x, v.y + v.y, v.z + v.z)
+    let (xx, xy, xz) = (v.x * x2, v.x * y2, v.x * z2)
+    let (yy, yz, zz) = (v.y * y2, v.y * z2, v.z * z2)
+    let (wx, wy, wz) = (w * x2, w * y2, w * z2)
+    Mat4 { cols: [
+        [(1.0 - (yy + zz)) * scale, (xy + wz) * scale, (xz - wy) * scale, 0.0],
+        [(xy - wz) * scale, (1.0 - (xx + zz)) * scale, (yz + wx) * scale, 0.0],
+        [(xz + wy) * scale, (yz - wx) * scale, (1.0 - (xx + yy)) * scale, 0.0],
+        [at.x, at.y, at.z, 1.0],
+    ] }
+}
+const IDENTITY: Mat4 = Mat4 { cols: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]] }
 
 const PI: f32 = 3.14159265358979
 

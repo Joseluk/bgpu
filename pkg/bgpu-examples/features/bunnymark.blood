@@ -1,0 +1,166 @@
+/// Pictures that fall and bounce, each with a dynamic offset of its own. The space key makes more.
+namespace bgpu_examples
+
+priv const MAX_BUNNIES: u64 = 1 << 20
+priv const BUNNY_SIZE: f32 = 0.15 * 256.0
+priv const GRAVITY: f32 = -9.8 * 100.0
+priv const MAX_VELOCITY: f32 = 750.0
+
+@derive(Copy) priv struct Bunny { x: f32, y: f32, vx: f32, vy: f32, color: u32 }
+impl bgpu.Plain for Bunny {
+    /// 256 bytes, which every adapter takes as the alignment of an offset.
+    fn push_to(b: Bunny, mut out: Vec<u8>) {
+        for x in [b.x, b.y, b.vx, b.vy] { x.push_to(mut out) }
+        b.color.push_to(mut out)
+        for _ in 0..59 { 0u32.push_to(mut out) }
+    }
+}
+
+struct Bunnymark {
+    target: Target
+    view: bgpu.TextureView
+    sampler: bgpu.Sampler
+    global_layout: bgpu.BindGroupLayout
+    global_group: bgpu.BindGroup
+    local_group: bgpu.BindGroup
+    local_buffer: bgpu.Buffer
+    pipeline: bgpu.RenderPipeline
+    bunnies: Vec<Bunny> = []
+    random: Random = Random { seed: 42 }
+}
+
+fn Bunnymark.new(t: Target, d: bgpu.Device) -> Bunnymark needs { Draw } fails { bgpu.Error } {
+    let logo = read_png(wgpu_file("logo.png")?)?
+    let global_layout = d.create_bind_group_layout(entries: [
+        .{ binding: 0, visibility: bgpu_types.ShaderStages.VERTEX, ty: uniform(80) },
+        .{ binding: 1, visibility: bgpu_types.ShaderStages.FRAGMENT, ty: colors_2d(true) },
+        .{ binding: 2, visibility: bgpu_types.ShaderStages.FRAGMENT, ty: .Sampler(.Filtering) },
+    ])
+    let local_layout = d.create_bind_group_layout(entries: [.{ binding: 0, visibility: bgpu_types.ShaderStages.VERTEX, ty: dynamic_uniform(256) }])
+    let layout = d.create_pipeline_layout(bind_group_layouts: [.Some(global_layout), .Some(local_layout)])
+    let module = d.create_shader_module(source: .Wgsl(BUNNYMARK_SHADER))
+    let pipeline = d.create_render_pipeline(
+        layout: .Some(layout),
+        vertex: .{ module: module, entry_point: "vs_main" },
+        fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: t.format, blend: .Some(bgpu_types.BlendState.ALPHA_BLENDING) })] }),
+        primitive: .{ topology: .TriangleStrip, strip_index_format: .Some(.Uint16) },
+    )
+    let size = bgpu_types.Extent3d { width: logo.width, height: logo.height, depth_or_array_layers: 1 }
+    let texture = d.create_texture(size: size, format: .Rgba8UnormSrgb, usage: bgpu_types.TextureUsages.COPY_DST | bgpu_types.TextureUsages.TEXTURE_BINDING)
+    d.write_texture(.{ texture: texture }, logo.pixels, .{ bytes_per_row: .Some(logo.width * 4) }, size)
+    let view_ = d.create_view(texture)
+    let sampler = d.create_sampler(mag_filter: .Linear)
+    let local_buffer = d.create_buffer(label: "local", size: MAX_BUNNIES * d.limits().min_uniform_buffer_offset_alignment.to_u64(), usage: bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.UNIFORM)
+    let local_group = d.create_bind_group(layout: local_layout, entries: [.{ binding: 0, resource: .Buffer(.{ buffer: local_buffer, size: .Some(256) }) }])
+    let out = Bunnymark { target: t, view: view_, sampler, global_layout, global_group: bunny_globals(d, t, global_layout, view_, sampler), local_group, local_buffer, pipeline }
+    out.spawn()
+    out
+}
+
+priv fn bunny_globals(d: bgpu.Device, t: Target, layout: bgpu.BindGroupLayout, view_: bgpu.TextureView, sampler: bgpu.Sampler) -> bgpu.BindGroup needs { Draw } {
+    let data = bgpu.bytes_of([orthographic(0.0, t.width.to_f32(), 0.0, t.height.to_f32(), -1.0, 1.0)])
+    for x in [BUNNY_SIZE, BUNNY_SIZE, 0.0, 0.0] { x.push_to(mut data) }
+    let globals = d.create_buffer_init(label: "global", contents: data, usage: bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.UNIFORM)
+    let group = d.create_bind_group(layout: layout, entries: [
+        .{ binding: 0, resource: globals.as_entire_binding() },
+        .{ binding: 1, resource: .TextureView(view_) },
+        .{ binding: 2, resource: .Sampler(sampler) },
+    ])
+    d.drop(globals)
+    group
+}
+
+priv fn Bunnymark.spawn(mut e: Bunnymark) {
+    let color = (e.random.next() & 0xffff_ffff).to_u32()
+    for _ in 0..64 {
+        let speed = e.random.next_f32() * MAX_VELOCITY - MAX_VELOCITY * 0.5
+        e.bunnies.push(Bunny { x: 0.0, y: 0.5 * e.target.height.to_f32(), vx: speed, vy: 0.0, color })
+    }
+}
+
+fn Bunnymark.press(mut e: Bunnymark, key: bgpu_window.Key) { if key is .Space { e.spawn() } }
+
+fn Bunnymark.resize(mut e: Bunnymark, t: Target, d: bgpu.Device) needs { Draw } {
+    e.target = t
+    d.drop(e.global_group)
+    e.global_group = bunny_globals(d, t, e.global_layout, e.view, e.sampler)
+}
+
+priv fn Bunny.step(mut b: Bunny, delta: f32, width: f32, height: f32) {
+    b.x += b.vx * delta
+    b.y += b.vy * delta
+    b.vy += GRAVITY * delta
+    if b.vx > 0.0 && b.x + 0.5 * BUNNY_SIZE > width || b.vx < 0.0 && b.x - 0.5 * BUNNY_SIZE < 0.0 { b.vx *= -1.0 }
+    if b.vy < 0.0 && b.y < 0.5 * BUNNY_SIZE { b.vy *= -1.0 }
+    if b.vy > 0.0 && b.y + 0.5 * BUNNY_SIZE > height { b.vy *= -1.0 }
+}
+
+fn Bunnymark.render(mut e: Bunnymark, view_: bgpu.TextureView, d: bgpu.Device) needs { Draw } {
+    let (width, height) = (e.target.width.to_f32(), e.target.height.to_f32())
+    for b in mut e.bunnies { b.step(0.01, width, height) }
+    d.write_buffer(e.local_buffer, 0, bgpu.bytes_of(e.bunnies))
+    let encoder = d.create_command_encoder()
+    let pass = encoder.begin_render_pass(color_attachments: [.Some(.{ view: view_, ops: .{ load: DARK_BLUE } })])
+    pass.set_pipeline(e.pipeline)
+    pass.set_bind_group(0, e.global_group)
+    let alignment = d.limits().min_uniform_buffer_offset_alignment
+    for i in 0..e.bunnies.len() {
+        pass.set_bind_group(1, e.local_group, [i.to_u32() * alignment])
+        pass.draw(0..4)
+    }
+    pass.end(mut encoder)
+    let _ = d.submit([encoder.finish()])
+}
+
+priv const BUNNYMARK_SHADER: str = "
+struct Globals {
+    mvp: mat4x4<f32>,
+    size: vec2<f32>,
+    _pad0: u32,
+    _pad1: u32,
+};
+
+struct Locals {
+    position: vec2<f32>,
+    velocity: vec2<f32>,
+    color: u32,
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
+};
+
+@group(0)
+@binding(0)
+var<uniform> globals: Globals;
+
+@group(1)
+@binding(0)
+var<uniform> locals: Locals;
+
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) tex_coords: vec2<f32>,
+    @location(1) color: vec4<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) vi: u32) -> VertexOutput {
+    let tc = vec2<f32>(f32(vi & 1u), 0.5 * f32(vi & 2u));
+    let offset = vec2<f32>(tc.x * globals.size.x, tc.y * globals.size.y);
+    let pos = globals.mvp * vec4<f32>(locals.position + offset, 0.0, 1.0);
+    let color = vec4<f32>((vec4<u32>(locals.color) >> vec4<u32>(0u, 8u, 16u, 24u)) & vec4<u32>(255u)) / 255.0;
+    return VertexOutput(pos, tc, color);
+}
+
+@group(0)
+@binding(1)
+var tex: texture_2d<f32>;
+@group(0)
+@binding(2)
+var sam: sampler;
+
+@fragment
+fn fs_main(vertex: VertexOutput) -> @location(0) vec4<f32> {
+    return vertex.color * textureSampleLevel(tex, sam, vertex.tex_coords, 0.0);
+}
+"

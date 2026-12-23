@@ -1,0 +1,173 @@
+/// The hills and the sea of the water example: noise, and meshes of hexagons.
+namespace bgpu_examples
+
+/// Smooth noise in two dimensions, the same as OpenSimplex of the crate noise with its default seed.
+priv struct Noise { table: [u8; 256] }
+
+@overflow(wrap)
+priv fn Noise.new() -> Noise {
+    let table: [u8; 256] = [0; 256]
+    for i in 0..256 { table[i] = i.to_u8() }
+    // A shuffle with xorshift.
+    let s: [u32; 4] = [1, 0, 0, 0]
+    for k in 0u32..255 {
+        let i = 255 - k
+        let range = i + 1
+        let zone = (range << range.leading_zeros()) - 1
+        loop {
+            let t = s[0] ^ s[0] << 11
+            s = [s[1], s[2], s[3], s[3] ^ s[3] >> 19 ^ (t ^ t >> 8)]
+            let wide = s[3].to_u64() * range.to_u64()
+            if (wide & 0xffff_ffff).to_u32() <= zone {
+                let other = wide >> 32
+                let was = table[i.to_u64()]
+                table[i.to_u64()] = table[other]
+                table[other] = was
+                break
+            }
+        }
+    }
+    Noise { table }
+}
+
+priv const STRETCH: f64 = -0.211324865405187
+priv const SQUISH: f64 = 0.366025403784439
+
+priv fn Noise.at(n: Noise, x: f64, y: f64) -> f64 {
+    let stretch = (x + y) * STRETCH
+    let (sx, sy) = (x + stretch, y + stretch)
+    let (fx, fy) = (sx.floor(), sy.floor())
+    let squish = (fx + fy) * SQUISH
+    let (px, py) = (x - (fx + squish), y - (fy + squish))
+    let out: f64 = 0.0
+    let last: f64 = if sx - fx + (sy - fy) > 1.0 { 1.0 } else { 0.0 }
+    for (ox, oy) in [(1.0f64, 0.0f64), (0.0f64, 1.0f64), (last, last)] {
+        let a = ((fx + ox).to_i64() & 255).to_u64()
+        let b = ((fy + oy).to_i64() & 255).to_u8()
+        let k = n.table[(n.table[a] ^ b).to_u64()] % 8
+        let away = SQUISH * (ox + oy)
+        let (dx, dy) = (px - away - ox, py - away - oy)
+        let t = 2.0 - (dx * dx + dy * dy)
+        if t > 0.0 {
+            let g = NOISE_GRADIENTS[k.to_u64()]
+            out += t * t * (t * t) * (dx * g[0] + dy * g[1])
+        }
+    }
+    out * (1.0 / 14.0)
+}
+priv const DIAGONAL: f64 = 0.7071067811865476
+priv const NOISE_GRADIENTS: [[f64; 2]; 8] = [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0], [DIAGONAL, DIAGONAL], [-DIAGONAL, DIAGONAL], [DIAGONAL, -DIAGONAL], [-DIAGONAL, -DIAGONAL]]
+
+/// The size of the hexagon, and what turns the axes of its mesh into x and z.
+const WATER_SIZE: f32 = 29.0
+priv const SQRT_3: f32 = 1.7320508
+priv const HALF_ROOT: f32 = 0.70710678118
+
+/// How many points there are from the middle to an edge.
+priv fn mesh_half() -> i64 { (((4.0 * WATER_SIZE / SQRT_3 + 1.0).floor() / 2.0).floor() * 2.0 + 1.0).to_i64() / 2 }
+
+priv fn mesh_point(i: i64, j: i64) -> Option<(f32, f32)> {
+    let (a, b) = (i.to_f32(), j.to_f32())
+    let x = HALF_ROOT * (a * HALF_ROOT - b * HALF_ROOT)
+    let z = SQRT_3 * HALF_ROOT * (a * HALF_ROOT + b * HALF_ROOT)
+    if (x.to_f64() * x.to_f64() + z.to_f64() * z.to_f64()).sqrt() < WATER_SIZE.to_f64() { .Some((x, z)) } else { .None }
+}
+
+/// Which points a mesh has, by rows. Each has a number, which is its place among them all.
+priv struct Mesh { half: i64, points: Vec<Option<(f32, f32)>> = [] }
+priv fn Mesh.new() -> Mesh {
+    let half = mesh_half()
+    let points: Vec<Option<(f32, f32)>> = []
+    for i in -half..=half { for j in -half..=half { points.push(mesh_point(i, j)) } }
+    Mesh { half, points }
+}
+priv fn Mesh.at(m: Mesh, i: i64, j: i64) -> Option<u64> {
+    if i < -m.half || i > m.half || j < -m.half || j > m.half { return .None }
+    let n = ((i + m.half) * (2 * m.half + 1) + j + m.half).to_u64()
+    if m.points[n] is .None { .None } else { .Some(n) }
+}
+/// Those around a point, each with the next, where there are both.
+priv fn Mesh.around(m: Mesh, i: i64, j: i64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let ring = [m.at(i, j - 1), m.at(i + 1, j - 1), m.at(i + 1, j), m.at(i, j + 1), m.at(i - 1, j + 1), m.at(i - 1, j)]
+    for k in 0..6 {
+        if ring[k] is .Some(a) && ring[(k + 1) % 6] is .Some(b) { out.push((a, b)) }
+    }
+    out
+}
+
+@derive(Copy) priv struct Ground { at: Vec3, color: [u8; 4] }
+
+priv fn ground(noise: Noise, mut random: Random, x: f32, z: f32) -> Ground {
+    let y = (noise.at(x.to_f64() / 5.0, z.to_f64() / 5.0) + 0.1).to_f32() * 22.0
+    let shade = random.next_f32() * 0.2 + 0.9
+    // Wet sand, sand, grass and snow.
+    let c: [u8; 4] = if y <= 0.0 { [235, 175, 71, 255] } else if y <= 0.8 { [217, 191, 76, 255] } else if y <= 10.0 { [122, 170, 19, 255] } else { [175, 224, 237, 255] }
+    for i in 0..3 { c[i] = to_byte(c[i].to_f32() * shade) }
+    Ground { at: vec3(x, y, z), color: c }
+}
+
+/// The triangles of the ground: a position, a normal and a color for each corner, 28 bytes.
+fn terrain_vertices() -> Vec<u8> {
+    let noise = Noise.new()
+    let random = Random { seed: 42 }
+    let m = Mesh.new()
+    let grounds: Vec<Ground> = []
+    for p in m.points { grounds.push(if p is .Some((x, z)) { ground(noise, mut random, x, z) } else { Ground { at: ORIGIN, color: [0; 4] } }) }
+    let out: Vec<u8> = []
+    for i in -m.half..=m.half {
+        for j in -m.half..=m.half {
+            let .Some(n) = m.at(i, j) else { continue }
+            let p = grounds[n]
+            for (na, nb) in m.around(i, j) {
+                let (a, b) = (grounds[na], grounds[nb])
+                // The part of the triangle that is nearest to the point has its color.
+                let middle = a.at.add(b.at).add(p.at).divide(3.0)
+                let (half_a, half_b) = (a.at.add(p.at).divide(2.0), b.at.add(p.at).divide(2.0))
+                // Both halves of that part are on the same plane.
+                let normal = middle.sub(half_a).normalize().cross(p.at.sub(half_a).normalize()).normalize()
+                push_ground(mut out, [half_a, middle, p.at], normal, p.color)
+                push_ground(mut out, [middle, half_b, p.at], normal, p.color)
+            }
+        }
+    }
+    out
+}
+
+priv fn Vec3.divide(a: Vec3, k: f32) -> Vec3 { vec3(a.x / k, a.y / k, a.z / k) }
+
+priv fn push_ground(mut out: Vec<u8>, corners: [Vec3; 3], n: Vec3, color: [u8; 4]) {
+    for p in corners {
+        for x in [p.x, p.y, p.z, n.x, n.y, n.z] { x.push_to(mut out) }
+        for x in color { out.push(x) }
+    }
+}
+
+/// The triangles of the sea: a position for each corner, and how far the other two are, 8 bytes.
+fn water_vertices() -> Vec<u8> {
+    let m = Mesh.new()
+    let places: Vec<[i16; 2]> = []
+    for p in m.points {
+        places.push(if p is .Some((x, z)) { [(x * 2.0).round().to_i16(), (z / (SQRT_3 * HALF_ROOT) * 1.41421356237).round().to_i16()] } else { [0; 2] })
+    }
+    let out: Vec<u8> = []
+    for i in -m.half..=m.half {
+        for j in -m.half..=m.half {
+            if (i - j) % 3 != 0 { continue }
+            let .Some(n) = m.at(i, j) else { continue }
+            let p = places[n]
+            for (na, nb) in m.around(i, j) {
+                let (a, b) = (places[na], places[nb])
+                push_wave(mut out, a, b, p)
+                push_wave(mut out, b, p, a)
+                push_wave(mut out, p, a, b)
+            }
+        }
+    }
+    out
+}
+
+priv fn push_wave(mut out: Vec<u8>, a: [i16; 2], b: [i16; 2], c: [i16; 2]) {
+    for x in a { x.push_to(mut out) }
+    for x in [b[0] - a[0], b[1] - a[1], c[0] - a[0], c[1] - a[1]] { x.to_i8().push_to(mut out) }
+}

@@ -2,7 +2,7 @@
 namespace bgpu_examples
 
 /// Draws one frame on a texture, and gives its pixels: 4 bytes each, by rows. `.None` if the adapter lacks something.
-fn draw_off_screen(p: Picture) -> Option<Vec<u8>> needs { Draw, std.sys.Env } fails { bgpu.Error } {
+fn draw_off_screen(p: Picture) -> Option<Vec<u8>> needs { Draw } fails { bgpu.Error } {
     let instance = bgpu.Instance.from_env()
     defer instance.close()
     let adapter = instance.request_adapter_from_env()?
@@ -15,7 +15,7 @@ fn draw_off_screen(p: Picture) -> Option<Vec<u8>> needs { Draw, std.sys.Env } fa
     let format: bgpu_types.TextureFormat = if p.is_srgb { .Rgba8UnormSrgb } else { .Rgba8Unorm }
     let size = bgpu_types.Extent3d { width: p.width, height: p.height, depth_or_array_layers: 1 }
     let target = device.create_texture(label: "destination", size: size, format: format, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.COPY_SRC)
-    let example = Drawing.new(p.name, Target { width: p.width, height: p.height, format }, adapter, device)
+    let example = Drawing.new(p.name, Target { width: p.width, height: p.height, format }, adapter, device)?
     example.render(device.create_view(target), device)
 
     // The width is a multiple of 64, so each row is one of 256 bytes.
@@ -27,7 +27,7 @@ fn draw_off_screen(p: Picture) -> Option<Vec<u8>> needs { Draw, std.sys.Env } fa
 }
 
 /// Draws in a window until it is closed or Escape is pressed.
-fn draw_in_window(p: Picture) needs { Draw, bgpu_window.System, std.sys.Env } fails { bgpu.Error, bgpu_window.Error } {
+fn draw_in_window(p: Picture) needs { Draw, bgpu_window.System } fails { bgpu.Error, bgpu_window.Error } {
     let window = bgpu_window.Window.open(title: p.name, width: p.width, height: p.height)?
     defer window.close()
     let instance = bgpu.Instance.from_env()
@@ -45,7 +45,7 @@ fn draw_in_window(p: Picture) needs { Draw, bgpu_window.System, std.sys.Env } fa
     let format = if p.is_srgb { config.format.add_srgb_suffix() } else { config.format.remove_srgb_suffix() }
     config.view_formats = [format]
     surface.configure(device, config)
-    let example = Drawing.new(p.name, Target { width: config.width, height: config.height, format }, adapter, device)
+    let example = Drawing.new(p.name, Target { width: config.width, height: config.height, format }, adapter, device)?
     while window.is_open() {
         while window.next_event() is .Some(e) {
             match e {
@@ -59,6 +59,7 @@ fn draw_in_window(p: Picture) needs { Draw, bgpu_window.System, std.sys.Env } fa
                     if pressed && key is .Escape { return }
                     if pressed { example.press(key) }
                 }
+                .MouseMoved { x, y } => example.point(x, y),
                 _ => (),
             }
         }

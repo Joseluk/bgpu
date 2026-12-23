@@ -1,0 +1,69 @@
+/// The files of wgpu's examples: pictures in PNG and KTX2. They are read from a checkout of wgpu.
+namespace bgpu_examples
+
+/// Reads a file of the checkout of wgpu that `WGPU_CHECKOUT` says.
+fn wgpu_file(path: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Env } fails { bgpu.Error } {
+    let .Some(root) = std.sys.Env.var("WGPU_CHECKOUT") else {
+        fail bgpu.Error { kind: .Unavailable, message: "this example reads $path from a checkout of wgpu: say where it is with WGPU_CHECKOUT" }
+    }
+    try { std.sys.Fs.read("$root/$path")? } catch { std.sys.IoError { .. } => fail bgpu.Error { kind: .Unavailable, message: "$root/$path cannot be read" } }
+}
+
+struct Image { width: u32, height: u32, pixels: Vec<u8> }
+
+priv fn u32_be(b: [u8], at: u64) -> u32 { b[at].to_u32() << 24 | b[at + 1].to_u32() << 16 | b[at + 2].to_u32() << 8 | b[at + 3].to_u32() }
+
+/// Reads a PNG file of 8 bits with alpha and without interlacing.
+fn read_png(file: [u8]) -> Image fails { bgpu.Error } {
+    let bad = bgpu.Error { kind: .Unavailable, message: "not a PNG file of the kind that the examples have" }
+    if file.len() < 33 || file[24] != 8 || file[25] != 6 || file[28] != 0 { fail bad }
+    let (width, height) = (u32_be(file, 16), u32_be(file, 20))
+    let packed: Vec<u8> = []
+    let at: u64 = 8
+    while at + 12 <= file.len() {
+        let length = u32_be(file, at).to_u64()
+        if at + 12 + length > file.len() { fail bad }
+        // "IDAT"
+        if u32_be(file, at + 4) == 0x49444154 { for b in file[at + 8..at + 8 + length] { packed.push(b) } }
+        at += 12 + length
+    }
+    let rows = std.compress.deflate.InflateScratch.new()
+    let raw: Vec<u8> = []
+    let _ = try { std.compress.deflate.inflate_zlib_consumed_with_scratch_into(packed, std.compress.deflate.Options {}, mut rows, mut raw)? } catch { _ => fail bad }
+    let stride = width.to_u64() * 4
+    if raw.len() != (stride + 1) * height.to_u64() { fail bad }
+    let pixels: Vec<u8> = Vec.with_capacity(stride * height.to_u64())
+    for y in 0..height.to_u64() {
+        let filter = raw[y * (stride + 1)]
+        for x in 0..stride {
+            let left: i32 = if x >= 4 { pixels[y * stride + x - 4].to_i32() } else { 0 }
+            let up: i32 = if y > 0 { pixels[(y - 1) * stride + x].to_i32() } else { 0 }
+            let corner: i32 = if x >= 4 && y > 0 { pixels[(y - 1) * stride + x - 4].to_i32() } else { 0 }
+            let guess = match filter { 0 => 0, 1 => left, 2 => up, 3 => (left + up) / 2, _ => paeth(left, up, corner) }
+            pixels.push(((raw[y * (stride + 1) + 1 + x].to_i32() + guess) & 255).to_u8())
+        }
+    }
+    Image { width, height, pixels }
+}
+
+priv fn paeth(a: i32, b: i32, c: i32) -> i32 {
+    let p = a + b - c
+    let (pa, pb, pc) = ((p - a).abs(), (p - b).abs(), (p - c).abs())
+    if pa <= pb && pa <= pc { a } else if pb <= pc { b } else { c }
+}
+
+/// The data of all levels of a KTX2 file that is not compressed further, the largest first, and how many there are.
+fn read_ktx2(file: [u8]) -> (Vec<u8>, u32) fails { bgpu.Error } {
+    let bad = bgpu.Error { kind: .Unavailable, message: "not a KTX2 file of the kind that the examples have" }
+    if file.len() < 80 { fail bad }
+    let count = bgpu.to_u32s(file[40..44])[0]
+    if file.len() < 80 + count.to_u64() * 24 { fail bad }
+    let index = bgpu.to_u64s(file[80..80 + count.to_u64() * 24])
+    let out: Vec<u8> = []
+    for i in 0..count.to_u64() {
+        let (start, length) = (index[i * 3], index[i * 3 + 1])
+        if start > file.len() || length > file.len() - start { fail bad }
+        for b in file[start..start + length] { out.push(b) }
+    }
+    (out, count)
+}

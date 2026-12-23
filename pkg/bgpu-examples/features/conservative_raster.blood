@@ -1,0 +1,143 @@
+/// A triangle drawn small twice: in red with conservative rasterization, and over it in blue without.
+namespace bgpu_examples
+
+struct ConservativeRaster {
+    small: bgpu.TextureView
+    upscale_group: bgpu.BindGroup
+    upscale_layout: bgpu.BindGroupLayout
+    conservative: bgpu.RenderPipeline
+    regular: bgpu.RenderPipeline
+    upscale: bgpu.RenderPipeline
+    lines: Option<bgpu.RenderPipeline> = .None
+}
+
+priv const SMALL_FORMAT: bgpu_types.TextureFormat = .Rgba8UnormSrgb
+
+priv fn small_target(d: bgpu.Device, t: Target, layout: bgpu.BindGroupLayout) -> (bgpu.TextureView, bgpu.BindGroup) needs { Draw } {
+    let small = target_view(d, Target { width: std.num.max(t.width / 16, 1), height: std.num.max(t.height / 16, 1), format: SMALL_FORMAT }, SMALL_FORMAT, bgpu_types.TextureUsages.TEXTURE_BINDING | bgpu_types.TextureUsages.RENDER_ATTACHMENT)
+    let sampler = d.create_sampler(label: "Nearest Neighbor Sampler")
+    let group = d.create_bind_group(label: "upscale bind group", layout: layout, entries: [.{ binding: 0, resource: .TextureView(small) }, .{ binding: 1, resource: .Sampler(sampler) }])
+    d.drop(sampler)
+    (small, group)
+}
+
+fn ConservativeRaster.new(t: Target, d: bgpu.Device) -> ConservativeRaster needs { Draw } {
+    let empty = d.create_pipeline_layout(bind_group_layouts: [])
+    let module = d.create_shader_module(source: .Wgsl(RASTER_SHADER))
+    let conservative = d.create_render_pipeline(
+        label: "Conservative Rasterization", layout: .Some(empty),
+        vertex: .{ module: module, entry_point: "vs_main" },
+        fragment: .Some(.{ module: module, entry_point: "fs_main_red", targets: [.Some(.{ format: SMALL_FORMAT })] }),
+        primitive: .{ conservative: true },
+    )
+    let regular = d.create_render_pipeline(
+        label: "Regular Rasterization", layout: .Some(empty),
+        vertex: .{ module: module, entry_point: "vs_main" },
+        fragment: .Some(.{ module: module, entry_point: "fs_main_blue", targets: [.Some(.{ format: SMALL_FORMAT })] }),
+    )
+    let upscale_layout = d.create_bind_group_layout(label: "upscale bindgroup", entries: [
+        .{ binding: 0, visibility: bgpu_types.ShaderStages.FRAGMENT, ty: colors_2d(false) },
+        .{ binding: 1, visibility: bgpu_types.ShaderStages.FRAGMENT, ty: .Sampler(.NonFiltering) },
+    ])
+    let layout = d.create_pipeline_layout(bind_group_layouts: [.Some(upscale_layout)])
+    let upscale_module = d.create_shader_module(source: .Wgsl(UPSCALE_SHADER))
+    let upscale = d.create_render_pipeline(
+        label: "Upscale", layout: .Some(layout),
+        vertex: .{ module: upscale_module, entry_point: "vs_main" },
+        fragment: .Some(.{ module: upscale_module, entry_point: "fs_main", targets: [.Some(.{ format: t.format })] }),
+    )
+    let (small, upscale_group) = small_target(d, t, upscale_layout)
+    let out = ConservativeRaster { small, upscale_group, upscale_layout, conservative, regular, upscale }
+    if d.features().contains(bgpu_types.Features.POLYGON_MODE_LINE) {
+        out.lines = .Some(d.create_render_pipeline(
+            label: "Lines", layout: .Some(empty),
+            vertex: .{ module: module, entry_point: "vs_main" },
+            fragment: .Some(.{ module: module, entry_point: "fs_main_white", targets: [.Some(.{ format: t.format })] }),
+            primitive: .{ polygon_mode: .Line, topology: .LineStrip },
+        ))
+    }
+    out
+}
+
+fn ConservativeRaster.resize(mut e: ConservativeRaster, t: Target, d: bgpu.Device) needs { Draw } {
+    d.drop(e.small)
+    d.drop(e.upscale_group)
+    let (small, group) = small_target(d, t, e.upscale_layout)
+    e.small = small
+    e.upscale_group = group
+}
+
+fn ConservativeRaster.render(e: ConservativeRaster, view_: bgpu.TextureView, d: bgpu.Device) needs { Draw } {
+    let encoder = d.create_command_encoder("primary")
+    let low = encoder.begin_render_pass(label: "low resolution", color_attachments: [.Some(.{ view: e.small, ops: .{ load: .Clear(bgpu_types.Color.BLACK) } })])
+    low.set_pipeline(e.conservative)
+    low.draw(0..3)
+    low.set_pipeline(e.regular)
+    low.draw(0..3)
+    low.end(mut encoder)
+
+    let full = encoder.begin_render_pass(label: "full resolution", color_attachments: [.Some(.{ view: view_, ops: .{ load: .Clear(bgpu_types.Color.BLACK) } })])
+    full.set_pipeline(e.upscale)
+    full.set_bind_group(0, e.upscale_group)
+    full.draw(0..3)
+    if e.lines is .Some(p) {
+        full.set_pipeline(p)
+        full.draw(0..4)
+    }
+    full.end(mut encoder)
+    let _ = d.submit([encoder.finish()])
+}
+
+priv const RASTER_SHADER: str = "
+@vertex
+fn vs_main(@builtin(vertex_index) vertex_index: u32) -> @builtin(position) vec4<f32> {
+    let i: i32 = i32(vertex_index % 3u);
+    let x: f32 = f32(i - 1) * 0.75;
+    let y: f32 = f32((i & 1) * 2 - 1) * 0.75 + x * 0.2 + 0.1;
+    return vec4<f32>(x, y, 0.0, 1.0);
+}
+
+@fragment
+fn fs_main_red() -> @location(0) vec4<f32> {
+    return vec4<f32>(1.0, 0.0, 0.0, 1.0);
+}
+
+@fragment
+fn fs_main_blue() -> @location(0) vec4<f32> {
+    return vec4<f32>(0.13, 0.31, 0.85, 1.0); // cornflower blue in linear space
+}
+
+@fragment
+fn fs_main_white() -> @location(0) vec4<f32> {
+    return vec4<f32>(1.0, 1.0, 1.0, 1.0);
+}
+"
+
+priv const UPSCALE_SHADER: str = "
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) tex_coords: vec2<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
+    let x: f32 = f32(i32(vertex_index & 1u) << 2u) - 1.0;
+    let y: f32 = f32(i32(vertex_index & 2u) << 1u) - 1.0;
+    var result: VertexOutput;
+    result.position = vec4<f32>(x, -y, 0.0, 1.0);
+    result.tex_coords = vec2<f32>(x + 1.0, y + 1.0) * 0.5;
+    return result;
+}
+
+@group(0)
+@binding(0)
+var r_color: texture_2d<f32>;
+@group(0)
+@binding(1)
+var r_sampler: sampler;
+
+@fragment
+fn fs_main(vertex: VertexOutput) -> @location(0) vec4<f32> {
+    return textureSample(r_color, r_sampler, vertex.tex_coords);
+}
+"

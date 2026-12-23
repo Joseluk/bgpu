@@ -1,0 +1,22 @@
+/// Short ways to say what many examples say.
+namespace bgpu_examples
+
+fn uniform(size: u64) -> bgpu_types.BindingType { .Buffer { ty: .Uniform, has_dynamic_offset: false, min_binding_size: .Some(size) } }
+fn dynamic_uniform(size: u64) -> bgpu_types.BindingType { .Buffer { ty: .Uniform, has_dynamic_offset: true, min_binding_size: .Some(size) } }
+fn storage(read_only: bool, size: Option<u64> = .None) -> bgpu_types.BindingType { .Buffer { ty: .Storage { read_only }, has_dynamic_offset: false, min_binding_size: size } }
+fn colors_2d(filterable: bool) -> bgpu_types.BindingType { .Texture { sample_type: .Float { filterable }, view_dimension: .D2, multisampled: false } }
+
+fn depth_state(format: bgpu_types.TextureFormat, writes: bool, compare: bgpu_types.CompareFunction) -> bgpu_types.DepthStencilState {
+    bgpu_types.DepthStencilState { format, depth_write_enabled: .Some(writes), depth_compare: .Some(compare) }
+}
+
+/// A view of a new texture as large as the target, which only the view keeps.
+fn target_view(d: bgpu.Device, t: Target, format: bgpu_types.TextureFormat, usage: u32) -> bgpu.TextureView needs { Draw } {
+    let texture = d.create_texture(size: .{ width: t.width, height: t.height }, format: format, usage: usage)
+    let out = d.create_view(texture)
+    d.drop(texture)
+    out
+}
+
+/// What most examples clear the target to.
+const DARK_BLUE: bgpu_types.LoadOp<bgpu_types.Color> = .Clear(bgpu_types.Color { r: 0.1, g: 0.2, b: 0.3, a: 1.0 })

@@ -1,0 +1,141 @@
+/// One draw to two textures, which are then shown side by side.
+namespace bgpu_examples
+
+struct MultipleRenderTargets {
+    target: Target
+    layout: bgpu.BindGroupLayout
+    sampler: bgpu.Sampler
+    ball: bgpu.BindGroup
+    to_two: bgpu.RenderPipeline
+    to_screen: bgpu.RenderPipeline
+    /// Red and green, and how to read each.
+    views: [bgpu.TextureView; 2]
+    groups: [bgpu.BindGroup; 2]
+}
+
+/// Brighter towards the middle.
+priv fn ball_texels(size: u32) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let half = size.to_f32() * 0.5
+    for y in 0u32..size {
+        for x in 0u32..size {
+            let (dx, dy) = (x.to_f32() - half, y.to_f32() - half)
+            let near = 1.0 - (dx * dx + dy * dy).sqrt() / half
+            out.push(if near > 0.0 { to_byte(255.0 * near) } else { 0 })
+        }
+    }
+    out
+}
+/// As Rust turns a number into a byte.
+fn to_byte(x: f32) -> u8 { if x >= 255.0 { 255 } else if x > 0.0 { x.to_u32().to_u8() } else { 0 } }
+
+priv fn two_views(d: bgpu.Device, t: Target) -> [bgpu.TextureView; 2] needs { Draw } {
+    let usage = bgpu_types.TextureUsages.COPY_DST | bgpu_types.TextureUsages.TEXTURE_BINDING | bgpu_types.TextureUsages.RENDER_ATTACHMENT
+    [target_view(d, t, t.format, usage), target_view(d, t, t.format, usage)]
+}
+
+priv fn read_group(d: bgpu.Device, layout: bgpu.BindGroupLayout, view_: bgpu.TextureView, sampler: bgpu.Sampler) -> bgpu.BindGroup needs { Draw } {
+    d.create_bind_group(layout: layout, entries: [.{ binding: 0, resource: .TextureView(view_) }, .{ binding: 1, resource: .Sampler(sampler) }])
+}
+
+fn MultipleRenderTargets.new(t: Target, d: bgpu.Device) -> MultipleRenderTargets needs { Draw } {
+    let module = d.create_shader_module(source: .Wgsl(TARGETS_SHADER))
+    let layout = d.create_bind_group_layout(entries: [
+        .{ binding: 0, visibility: bgpu_types.ShaderStages.FRAGMENT, ty: colors_2d(true) },
+        .{ binding: 1, visibility: bgpu_types.ShaderStages.FRAGMENT, ty: .Sampler(.Filtering) },
+    ])
+    let pipeline_layout = d.create_pipeline_layout(bind_group_layouts: [.Some(layout)])
+    let sampler = d.create_sampler(address_mode_u: .Repeat, address_mode_v: .Repeat, address_mode_w: .Repeat)
+    let size = bgpu_types.Extent3d { width: 256, height: 256, depth_or_array_layers: 1 }
+    let texture = d.create_texture(label: "data texture", size: size, format: .R8Unorm, usage: bgpu_types.TextureUsages.COPY_DST | bgpu_types.TextureUsages.TEXTURE_BINDING)
+    d.write_texture(.{ texture: texture }, ball_texels(256), .{ bytes_per_row: .Some(256), rows_per_image: .Some(256) }, size)
+    let to_two = d.create_render_pipeline(
+        layout: .Some(pipeline_layout), vertex: .{ module: module, entry_point: "vs_main" },
+        fragment: .Some(.{ module: module, entry_point: "fs_multi_main", targets: [.Some(.{ format: t.format }), .Some(.{ format: t.format })] }),
+    )
+    let to_screen = d.create_render_pipeline(
+        layout: .Some(pipeline_layout), vertex: .{ module: module, entry_point: "vs_main" },
+        fragment: .Some(.{ module: module, entry_point: "fs_display_main", targets: [.Some(.{ format: t.format })] }),
+    )
+    let views = two_views(d, t)
+    let groups = [read_group(d, layout, views[0], sampler), read_group(d, layout, views[1], sampler)]
+    MultipleRenderTargets { target: t, layout, sampler, ball: read_group(d, layout, d.create_view(texture), sampler), to_two, to_screen, views, groups }
+}
+
+fn MultipleRenderTargets.resize(mut e: MultipleRenderTargets, t: Target, d: bgpu.Device) needs { Draw } {
+    for i in 0..2 {
+        d.drop(e.groups[i])
+        d.drop(e.views[i])
+    }
+    e.target = t
+    e.views = two_views(d, t)
+    e.groups = [read_group(d, e.layout, e.views[0], e.sampler), read_group(d, e.layout, e.views[1], e.sampler)]
+}
+
+fn MultipleRenderTargets.render(e: MultipleRenderTargets, view_: bgpu.TextureView, d: bgpu.Device) needs { Draw } {
+    let encoder = d.create_command_encoder()
+    let clear = bgpu_types.LoadOp.Clear(bgpu_types.Color.TRANSPARENT)
+    let two = encoder.begin_render_pass(color_attachments: [.Some(.{ view: e.views[0], ops: .{ load: clear } }), .Some(.{ view: e.views[1], ops: .{ load: clear } })])
+    two.set_pipeline(e.to_two)
+    two.set_bind_group(0, e.ball)
+    two.draw(0..3)
+    two.end(mut encoder)
+
+    let pass = encoder.begin_render_pass(color_attachments: [.Some(.{ view: view_, ops: .{ load: .Clear(bgpu_types.Color.GREEN) } })])
+    pass.set_pipeline(e.to_screen)
+    let half = e.target.width.to_f32() * 0.5
+    for (i, x) in [(0u64, 0.0f32), (1u64, half)] {
+        pass.set_viewport(x, 0.0, half, e.target.height.to_f32(), 0.0, 1.0)
+        pass.set_bind_group(0, e.groups[i])
+        pass.draw(0..3)
+    }
+    pass.end(mut encoder)
+    let _ = d.submit([encoder.finish()])
+}
+
+priv const TARGETS_SHADER: str = "
+struct VertexOutput {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_main( @builtin(vertex_index) vi: u32) -> VertexOutput {
+    var out: VertexOutput;
+    out.uv = vec2<f32>(
+        f32((vi << 1u) & 2u),
+        f32(vi & 2u),
+    );
+    out.clip_position = vec4<f32>(out.uv * 2.0 - 1.0, 0.0, 1.0);
+    out.uv.y = 1.0 - out.uv.y;
+    return out;
+}
+
+@group(0)
+@binding(0)
+var image_texture: texture_2d<f32>;
+@group(0)
+@binding(1)
+var image_sampler: sampler;
+
+struct FragmentOutput {
+  @location(0) red_target : vec4<f32>,
+  @location(1) green_target : vec4<f32>,
+}
+
+@fragment
+fn fs_multi_main(vs: VertexOutput) -> FragmentOutput {
+    let smp = textureSample(image_texture, image_sampler, vs.uv).x;
+
+    var output: FragmentOutput;
+    output.red_target = vec4<f32>(smp, 0.0, 0.0, 1.0);
+    output.green_target = vec4<f32>(0.0, smp, 0.0, 1.0);
+    return output;
+}
+
+@fragment
+fn fs_display_main(vs: VertexOutput) -> @location(0) vec4<f32> {
+    let smp = textureSample(image_texture, image_sampler, vs.uv).xyz;
+    return vec4<f32>(smp, 1.0);
+}
+"

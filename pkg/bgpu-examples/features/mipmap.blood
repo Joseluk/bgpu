@@ -1,0 +1,225 @@
+/// A plane far into the distance, with mip levels that are drawn from each other. If the adapter can, it tells how long
+/// each took and how many times the fragment shader ran.
+namespace bgpu_examples
+
+@derive(Copy) struct Mipmap { group: bgpu.BindGroup, uniforms: bgpu.Buffer, pipeline: bgpu.RenderPipeline }
+
+priv const MIP_LEVELS: u32 = 10
+priv const MIP_PASSES: u32 = MIP_LEVELS - 1
+priv const MIP_FORMAT: bgpu_types.TextureFormat = .Rgba8UnormSrgb
+/// Where the counts start in the buffer, after the times: results go to multiples of 256.
+priv const COUNTS_AT: u64 = 256
+
+/// A Julia set.
+@overflow(wrap)
+priv fn mip_texels(size: u32, cx: f32, cy: f32) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(size.to_u64() * size.to_u64() * 4)
+    for id in 0u32..size * size {
+        let x = 4.0 * (id % size).to_f32() / (size - 1).to_f32() - 2.0
+        let y = 2.0 * (id / size).to_f32() / (size - 1).to_f32() - 1.0
+        let count = 0u32
+        while count < 255 && x * x + y * y < 4.0 {
+            let old_x = x
+            x = x * x - y * y + cx
+            y = 2.0 * old_x * y + cy
+            count += 1
+        }
+        for k in [2u32, 5, 13] { out.push((255 - (count * k & 255)).to_u8()) }
+        out.push(255)
+    }
+    out
+}
+
+priv fn mip_matrix(t: Target) -> Mat4 { perspective(PI / 4.0, t.aspect(), 1.0, 1000.0).mul(look_at(vec3(0.0, 0.0, 10.0), vec3(0.0, 50.0, 0.0), AXIS_Z)) }
+
+@derive(Copy) priv struct MipQueries { times: bgpu.QuerySet, counts: bgpu.QuerySet, results: bgpu.Buffer }
+
+fn Mipmap.new(t: Target, d: bgpu.Device) -> Mipmap needs { Draw } {
+    let size = bgpu_types.Extent3d { width: 1 << MIP_PASSES, height: 1 << MIP_PASSES, depth_or_array_layers: 1 }
+    let texture = d.create_texture(
+        size: size, mip_level_count: MIP_LEVELS, format: MIP_FORMAT,
+        usage: bgpu_types.TextureUsages.TEXTURE_BINDING | bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.COPY_DST,
+    )
+    let texels = d.create_buffer_init(label: "Temporary Buffer", contents: mip_texels(size.width, -0.8, 0.156), usage: bgpu_types.BufferUsages.COPY_SRC)
+    let encoder = d.create_command_encoder()
+    encoder.copy_buffer_to_texture(.{ buffer: texels, layout: .{ bytes_per_row: .Some(4 * size.width) } }, .{ texture: texture }, size)
+
+    let sampler = d.create_sampler(address_mode_u: .Repeat, address_mode_v: .Repeat, address_mode_w: .Repeat, mag_filter: .Linear, min_filter: .Linear, mipmap_filter: .Linear)
+    let uniforms = d.create_buffer_init(label: "Uniform Buffer", contents: bgpu.bytes_of([mip_matrix(t)]), usage: bgpu_types.BufferUsages.UNIFORM | bgpu_types.BufferUsages.COPY_DST)
+    let module = d.create_shader_module(source: .Wgsl(MIP_DRAW_SHADER))
+    let pipeline = d.create_render_pipeline(
+        label: "draw", vertex: .{ module: module, entry_point: "vs_main" },
+        fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: t.format })] }),
+        primitive: .{ topology: .TriangleStrip, cull_mode: .Some(.Back) },
+    )
+    let group = d.create_bind_group(layout: d.get_bind_group_layout(pipeline, 0), entries: [
+        .{ binding: 0, resource: uniforms.as_entire_binding() },
+        .{ binding: 1, resource: .TextureView(d.create_view(texture)) },
+        .{ binding: 2, resource: .Sampler(sampler) },
+    ])
+
+    let queries: Option<MipQueries> = .None
+    if d.features().contains(bgpu_types.Features.PIPELINE_STATISTICS_QUERY.union(bgpu_types.Features.TIMESTAMP_QUERY_INSIDE_PASSES)) {
+        queries = .Some(MipQueries {
+            times: d.create_query_set(count: MIP_PASSES * 2, ty: .Timestamp),
+            counts: d.create_query_set(count: MIP_PASSES, ty: .PipelineStatistics(bgpu_types.PipelineStatisticsTypes.FRAGMENT_SHADER_INVOCATIONS)),
+            results: d.create_buffer(label: "query buffer", size: COUNTS_AT + MIP_PASSES.to_u64() * 8, usage: bgpu_types.BufferUsages.QUERY_RESOLVE | bgpu_types.BufferUsages.COPY_SRC),
+        })
+    }
+    draw_mips(d, mut encoder, texture, queries)
+    let _ = d.submit([encoder.finish()])
+    d.drop(texels)
+    if queries is .Some(q) { tell_mips(d, q) }
+    Mipmap { group, uniforms, pipeline }
+}
+
+/// Draws each level from the one before.
+priv fn draw_mips(d: bgpu.Device, mut encoder: bgpu.CommandEncoder, texture: bgpu.Texture, queries: Option<MipQueries>) needs { Draw } {
+    let module = d.create_shader_module(source: .Wgsl(MIP_BLIT_SHADER))
+    let pipeline = d.create_render_pipeline(
+        label: "blit", vertex: .{ module: module, entry_point: "vs_main" },
+        fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: MIP_FORMAT })] }),
+    )
+    let layout = d.get_bind_group_layout(pipeline, 0)
+    let sampler = d.create_sampler(label: "mip", mag_filter: .Linear, min_filter: .Linear)
+    let views: Vec<bgpu.TextureView> = [d.create_view(texture, label: "mip", base_mip_level: i, mip_level_count: .Some(1)) for i in 0u32..MIP_LEVELS]
+    for i in 0u32..MIP_PASSES {
+        let group = d.create_bind_group(layout: layout, entries: [.{ binding: 0, resource: .TextureView(views[i.to_u64()]) }, .{ binding: 1, resource: .Sampler(sampler) }])
+        let pass = encoder.begin_render_pass(color_attachments: [.Some(.{ view: views[i.to_u64() + 1], ops: .{ load: .Clear(bgpu_types.Color.WHITE) } })])
+        if queries is .Some(q) {
+            pass.write_timestamp(q.times, i * 2)
+            pass.begin_pipeline_statistics_query(q.counts, i)
+        }
+        pass.set_pipeline(pipeline)
+        pass.set_bind_group(0, group)
+        pass.draw(0..3)
+        if queries is .Some(q) {
+            pass.write_timestamp(q.times, i * 2 + 1)
+            pass.end_pipeline_statistics_query()
+        }
+        pass.end(mut encoder)
+    }
+    if queries is .Some(q) {
+        encoder.resolve_query_set(q.times, 0..MIP_PASSES.to_u64() * 2, q.results, 0)
+        encoder.resolve_query_set(q.counts, 0..MIP_PASSES.to_u64(), q.results, COUNTS_AT)
+    }
+}
+
+@overflow(wrap)
+priv fn tell_mips(d: bgpu.Device, q: MipQueries) needs { Draw } {
+    let bytes = try { d.download_buffer(q.results)? } catch { e => {
+        std.Log.error(e.message)
+        return
+    } }
+    let times = bgpu.to_u64s(bytes[0..MIP_PASSES.to_u64() * 16])
+    let counts = bgpu.to_u64s(bytes[COUNTS_AT..])
+    for i in 0..MIP_PASSES.to_u64() {
+        let micros = (times[i * 2 + 1] - times[i * 2]).to_f32() * d.get_timestamp_period() / 1000.0
+        std.Log.info("Generating mip level ${i + 1} took $micros μs and called the fragment shader ${counts[i]} times")
+    }
+}
+
+fn Mipmap.resize(e: Mipmap, t: Target, d: bgpu.Device) needs { Draw } { d.write_buffer(e.uniforms, 0, bgpu.bytes_of([mip_matrix(t)])) }
+
+fn Mipmap.render(e: Mipmap, view_: bgpu.TextureView, d: bgpu.Device) needs { Draw } {
+    let encoder = d.create_command_encoder()
+    let pass = encoder.begin_render_pass(color_attachments: [.Some(.{ view: view_, ops: .{ load: DARK_BLUE } })])
+    pass.set_pipeline(e.pipeline)
+    pass.set_bind_group(0, e.group)
+    pass.draw(0..4)
+    pass.end(mut encoder)
+    let _ = d.submit([encoder.finish()])
+}
+
+priv const MIP_DRAW_SHADER: str = "
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) tex_coords: vec2<f32>,
+};
+
+struct Locals {
+    transform: mat4x4<f32>
+};
+@group(0)
+@binding(0)
+var<uniform> r_data: Locals;
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
+    let pos = vec2<f32>(
+        100.0 * (1.0 - f32(vertex_index & 2u)),
+        1000.0 * f32(vertex_index & 1u)
+    );
+    var result: VertexOutput;
+    result.tex_coords = 0.05 * pos + vec2<f32>(0.5, 0.5);
+    result.position = r_data.transform * vec4<f32>(pos, 0.0, 1.0);
+    return result;
+}
+
+@group(0)
+@binding(1)
+var r_color: texture_2d<f32>;
+@group(0)
+@binding(2)
+var r_sampler: sampler;
+
+@fragment
+fn fs_main(vertex: VertexOutput) -> @location(0) vec4<f32> {
+    return textureSample(r_color, r_sampler, vertex.tex_coords);
+}
+"
+
+priv const MIP_BLIT_SHADER: str = "
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) tex_coords: vec2<f32>,
+};
+
+// meant to be called with 3 vertex indices: 0, 1, 2
+// draws one large triangle over the clip space like this:
+// (the asterisks represent the clip space bounds)
+//-1,1           1,1
+// ---------------------------------
+// |              *              .
+// |              *           .
+// |              *        .
+// |              *      .
+// |              *    . 
+// |              * .
+// |***************
+// |            . 1,-1 
+// |          .
+// |       .
+// |     .
+// |   .
+// |.
+@vertex
+fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
+    var result: VertexOutput;
+    let x = i32(vertex_index) / 2;
+    let y = i32(vertex_index) & 1;
+    let tc = vec2<f32>(
+        f32(x) * 2.0,
+        f32(y) * 2.0
+    );
+    result.position = vec4<f32>(
+        tc.x * 2.0 - 1.0,
+        1.0 - tc.y * 2.0,
+        0.0, 1.0
+    );
+    result.tex_coords = tc;
+    return result;
+}
+
+@group(0)
+@binding(0)
+var r_color: texture_2d<f32>;
+@group(0)
+@binding(1)
+var r_sampler: sampler;
+
+@fragment
+fn fs_main(vertex: VertexOutput) -> @location(0) vec4<f32> {
+    return textureSample(r_color, r_sampler, vertex.tex_coords);
+}
+"

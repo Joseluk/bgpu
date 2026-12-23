@@ -59,6 +59,7 @@ pub fn bytes_of<T: Plain>(xs: [T]) -> Vec<u8> {
 pub trait Plain { fn push_to(x: Self, mut out: Vec<u8>) }
 
 impl Plain for u8 { @inline fn push_to(x: u8, mut out: Vec<u8>) { out.push(x) } }
+impl Plain for i8 { @inline fn push_to(x: i8, mut out: Vec<u8>) { out.push(x.to_u8()) } }
 impl Plain for u16 { @inline fn push_to(x: u16, mut out: Vec<u8>) { out.push_u16_le(x) } }
 impl Plain for i16 { @inline fn push_to(x: i16, mut out: Vec<u8>) { out.push_u16_le(x.to_u16()) } }
 impl Plain for u32 { @inline fn push_to(x: u32, mut out: Vec<u8>) { out.push_u32_le(x) } }
