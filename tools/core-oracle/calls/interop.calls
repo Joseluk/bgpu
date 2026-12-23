@@ -1,0 +1,55 @@
+# Buffers and textures that the back end made, and commands that its encoder is given directly. `uses` and `state` are bits of
+# BufferUses and TextureUses.
+instance
+adapter
+device d label=dev features=TIMESTAMP_QUERY|TIMESTAMP_QUERY_INSIDE_ENCODERS
+buffer b raw size=64 uses=12 usage=COPY_SRC|COPY_DST label=b
+buffer out size=64 usage=COPY_DST|MAP_READ
+buffer args raw size=16 uses=1100 usage=INDIRECT|COPY_DST label=args
+buffer times raw size=256 uses=12 usage=QUERY_RESOLVE|COPY_SRC label=times
+encoder e
+e.copybb b 0 out 0 64
+finish e c
+submit c
+write b 0 16
+submit
+encoder n label=native
+native n b
+native n b
+finish n cn
+submit cn
+encoder locked
+locked.compute p
+native locked b
+finish locked cl
+encoder gone
+native gone b
+encoder done
+finish done cd
+native done b
+submit cd
+destroy b
+encoder n2
+native n2 b
+finish n2 cn2
+submit cn2
+texture t raw size=8x8x2 mips=2 usage=COPY_SRC|COPY_DST|TEXTURE_BINDING uses=12 state=4 label=t
+texture w raw size=8x8x1 usage=COPY_SRC|COPY_DST uses=12 state=4 whole label=w
+view tv t dim=D2Array
+encoder f
+f.copytt from=w to=t size=8x8x1
+finish f cf
+submit cf
+encoder h
+h.copytt from=t to=w size=8x8x1
+finish h ch
+submit ch
+written t
+encoder i
+i.copytt from=t to=w size=8x8x1
+finish i ci
+submit ci
+texture bc raw size=8x8x1 format=bc1-rgba-unorm usage=COPY_SRC uses=4 label=bc
+drop args
+drop t
+submit

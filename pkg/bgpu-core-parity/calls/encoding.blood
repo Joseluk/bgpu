@@ -19,7 +19,7 @@ priv fn Names.pass(n: Names, name: str) -> Option<u64> {
     .None
 }
 
-fn Run.call_encoder(mut r: Run, l: Line) -> Option<str> needs { bgpu_hal.Gpu, std.Log } {
+fn Run.call_encoder(mut r: Run, l: Line) -> Option<str> needs { bgpu_hal.Gpu, std.Log, std.Unsafe } {
     let name = l.word(0)
     match l.op {
         "encoder" => {
@@ -28,6 +28,16 @@ fn Run.call_encoder(mut r: Run, l: Line) -> Option<str> needs { bgpu_hal.Gpu, st
             r.encoders.push_linear(move e)
             r.names.encoders.push(name)
             return .Some(DONE)
+        }
+        // Something that the encoder of the back end is told directly.
+        "native" => {
+            let .Some(i) = r.names.encoder(name) else { return missing(name) }
+            let .Some(b) = r.names.buffers.lookup(l.word(1)) else { return missing(l.word(1)) }
+            let raw = r.device().buffer_as_hal(b)
+            let .Some(at) = r.encoders[i].open_hal() else { return .Some("no encoder") }
+            let .Some(to) = raw else { return .Some("no buffer") }
+            r.device().with_hal(|mut x: bgpu_core.Locked| { x.gear.encoders[at].clear_buffer(to, bgpu_hal.MemoryRange { start: 0, end: 4 }) })
+            return .Some("recorded")
         }
         "finish" => {
             let .Some(i) = r.names.encoder(name) else { return missing(name) }

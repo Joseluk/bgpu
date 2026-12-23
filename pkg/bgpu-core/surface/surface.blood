@@ -10,8 +10,9 @@ pub linear struct Surface {
 }
 
 /// Whoever locks a surface and a device locks the surface first.
-linear struct SurfaceState {
-    raws: Vec<bgpu_hal.Surface>
+pub linear struct SurfaceState {
+    /// One for each API of the instance that takes it.
+    pub raws: Vec<bgpu_hal.Surface>
     /// The device it is configured for, or none.
     device: Vec<DeviceLink>
     config: Option<bgpu_types.SurfaceConfiguration> = .None

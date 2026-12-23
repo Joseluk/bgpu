@@ -1,12 +1,12 @@
 /// Calls that make, use and drop resources.
 namespace bgpu_core_parity.calls
 
-fn Run.call_resource(mut r: Run, l: Line) -> Option<str> needs { bgpu_hal.Gpu, std.Log } {
+fn Run.call_resource(mut r: Run, l: Line) -> Option<str> needs { bgpu_hal.Gpu, std.Log, std.Unsafe } {
     let name = l.word(0)
     match l.op {
         "buffer" => {
             let desc = bgpu_types.BufferDescriptor { label: l.label(), size: l.n("size", 16), usage: buffer_usages(l.key("usage") ?? ""), mapped_at_creation: l.has("mapped") }
-            let id = r.device().create_buffer(desc)
+            let id = if l.has("raw") { r.adopt_buffer(desc, l) } else { r.device().create_buffer(desc) }
             let _ = r.names.buffers.insert(name, id)
             .Some(DONE)
         }
@@ -49,8 +49,13 @@ fn Run.call_resource(mut r: Run, l: Line) -> Option<str> needs { bgpu_hal.Gpu, s
                 view_formats: [format(f) for f in l.list("views")],
                 texture_binding_view_dimension: if l.key("binding") is .Some(b) { .Some(view_dimension(b)) } else { .None },
             }
-            let id = r.device().create_texture(desc)
+            let id = if l.has("raw") { r.adopt_texture(desc, l) } else { r.device().create_texture(desc) }
             let _ = r.names.textures.insert(name, id)
+            .Some(DONE)
+        }
+        "written" => {
+            let .Some(t) = r.names.textures.lookup(name) else { return missing(name) }
+            r.device().mark_texture_externally_initialized(t)
             .Some(DONE)
         }
         "view" => {
@@ -139,4 +144,22 @@ priv fn use_range(d: bgpu_core.Device, l: Line, b: bgpu_core.BufferId, offset: u
         return out
     }
     "${m.size} ${bnaga.rust_debug("${m.mode}")}"
+}
+
+/// Has the back end make a buffer, and the device take it.
+priv fn Run.adopt_buffer(mut r: Run, desc: bgpu_types.BufferDescriptor, l: Line) -> bgpu_core.BufferId needs { bgpu_hal.Gpu, std.Log, std.Unsafe } {
+    let hal_desc = bgpu_hal.BufferDescriptor { size: desc.size, usage: l.n("uses", 0).to_u16() }
+    let raw = r.device().with_hal(|mut x: bgpu_core.Locked| -> Option<bgpu_hal.Buffer> { try { (x.gear.hal.create_buffer(hal_desc)?).0 } })
+    assert raw is .Some
+    r.device().create_buffer_from_hal(raw ?? bgpu_hal.Buffer {}, desc)
+}
+
+priv fn Run.adopt_texture(mut r: Run, desc: bgpu_types.TextureDescriptor, l: Line) -> bgpu_core.TextureId needs { bgpu_hal.Gpu, std.Log, std.Unsafe } {
+    let hal_desc = bgpu_hal.TextureDescriptor {
+        label: .None, size: desc.size, mip_level_count: desc.mip_level_count, sample_count: desc.sample_count, dimension: desc.dimension, format: desc.format, usage: l.n32("uses", 0),
+        texture_binding_view_dimension: .None, view_formats: [],
+    }
+    let raw = r.device().with_hal(|mut x: bgpu_core.Locked| -> Option<bgpu_hal.Texture> { try { x.gear.hal.create_texture(hal_desc)? } })
+    assert raw is .Some
+    r.device().create_texture_from_hal(raw ?? bgpu_hal.Texture {}, desc, l.n32("state", 1), l.has("whole"))
 }

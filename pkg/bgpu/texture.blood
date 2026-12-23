@@ -5,6 +5,10 @@ namespace bgpu
 pub fn Device.create_texture(d: Device, desc: bgpu_types.TextureDescriptor) -> Texture needs { Gpu, std.Log } {
     let id = d.core.create_texture(desc)
     d.check()
+    texture_handle(id, desc)
+}
+
+fn texture_handle(id: bgpu_core.TextureId, desc: bgpu_types.TextureDescriptor) -> Texture {
     Texture { id, size: desc.size, mip_level_count: desc.mip_level_count, sample_count: desc.sample_count, dimension: desc.dimension, format: desc.format, usage: desc.usage, binding_dimension: desc.texture_binding_view_dimension }
 }
 

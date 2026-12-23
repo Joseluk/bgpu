@@ -16,6 +16,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use wgpu_core as wgc;
+use wgpu_hal as hal;
 use wgpu_hal::noop::journal;
 use wgpu_types as wgt;
 use wgt::error::{ErrorFilter, WebGpuError};
@@ -262,7 +263,7 @@ impl Run {
             "buffer" => {
                 let desc = wgt::BufferDescriptor { label, size: l.n("size", 16), usage: args::buffer_usages(l.key("usage").unwrap_or("")), mapped_at_creation: l.has("mapped") };
                 let status: Status = Arc::new(Mutex::new(if l.has("mapped") { "Mapped Write" } else { "Unmapped" }.into()));
-                let raw = self.dev().raw.create_buffer(&desc);
+                let raw = if l.has("raw") { self.adopt_buffer(&desc, l) } else { self.dev().raw.create_buffer(&desc) };
                 if raw.check_is_valid().is_err() { *status.lock().unwrap() = "Unmapped".into(); }
                 self.buffers.insert(name, Buf { raw, status });
                 None
@@ -341,8 +342,21 @@ impl Run {
                     view_formats: l.list("views").into_iter().map(args::format).collect(),
                     texture_binding_view_dimension: l.key("binding").map(args::view_dimension),
                 };
-                self.textures.insert(name, self.dev().raw.create_texture(&desc));
+                let made = if l.has("raw") { self.adopt_texture(&desc, l) } else { self.dev().raw.create_texture(&desc) };
+                self.textures.insert(name, made);
                 None
+            }
+            "written" => { let t = get!(self.textures, &name); unsafe { t.mark_externally_initialized() }; None }
+            "native" => {
+                // Something that the encoder of the back end is told directly.
+                let e = get!(self.encoders, &name);
+                let b = get!(self.buffers, l.word(1)).raw.clone();
+                let raw = unsafe { b.as_hal::<hal::noop::Api>() };
+                Some(unsafe { e.as_hal_mut::<hal::noop::Api, _, _>(|x| match (x, raw) {
+                    (Some(x), Some(b)) => { hal::CommandEncoder::clear_buffer(x, &*b, 0..4); "recorded" }
+                    (Some(_), None) => "no buffer",
+                    (None, _) => "no encoder",
+                }) }.into())
             }
             "view" => {
                 let t = get!(self.textures, l.word(1));
@@ -455,6 +469,29 @@ impl Run {
             }
             _ => self.encode(l),
         }
+    }
+
+    /// Has the back end make a buffer, and wgpu take it.
+    fn adopt_buffer(&self, desc: &wgt::BufferDescriptor<wgc::Label>, l: &Line) -> Arc<wgc::resource::Buffer> {
+        let d = &self.dev().raw;
+        let uses = wgt::BufferUses::from_bits_retain(l.n("uses", 0));
+        let hal_desc = hal::BufferDescriptor { label: None, size: desc.size, usage: uses, memory_flags: hal::MemoryFlags::empty() };
+        let (raw, _) = unsafe { hal::Device::create_buffer(&*d.clone().as_hal::<hal::noop::Api>().unwrap(), &hal_desc) }.unwrap();
+        let (b, e) = unsafe { d.create_buffer_from_hal(Box::new(raw), desc) };
+        if let Some(e) = e { d.handle_error(e, desc.label.as_deref(), "Device::create_buffer_from_hal"); }
+        b
+    }
+
+    fn adopt_texture(&self, desc: &wgc::resource::TextureDescriptor, l: &Line) -> Arc<wgc::resource::Texture> {
+        let d = &self.dev().raw;
+        let hal_desc = hal::TextureDescriptor {
+            label: None, size: desc.size, mip_level_count: desc.mip_level_count, sample_count: desc.sample_count, dimension: desc.dimension, format: desc.format,
+            usage: wgt::TextureUses::from_bits_retain(l.n("uses", 0)), memory_flags: hal::MemoryFlags::empty(), view_formats: vec![], texture_binding_view_dimension: None,
+        };
+        let raw = unsafe { hal::Device::create_texture(&*d.clone().as_hal::<hal::noop::Api>().unwrap(), &hal_desc) }.unwrap();
+        let (t, e) = unsafe { d.create_texture_from_hal(Box::new(raw), desc, wgt::TextureUses::from_bits_retain(l.n("state", 1)), l.has("whole")) };
+        if let Some(e) = e { d.handle_error(e, desc.label.as_deref(), "Device::create_texture_from_hal"); }
+        t
     }
 
     fn buffer(&self, n: &str) -> Result<Arc<wgc::resource::Buffer>, String> { self.buffers.get(n).map(|b| b.raw.clone()).ok_or(n.into()) }

@@ -6,12 +6,13 @@
 namespace bgpu_core
 
 fn finish_encoder(mut s: State, mut g: Gear, move r: FinishRequest, move tape: EncoderTape) -> u32 needs { bgpu_hal.Gpu, std.Log } {
-    let FinishRequest { maps, number, raw, is_open, label, encoder_label, error } = move r
+    let FinishRequest { maps, number, raw, is_native, is_open, label, encoder_label, error } = move r
     let out = CommandBuffer { label: move label, maps: move maps }
     let idle = raw
     if error is .None && raw is .Some(encoder) {
         idle = .None
         let w = s.new_work(encoder, encoder_label.clone())
+        w.is_open = is_native
         match move try { encode(mut s, mut g, mut w, tape)? } {
             .Ok(_) => {
                 s.hold_all(mut w)
@@ -28,6 +29,7 @@ fn finish_encoder(mut s: State, mut g: Gear, move r: FinishRequest, move tape: E
         if !e.is_destroyed_error() { s.handle_error(.CommandEncoder(e.clone()), encoder_label, "CommandEncoder::finish") }
         out.error = .Some(move e)
     }
+    if is_native && idle is .Some(k) { g.encoders[k.to_u64()].discard_encoding() }
     if is_open { close_encoder(mut s, mut g, number, idle, move tape) }
     s.command_buffers.insert(move out, true)
 }

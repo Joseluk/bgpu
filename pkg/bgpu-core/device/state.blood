@@ -24,14 +24,14 @@ struct Facts {
 }
 
 /// What the lock guards. The state is in a box because the lock moves what it guards.
-linear struct Locked { gear: Gear, state: Box<State> }
+pub linear struct Locked { pub gear: Gear, state: Box<State> }
 
 /// The parts of the hal that calls are made on.
-linear struct Gear {
-    hal: bgpu_hal.Device
-    queue: bgpu_hal.Queue
+pub linear struct Gear {
+    pub hal: bgpu_hal.Device
+    pub queue: bgpu_hal.Queue
     /// All the encoders there are. [[State.idle_encoders]] says which can be taken.
-    encoders: Vec<bgpu_hal.CommandEncoder>
+    pub encoders: Vec<bgpu_hal.CommandEncoder>
     /// The time of the last drop, as encoders see it.
     clock: std.sync.Shared<std.sync.Atomic<u64>>
     /// Where the other devices are.

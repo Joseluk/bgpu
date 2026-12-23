@@ -34,6 +34,8 @@ pub fn Instance.close(move i: Instance) needs { Gpu, std.Log } {
     pub apply_limit_buckets: bool = false
     /// `Backends` bits.
     pub backends: u32 = bgpu_types.Backends.ALL_BITS
+    /// Among those of Direct3D 12, only the one with this `LUID`: its low part, and the high one 32 bits above.
+    pub dx12_luid: Option<u64> = .None
 }
 
 /// The best adapter that will do.
@@ -52,6 +54,7 @@ pub fn Instance.request_adapters(i: Instance, options: RequestAdapterOptions = R
 
 priv fn core_request(options: RequestAdapterOptions) -> bgpu_core.AdapterRequest from { options } {
     let request = bgpu_core.AdapterRequest { power_preference: options.power_preference, force_fallback_adapter: options.force_fallback_adapter, apply_limit_buckets: options.apply_limit_buckets }
+    request.options.dx12_luid = options.dx12_luid
     if options.compatible_surface is .Some(s) { request.compatible_surface = .Some(s.core) }
     request
 }

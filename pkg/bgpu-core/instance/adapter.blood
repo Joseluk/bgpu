@@ -106,6 +106,12 @@ pub fn Adapter.request_device(a: Adapter, desc: bgpu_types.DeviceDescriptor) -> 
     let limits = desc.required_limits.clone()
     check_request(mut features, mut limits, a, desc.experimental_features.is_enabled(), flags)?
     let open = try { a.exposed.adapter.open(features, limits, desc.memory_hints, 0)? } catch { e => fail RequestDeviceError.Device(DeviceError.from_hal(e)) }
+    a.device_of(move open, desc, features, move limits)?
+}
+
+/// Makes a device of what the hal opened. The features and limits are settled.
+fn Adapter.device_of(a: Adapter, move open: bgpu_hal.OpenDevice, desc: bgpu_types.DeviceDescriptor, features: bgpu_types.Features, move limits: bgpu_types.Limits) -> Device needs { bgpu_hal.Gpu, std.Log } fails { RequestDeviceError } {
+    let flags = std.sync.Shared.with_mutex(a.instance, |mut s: InstanceState| -> u32 { s.flags })
     if flags & bgpu_types.InstanceFlags.STRICT_WEBGPU_COMPLIANCE != 0 && a.consumed.load(.SeqCst) {
         close_open_device(move open)
         fail RequestDeviceError.AdapterConsumed

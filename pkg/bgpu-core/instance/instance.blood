@@ -2,9 +2,9 @@
 namespace bgpu_core
 
 /// What an instance's handles share.
-linear struct InstanceState {
+pub linear struct InstanceState {
     /// One for each API that could be reached.
-    backends: Vec<bgpu_hal.Instance>
+    pub backends: Vec<bgpu_hal.Instance>
     /// `Backends` bits.
     requested: u32
     supported: u32
@@ -80,6 +80,7 @@ pub fn Instance.enumerate_adapters(i: Instance, backends: u32, apply_limit_bucke
     pub apply_limit_buckets: bool = false
     /// Only those that can show something on it.
     pub compatible_surface: Option<view Surface> = .None
+    pub options: bgpu_hal.AdapterOptions = bgpu_hal.AdapterOptions {}
 }
 
 /// The adapters that will do, the best one first. There is at least one.
@@ -123,7 +124,7 @@ fn InstanceState.find_adapters(s: InstanceState, request: AdapterRequest, surfac
         let bit = bgpu_types.Backends.from_backend(s.backends[i].backend().to_types())
         active = active | bit
         if backends & bit == 0 { continue }
-        let exposed = s.backends[i].enumerate_adapters(.None)
+        let exposed = s.backends[i].enumerate_adapters(.None, request.options)
         if exposed.is_empty() {
             no_adapter = no_adapter | bit
             continue
