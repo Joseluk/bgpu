@@ -1,0 +1,25 @@
+/// `bnaga-parity bin OUT_DIR FILE...`: writes each shader's module as `NAME.bin`, and what reading that back
+/// gives as `NAME.again.bin`, for `naga-oracle bin` to compare.
+namespace bnaga_parity
+
+priv fn write_all_bin(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let done = 0u64
+    for i in 2..args.len() {
+        try { if write_bin(args[i], std.path.join(args[1], file_name(args[i])))? { done += 1 } } catch {
+            std.sys.IoError { .. } => std.sys.Stdio.eprintln("${args[i]}: cannot be read or written")
+            std.Malformed { .. } => std.sys.Stdio.eprintln("${args[i]}: not UTF-8")
+            bnaga.bin.Error { why, at } => std.sys.Stdio.eprintln("${args[i]}: what was written cannot be read: $why, at $at")
+        }
+    }
+    if done == 0 { 1 } else { 0 }
+}
+
+/// False for a shader the front end refuses.
+priv fn write_bin(path: str, out: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, bnaga.bin.Error } {
+    let src = std.sys.Fs.read_text(path)?
+    let m = try { bnaga.lower(bnaga.wgsl.parse(src, bnaga.wgsl.Options { docs: true })?)? } catch { bnaga.wgsl.Error { .. } => return false }
+    let bytes = bnaga.bin.write(m)
+    std.sys.Fs.write("$out.again.bin", bnaga.bin.write(bnaga.bin.read(bytes.view_of())?))?
+    std.sys.Fs.write("$out.bin", bytes)?
+    true
+}

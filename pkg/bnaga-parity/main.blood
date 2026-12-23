@@ -30,6 +30,8 @@
 /// `bnaga-parity docs OUT_DIR FILE...` parses with doc comments: see [[write_all_docs]].
 ///
 /// `bnaga-parity txt OUT_DIR FILE...` writes modules as Rust's `{:#?}` does: see [[write_all_txt]].
+///
+/// `bnaga-parity bin OUT_DIR FILE...` writes modules in `bincode`: see [[write_all_bin]].
 namespace bnaga_parity
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
@@ -49,6 +51,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         "dot" => write_all_dot(args)
         "docs" => write_all_docs(args)
         "txt" => write_all_txt(args)
+        "bin" => write_all_bin(args)
         _ => {
             std.sys.Stdio.eprintln("""
 usage: bnaga-parity ir|syntax OUT_DIR FILE...
@@ -61,6 +64,7 @@ usage: bnaga-parity ir|syntax OUT_DIR FILE...
        bnaga-parity dot OUT_DIR FILE...
        bnaga-parity docs OUT_DIR FILE...
        bnaga-parity txt OUT_DIR FILE...
+       bnaga-parity bin OUT_DIR FILE...
 """)
             2
         }

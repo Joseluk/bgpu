@@ -62,9 +62,17 @@ priv fn read(a: Args, s: Settings, path: str) -> Option<Input> needs { std.sys.F
         }
     }
     let ext = extension(path)
-    let kind = a.input_kind ?? if ext == "wgsl" { InputKind.Wgsl } else if ext == "spv" { InputKind.Spv } else if ext == "glsl" { InputKind.Glsl } else {
+    let kind = a.input_kind ?? if ext == "wgsl" { InputKind.Wgsl } else if ext == "spv" { InputKind.Spv } else if ext == "glsl" { InputKind.Glsl } else if ext == "bin" { InputKind.Bin } else {
         let _ = complain(path, "this extension does not tell what it is; --input-kind can")
         return .None
+    }
+    if kind is .Bin {
+        return try { .Some(Input { module: bnaga.bin.read(bytes.view_of())?, text: .None }) } catch {
+            bnaga.bin.Error { why, at } => {
+                let _ = complain(path, "$why, at byte $at")
+                .None
+            }
+        }
     }
     if kind is .Spv {
         let options = bnaga.spv_in.Options { adjust_coordinate_space: !a.keep_coordinate_space, strict_capabilities: false }
@@ -174,11 +182,11 @@ priv fn translate(a: Args, s: Settings, path: str, outputs: Vec<str>) -> bool ne
             "hlsl" => bnaga.hlsl.SUPPORTED_CAPABILITIES
             "spv" => bnaga.spv.SUPPORTED_CAPABILITIES
             "vert" | "frag" | "comp" => bnaga.glsl_out.SUPPORTED_CAPABILITIES
-            "dot" | "txt" => bnaga.CAP_ALL & ~bnaga.CAP_TEXTURE_EXTERNAL
-            _ => return complain(o, "not a format that can be written: .spv, .metal, .hlsl, .vert, .frag, .comp, .wgsl, .dot and .txt are")
+            "dot" | "txt" | "bin" => bnaga.CAP_ALL & ~bnaga.CAP_TEXTURE_EXTERNAL
+            _ => return complain(o, "not a format that can be written: .spv, .metal, .hlsl, .vert, .frag, .comp, .wgsl, .dot, .txt and .bin are")
         }
     }
-    // As with naga, a module that is not valid can still be drawn or printed.
+    // As with naga, a module that is not valid can still be drawn, printed or saved.
     let info = validated(i, s, allowed, path)
     if a.compact || a.before_compaction.is_some() {
         if info.is_some() {
@@ -205,6 +213,8 @@ priv fn write(a: Args, s: Settings, i: Input, info: Option<bnaga.ModuleInfo>, pa
         std.bytes.of_str(bnaga.dot.write(i.module, info, bnaga.dot.Options { cfg_only: a.dot_cfg_only }))
     } else if format == "txt" {
         std.bytes.of_str(bnaga.txt.write(i.module, info))
+    } else if format == "bin" {
+        bnaga.bin.write(i.module)
     } else if info is .Some(found) {
         try { translated(a, s, i, found, path, format)? } catch { e => return complain(path, e.why) }
     } else {

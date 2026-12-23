@@ -29,6 +29,7 @@ priv enum InputKind {
     @cli.Value(case_insensitive: true) Wgsl
     @cli.Value(case_insensitive: true) Spv
     @cli.Value(case_insensitive: true) Glsl
+    @cli.Value(case_insensitive: true) Bin
 }
 
 @derive(Copy, cli.Value)

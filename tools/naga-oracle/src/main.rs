@@ -26,6 +26,8 @@
 //!
 //! `naga-oracle dot SHADERS WRITTEN`: see `dot.rs`.
 //!
+//! `naga-oracle bin SHADERS WRITTEN`: see `bin.rs`.
+//!
 //! `naga-oracle txt-cases DIR COUNT` and `naga-oracle txt SHADERS WRITTEN`: see `txt.rs`.
 //!
 //! `naga-oracle wgsl-out SHADERS WRITTEN`: requires the WGSL bnaga wrote for each `.wgsl`, in WRITTEN,
@@ -54,6 +56,7 @@
 //! implementation of WebGPU has.
 
 mod bench;
+mod bin;
 mod docs;
 mod dot;
 mod errors;
@@ -96,6 +99,7 @@ fn main() -> ExitCode {
         ["docs", dir, written] => docs::compare(Path::new(dir), Path::new(written)),
         ["handles", dir] => handles::compare(Path::new(dir)),
         ["dot", shaders, written] => dot::compare(Path::new(shaders), Path::new(written)),
+        ["bin", shaders, written] => bin::compare(Path::new(shaders), Path::new(written)),
         ["txt-cases", dir, count] => txt::cases(Path::new(dir), count.parse().expect("a number of shaders")),
         ["txt", shaders, written] => txt::compare(Path::new(shaders), Path::new(written)),
         ["spv", shaders, written] => spv::compare(Path::new(shaders), Path::new(written)),
@@ -143,6 +147,7 @@ fn main() -> ExitCode {
        naga-oracle docs-cases NAGA DIR COUNT
        naga-oracle docs DIR WRITTEN
        naga-oracle dot SHADERS WRITTEN
+       naga-oracle bin SHADERS WRITTEN
        naga-oracle txt-cases DIR COUNT
        naga-oracle txt SHADERS WRITTEN
        naga-oracle bench ROUNDS FILE...
