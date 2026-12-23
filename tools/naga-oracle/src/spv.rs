@@ -8,14 +8,14 @@ use naga::back::{pipeline_constants::process_overrides, spv, TaskDispatchLimits}
 use naga::proc::{BoundsCheckPolicies, BoundsCheckPolicy};
 use std::{fs, panic, path::Path, process::ExitCode};
 
-const VARIANTS: [&str; 5] = ["restrict", "zero", "plain", "debug", "shader-only"];
+pub const VARIANTS: [&str; 5] = ["restrict", "zero", "plain", "debug", "shader-only"];
 
 fn all(policy: BoundsCheckPolicy) -> BoundsCheckPolicies {
     BoundsCheckPolicies { index: policy, buffer: policy, image_load: policy, binding_array: policy }
 }
 
 /// The options that `variant` in `pkg/bnaga-parity/spv.blood` gives `name`.
-fn variant<'a>(name: &str, bindings: &spv::BindingMap, file: &'a str, text: &'a str) -> spv::Options<'a> {
+pub fn variant<'a>(name: &str, bindings: &spv::BindingMap, file: &'a str, text: &'a str) -> spv::Options<'a> {
     use spv::WriterFlags as Flags;
     let base = || spv::Options {
         binding_map: bindings.clone(),

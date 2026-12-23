@@ -7,6 +7,8 @@ publish = false
 
 [dependencies]
 bincode = { version = "2", features = ["serde"] }
+half = "2"
+rspirv = "0.13"
 serde = "1"
 serde_json = "1"
 spirv = "0.4"

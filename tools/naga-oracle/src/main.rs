@@ -32,6 +32,11 @@
 //!
 //! `naga-oracle msl-options`, `msl` and `msl-variants`: see `msl.rs`.
 //!
+//! `naga-oracle spv-in-cases`, `spv-in-made`, `spv-in-broken` and `spv-in`: compare how each reads SPIR-V. See
+//! `spv_in.rs`.
+//!
+//! `naga-oracle spv-tables FILE`: writes the SPIR-V numbers that bnaga's front end needs.
+//!
 //! `naga-oracle errors DIR all|core REPORT`: requires REPORT, what `bnaga check` printed for the
 //! shaders in DIR, to be naga's verdict on each, labels and notes included. `core` is for `--core`.
 
@@ -44,6 +49,10 @@ mod options;
 mod pack;
 mod spv;
 mod wgsl_out;
+mod spv_asm;
+mod spv_in;
+mod spv_made;
+mod spv_tables;
 
 use naga::back::{
     pipeline_constants::{process_overrides, PipelineConstantError},
@@ -74,6 +83,16 @@ fn main() -> ExitCode {
         ["cases", tests, dir] => errors::extract(Path::new(tests), Path::new(dir)),
         ["errors", dir, "all", report] => errors::compare(Path::new(dir), Capabilities::all(), Path::new(report)),
         ["errors", dir, "core", report] => errors::compare(Path::new(dir), Capabilities::default(), Path::new(report)),
+        ["spv-tables", file] => spv_tables::write(Path::new(file)),
+        ["spv-in-cases", tests, dir] => spv_in::collect(Path::new(tests), Path::new(dir)),
+        ["spv-in-broken", cases, out, rounds, seed] => {
+            spv_in::break_cases(Path::new(cases), Path::new(out), rounds.parse().expect("a number of rounds"), seed.parse().expect("a seed"))
+        }
+        ["spv-in-made", out, count, seed] => {
+            spv_in::make_cases(Path::new(out), count.parse().expect("a number of modules"), seed.parse().expect("a seed"))
+        }
+        ["spv-in-bench", rounds, cases] => spv_in::time(rounds.parse().expect("a number of rounds"), Path::new(cases)),
+        ["spv-in", cases, results] => spv_in::compare(Path::new(cases), Path::new(results)),
         _ => {
             eprintln!(
                 "usage: naga-oracle ir ORIGINALS REBUILT
@@ -84,7 +103,13 @@ fn main() -> ExitCode {
        naga-oracle glsl-options|glsl|glsl-variants SHADERS DIR
        naga-oracle cases WGSL_ERRORS_RS DIR
        naga-oracle errors DIR all|core REPORT
-       naga-oracle bench ROUNDS FILE..."
+       naga-oracle spv-in-cases TESTS_IN DIR
+       naga-oracle spv-in-made OUT COUNT SEED
+       naga-oracle spv-in-broken CASES OUT ROUNDS SEED
+       naga-oracle spv-in CASES RESULTS
+       naga-oracle spv-tables FILE
+       naga-oracle bench ROUNDS FILE...
+       naga-oracle spv-in-bench ROUNDS CASES"
             );
             ExitCode::from(2)
         }
