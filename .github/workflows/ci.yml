@@ -13,8 +13,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  BLOOD_VERSION: 0.0.19
-  BLOOD_SHA256: 1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8
+  BLOOD_VERSION: 0.0.20
+  BLOOD_SHA256: 84c56ebaf9043debfb346ecb1e1463bfe58f95ad533884f2b26b890d7d7d91c7
   WGPU_REV: 33b2d00cee3e58fe2b210d24bb84b57aae3c8036
 
 jobs:
