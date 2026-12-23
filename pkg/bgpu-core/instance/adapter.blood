@@ -118,12 +118,19 @@ pub fn TimestampNormalizerInitError.text(e: TimestampNormalizerInitError) -> str
     }
 }
 
-/// Opens a device with what `desc` asks for, and nothing more.
-pub fn Adapter.request_device(a: Adapter, desc: bgpu_types.DeviceDescriptor) -> Device needs { bgpu_hal.Gpu, std.Log } fails { RequestDeviceError } {
+/// Checks `desc` as [[Adapter.request_device]] does, and answers the features and limits that the device would have. This is for
+/// a device that is opened by other means: see [[Adapter.create_device_from_hal]].
+pub fn Adapter.validate_device_descriptor(a: Adapter, desc: bgpu_types.DeviceDescriptor) -> (bgpu_types.Features, bgpu_types.Limits) needs { std.Log } fails { RequestDeviceError } {
     let flags = std.sync.Shared.with_mutex(a.instance, |mut s: InstanceState| -> u32 { s.flags })
     let features = desc.required_features
     let limits = desc.required_limits.clone()
     check_request(mut features, mut limits, a, desc.experimental_features.is_enabled(), flags)?
+    (features, limits)
+}
+
+/// Opens a device with what `desc` asks for, and nothing more.
+pub fn Adapter.request_device(a: Adapter, desc: bgpu_types.DeviceDescriptor) -> Device needs { bgpu_hal.Gpu, std.Log } fails { RequestDeviceError } {
+    let (features, limits) = a.validate_device_descriptor(desc)?
     let open = try { a.exposed.adapter.open(features, limits, desc.memory_hints, 0)? } catch { e => fail RequestDeviceError.Device(DeviceError.from_hal(e)) }
     a.device_of(move open, desc, features, move limits)?
 }
