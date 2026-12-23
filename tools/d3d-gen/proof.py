@@ -255,7 +255,7 @@ Package {
     name: "bgpu-d3d12-layout"
     src: "."
     entry: "bgpu_d3d12_layout.main"
-    deps: [Dep { name: "bgpu-d3d12", allow_ffi: true }]
+    deps: [Dep { name: "bgpu_d3d12", allow_ffi: true }]
     caps: [.Stdio]
     ffi: Ffi { symbols: ["bgpu_d3d12_layout_stub_*"] }
 }

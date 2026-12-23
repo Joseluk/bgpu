@@ -1,10 +1,10 @@
 /// `bgpu-core`: the safe layer of bgpu over the hal, ported from wgpu-core: it checks, tracks and keeps things alive.
 Package {
-    name: "bgpu-core"
+    name: "bgpu_core"
     src: "."
     deps: [
-        Dep { name: "bgpu-types", caps: [.Env] }
-        Dep { name: "bgpu-hal", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu_types", caps: [.Env] }
+        Dep { name: "bgpu_hal", caps: [.Env], allow_ffi: true }
         Dep { name: "bnaga" }
     ]
     // Only for `bgpu-types`, which can read options from the environment.

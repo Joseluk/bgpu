@@ -1,7 +1,7 @@
 /// `bgpu-d3d12`: Direct3D 12, DXGI and the Windows calls that go with them, loaded at run time. What the `windows` crate is
 /// to wgpu-hal.
 Package {
-    name: "bgpu-d3d12"
+    name: "bgpu_d3d12"
     src: "."
     caps: []
     test_caps: [.Stdio]

@@ -4,10 +4,10 @@ Package {
     src: "."
     entry: "bgpu_hal_examples.main"
     deps: [
-        Dep { name: "bgpu-hal", allow_ffi: true, caps: [.Env] }
-        Dep { name: "bgpu-types", caps: [.Env] }
-        Dep { name: "bgpu-vk", allow_ffi: true }
-        Dep { name: "bgpu-gl", allow_ffi: true }
+        Dep { name: "bgpu_hal", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu_types", caps: [.Env] }
+        Dep { name: "bgpu_vk", allow_ffi: true }
+        Dep { name: "bgpu_gl", allow_ffi: true }
         Dep { name: "bnaga" }
     ]
     caps: [.Stdio, .Env, .Fs, .Clock]

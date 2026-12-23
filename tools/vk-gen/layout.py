@@ -103,7 +103,7 @@ Package {
     name: "bgpu-vk-layout"
     src: "."
     entry: "bgpu_vk_layout.main"
-    deps: [Dep { name: "bgpu-vk", allow_ffi: true }]
+    deps: [Dep { name: "bgpu_vk", allow_ffi: true }]
     caps: [.Stdio]
     ffi: Ffi {}
 }

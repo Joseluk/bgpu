@@ -3,6 +3,6 @@ Package {
     name: "bgpu-types-parity"
     src: "."
     entry: "bgpu_types_parity.main"
-    deps: [Dep { name: "bgpu-types", caps: [.Env] }]
+    deps: [Dep { name: "bgpu_types", caps: [.Env] }]
     caps: [.Env, .Stdio]
 }

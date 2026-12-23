@@ -1,10 +1,10 @@
 /// `bgpu-window`: a window to draw in, on Windows, X11 and Wayland, and as little else as can be.
 Package {
-    name: "bgpu-window"
+    name: "bgpu_window"
     src: "."
     deps: [
-        Dep { name: "bgpu-core", allow_ffi: true, caps: [.Env] }
-        Dep { name: "bgpu-hal", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu_core", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu_hal", allow_ffi: true, caps: [.Env] }
     ]
     caps: [.Env]
     ffi: Ffi {

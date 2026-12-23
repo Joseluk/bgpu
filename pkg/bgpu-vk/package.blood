@@ -1,6 +1,6 @@
 /// `bgpu-vk`: Vulkan for Blood, loaded at run time. What the `ash` crate is to wgpu-hal.
 Package {
-    name: "bgpu-vk"
+    name: "bgpu_vk"
     src: "."
     caps: []
     test_caps: [.Stdio]

@@ -4,9 +4,9 @@ Package {
     src: "."
     entry: "bgpu_core_parity.main"
     deps: [
-        Dep { name: "bgpu-core", caps: [.Env], allow_ffi: true }
-        Dep { name: "bgpu-hal", caps: [.Env], allow_ffi: true }
-        Dep { name: "bgpu-types", caps: [.Env] }
+        Dep { name: "bgpu_core", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu_hal", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu_types", caps: [.Env] }
         Dep { name: "bnaga" }
     ]
     caps: [.Clock, .Env, .Fs, .Stdio]

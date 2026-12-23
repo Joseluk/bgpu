@@ -5,9 +5,9 @@ Package {
     entry: "bgpu_gpu_tests.main"
     deps: [
         Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
-        Dep { name: "bgpu-core", allow_ffi: true, caps: [.Env] }
-        Dep { name: "bgpu-types", caps: [.Env] }
-        Dep { name: "bgpu-vk", allow_ffi: true }
+        Dep { name: "bgpu_core", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu_types", caps: [.Env] }
+        Dep { name: "bgpu_vk", allow_ffi: true }
         Dep { name: "bnaga" }
     ]
     caps: [.Stdio, .Env, .Clock, .Process, .Scheduler]
