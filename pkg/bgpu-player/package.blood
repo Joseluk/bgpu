@@ -1,0 +1,14 @@
+/// `bgpu-player`: plays the traces that bgpu and wgpu write, ported from wgpu's `player`.
+Package {
+    name: "bgpu_player"
+    src: "."
+    entry: "bgpu_player.main"
+    deps: [
+        Dep { name: "bgpu_core", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu_hal", caps: [.Env], allow_ffi: true }
+        Dep { name: "bgpu_types", caps: [.Env] }
+        Dep { name: "bnaga" }
+    ]
+    caps: [.Env, .Fs, .Stdio]
+    ffi: Ffi {}
+}

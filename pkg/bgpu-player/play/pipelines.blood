@@ -1,0 +1,152 @@
+/// Actions that make render and ray tracing pipelines.
+namespace bgpu_player
+
+/// A stage, which owns what a descriptor only borrows.
+struct Stage { module: bgpu_core.ShaderModuleId, entry: Option<str>, constants: Vec<bnaga.PipelineConstant>, zero: bool }
+
+fn Stage.desc(s: Stage) -> bgpu_core.ProgrammableStage from { s } {
+    let out = bgpu_core.ProgrammableStage { module: s.module, constants: s.constants, zero_initialize_workgroup_memory: s.zero }
+    if s.entry is .Some(_) { out.entry_point = s.entry_name() }
+    out
+}
+priv fn Stage.entry_name(s: Stage) -> Option<view str> from { s } { match s.entry { .Some(e) => .Some(e), .None => .None } }
+
+fn Player.stage(p: Player, v: Ron) -> Stage fails { BadTrace } {
+    let constants: Vec<bnaga.PipelineConstant> = []
+    if v.at("constants")? is .Map { keys, values } { for i in 0..keys.len() { constants.push(bnaga.PipelineConstant { key: keys[i].text()?, value: values[i].wide_float()? }) } }
+    let entry: Option<str> = .None
+    if v.option("entry_point")? is .Some(x) { entry = .Some(x.text()?) }
+    Stage { module: need(p.shaders, v.at("module")?.id()?, "shader module")?, entry: move entry, constants: move constants, zero: v.at("zero_initialize_workgroup_memory")?.flag()? }
+}
+
+fn Player.layout_of(p: Player, v: Ron) -> Option<bgpu_core.PipelineLayoutId> fails { BadTrace } { need_if(p.pipeline_layouts, v.option_id("layout")?, "pipeline layout")? }
+fn Player.cache_of(p: Player, v: Ron) -> Option<bgpu_core.PipelineCacheId> fails { BadTrace } { need_if(p.caches, v.option_id("cache")?, "pipeline cache")? }
+
+fn Player.create_ray_pipeline(mut p: Player, d: bgpu_core.Device, a: Ron) needs { bgpu_hal.Gpu, std.Log } fails { BadTrace } {
+    let v = a.at("desc")?
+    let label = v.label()?
+    let ray_generation = p.stage(v.at("ray_generation")?)?
+    let miss = p.stage(v.at("miss")?)?
+    // The closest and the any of each, in that order. Not all have the second.
+    let hits: Vec<Stage> = []
+    let has_any: Vec<bool> = []
+    for x in v.at("intersections")?.list()? {
+        hits.push(p.stage(x.at("closest_hit")?)?)
+        let any = x.option("any_hit")?
+        has_any.push(any is .Some)
+        if any is .Some(h) { hits.push(p.stage(h)?) }
+    }
+    let intersections: Vec<bgpu_core.RayTracingIntersection> = []
+    let k: u64 = 0
+    for i in 0..has_any.len() {
+        intersections.push(.Triangle { closest_hit: hits[k].desc(), any_hit: if has_any[i] { .Some(hits[k + 1].desc()) } else { .None } })
+        k += if has_any[i] { 2 } else { 1 }
+    }
+    let desc = bgpu_core.RayTracingPipelineDescriptor {
+        label, layout: p.layout_of(v)?, ray_generation: ray_generation.desc(), miss: miss.desc(), intersections, max_recursion_depth: v.at("max_recursion_depth")?.small()?, cache: p.cache_of(v)?,
+    }
+    let _ = p.ray_pipelines.insert(a.at("id")?.id()?, d.create_ray_tracing_pipeline(desc))
+}
+
+fn read_vertex_format(v: Ron) -> bgpu_types.VertexFormat fails { BadTrace } {
+    v.pick([
+        .Uint8, .Uint8x2, .Uint8x4, .Sint8, .Sint8x2, .Sint8x4, .Unorm8, .Unorm8x2, .Unorm8x4, .Snorm8, .Snorm8x2, .Snorm8x4,
+        .Uint16, .Uint16x2, .Uint16x4, .Sint16, .Sint16x2, .Sint16x4, .Unorm16, .Unorm16x2, .Unorm16x4, .Snorm16, .Snorm16x2, .Snorm16x4,
+        .Float16, .Float16x2, .Float16x4, .Float32, .Float32x2, .Float32x3, .Float32x4, .Uint32, .Uint32x2, .Uint32x3, .Uint32x4,
+        .Sint32, .Sint32x2, .Sint32x3, .Sint32x4, .Float64, .Float64x2, .Float64x3, .Float64x4, .Unorm10_10_10_2, .Unorm8x4Bgra, .Snorm10_10_10_2,
+    ])?
+}
+
+priv fn read_blend(v: Ron) -> bgpu_types.BlendComponent fails { BadTrace } {
+    let factors: Vec<bgpu_types.BlendFactor> = [
+        .Zero, .One, .Src, .OneMinusSrc, .SrcAlpha, .OneMinusSrcAlpha, .Dst, .OneMinusDst, .DstAlpha, .OneMinusDstAlpha, .SrcAlphaSaturated, .Constant, .OneMinusConstant,
+        .Src1, .OneMinusSrc1, .Src1Alpha, .OneMinusSrc1Alpha,
+    ]
+    bgpu_types.BlendComponent { src_factor: v.at("srcFactor")?.pick(factors)?, dst_factor: v.at("dstFactor")?.pick(factors)?, operation: v.at("operation")?.pick([.Add, .Subtract, .ReverseSubtract, .Min, .Max])? }
+}
+
+priv fn read_target(v: Ron) -> bgpu_types.ColorTargetState fails { BadTrace } {
+    let out = bgpu_types.ColorTargetState { format: read_format(v.at("format")?)?, write_mask: v.small_or("writeMask", bgpu_types.ColorWrites.ALL_BITS)? }
+    if v.option("blend")? is .Some(b) { out.blend = .Some(bgpu_types.BlendState { color: read_blend(b.at("color")?)?, alpha: read_blend(b.at("alpha")?)? }) }
+    out
+}
+
+priv fn read_face(v: Ron) -> bgpu_types.StencilFaceState fails { BadTrace } {
+    let ops: Vec<bgpu_types.StencilOperation> = [.Keep, .Zero, .Replace, .Invert, .IncrementClamp, .DecrementClamp, .IncrementWrap, .DecrementWrap]
+    bgpu_types.StencilFaceState { compare: read_compare(v.at("compare")?)?, fail_op: v.at("failOp")?.pick(ops)?, depth_fail_op: v.at("depthFailOp")?.pick(ops)?, pass_op: v.at("passOp")?.pick(ops)? }
+}
+
+priv fn read_depth_stencil(v: Ron) -> bgpu_types.DepthStencilState fails { BadTrace } {
+    let out = bgpu_types.DepthStencilState { format: read_format(v.at("format")?)? }
+    if v.find("stencil") is .Some(s) { out.stencil = bgpu_types.StencilState { front: read_face(s.at("front")?)?, back: read_face(s.at("back")?)?, read_mask: s.at("read_mask")?.small()?, write_mask: s.at("write_mask")?.small()? } }
+    if v.find("bias") is .Some(b) { out.bias = bgpu_types.DepthBiasState { constant: b.at("constant")?.signed()?, slope_scale: b.at("slope_scale")?.float()?, clamp: b.at("clamp")?.float()? } }
+    if v.option("depth_write_enabled")? is .Some(x) { out.depth_write_enabled = .Some(x.flag()?) }
+    if v.option("depth_compare")? is .Some(x) { out.depth_compare = .Some(read_compare(x)?) }
+    out
+}
+
+priv fn read_primitive(v: Ron) -> bgpu_types.PrimitiveState fails { BadTrace } {
+    let out = bgpu_types.PrimitiveState {
+        topology: v.at("topology")?.pick([.PointList, .LineList, .LineStrip, .TriangleList, .TriangleStrip])?, strip_index_format: v.option_pick("stripIndexFormat", [.Uint16, .Uint32])?,
+        cull_mode: v.option_pick("cullMode", [.Front, .Back])?, unclipped_depth: v.flag_or("unclippedDepth", false)?, conservative: v.flag_or("conservative", false)?,
+    }
+    if v.find("frontFace") is .Some(x) { out.front_face = x.pick([.Ccw, .Cw])? }
+    if v.find("polygonMode") is .Some(x) { out.polygon_mode = x.pick([.Fill, .Line, .Point])? }
+    out
+}
+
+/// A vertex buffer, whose attributes are some of a list for all.
+@derive(Copy) priv struct Slot { stride: u64, step: bgpu_types.VertexStepMode, first: u64, end: u64 }
+
+fn Player.create_render_pipeline(mut p: Player, d: bgpu_core.Device, a: Ron) needs { bgpu_hal.Gpu, std.Log } fails { BadTrace } {
+    let v = a.at("desc")?
+    let label = v.label()?
+    let x = v.at("vertex")?
+    let is_mesh = x.name() == "Mesh"
+    // One stage, or the task and the mesh, or only the mesh.
+    let stages: Vec<Stage> = []
+    let slots: Vec<Option<Slot>> = []
+    let attributes: Vec<bgpu_types.VertexAttribute> = []
+    if is_mesh {
+        if x.nth(0)?.some()? is .Some(t) { stages.push(p.stage(t.at("stage")?)?) }
+        stages.push(p.stage(x.nth(1)?.at("stage")?)?)
+    } else {
+        stages.push(p.stage(x.nth(0)?.at("stage")?)?)
+        for b in x.nth(0)?.at("buffers")?.list()? {
+            let .Some(s) = b.some()? else {
+                slots.push(.None)
+                continue
+            }
+            let first = attributes.len()
+            for t in s.at("attributes")?.list()? {
+                attributes.push(bgpu_types.VertexAttribute { format: read_vertex_format(t.at("format")?)?, offset: t.at("offset")?.number()?, shader_location: t.at("shaderLocation")?.small()? })
+            }
+            slots.push(.Some(Slot { stride: s.at("arrayStride")?.number()?, step: s.at("stepMode")?.pick([.Vertex, .Instance])?, first, end: attributes.len() }))
+        }
+    }
+    let buffers: Vec<Option<bgpu_core.VertexBufferLayout>> = []
+    for s in slots { buffers.push(if s is .Some(b) { .Some(bgpu_core.VertexBufferLayout { array_stride: b.stride, step_mode: b.step, attributes: attributes.view_of()[b.first..b.end] }) } else { .None }) }
+    let vertex: bgpu_core.VertexProcessor = if !is_mesh {
+        .Vertex(bgpu_core.VertexState { stage: stages[0].desc(), buffers })
+    } else if stages.len() == 2 {
+        .Mesh { task: .Some(stages[0].desc()), mesh: stages[1].desc() }
+    } else {
+        .Mesh { task: .None, mesh: stages[0].desc() }
+    }
+    let desc = bgpu_core.RenderPipelineDescriptor {
+        label, layout: p.layout_of(v)?, vertex, multiview_mask: v.option_small("multiview_mask")?, cache: p.cache_of(v)?,
+    }
+    if v.find("primitive") is .Some(x) { desc.primitive = read_primitive(x)? }
+    if v.find("multisample") is .Some(m) {
+        desc.multisample = bgpu_types.MultisampleState { count: m.at("count")?.small()?, mask: m.at("mask")?.number()?, alpha_to_coverage_enabled: m.at("alphaToCoverageEnabled")?.flag()? }
+    }
+    if v.option("depth_stencil")? is .Some(s) { desc.depth_stencil = .Some(read_depth_stencil(s)?) }
+    let targets: Vec<Option<bgpu_types.ColorTargetState>> = []
+    let fragment: Vec<Stage> = []
+    if v.option("fragment")? is .Some(f) {
+        fragment.push(p.stage(f.at("stage")?)?)
+        for t in f.at("targets")?.list()? { targets.push(if t.some()? is .Some(c) { .Some(read_target(c)?) } else { .None }) }
+        desc.fragment = .Some(bgpu_core.FragmentState { stage: fragment[0].desc(), targets })
+    }
+    let _ = p.render_pipelines.insert(a.at("id")?.id()?, d.create_render_pipeline(desc))
+}

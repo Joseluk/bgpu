@@ -1,0 +1,210 @@
+/// Render passes, bundles, and surfaces.
+namespace bgpu_player
+
+priv fn read_color(v: Ron) -> bgpu_types.Color fails { BadTrace } {
+    bgpu_types.Color { r: v.at("r")?.wide_float()?, g: v.at("g")?.wide_float()?, b: v.at("b")?.wide_float()?, a: v.at("a")?.wide_float()? }
+}
+priv fn read_store(v: Ron) -> bgpu_types.StoreOp fails { BadTrace } { v.pick([.Store, .Discard])? }
+
+fn Player.render_pass(p: Player, mut e: bgpu_core.CommandEncoder, c: Ron) needs { bgpu_hal.Gpu, std.Log } fails { BadTrace } {
+    let v = c.at("pass")?
+    let label = v.label()?
+    let lists = PassLists.read(v)?
+    let commands = v.at("commands")?.list()?
+    let colors: Vec<Option<bgpu_core.RenderPassColorAttachment>> = []
+    for x in c.at("color_attachments")?.list()? {
+        let .Some(a) = x.some()? else {
+            colors.push(.None)
+            continue
+        }
+        let load = a.at("load_op")?
+        colors.push(.Some(bgpu_core.RenderPassColorAttachment {
+            view: p.view_(a.at("view")?)?, depth_slice: a.option_small("depth_slice")?, resolve_target: need_if(p.views, a.option_id("resolve_target")?, "texture view")?,
+            load: if load.name() == "clear" { .Clear(read_color(load.nth(0)?)?) } else { .Load }, store: read_store(a.at("store_op")?)?,
+        }))
+    }
+    let desc = bgpu_core.RenderPassDescriptor {
+        label, color_attachments: colors, timestamp_writes: p.timestamps(c)?, occlusion_query_set: need_if(p.query_sets, c.option_id("occlusion_query_set")?, "query set")?,
+        multiview_mask: c.option_small("multiview_mask")?,
+    }
+    if c.option("depth_stencil_attachment")? is .Some(a) {
+        let out = bgpu_core.RenderPassDepthStencilAttachment { view: p.view_(a.at("view")?)?, depth: bgpu_core.PassChannel { read_only: true }, stencil: bgpu_core.PassChannel { read_only: true } }
+        let depth = a.at("depth")?
+        if depth.name() == "Operational" {
+            let load = depth.nth(0)?.at("load")?
+            out.depth = bgpu_core.PassChannel { load_op: .Some(if load.name() == "clear" { .Clear(.Some(load.nth(0)?.float()?)) } else { .Load }), store_op: .Some(read_store(depth.nth(0)?.at("store")?)?) }
+        }
+        let stencil = a.at("stencil")?
+        if stencil.name() == "Operational" {
+            let load = stencil.nth(0)?.at("load")?
+            out.stencil = bgpu_core.PassChannel { load_op: .Some(if load.name() == "clear" { .Clear(.Some(load.nth(0)?.small()?)) } else { .Load }), store_op: .Some(read_store(stencil.nth(0)?.at("store")?)?) }
+        }
+        desc.depth_stencil_attachment = .Some(out)
+    }
+    let pass = e.begin_render_pass(desc)
+    let done = try { for x in commands { p.render_command(mut pass, x, mut lists)? } }
+    pass.end(mut e)
+    bgpu_core.RenderPass.close(move pass)
+    move done?
+}
+
+priv fn read_family(c: Ron) -> bgpu_core.DrawCommandFamily fails { BadTrace } { c.at("family")?.pick([.Draw, .DrawIndexed, .DrawMeshTasks])? }
+priv fn read_index_format(c: Ron) -> bgpu_types.IndexFormat fails { BadTrace } { c.at("index_format")?.pick([.Uint16, .Uint32])? }
+
+priv fn Player.render_command(p: Player, mut pass: bgpu_core.RenderPass, c: Ron, mut l: PassLists) needs { bgpu_hal.Gpu } fails { BadTrace } {
+    match c.name() {
+        "SetPipeline" => pass.set_pipeline(need(p.render_pipelines, c.nth(0)?.id()?, "render pipeline")?),
+        "SetBindGroup" => pass.set_bind_group(c.at("index")?.small()?, p.group(c)?, l.take_offsets(c)?),
+        "SetVertexBuffer" => pass.set_vertex_buffer(c.at("slot")?.small()?, need_if(p.buffers, c.option_id("buffer")?, "buffer")?, c.at("offset")?.number()?, c.option_number("size")?),
+        "SetIndexBuffer" => pass.set_index_buffer(p.buffer(c.at("buffer")?)?, read_index_format(c)?, c.at("offset")?.number()?, c.option_number("size")?),
+        "SetImmediate" => pass.set_immediates(c.at("offset")?.small()?, read_immediates(c)?),
+        "SetBlendConstant" => pass.set_blend_constant(read_color(c.nth(0)?)?),
+        "SetStencilReference" => pass.set_stencil_reference(c.nth(0)?.small()?),
+        "SetViewport" => {
+            let r = c.at("rect")?
+            pass.set_viewport(r.at("x")?.float()?, r.at("y")?.float()?, r.at("w")?.float()?, r.at("h")?.float()?, c.at("depth_min")?.float()?, c.at("depth_max")?.float()?)
+        }
+        "SetScissor" => { let r = c.nth(0)?; pass.set_scissor_rect(r.at("x")?.small()?, r.at("y")?.small()?, r.at("w")?.small()?, r.at("h")?.small()?) }
+        "Draw" => pass.draw(c.at("vertex_count")?.small()?, c.at("instance_count")?.small()?, c.at("first_vertex")?.small()?, c.at("first_instance")?.small()?),
+        "DrawIndexed" => pass.draw_indexed(c.at("index_count")?.small()?, c.at("instance_count")?.small()?, c.at("first_index")?.small()?, c.at("base_vertex")?.signed()?, c.at("first_instance")?.small()?),
+        "DrawMeshTasks" => pass.draw_mesh_tasks(c.at("group_count_x")?.small()?, c.at("group_count_y")?.small()?, c.at("group_count_z")?.small()?),
+        "DrawIndirect" => {
+            let count = c.at("count")?.small()?
+            let buffer = p.buffer(c.at("buffer")?)?
+            // Asking for one as if for several takes a feature.
+            if count == 1 { pass.draw_indirect(read_family(c)?, buffer, c.at("offset")?.number()?) } else { pass.multi_draw_indirect(read_family(c)?, buffer, c.at("offset")?.number()?, count) }
+        }
+        "MultiDrawIndirectCount" => pass.multi_draw_indirect_count(read_family(c)?, p.buffer(c.at("buffer")?)?, c.at("offset")?.number()?, p.buffer(c.at("count_buffer")?)?, c.at("count_buffer_offset")?.number()?, c.at("max_count")?.small()?),
+        "PushDebugGroup" => pass.push_debug_group(l.take_text(c)?),
+        "PopDebugGroup" => pass.pop_debug_group(),
+        "InsertDebugMarker" => pass.insert_debug_marker(l.take_text(c)?),
+        "WriteTimestamp" => pass.write_timestamp(p.query_set(c)?, c.at("query_index")?.small()?),
+        "BeginOcclusionQuery" => pass.begin_occlusion_query(c.at("query_index")?.small()?),
+        "EndOcclusionQuery" => pass.end_occlusion_query(),
+        "BeginPipelineStatisticsQuery" => pass.begin_pipeline_statistics_query(p.query_set(c)?, c.at("query_index")?.small()?),
+        "EndPipelineStatisticsQuery" => pass.end_pipeline_statistics_query(),
+        "ExecuteBundle" => pass.execute_bundles([need(p.bundles, c.nth(0)?.id()?, "render bundle")?]),
+        other => fail BadTrace { why: "there is no command `$other` in a render pass" },
+    }
+}
+
+fn Player.create_bundle(mut p: Player, d: bgpu_core.Device, a: Ron) needs { bgpu_hal.Gpu, std.Log } fails { BadTrace } {
+    let v = a.at("desc")?
+    let label = v.label()?
+    let formats: Vec<Option<bgpu_types.TextureFormat>> = []
+    for f in v.at("color_formats")?.list()? { formats.push(if f.some()? is .Some(x) { .Some(read_format(x)?) } else { .None }) }
+    let desc = bgpu_core.RenderBundleEncoderDescriptor { label, color_formats: formats, sample_count: v.at("sample_count")?.small()?, multiview_mask: v.option_small("multiview")? }
+    if v.option("depth_stencil")? is .Some(s) {
+        desc.depth_stencil = .Some(bgpu_types.RenderBundleDepthStencil { format: read_format(s.at("format")?)?, depth_read_only: s.at("depth_read_only")?.flag()?, stencil_read_only: s.at("stencil_read_only")?.flag()? })
+    }
+    let base = a.at("base")?
+    let lists = PassLists.read(base)?
+    let commands = base.at("commands")?.list()?
+    let e = d.create_render_bundle_encoder(desc)
+    let done = try { for c in commands { p.bundle_command(mut e, c, mut lists)? } }
+    let id = bgpu_core.RenderBundleEncoder.finish(move e, label)
+    let _ = p.bundles.insert(a.at("id")?.id()?, id)
+    move done?
+}
+
+priv fn Player.bundle_command(p: Player, mut e: bgpu_core.RenderBundleEncoder, c: Ron, mut l: PassLists) needs { bgpu_hal.Gpu } fails { BadTrace } {
+    match c.name() {
+        "SetPipeline" => e.set_pipeline(need(p.render_pipelines, c.nth(0)?.id()?, "render pipeline")?),
+        "SetBindGroup" => e.set_bind_group(c.at("index")?.small()?, p.group(c)?, l.take_offsets(c)?),
+        "SetVertexBuffer" => e.set_vertex_buffer(c.at("slot")?.small()?, need_if(p.buffers, c.option_id("buffer")?, "buffer")?, c.at("offset")?.number()?, c.option_number("size")?),
+        "SetIndexBuffer" => e.set_index_buffer(p.buffer(c.at("buffer")?)?, read_index_format(c)?, c.at("offset")?.number()?, c.option_number("size")?),
+        "SetImmediate" => e.set_immediates(c.at("offset")?.small()?, read_immediates(c)?),
+        "Draw" => e.draw(c.at("vertex_count")?.small()?, c.at("instance_count")?.small()?, c.at("first_vertex")?.small()?, c.at("first_instance")?.small()?),
+        "DrawIndexed" => e.draw_indexed(c.at("index_count")?.small()?, c.at("instance_count")?.small()?, c.at("first_index")?.small()?, c.at("base_vertex")?.signed()?, c.at("first_instance")?.small()?),
+        "DrawIndirect" => {
+            let buffer = p.buffer(c.at("buffer")?)?
+            if read_family(c)? is .DrawIndexed { e.draw_indexed_indirect(buffer, c.at("offset")?.number()?) } else { e.draw_indirect(buffer, c.at("offset")?.number()?) }
+        }
+        "PushDebugGroup" => e.push_debug_group(l.take_text(c)?),
+        "PopDebugGroup" => e.pop_debug_group(),
+        "InsertDebugMarker" => e.insert_debug_marker(l.take_text(c)?),
+        other => fail BadTrace { why: "there is no command `$other` in a bundle" },
+    }
+}
+
+/// Surfaces have no window here: what they give are textures like any other, and showing one keeps a copy of it.
+fn Player.play_surface(mut p: Player, d: bgpu_core.Device, a: Ron) -> bool needs { bgpu_hal.Gpu, std.Log } fails { BadTrace } {
+    match a.name() {
+        "ConfigureSurface" => {
+            let v = a.nth(1)?
+            let c = bgpu_types.SurfaceConfiguration { usage: read_texture_usages(v.at("usage")?)?, format: read_format(v.at("format")?)?, width: v.at("width")?.small()?, height: v.at("height")?.small()? }
+            for f in v.at("view_formats")?.list()? { c.view_formats.push(read_format(f)?) }
+            let _ = p.surfaces.insert(a.nth(0)?.id()?, move c)
+        }
+        "GetSurfaceTexture" => {
+            let from_ = a.at("parent")?.id()?
+            let c = try { p.surfaces.get(from_)?.clone() } catch { std.NotFound => fail BadTrace { why: "the surface was not configured" } }
+            let desc = bgpu_types.TextureDescriptor {
+                label: "frame", size: bgpu_types.Extent3d { width: c.width, height: c.height }, format: c.format, usage: c.usage | bgpu_types.TextureUsages.COPY_SRC, view_formats: c.view_formats.clone(),
+            }
+            let id = d.create_texture(desc)
+            let _ = p.textures.insert(a.at("id")?.id()?, id)
+            let _ = p.acquired.insert(from_, id)
+        }
+        "Present" => {
+            let from_ = a.nth(0)?.id()?
+            p.frames += 1
+            if p.acquired.lookup(from_) is .Some(t) { p.keep_frame(d, from_, t) }
+            let _ = p.acquired.remove(from_)
+        }
+        "DiscardSurfaceTexture" | "ReleaseSurfaceTexture" => { let _ = p.acquired.remove(a.nth(0)?.id()?) }
+        _ => return false,
+    }
+    true
+}
+
+priv fn Player.keep_frame(mut p: Player, d: bgpu_core.Device, surface: u64, t: bgpu_core.TextureId) needs { bgpu_hal.Gpu, std.Log } {
+    let c = try { p.surfaces.get(surface)?.clone() } catch { std.NotFound => return }
+    let size = bgpu_types.Extent3d { width: c.width, height: c.height }
+    let bytes_per_row = (c.width * (c.format.block_copy_size(.None) ?? 4) + 255) & ~255u32
+    if p.last_frame is .Some(old) { d.drop_buffer(old.buffer) }
+    let buffer = d.create_buffer(bgpu_types.BufferDescriptor { label: "last frame", size: bytes_per_row.to_u64() * c.height.to_u64(), usage: bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.MAP_READ })
+    let e = d.create_command_encoder("")
+    let layout = bgpu_types.TexelCopyBufferLayout { bytes_per_row: .Some(bytes_per_row), rows_per_image: .Some(c.height) }
+    e.copy_texture_to_buffer(bgpu_types.TexelCopyTextureInfo { texture: t }, bgpu_types.TexelCopyBufferInfo { buffer, layout }, size)
+    let commands = e.finish("")
+    bgpu_core.CommandEncoder.close(move e)
+    let _ = d.submit([commands])
+    d.drop_command_buffer(commands)
+    p.last_frame = .Some(Frame { buffer, width: c.width, height: c.height, bytes_per_row, format: c.format })
+}
+
+/// The pixels of the last frame that was shown, by rows with nothing between them, or `.None` if there was none.
+pub fn Player.read_last_frame(p: Player, d: bgpu_core.Device) -> Option<Vec<u8>> needs { bgpu_hal.Gpu, std.Log } {
+    let .Some(f) = p.last_frame else { return .None }
+    let all = read_buffer(d, f.buffer, 0, f.bytes_per_row.to_u64() * f.height.to_u64())?
+    let row = f.width.to_u64() * (f.format.block_copy_size(.None) ?? 4).to_u64()
+    let out: Vec<u8> = Vec.with_capacity(row * f.height.to_u64())
+    for y in 0..f.height.to_u64() {
+        let start = y * f.bytes_per_row.to_u64()
+        out.append_copy(all.view_of()[start..start + row].to_vec())
+    }
+    .Some(out)
+}
+
+/// The last frame that was shown, or if there was none all of the last buffer that can be read.
+pub fn Player.read_result(p: Player, d: bgpu_core.Device) -> Option<Vec<u8>> needs { bgpu_hal.Gpu, std.Log } {
+    if p.last_frame is .Some(_) { return p.read_last_frame(d) }
+    let b = p.last_readable?
+    read_buffer(d, b, 0, d.buffer_size(b))
+}
+
+/// If this fails the device is lost, which it tells itself.
+pub fn wait_for_all(d: bgpu_core.Device) needs { bgpu_hal.Gpu, std.Log } { if (try d.poll(bgpu_types.PollType.wait_indefinitely())) is .Err(e) { std.Log.debug(e.text()) } }
+
+/// Some bytes of a buffer with the usage `MAP_READ`, once all that was submitted is done.
+pub fn read_buffer(d: bgpu_core.Device, buffer: bgpu_core.BufferId, offset: u64, size: u64) -> Option<Vec<u8>> needs { bgpu_hal.Gpu, std.Log } {
+    let _ = d.map_async(buffer, bgpu_core.MAP_READ, offset, .Some(size))
+    wait_for_all(d)
+    let out = try {
+        let r = d.get_mapped_range(buffer, offset, .Some(size))?
+        d.read_mapped(r, 0, size)?
+    }
+    d.unmap_buffer(buffer)
+    match move out { .Ok(bytes) => .Some(move bytes), .Err(_) => .None }
+}

@@ -1,0 +1,204 @@
+/// Command buffers.
+namespace bgpu_player
+
+/// Records the commands again and submits them. They were good when they were traced, and go in an encoder each time.
+fn Player.submit(mut p: Player, d: bgpu_core.Device, commands: Ron) needs { bgpu_hal.Gpu, std.Log } fails { BadTrace } {
+    let e = d.create_command_encoder("")
+    let done = try { for c in commands.list()? { p.command(mut e, c)? } }
+    let id = e.finish("")
+    bgpu_core.CommandEncoder.close(move e)
+    if done is .Ok { let _ = d.submit([id]) }
+    d.drop_command_buffer(id)
+    move done?
+}
+
+priv fn Player.command(p: Player, mut e: bgpu_core.CommandEncoder, c: Ron) needs { bgpu_hal.Gpu, std.Log } fails { BadTrace } {
+    match c.name() {
+        "CopyBufferToBuffer" => e.copy_buffer_to_buffer(p.buffer(c.at("src")?)?, c.at("src_offset")?.number()?, p.buffer(c.at("dst")?)?, c.at("dst_offset")?.number()?, c.option_number("size")?),
+        "CopyBufferToTexture" => {
+            let from_ = c.at("src")?
+            e.copy_buffer_to_texture(bgpu_types.TexelCopyBufferInfo { buffer: p.buffer(from_.at("buffer")?)?, layout: read_buffer_layout(from_.at("layout")?)? }, p.texture_place(c.at("dst")?)?, read_extent(c.at("size")?)?)
+        }
+        "CopyTextureToBuffer" => {
+            let to = c.at("dst")?
+            e.copy_texture_to_buffer(p.texture_place(c.at("src")?)?, bgpu_types.TexelCopyBufferInfo { buffer: p.buffer(to.at("buffer")?)?, layout: read_buffer_layout(to.at("layout")?)? }, read_extent(c.at("size")?)?)
+        }
+        "CopyTextureToTexture" => e.copy_texture_to_texture(p.texture_place(c.at("src")?)?, p.texture_place(c.at("dst")?)?, read_extent(c.at("size")?)?),
+        "ClearBuffer" => e.clear_buffer(p.buffer(c.at("dst")?)?, c.at("offset")?.number()?, c.option_number("size")?),
+        "ClearTexture" => e.clear_texture(p.texture(c.at("dst")?)?, read_range(c.at("subresource_range")?)?),
+        "WriteTimestamp" => e.write_timestamp(p.query_set(c)?, c.at("query_index")?.small()?),
+        "ResolveQuerySet" => e.resolve_query_set(p.query_set(c)?, c.at("start_query")?.small()?, c.at("query_count")?.small()?, p.buffer(c.at("destination")?)?, c.at("destination_offset")?.number()?),
+        "PushDebugGroup" => e.push_debug_group(c.nth(0)?.text()?),
+        "PopDebugGroup" => e.pop_debug_group(),
+        "InsertDebugMarker" => e.insert_debug_marker(c.nth(0)?.text()?),
+        "RunComputePass" => p.compute_pass(mut e, c)?,
+        "RunRenderPass" => p.render_pass(mut e, c)?,
+        "RunRayTracingPass" => p.ray_pass(mut e, c)?,
+        "BuildAccelerationStructures" => p.build(mut e, c)?,
+        "TransitionResources" => {
+            let textures: Vec<bgpu_types.TextureTransition<bgpu_core.TextureId>> = []
+            for t in c.at("texture_transitions")?.list()? { textures.push(bgpu_types.TextureTransition { texture: p.texture(t.at("texture")?)?, selector: read_selector(t)?, state: read_texture_uses(t.at("state")?)? }) }
+            e.transition_resources(p.buffer_transitions(c)?, textures)
+        }
+        other => fail BadTrace { why: "there is no command `$other`" },
+    }
+}
+
+fn Player.query_set(p: Player, c: Ron) -> bgpu_core.QuerySetId fails { BadTrace } { need(p.query_sets, c.at("query_set")?.id()?, "query set")? }
+priv fn read_texture_uses(v: Ron) -> u32 fails { BadTrace } { (v.flags({ n => wide32(bgpu_types.TextureUses.from_name(n)) })? & 0xFFFF_FFFF).to_u32() }
+priv fn read_span(v: Ron) -> bgpu_types.MipRange fails { BadTrace } { bgpu_types.MipRange { start: v.at("start")?.small()?, end: v.at("end")?.small()? } }
+priv fn read_selector(v: Ron) -> Option<bgpu_types.TextureSelector> fails { BadTrace } {
+    let .Some(s) = v.option("selector")? else { return .None }
+    .Some(bgpu_types.TextureSelector { mips: read_span(s.at("mips")?)?, layers: read_span(s.at("layers")?)? })
+}
+priv fn Player.buffer_transitions(p: Player, c: Ron) -> Vec<bgpu_types.BufferTransition<bgpu_core.BufferId>> fails { BadTrace } {
+    let out: Vec<bgpu_types.BufferTransition<bgpu_core.BufferId>> = []
+    for b in c.at("buffer_transitions")?.list()? {
+        out.push(bgpu_types.BufferTransition { buffer: p.buffer(b.at("buffer")?)?, state: (b.at("state")?.flags({ n => wide16(bgpu_types.BufferUses.from_name(n)) })? & 0xFFFF).to_u16() })
+    }
+    out
+}
+
+/// What the commands of a pass take from its lists, one after another.
+struct PassLists { offsets: Vec<u32>, text: str, next_offset: u64 = 0, next_text: u64 = 0 }
+
+fn PassLists.read(pass: Ron) -> PassLists fails { BadTrace } {
+    let text = pass.at("string_data")?.bytes()?
+    PassLists { offsets: pass.at("dynamic_offsets")?.smalls()?, text: text_of(text)? }
+}
+
+fn PassLists.take_offsets(mut l: PassLists, c: Ron) -> Vec<u32> fails { BadTrace } {
+    let n = c.at("num_dynamic_offsets")?.number()?
+    if n > l.offsets.len() - l.next_offset { fail BadTrace { why: "too few dynamic offsets" } }
+    l.next_offset += n
+    l.offsets.view_of()[l.next_offset - n..l.next_offset].to_vec()
+}
+
+fn PassLists.take_text(mut l: PassLists, c: Ron) -> str fails { BadTrace } {
+    let n = c.at("len")?.number()?
+    if n > l.text.len() - l.next_text { fail BadTrace { why: "too little text for the labels" } }
+    l.next_text += n
+    l.text[l.next_text - n..l.next_text].clone()
+}
+
+fn Player.group(p: Player, c: Ron) -> Option<bgpu_core.BindGroupId> fails { BadTrace } { need_if(p.groups, c.option_id("bind_group")?, "bind group")? }
+/// Immediate data, as bytes.
+fn read_immediates(c: Ron) -> Vec<u8> fails { BadTrace } {
+    let out: Vec<u8> = []
+    for w in c.at("data")?.smalls()? { for k in 0u32..4 { out.push(((w >> (k * 8)) & 0xFF).to_u8()) } }
+    out
+}
+
+fn Player.timestamps(p: Player, c: Ron) -> Option<bgpu_core.PassTimestampWrites> fails { BadTrace } {
+    let .Some(t) = c.option("timestamp_writes")? else { return .None }
+    .Some(bgpu_core.PassTimestampWrites { query_set: p.query_set(t)?, beginning_of_pass_write_index: t.option_small("beginning_of_pass_write_index")?, end_of_pass_write_index: t.option_small("end_of_pass_write_index")? })
+}
+
+priv fn Player.compute_pass(p: Player, mut e: bgpu_core.CommandEncoder, c: Ron) needs { bgpu_hal.Gpu, std.Log } fails { BadTrace } {
+    let v = c.at("pass")?
+    let label = v.label()?
+    let lists = PassLists.read(v)?
+    let commands = v.at("commands")?.list()?
+    let desc = bgpu_core.ComputePassDescriptor { label, timestamp_writes: p.timestamps(c)? }
+    let pass = e.begin_compute_pass(desc)
+    let done = try { for x in commands { p.compute_command(mut pass, x, mut lists)? } }
+    pass.end(mut e)
+    bgpu_core.ComputePass.close(move pass)
+    move done?
+}
+
+priv fn Player.compute_command(p: Player, mut pass: bgpu_core.ComputePass, c: Ron, mut l: PassLists) needs { bgpu_hal.Gpu } fails { BadTrace } {
+    match c.name() {
+        "SetPipeline" => pass.set_pipeline(need(p.compute_pipelines, c.nth(0)?.id()?, "compute pipeline")?),
+        "SetBindGroup" => pass.set_bind_group(c.at("index")?.small()?, p.group(c)?, l.take_offsets(c)?),
+        "SetImmediate" => pass.set_immediates(c.at("offset")?.small()?, read_immediates(c)?),
+        "DispatchWorkgroups" => { let n = c.nth(0)?; pass.dispatch_workgroups(n.nth(0)?.small()?, n.nth(1)?.small()?, n.nth(2)?.small()?) }
+        "DispatchWorkgroupsIndirect" => pass.dispatch_workgroups_indirect(p.buffer(c.at("buffer")?)?, c.at("offset")?.number()?),
+        "PushDebugGroup" => pass.push_debug_group(l.take_text(c)?),
+        "PopDebugGroup" => pass.pop_debug_group(),
+        "InsertDebugMarker" => pass.insert_debug_marker(l.take_text(c)?),
+        "WriteTimestamp" => pass.write_timestamp(p.query_set(c)?, c.at("query_index")?.small()?),
+        "BeginPipelineStatisticsQuery" => pass.begin_pipeline_statistics_query(p.query_set(c)?, c.at("query_index")?.small()?),
+        "EndPipelineStatisticsQuery" => pass.end_pipeline_statistics_query(),
+        "TransitionResources" => {
+            let views: Vec<bgpu_types.TextureTransition<bgpu_core.TextureViewId>> = []
+            for t in c.at("texture_transitions")?.list()? { views.push(bgpu_types.TextureTransition { texture: p.view_(t.at("texture")?)?, selector: read_selector(t)?, state: read_texture_uses(t.at("state")?)? }) }
+            pass.transition_resources(p.buffer_transitions(c)?, views)
+        }
+        other => fail BadTrace { why: "there is no command `$other` in a compute pass" },
+    }
+}
+
+priv fn Player.ray_pass(p: Player, mut e: bgpu_core.CommandEncoder, c: Ron) needs { bgpu_hal.Gpu, std.Log } fails { BadTrace } {
+    let v = c.at("pass")?
+    let lists = PassLists.read(v)?
+    let commands = v.at("commands")?.list()?
+    let pass = e.begin_ray_tracing_pass(v.label()?)
+    let done = try { for x in commands { p.ray_command(mut pass, x, mut lists)? } }
+    pass.end(mut e)
+    bgpu_core.RayTracingPass.close(move pass)
+    move done?
+}
+
+priv fn Player.ray_command(p: Player, mut pass: bgpu_core.RayTracingPass, c: Ron, mut l: PassLists) needs { bgpu_hal.Gpu } fails { BadTrace } {
+    match c.name() {
+        "SetPipeline" => pass.set_pipeline(need(p.ray_pipelines, c.nth(0)?.id()?, "ray tracing pipeline")?),
+        "SetBindGroup" => pass.set_bind_group(c.at("index")?.small()?, p.group(c)?, l.take_offsets(c)?),
+        "SetImmediate" => pass.set_immediates(c.at("offset")?.small()?, read_immediates(c)?),
+        "TraceRays" => { let n = c.nth(0)?; pass.trace_rays(n.nth(0)?.small()?, n.nth(1)?.small()?, n.nth(2)?.small()?) }
+        "TraceRaysIndirect" => pass.trace_rays_indirect(p.buffer(c.at("buffer")?)?, c.at("offset")?.number()?),
+        "PushDebugGroup" => pass.push_debug_group(l.take_text(c)?),
+        "PopDebugGroup" => pass.pop_debug_group(),
+        "InsertDebugMarker" => pass.insert_debug_marker(l.take_text(c)?),
+        other => fail BadTrace { why: "there is no command `$other` in a ray tracing pass" },
+    }
+}
+
+/// The geometries of a bottom level structure, which own what an entry only borrows.
+priv struct Geometries { blas: bgpu_core.BlasId, has_boxes: bool, triangles: Vec<bgpu_core.BlasTriangleGeometry> = [], boxes: Vec<bgpu_core.BlasAabbGeometry> = [] }
+priv struct Instances { tlas: bgpu_core.TlasId, all: Vec<Option<bgpu_core.TlasInstance>> = [] }
+
+priv fn Geometries.entry(g: Geometries) -> bgpu_core.BlasBuildEntry from { g } {
+    if g.has_boxes { return bgpu_core.BlasBuildEntry { blas: g.blas, geometries: .Aabbs(g.boxes) } }
+    bgpu_core.BlasBuildEntry { blas: g.blas, geometries: .Triangles(g.triangles) }
+}
+
+priv fn Player.build(p: Player, mut e: bgpu_core.CommandEncoder, c: Ron) fails { BadTrace } {
+    let below: Vec<Geometries> = []
+    for x in c.at("blas")?.list()? {
+        let v = x.at("geometries")?
+        let g = Geometries { blas: need(p.blases, x.at("blas")?.id()?, "bottom level structure")?, has_boxes: v.name() == "AabbGeometries" }
+        for y in v.nth(0)?.list()? {
+            if g.has_boxes {
+                g.boxes.push(bgpu_core.BlasAabbGeometry { size: read_boxes_size(y.at("size")?)?, stride: y.at("stride")?.number()?, aabb_buffer: p.buffer(y.at("aabb_buffer")?)?, primitive_offset: y.at("primitive_offset")?.small()? })
+                continue
+            }
+            g.triangles.push(bgpu_core.BlasTriangleGeometry {
+                size: read_triangles_size(y.at("size")?)?, vertex_buffer: p.buffer(y.at("vertex_buffer")?)?, first_vertex: y.at("first_vertex")?.small()?, vertex_stride: y.at("vertex_stride")?.number()?,
+                index_buffer: need_if(p.buffers, y.option_id("index_buffer")?, "buffer")?, first_index: y.option_small("first_index")?,
+                transform_buffer: need_if(p.buffers, y.option_id("transform_buffer")?, "buffer")?, transform_buffer_offset: y.option_number("transform_buffer_offset")?,
+            })
+        }
+        below.push(move g)
+    }
+    let above: Vec<Instances> = []
+    for x in c.at("tlas")?.list()? {
+        let t = Instances { tlas: need(p.tlases, x.at("tlas")?.id()?, "top level structure")? }
+        for y in x.at("instances")?.list()? {
+            let .Some(i) = y.some()? else {
+                t.all.push(.None)
+                continue
+            }
+            let transform = [0.0f32; 12]
+            for k in 0..12 { transform[k] = i.at("transform")?.nth(k)?.float()? }
+            let flags = (i.at("flags")?.flags({ n => wide8(bgpu_types.AccelerationStructureInstanceFlags.from_name(n)) })? & 0xFF).to_u8()
+            t.all.push(.Some(bgpu_core.TlasInstance { blas: need(p.blases, i.at("blas")?.id()?, "bottom level structure")?, transform, custom_data: i.at("custom_data")?.small()?, mask: i.at("mask")?.byte()?, intersection_index: i.at("intersection_index")?.small()?, flags }))
+        }
+        above.push(move t)
+    }
+    let blases: Vec<bgpu_core.BlasBuildEntry> = []
+    for i in 0..below.len() { blases.push(below[i].entry()) }
+    let tlases: Vec<bgpu_core.TlasBuildEntry> = []
+    for i in 0..above.len() { tlases.push(bgpu_core.TlasBuildEntry { tlas: above[i].tlas, instances: above[i].all }) }
+    e.build_acceleration_structures(blases, tlases)
+}

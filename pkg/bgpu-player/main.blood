@@ -1,0 +1,151 @@
+/// Plays traces:
+///
+/// - `bgpu-player DIR` plays the one in a folder, and tells every error. `bgpu-player FILE.ron` is for one without data.
+/// - `bgpu-player DIR FRAME.rgba` also writes the last frame that was shown: the pixels in the format of the surface, by rows.
+///   If nothing was shown, it is what there is in the last buffer that can be read, where programs without a window put theirs.
+/// - `bgpu-player test ALL.ron` runs the tests of wgpu's player: `player/tests/player/data/all.ron`.
+///
+/// A trace is played on the API it was made with, or on that of `WGPU_BACKEND`, and `WGPU_ADAPTER_NAME` chooses the adapter. With `WGPU_TRACE` set to a folder, a trace
+/// of what is played goes there.
+namespace bgpu_player
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+    let args = std.os.args()
+    if args.is_empty() || args.len() > 2 {
+        std.sys.Stdio.eprintln("usage: bgpu-player DIR|FILE.ron [FRAME.rgba]\n       bgpu-player test ALL.ron")
+        return 2
+    }
+    provide { std.Unsafe } { provide { bgpu_hal.Gpu, std.Log.Null } {
+        let good = try { if args[0] == "test" && args.len() == 2 { run_tests(args[1])? } else { play_trace(args[0], if args.len() == 2 { .Some(args[1].clone()) } else { .None })? } } catch {
+            Stopped { why } => {
+                std.sys.Stdio.eprintln(why)
+                false
+            }
+        }
+        if good { 0 } else { 1 }
+    } }
+}
+
+/// Why nothing more can be done.
+struct Stopped { why: str }
+
+/// Everything a trace is played on. The instance and the adapter are only there to be closed.
+linear struct Machine { instance: bgpu_core.Instance, adapter: bgpu_core.Adapter }
+
+fn Machine.close(move m: Machine) needs { bgpu_hal.Gpu, std.Log } {
+    let Machine { instance, adapter } = move m
+    bgpu_core.Adapter.close(move adapter)
+    bgpu_core.Instance.close(move instance)
+}
+
+/// An adapter of the API that a trace calls so.
+fn Machine.open(backend: str) -> Machine needs { bgpu_hal.Gpu, std.Log, std.sys.Env } fails { Stopped } {
+    let desc = bgpu_types.InstanceDescriptor.new_without_display_handle_from_env()
+    let bits = match backend { "Vulkan" => bgpu_types.Backends.VULKAN, "Dx12" => bgpu_types.Backends.DX12, "Gl" => bgpu_types.Backends.GL, "Noop" => bgpu_types.Backends.NOOP, _ => bgpu_types.Backends.ALL_BITS }
+    if std.sys.Env.var("WGPU_BACKEND") is .None { desc.backends = bits }
+    if desc.backends == bgpu_types.Backends.NOOP { desc.backend_options.noop.enable = true }
+    let instance = bgpu_core.Instance.new("player", desc)
+    if std.sys.Env.var("WGPU_ADAPTER_NAME") is .Some(name) { return Machine.with_adapter(move instance, name, desc.backends)? }
+    match move try { instance.request_adapter(bgpu_core.AdapterRequest {}, desc.backends)? } {
+        .Ok(adapter) => Machine { instance: move instance, adapter: move adapter },
+        .Err(e) => {
+            bgpu_core.Instance.close(move instance)
+            fail Stopped { why: e.text() }
+        }
+    }
+}
+
+/// The first adapter that has `name` in its own, in capitals or not.
+priv fn Machine.with_adapter(move instance: bgpu_core.Instance, name: str, backends: u32) -> Machine needs { bgpu_hal.Gpu, std.Log } fails { Stopped } {
+    let found: Vec<bgpu_core.Adapter> = Vec.new_linear()
+    instance.enumerate_adapters(backends, false).drain_with(|move a: bgpu_core.Adapter| {
+        let is_it = found.len_linear() == 0 && std.text.lower(a.info().name).contains(std.text.lower(name))
+        if is_it { found.push_linear(move a) } else { bgpu_core.Adapter.close(move a) }
+    })
+    // There is one or none.
+    let best = try found.pop_linear()
+    found.drain_with(|move a: bgpu_core.Adapter| { bgpu_core.Adapter.close(move a) })
+    match move best {
+        .Ok(adapter) => Machine { instance: move instance, adapter: move adapter },
+        .Err(_) => {
+            bgpu_core.Instance.close(move instance)
+            fail Stopped { why: "there is no adapter called $name" }
+        }
+    }
+}
+
+/// Tells what the device says went wrong since the last time, and answers whether that is nothing.
+fn tell_errors(d: bgpu_core.Device, what: str) -> bool needs { std.sys.Stdio } {
+    let all = d.take_uncaptured_errors()
+    for e in all { std.sys.Stdio.eprintln("$what: ${e.text()}") }
+    all.is_empty()
+}
+
+/// Whether it was played without an error.
+priv fn play_trace(path: str, frame: Option<str>) -> bool needs { bgpu_hal.Gpu, std.Log, std.Unsafe, std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { Stopped } {
+    let is_file = path.ends_with(".ron")
+    let text = try { std.sys.Fs.read_text(if is_file { path.clone() } else { "$path/trace.ron" })? } catch { std.sys.IoError { .. } | std.Malformed { .. } => fail Stopped { why: "$path cannot be read" } }
+    let actions: Vec<Ron> = []
+    try { Ron.for_each_in(text, |a: Ron| { actions.push(a.clone()) })? } catch { BadTrace { why } => fail Stopped { why } }
+    let desc = bgpu_types.DeviceDescriptor {}
+    let backend = ""
+    let first: u64 = 0
+    if !actions.is_empty() && actions[0].name() == "Init" {
+        try {
+            let (made_with, api) = read_init(actions[0])?
+            desc = move made_with
+            backend = move api
+        } catch { BadTrace { why } => fail Stopped { why: "Init: $why" } }
+        first = 1
+    }
+    if std.sys.Env.var("WGPU_TRACE") is .Some(to) { desc.trace = .Directory(to) }
+    let m = Machine.open(backend)?
+    let opened = try { m.adapter.request_device(desc)? }
+    match move opened {
+        .Err(e) => {
+            Machine.close(move m)
+            fail Stopped { why: e.text() }
+        }
+        .Ok(d) => {
+            let good = play_actions(d, actions, first, if is_file { "." } else { path }, frame)
+            bgpu_core.Device.close(move d)
+            Machine.close(move m)
+            good
+        }
+    }
+}
+
+priv fn play_actions(d: bgpu_core.Device, actions: [Ron], first: u64, directory: str, frame: Option<str>) -> bool needs { bgpu_hal.Gpu, std.Log, std.Unsafe, std.sys.Stdio, std.sys.Fs } {
+    d.keep_uncaptured_errors(true)
+    let p = Player.new(directory)
+    let good = true
+    // Everything goes with the device, and what is there at the end may be wanted.
+    let end = actions.len()
+    while end > first && actions[end - 1].name().starts_with("Drop") { end -= 1 }
+    for i in first..end {
+        let what = "action $i, ${actions[i].name()}"
+        if (try p.play(d, actions[i])) is .Err(e) {
+            std.sys.Stdio.eprintln("$what: ${e.text()}")
+            good = false
+        }
+        good = tell_errors(d, what) && good
+    }
+    wait_for_all(d)
+    good = tell_errors(d, "at the end") && good
+    if d.lost() is .Some(why) {
+        std.sys.Stdio.eprintln("the device was lost: ${why.message}")
+        good = false
+    }
+    for f in p.failures { std.sys.Stdio.eprintln("the trace says that commands failed: $f") }
+    say("${actions.len()} actions, ${p.frames} frames")
+    if frame is .Some(to) {
+        let .Some(pixels) = p.read_result(d) else {
+            std.sys.Stdio.eprintln("there is nothing to write")
+            return false
+        }
+        if (try std.sys.Fs.write(to, pixels)) is .Err(_) { good = false }
+    }
+    good && p.failures.is_empty()
+}
+
+fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str("$line\n")) ?? () }

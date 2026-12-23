@@ -1,0 +1,90 @@
+/// The tests of wgpu's player: actions, and what some buffers must have in them after that.
+namespace bgpu_player
+
+/// Runs every test of a list on every API that it names and that is here. The answer is whether none went wrong.
+fn run_tests(path: str) -> bool needs { bgpu_hal.Gpu, std.Log, std.Unsafe, std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { Stopped } {
+    let corpus = read_ron(path)?
+    let parts = path.replace("\\", "/").split("/")
+    let directory = std.text.join(parts.view_of()[0..parts.len() - 1].to_vec(), "/")
+    let good = true
+    let ran: u64 = 0
+    try {
+        for api in corpus.at("backends")?.text()?.split("|") {
+            let name = match api.trim().clone() { "VULKAN" => "Vulkan", "DX12" => "Dx12", "GL" => "Gl", _ => "" }
+            if name.is_empty() { continue }
+            for t in corpus.at("tests")?.list()? {
+                let file = t.text()?
+                let told = try { run_test("$directory/$file", directory, name)? } catch { Stopped { why } => "FAILED: $why" }
+                if told.starts_with("FAILED") { good = false }
+                if told == "ok" { ran += 1 }
+                say("$name $file: $told")
+            }
+        }
+    } catch { BadTrace { why } => fail Stopped { why: "$path: $why" } }
+    say("$ran passed")
+    good
+}
+
+priv fn read_ron(path: str) -> Ron needs { std.sys.Fs } fails { Stopped } {
+    let text = try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } | std.Malformed { .. } => fail Stopped { why: "$path cannot be read" } }
+    try { Ron.parse(text)? } catch { BadTrace { why } => fail Stopped { why: "$path, $why" } }
+}
+
+priv fn run_test(path: str, directory: str, backend: str) -> str needs { bgpu_hal.Gpu, std.Log, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Stopped } {
+    let test_ = read_ron(path)?
+    let m = try { Machine.open(backend)? } catch { Stopped { .. } => return "skipped, there is no adapter" }
+    let told = try {
+        let features = read_features(test_.at("features")?)?
+        if !m.adapter.features().contains(features) { "skipped, the adapter lacks ${features.difference(m.adapter.features()).text()}" } else {
+            match move try { m.adapter.request_device(bgpu_types.DeviceDescriptor { required_features: features, required_limits: bgpu_types.Limits.defaults(), experimental_features: .enabled() })? } {
+                .Err(e) => "FAILED: ${e.text()}",
+                .Ok(d) => {
+                    let out = try { run_on(d, test_, directory)? }
+                    bgpu_core.Device.close(move d)
+                    move out?
+                }
+            }
+        }
+    } catch { BadTrace { why } => "FAILED: $why" }
+    Machine.close(move m)
+    told
+}
+
+priv fn run_on(d: bgpu_core.Device, test_: Ron, directory: str) -> str needs { bgpu_hal.Gpu, std.Log, std.Unsafe, std.sys.Fs, std.sys.Stdio } fails { BadTrace } {
+    d.keep_uncaptured_errors(true)
+    let p = Player.new(directory)
+    for a in test_.at("actions")?.list()? {
+        if (try p.play(d, a)) is .Err(e) { return "FAILED: ${a.name()}: ${e.text()}" }
+        if !tell_errors(d, a.name().to_owned()) { return "FAILED" }
+    }
+    for x in test_.at("expectations")?.list()? {
+        let name = x.at("name")?.text()?
+        let .Some(buffer) = p.find_buffer(x.at("buffer")?.id()?) else { return "FAILED: $name has no buffer" }
+        let offset = x.at("offset")?.number()?
+        let wanted = expected(x.at("data")?, offset, directory)?
+        let .Some(found) = read_buffer(d, buffer, offset, wanted.len()) else { return "FAILED: $name cannot be read" }
+        for i in 0..wanted.len() { if found[i] != wanted[i] { return "FAILED: $name has ${found[i]} and not ${wanted[i]} at byte $i" } }
+    }
+    "ok"
+}
+
+priv fn expected(v: Ron, offset: u64, directory: str) -> Vec<u8> needs { std.sys.Fs } fails { BadTrace } {
+    match v.name() {
+        "Raw" => v.nth(0)?.bytes()?,
+        "U64" => {
+            let out: Vec<u8> = []
+            for x in v.nth(0)?.list()? {
+                let n = x.number()?
+                for k in 0u64..8 { out.push(((n >> (k * 8)) & 0xFF).to_u8()) }
+            }
+            out
+        }
+        _ => {
+            let name = v.nth(0)?.text()?
+            let size = v.nth(1)?.number()?
+            let all = try { std.sys.Fs.read("$directory/$name")? } catch { std.sys.IoError { .. } => fail BadTrace { why: "the file $name cannot be read" } }
+            if offset + size > all.len() { fail BadTrace { why: "the file $name is too short" } }
+            all.view_of()[offset..offset + size].to_vec()
+        }
+    }
+}

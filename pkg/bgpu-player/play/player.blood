@@ -1,0 +1,120 @@
+/// Asking a device for all that a trace says, one action after another.
+namespace bgpu_player
+
+/// What the ids of a trace stand for now.
+pub struct Player {
+    /// Where the files are that go with the trace.
+    pub directory: str = ""
+    buffers: Map<u64, bgpu_core.BufferId> = Map.new()
+    textures: Map<u64, bgpu_core.TextureId> = Map.new()
+    views: Map<u64, bgpu_core.TextureViewId> = Map.new()
+    external_textures: Map<u64, bgpu_core.ExternalTextureId> = Map.new()
+    samplers: Map<u64, bgpu_core.SamplerId> = Map.new()
+    query_sets: Map<u64, bgpu_core.QuerySetId> = Map.new()
+    layouts: Map<u64, bgpu_core.BindGroupLayoutId> = Map.new()
+    pipeline_layouts: Map<u64, bgpu_core.PipelineLayoutId> = Map.new()
+    groups: Map<u64, bgpu_core.BindGroupId> = Map.new()
+    shaders: Map<u64, bgpu_core.ShaderModuleId> = Map.new()
+    compute_pipelines: Map<u64, bgpu_core.ComputePipelineId> = Map.new()
+    render_pipelines: Map<u64, bgpu_core.RenderPipelineId> = Map.new()
+    ray_pipelines: Map<u64, bgpu_core.RayTracingPipelineId> = Map.new()
+    caches: Map<u64, bgpu_core.PipelineCacheId> = Map.new()
+    bundles: Map<u64, bgpu_core.RenderBundleId> = Map.new()
+    blases: Map<u64, bgpu_core.BlasId> = Map.new()
+    tlases: Map<u64, bgpu_core.TlasId> = Map.new()
+    surfaces: Map<u64, bgpu_types.SurfaceConfiguration> = Map.new()
+    /// The texture that each surface gave last, by the surface's id.
+    acquired: Map<u64, bgpu_core.TextureId> = Map.new()
+    /// How many frames were shown, and what is needed to read the last one.
+    pub frames: u64 = 0
+    last_frame: Option<Frame> = .None
+    last_readable: Option<bgpu_core.BufferId> = .None
+    /// What the trace itself says went wrong.
+    pub failures: Vec<str> = []
+}
+
+/// A frame, in a buffer of its own, by rows of `bytes_per_row`.
+@derive(Copy) struct Frame { buffer: bgpu_core.BufferId, width: u32, height: u32, bytes_per_row: u32, format: bgpu_types.TextureFormat }
+
+/// Why an action could not be played.
+pub enum PlayError { Bad(BadTrace), File(str) }
+pub fn PlayError.text(e: PlayError) -> str { match e { .Bad(b) => b.why.clone(), .File(name) => "the file $name cannot be read" } }
+
+pub fn Player.new(directory: str) -> Player { Player { directory: directory.clone() } }
+
+/// What `id` stands for. It is a mistake of the trace if that is nothing.
+fn need<T: std.Copy>(all: Map<u64, T>, id: u64, kind: str) -> T fails { BadTrace } {
+    let .Some(x) = all.lookup(id) else { fail BadTrace { why: "there is no $kind PointerId($id)" } }
+    x
+}
+fn need_if<T: std.Copy>(all: Map<u64, T>, id: Option<u64>, kind: str) -> Option<T> fails { BadTrace } { if id is .Some(i) { .Some(need(all, i, kind)?) } else { .None } }
+
+fn Player.buffer(p: Player, v: Ron) -> bgpu_core.BufferId fails { BadTrace } { need(p.buffers, v.id()?, "buffer")? }
+fn Player.texture(p: Player, v: Ron) -> bgpu_core.TextureId fails { BadTrace } { need(p.textures, v.id()?, "texture")? }
+fn Player.view_(p: Player, v: Ron) -> bgpu_core.TextureViewId fails { BadTrace } { need(p.views, v.id()?, "texture view")? }
+
+/// The buffer that a trace calls `id`.
+pub fn Player.find_buffer(p: Player, id: u64) -> Option<bgpu_core.BufferId> { p.buffers.lookup(id) }
+
+/// What an action has in `data`.
+fn Player.data(p: Player, v: Ron) -> Vec<u8> needs { std.sys.Fs } fails { PlayError } {
+    match v.name() {
+        "File" => {
+            let name = try { v.nth(0)?.text()? } catch { e => fail PlayError.Bad(move e) }
+            // A trace only names files beside it.
+            if name.contains("/") || name.contains("\\") || name.contains(":") || name == ".." { fail PlayError.File(name) }
+            try { std.sys.Fs.read("${p.directory}/$name")? } catch { _ => fail PlayError.File(name) }
+        }
+        "String" => try { std.bytes.of_str(v.nth(1)?.text()?) } catch { e => fail PlayError.Bad(move e) },
+        "Binary" => try { v.nth(1)?.bytes()? } catch { e => fail PlayError.Bad(move e) },
+        _ => fail PlayError.Bad(v.not("a `File`, `String` or `Binary`")),
+    }
+}
+
+/// Plays one action. What the device has to say about it is told as for any other call. The first action of a trace is
+/// `Init`: see [[read_init]].
+pub fn Player.play(mut p: Player, d: bgpu_core.Device, a: Ron) needs { bgpu_hal.Gpu, std.Log, std.Unsafe, std.sys.Fs } fails { PlayError } {
+    // Those that have data in a file.
+    match a.name() {
+        "WriteBuffer" => return p.write_buffer(d, a)?,
+        "WriteTexture" => return p.write_texture(d, a)?,
+        "CreateShaderModule" => return p.create_shader(d, a)?,
+        "CreateShaderModulePassthrough" => return p.create_passthrough(d, a)?,
+        _ => (),
+    }
+    try {
+        if p.drop(d, a)? || p.create_resource(d, a)? || p.create_pipeline(d, a)? || p.play_surface(d, a)? { return }
+        match a.name() {
+            "Init" => fail BadTrace { why: "`Init` can only come first" },
+            "Submit" => p.submit(d, a.nth(1)?)?,
+            "FailedCommands" => p.failures.push(a.at("error")?.text()?),
+            other => fail BadTrace { why: "there is no action `$other`" },
+        }
+    } catch { e => fail PlayError.Bad(move e) }
+}
+
+/// What the device of a trace was made with, and the name of its API.
+pub fn read_init(a: Ron) -> (bgpu_types.DeviceDescriptor, str) fails { BadTrace } {
+    let d = a.at("desc")?
+    let limits = bgpu_types.Limits.defaults()
+    if d.at("required_limits")? is .Group { names, values, .. } {
+        for i in 0..names.len() { if !limits.set_named(names[i], values[i].number()?) { fail BadTrace { why: "there is no limit ${names[i]}, or its value is too large" } } }
+    }
+    let queue = d.at("default_queue")?.label()?
+    let desc = bgpu_types.DeviceDescriptor {
+        label: d.label()?, required_features: read_features(d.at("required_features")?)?, required_limits: move limits,
+        default_queue: bgpu_types.QueueDescriptor { label: move queue }, experimental_features: .enabled(),
+    }
+    (move desc, a.at("backend")?.name().to_owned())
+}
+
+pub fn read_features(v: Ron) -> bgpu_types.Features fails { BadTrace } {
+    let out = bgpu_types.Features {}
+    for part in v.text()?.split("|") {
+        let name = part.trim().clone()
+        if name.is_empty() { continue }
+        let .Some(f) = bgpu_types.Features.from_name(name) else { fail BadTrace { why: "there is no feature $name" } }
+        out = out.union(f)
+    }
+    out
+}

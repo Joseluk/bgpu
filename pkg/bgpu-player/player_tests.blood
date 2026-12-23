@@ -1,0 +1,123 @@
+/// Reading RON, and playing what was traced.
+namespace bgpu_player
+
+test "RON of every kind" {
+    let v = Ron.parse("// first\n(a: 0x10, b: [1, -2.5, r#one-two,], /* c */ d: Some((1, 2)), e: \"q\\\"\\u{e9}\\n\", f: {\"k\": inf}, g: Name(x: true), h: None)")?
+    assert v.at("a")?.number()? == 16
+    let b = v.at("b")?.list()?
+    assert b.len() == 3 && b[1].float()? == -2.5 && b[2].name() == "one-two"
+    assert v.option("d")? is .Some(d) && d.nth(1)?.small()? == 2
+    assert v.at("e")?.text()? == "q\"é\n"
+    assert v.at("f")? is .Map { keys, values } && keys[0].text()? == "k" && values[0].wide_float()? == f64.INFINITY
+    assert v.at("g")?.name() == "Name" && v.at("g")?.at("x")?.flag()?
+    assert v.option("h")? is .None && v.option("not there")? is .None
+    assert (try v.at("not there")) is .Err(e) && e.why == "`not there` is missing in `(..)`"
+}
+
+test "what is wrong with RON is told with its line" {
+    assert (try Ron.parse("(\n  a: 1\n  b: 2)")) is .Err(e) && e.why == "line 3: expected a comma or the end of `(`"
+    assert (try Ron.parse("\"no end")) is .Err(_)
+    assert (try Ron.parse("")) is .Err(_)
+}
+
+test "a list that was cut off still has what came before" {
+    let names: Vec<str> = []
+    Ron.for_each_in("[\nDropBuffer(PointerId(1)),\nDropTexture(PointerId(2)),\n", |v: Ron| { names.push(v.name().to_owned()) })?
+    assert names == ["DropBuffer", "DropTexture"]
+}
+
+test "names of variants as serde writes them" {
+    let all: Vec<bgpu_types.BlendFactor> = [.Zero, .OneMinusSrc1Alpha, .SrcAlphaSaturated]
+    assert Ron.Word("one-minus-src1-alpha").pick(all)? == .OneMinusSrc1Alpha
+    assert Ron.Word("SrcAlphaSaturated").pick(all)? == .SrcAlphaSaturated
+    assert (try Ron.Word("src").pick(all)) is .Err(_)
+    assert read_texture_usages(Ron.Text("COPY_SRC | 0x100000"))? == bgpu_types.TextureUsages.COPY_SRC | 0x100000
+}
+
+fn noop_device() -> (Machine, bgpu_core.Device) needs { bgpu_hal.Gpu, std.Log } fails { Stopped } {
+    let desc = bgpu_types.InstanceDescriptor { backends: bgpu_types.Backends.NOOP }
+    desc.backend_options.noop.enable = true
+    let instance = bgpu_core.Instance.new("test", desc)
+    let adapter = try { instance.request_adapter(bgpu_core.AdapterRequest {}, desc.backends)? } catch { _ => {
+        bgpu_core.Instance.close(move instance)
+        fail Stopped { why: "no adapter" }
+    } }
+    let m = Machine { instance: move instance, adapter: move adapter }
+    match move try { m.adapter.request_device(bgpu_types.DeviceDescriptor { trace: .Memory })? } {
+        .Ok(d) => (move m, move d),
+        .Err(e) => {
+            Machine.close(move m)
+            fail Stopped { why: e.text() }
+        }
+    }
+}
+
+/// A compute pass and a clear, with a layout from the pipeline and labels that are not ASCII.
+fn record(d: bgpu_core.Device) -> bgpu_core.MemoryTrace needs { bgpu_hal.Gpu, std.Log } {
+    let shader = d.create_shader_module(bgpu_core.ShaderModuleDescriptor { label: "s" }, .Wgsl("@group(0) @binding(0) var<storage, read_write> x: u32; @compute @workgroup_size(1) fn main() { x = 1; }"))
+    let constants: Vec<bnaga.PipelineConstant> = []
+    let stage = bgpu_core.ProgrammableStage { module: shader, constants }
+    let pipeline = d.create_compute_pipeline(bgpu_core.ComputePipelineDescriptor { label: "", stage })
+    let layout = d.compute_pipeline_bind_group_layout(pipeline, 0)
+    let b = d.create_buffer(bgpu_types.BufferDescriptor { label: "it's", size: 16, usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_DST })
+    let entries: Vec<bgpu_core.BindGroupEntry> = [bgpu_core.BindGroupEntry { binding: 0, resource: .Buffer(bgpu_core.BufferBinding { buffer: b }) }]
+    let group = d.create_bind_group(bgpu_core.BindGroupDescriptor { label: "", layout, entries })
+    let e = d.create_command_encoder("")
+    let pass = e.begin_compute_pass(bgpu_core.ComputePassDescriptor { label: "pass" })
+    pass.set_pipeline(pipeline)
+    pass.set_bind_group(0, .Some(group), [])
+    pass.push_debug_group("é")
+    pass.dispatch_workgroups(1, 2, 3)
+    pass.pop_debug_group()
+    pass.end(mut e)
+    bgpu_core.ComputePass.close(move pass)
+    e.clear_buffer(b, 0, .None)
+    let commands = e.finish("")
+    bgpu_core.CommandEncoder.close(move e)
+    let _ = d.submit([commands])
+    d.take_trace() ?? bgpu_core.MemoryTrace {}
+}
+
+/// The trace of playing another, or nothing if that went wrong.
+fn play_again(d: bgpu_core.Device, first: bgpu_core.MemoryTrace) -> bgpu_core.MemoryTrace needs { bgpu_hal.Gpu, std.Log, std.Unsafe, std.sys.Fs } fails { BadTrace } {
+    d.keep_uncaptured_errors(true)
+    let actions: Vec<Ron> = []
+    Ron.for_each_in(first.actions, |a: Ron| { actions.push(a.clone()) })?
+    let p = Player.new("")
+    for i in 1..actions.len() {
+        // The code is not in a file here.
+        let a = if actions[i].name() == "CreateShaderModule" { with_code(actions[i], first.files[0].1) } else { actions[i].clone() }
+        if (try p.play(d, a)) is .Err(_) { return bgpu_core.MemoryTrace {} }
+    }
+    if !d.take_uncaptured_errors().is_empty() { return bgpu_core.MemoryTrace {} }
+    d.take_trace() ?? bgpu_core.MemoryTrace {}
+}
+
+test "playing a trace writes the same trace" {
+    provide { std.Unsafe } { provide { bgpu_hal.Gpu, std.Log.Null, std.sys.Fs.Empty } {
+        let (m, d) = noop_device()?
+        let first = record(d)
+        bgpu_core.Device.close(move d)
+        Machine.close(move m)
+        let (n, again) = noop_device()?
+        let second = play_again(again, first) ?? bgpu_core.MemoryTrace {}
+        bgpu_core.Device.close(move again)
+        Machine.close(move n)
+        assert first.files.len() == 1 && is_same(first, second)
+    } }
+}
+
+fn is_same(a: bgpu_core.MemoryTrace, b: bgpu_core.MemoryTrace) -> bool {
+    if a.actions != b.actions || a.files.len() != b.files.len() { return false }
+    for i in 0..a.files.len() { if a.files[i].1 != b.files[i].1 { return false } }
+    true
+}
+
+/// The action that makes a shader, with the code in it.
+fn with_code(a: Ron, code: [u8]) -> Ron {
+    let .Group { name, names, values } = a else { return a.clone() }
+    let text = std.text.from_utf8(code.to_vec()) ?? ""
+    let out = values.clone()
+    out[out.len() - 1] = Ron.Group { name: "String", names: [], values: [Ron.Word("wgsl"), Ron.Text(text)] }
+    Ron.Group { name: name.clone(), names: names.clone(), values: move out }
+}

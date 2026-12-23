@@ -1,0 +1,242 @@
+/// Actions that make, write and drop resources.
+namespace bgpu_player
+
+fn wide16(v: Option<u16>) -> Option<u64> { if v is .Some(n) { .Some(n.to_u64()) } else { .None } }
+fn wide8(v: Option<u8>) -> Option<u64> { if v is .Some(n) { .Some(n.to_u64()) } else { .None } }
+fn wide32(v: Option<u32>) -> Option<u64> { if v is .Some(n) { .Some(n.to_u64()) } else { .None } }
+fn read_texture_usages(v: Ron) -> u32 fails { BadTrace } { (v.flags({ n => wide32(bgpu_types.TextureUsages.from_name(n)) })? & 0xFFFF_FFFF).to_u32() }
+
+fn read_format(v: Ron) -> bgpu_types.TextureFormat fails { BadTrace } {
+    let .Some(f) = bgpu_types.TextureFormat.from_name(v.text()?) else { fail v.not("a texture format") }
+    f
+}
+fn read_view_dimension(v: Ron) -> bgpu_types.TextureViewDimension fails { BadTrace } {
+    for d in [bgpu_types.TextureViewDimension.D1, .D2, .D2Array, .Cube, .CubeArray, .D3] { if bgpu_core.view_dimension_name(d) == v.name() { return d } }
+    fail v.not("a dimension of views")
+}
+fn read_aspect(v: Ron) -> bgpu_types.TextureAspect fails { BadTrace } { v.pick([.All, .StencilOnly, .DepthOnly, .Plane0, .Plane1, .Plane2])? }
+fn read_extent(v: Ron) -> bgpu_types.Extent3d fails { BadTrace } {
+    bgpu_types.Extent3d { width: v.at("width")?.small()?, height: v.at("height")?.small()?, depth_or_array_layers: v.small_or("depthOrArrayLayers", 1)? }
+}
+fn read_compare(v: Ron) -> bgpu_types.CompareFunction fails { BadTrace } { v.pick([.Never, .Less, .Equal, .LessEqual, .Greater, .NotEqual, .GreaterEqual, .Always])? }
+
+fn read_range(v: Ron) -> bgpu_types.ImageSubresourceRange fails { BadTrace } {
+    bgpu_types.ImageSubresourceRange {
+        aspect: read_aspect(v.at("aspect")?)?, base_mip_level: v.at("baseMipLevel")?.small()?, mip_level_count: v.option_small("mipLevelCount")?,
+        base_array_layer: v.at("baseArrayLayer")?.small()?, array_layer_count: v.option_small("arrayLayerCount")?,
+    }
+}
+
+fn read_buffer_layout(v: Ron) -> bgpu_types.TexelCopyBufferLayout fails { BadTrace } {
+    bgpu_types.TexelCopyBufferLayout { offset: v.at("offset")?.number()?, bytes_per_row: v.option_small("bytes_per_row")?, rows_per_image: v.option_small("rows_per_image")? }
+}
+
+fn Player.texture_place(p: Player, v: Ron) -> bgpu_types.TexelCopyTextureInfo<bgpu_core.TextureId> fails { BadTrace } {
+    let out = bgpu_types.TexelCopyTextureInfo { texture: p.texture(v.at("texture")?)?, mip_level: v.at("mip_level")?.small()? }
+    if v.find("origin") is .Some(o) { out.origin = bgpu_types.Origin3d { x: o.at("x")?.small()?, y: o.at("y")?.small()?, z: o.at("z")?.small()? } }
+    if v.find("aspect") is .Some(a) { out.aspect = read_aspect(a)? }
+    out
+}
+
+fn read_texture(v: Ron) -> bgpu_types.TextureDescriptor fails { BadTrace } {
+    let dimension = bgpu_types.TextureDimension.D2
+    for d in [bgpu_types.TextureDimension.D1, .D3] { if bgpu_core.dimension_name(d) == v.at("dimension")?.name() { dimension = d } }
+    let view_formats: Vec<bgpu_types.TextureFormat> = []
+    for f in v.at("view_formats")?.list()? { view_formats.push(read_format(f)?) }
+    let seen: Option<bgpu_types.TextureViewDimension> = .None
+    if v.option("texture_binding_view_dimension")? is .Some(x) { seen = .Some(read_view_dimension(x)?) }
+    bgpu_types.TextureDescriptor {
+        label: v.label()?, size: read_extent(v.at("size")?)?, mip_level_count: v.at("mip_level_count")?.small()?, sample_count: v.at("sample_count")?.small()?, dimension,
+        format: read_format(v.at("format")?)?, usage: read_texture_usages(v.at("usage")?)?, view_formats: move view_formats, texture_binding_view_dimension: seen,
+    }
+}
+
+fn read_view(v: Ron) -> bgpu_types.TextureViewDescriptor fails { BadTrace } {
+    let range = if v.find("range") is .Some(x) { read_range(x)? } else { bgpu_types.ImageSubresourceRange {} }
+    let out = bgpu_types.TextureViewDescriptor {
+        label: v.label()?, aspect: range.aspect, base_mip_level: range.base_mip_level, mip_level_count: range.mip_level_count,
+        base_array_layer: range.base_array_layer, array_layer_count: range.array_layer_count,
+    }
+    if v.option("format")? is .Some(x) { out.format = .Some(read_format(x)?) }
+    if v.option("dimension")? is .Some(x) { out.dimension = .Some(read_view_dimension(x)?) }
+    if v.option("usage")? is .Some(x) { out.usage = .Some(read_texture_usages(x)?) }
+    if v.find("swizzle") is .Some(s) {
+        let all: Vec<bgpu_types.ComponentSwizzle> = [.Zero, .One, .R, .G, .B, .A]
+        out.swizzle = bgpu_types.TextureComponentSwizzle { r: s.at("r")?.pick(all)?, g: s.at("g")?.pick(all)?, b: s.at("b")?.pick(all)?, a: s.at("a")?.pick(all)? }
+    }
+    out
+}
+
+fn read_sampler(v: Ron) -> bgpu_types.SamplerDescriptor fails { BadTrace } {
+    let modes: Vec<bgpu_types.AddressMode> = [.ClampToEdge, .Repeat, .MirrorRepeat, .ClampToBorder]
+    let filters: Vec<bgpu_types.FilterMode> = [.Nearest, .Linear]
+    let m = v.at("address_modes")?
+    let compare: Option<bgpu_types.CompareFunction> = .None
+    if v.option("compare")? is .Some(x) { compare = .Some(read_compare(x)?) }
+    let clamp = v.at("anisotropy_clamp")?
+    if clamp.number()? > 0xFFFF { fail clamp.not("a number of 16 bits") }
+    bgpu_types.SamplerDescriptor {
+        label: v.label()?, address_mode_u: m.nth(0)?.pick(modes)?, address_mode_v: m.nth(1)?.pick(modes)?, address_mode_w: m.nth(2)?.pick(modes)?,
+        mag_filter: v.at("mag_filter")?.pick(filters)?, min_filter: v.at("min_filter")?.pick(filters)?, mipmap_filter: v.at("mipmap_filter")?.pick([.Nearest, .Linear])?,
+        lod_min_clamp: v.at("lod_min_clamp")?.float()?, lod_max_clamp: v.at("lod_max_clamp")?.float()?, compare, anisotropy_clamp: clamp.number()?.to_u16(),
+        border_color: v.option_pick("border_color", [.TransparentBlack, .OpaqueBlack, .OpaqueWhite, .Zero])?,
+    }
+}
+
+fn read_query_set(v: Ron) -> bgpu_types.QuerySetDescriptor fails { BadTrace } {
+    let t = v.at("ty")?
+    let ty = match t.name() {
+        "Occlusion" => bgpu_types.QueryType.Occlusion,
+        "Timestamp" => bgpu_types.QueryType.Timestamp,
+        _ => bgpu_types.QueryType.PipelineStatistics((t.nth(0)?.flags({ n => wide8(bgpu_types.PipelineStatisticsTypes.from_name(n)) })? & 0xFF).to_u8()),
+    }
+    bgpu_types.QuerySetDescriptor { label: v.label()?, ty, count: v.at("count")?.small()? }
+}
+
+fn read_transfer(v: Ron) -> bgpu_types.ExternalTextureTransferFunction fails { BadTrace } {
+    bgpu_types.ExternalTextureTransferFunction { a: v.at("a")?.float()?, b: v.at("b")?.float()?, g: v.at("g")?.float()?, k: v.at("k")?.float()? }
+}
+fn read_external_texture(v: Ron) -> bgpu_types.ExternalTextureDescriptor fails { BadTrace } {
+    let yuv = [0.0f32; 16]
+    let gamut = [0.0f32; 9]
+    let sample = [0.0f32; 6]
+    let load = [0.0f32; 6]
+    for i in 0..16 { yuv[i] = v.at("yuv_conversion_matrix")?.nth(i)?.float()? }
+    for i in 0..9 { gamut[i] = v.at("gamut_conversion_matrix")?.nth(i)?.float()? }
+    for i in 0..6 {
+        sample[i] = v.at("sample_transform")?.nth(i)?.float()?
+        load[i] = v.at("load_transform")?.nth(i)?.float()?
+    }
+    bgpu_types.ExternalTextureDescriptor {
+        label: v.label()?, width: v.at("width")?.small()?, height: v.at("height")?.small()?, format: v.at("format")?.pick([.Rgba, .Nv12, .Yu12])?, yuv_conversion_matrix: yuv,
+        gamut_conversion_matrix: gamut, src_transfer_function: read_transfer(v.at("src_transfer_function")?)?, dst_transfer_function: read_transfer(v.at("dst_transfer_function")?)?,
+        sample_transform: sample, load_transform: load,
+    }
+}
+
+fn read_structure_flags(v: Ron) -> u8 fails { BadTrace } { (v.flags({ n => wide8(bgpu_types.AccelerationStructureFlags.from_name(n)) })? & 0xFF).to_u8() }
+fn read_geometry_flags(v: Ron) -> u8 fails { BadTrace } { (v.flags({ n => wide8(bgpu_types.AccelerationStructureGeometryFlags.from_name(n)) })? & 0xFF).to_u8() }
+fn read_triangles_size(v: Ron) -> bgpu_types.BlasTriangleGeometrySizeDescriptor fails { BadTrace } {
+    bgpu_types.BlasTriangleGeometrySizeDescriptor {
+        vertex_format: read_vertex_format(v.at("vertex_format")?)?, vertex_count: v.at("vertex_count")?.small()?, index_format: v.option_pick("index_format", [.Uint16, .Uint32])?,
+        index_count: v.option_small("index_count")?, flags: read_geometry_flags(v.at("flags")?)?,
+    }
+}
+fn read_boxes_size(v: Ron) -> bgpu_types.BlasAABBGeometrySizeDescriptor fails { BadTrace } {
+    bgpu_types.BlasAABBGeometrySizeDescriptor { primitive_count: v.at("primitive_count")?.small()?, flags: read_geometry_flags(v.at("flags")?)? }
+}
+fn read_blas_sizes(v: Ron) -> bgpu_types.BlasGeometrySizeDescriptors fails { BadTrace } {
+    let all = v.at("descriptors")?.list()?
+    if v.name() == "AABBs" {
+        let boxes: Vec<bgpu_types.BlasAABBGeometrySizeDescriptor> = []
+        for x in all { boxes.push(read_boxes_size(x)?) }
+        return .AABBs { descriptors: move boxes }
+    }
+    let triangles: Vec<bgpu_types.BlasTriangleGeometrySizeDescriptor> = []
+    for x in all { triangles.push(read_triangles_size(x)?) }
+    .Triangles { descriptors: move triangles }
+}
+
+/// Whether it was one of the actions that make or destroy a resource that is no pipeline.
+fn Player.create_resource(mut p: Player, d: bgpu_core.Device, a: Ron) -> bool needs { bgpu_hal.Gpu, std.Log } fails { BadTrace } {
+    match a.name() {
+        "CreateBuffer" => {
+            let v = a.nth(1)?
+            let usage = v.at("usage")?.flags({ n => bgpu_types.BufferUsages.from_name(n) })?
+            let id = d.create_buffer(bgpu_types.BufferDescriptor { label: v.label()?, size: v.at("size")?.number()?, usage, mapped_at_creation: v.at("mapped_at_creation")?.flag()? })
+            if usage & bgpu_types.BufferUsages.MAP_READ != 0 { p.last_readable = .Some(id) }
+            let _ = p.buffers.insert(a.nth(0)?.id()?, id)
+        }
+        "CreateTexture" => { let _ = p.textures.insert(a.nth(0)?.id()?, d.create_texture(read_texture(a.nth(1)?)?)) }
+        // It is there to be of no use, and it is one more error if it is made again.
+        "CreateTextureError" => { let _ = p.textures.insert(a.nth(0)?.id()?, d.create_texture(bgpu_types.TextureDescriptor { usage: 0, ..read_texture(a.nth(1)?)? })) }
+        "CreateTextureView" => { let _ = p.views.insert(a.at("id")?.id()?, d.create_view(p.texture(a.at("parent")?)?, read_view(a.at("desc")?)?)) }
+        "CreateExternalTexture" => {
+            let planes: Vec<bgpu_core.TextureViewId> = []
+            for x in a.at("planes")?.list()? { planes.push(p.view_(x)?) }
+            let _ = p.external_textures.insert(a.at("id")?.id()?, d.create_external_texture(read_external_texture(a.at("desc")?)?, planes))
+        }
+        "CreateSampler" => { let _ = p.samplers.insert(a.nth(0)?.id()?, d.create_sampler(read_sampler(a.nth(1)?)?)) }
+        "CreateQuerySet" => { let _ = p.query_sets.insert(a.at("id")?.id()?, d.create_query_set(read_query_set(a.at("desc")?)?)) }
+        "CreateBlas" => {
+            let v = a.at("desc")?
+            let desc = bgpu_types.CreateBlasDescriptor { label: v.label()?, flags: read_structure_flags(v.at("flags")?)?, update_mode: v.at("update_mode")?.pick([.Build, .PreferUpdate])? }
+            let _ = p.blases.insert(a.at("id")?.id()?, d.create_blas(desc, read_blas_sizes(a.at("sizes")?)?))
+        }
+        "CreateTlas" => {
+            let v = a.at("desc")?
+            let desc = bgpu_types.CreateTlasDescriptor { label: v.label()?, max_instances: v.at("max_instances")?.small()?, flags: read_structure_flags(v.at("flags")?)?, update_mode: v.at("update_mode")?.pick([.Build, .PreferUpdate])? }
+            let _ = p.tlases.insert(a.at("id")?.id()?, d.create_tlas(desc))
+        }
+        "DestroyBuffer" => d.destroy_buffer(p.buffer(a.nth(0)?)?),
+        "DestroyTexture" => d.destroy_texture(p.texture(a.nth(0)?)?),
+        "DestroyExternalTexture" => d.destroy_external_texture(need(p.external_textures, a.nth(0)?.id()?, "external texture")?),
+        "DestroyQuerySet" => d.destroy_query_set(need(p.query_sets, a.nth(0)?.id()?, "query set")?),
+        _ => return false,
+    }
+    true
+}
+
+/// Takes out what `id` stands for. It need not be there: a trace can drop parts of a resource that it did not name before.
+priv fn take<T: std.Copy>(mut all: Map<u64, T>, id: u64) -> Option<T> {
+    let x = all.lookup(id)?
+    let _ = all.remove(id)
+    .Some(x)
+}
+
+fn Player.drop(mut p: Player, d: bgpu_core.Device, a: Ron) -> bool needs { bgpu_hal.Gpu } fails { BadTrace } {
+    let name = a.name()
+    if !name.starts_with("Drop") { return false }
+    let id = a.nth(0)?.id()?
+    match name {
+        "DropBuffer" => if take(mut p.buffers, id) is .Some(x) { d.drop_buffer(x) },
+        "DropTexture" => if take(mut p.textures, id) is .Some(x) { d.drop_texture(x) },
+        "DropTextureView" => if take(mut p.views, id) is .Some(x) { d.drop_view(x) },
+        "DropExternalTexture" => if take(mut p.external_textures, id) is .Some(x) { d.drop_external_texture(x) },
+        "DropSampler" => if take(mut p.samplers, id) is .Some(x) { d.drop_sampler(x) },
+        "DropQuerySet" => if take(mut p.query_sets, id) is .Some(x) { d.drop_query_set(x) },
+        "DropBindGroupLayout" => if take(mut p.layouts, id) is .Some(x) { d.drop_bind_group_layout(x) },
+        "DropPipelineLayout" => if take(mut p.pipeline_layouts, id) is .Some(x) { d.drop_pipeline_layout(x) },
+        "DropBindGroup" => if take(mut p.groups, id) is .Some(x) { d.drop_bind_group(x) },
+        "DropShaderModule" => if take(mut p.shaders, id) is .Some(x) { d.drop_shader_module(x) },
+        "DropComputePipeline" => if take(mut p.compute_pipelines, id) is .Some(x) { d.drop_compute_pipeline(x) },
+        "DropRenderPipeline" => if take(mut p.render_pipelines, id) is .Some(x) { d.drop_render_pipeline(x) },
+        "DropRayTracingPipeline" => if take(mut p.ray_pipelines, id) is .Some(x) { d.drop_ray_tracing_pipeline(x) },
+        "DropPipelineCache" => if take(mut p.caches, id) is .Some(x) { d.drop_pipeline_cache(x) },
+        "DropRenderBundle" => if take(mut p.bundles, id) is .Some(x) { d.drop_render_bundle(x) },
+        "DropBlas" => if take(mut p.blases, id) is .Some(x) { d.drop_blas(x) },
+        "DropTlas" => if take(mut p.tlases, id) is .Some(x) { d.drop_tlas(x) },
+        _ => return false,
+    }
+    true
+}
+
+fn Player.write_buffer(p: Player, d: bgpu_core.Device, a: Ron) needs { bgpu_hal.Gpu, std.Log, std.sys.Fs } fails { PlayError } {
+    let data = p.data(try { a.at("data")? } catch { e => fail PlayError.Bad(move e) })?
+    try {
+        // It may be the buffer inside an external texture, which has what it needs already.
+        let .Some(buffer) = p.buffers.lookup(a.at("id")?.id()?) else { return }
+        let offset = a.at("offset")?.number()?
+        let size = a.at("size")?.number()?
+        if size > data.len() { fail BadTrace { why: "there are only ${data.len()} bytes to write, not $size" } }
+        if a.at("queued")?.flag()? { d.write_buffer(buffer, offset, data[0..size]) } else { write_mapped(d, buffer, offset, data[0..size])? }
+    } catch { e => fail PlayError.Bad(move e) }
+}
+
+/// Maps a buffer to write to it, after all that was submitted is done with it.
+priv fn write_mapped(d: bgpu_core.Device, buffer: bgpu_core.BufferId, offset: u64, data: [u8]) needs { bgpu_hal.Gpu, std.Log } fails { BadTrace } {
+    let _ = d.map_async(buffer, bgpu_core.MAP_WRITE, offset, .Some(data.len()))
+    wait_for_all(d)
+    if !data.is_empty() {
+        try {
+            let range = d.get_mapped_range(buffer, offset, .Some(data.len()))?
+            d.write_mapped(range, 0, data)?
+        } catch { e => fail BadTrace { why: e.text() } }
+    }
+    d.unmap_buffer(buffer)
+}
+
+fn Player.write_texture(p: Player, d: bgpu_core.Device, a: Ron) needs { bgpu_hal.Gpu, std.Log, std.sys.Fs } fails { PlayError } {
+    let data = p.data(try { a.at("data")? } catch { e => fail PlayError.Bad(move e) })?
+    try { d.write_texture(p.texture_place(a.at("to")?)?, data, read_buffer_layout(a.at("layout")?)?, read_extent(a.at("size")?)?) } catch { e => fail PlayError.Bad(move e) }
+}

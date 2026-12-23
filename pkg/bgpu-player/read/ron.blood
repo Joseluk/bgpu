@@ -1,0 +1,197 @@
+/// Reading RON (https://github.com/ron-rs/ron), as much of it as traces have.
+namespace bgpu_player
+
+/// A value. Numbers are words, and so are names without anything in parentheses.
+pub enum Ron {
+    Word(str),
+    Text(str),
+    List(Vec<Ron>),
+    /// `Name(..)` or `(..)`, with the names of the fields if they have any.
+    Group { name: str, names: Vec<str>, values: Vec<Ron> },
+    Map { keys: Vec<Ron>, values: Vec<Ron> },
+}
+
+/// Why a trace cannot be played.
+@derive(Eq) pub struct BadTrace { pub why: str }
+
+priv struct Reader { text: str, at: u64 = 0 }
+
+/// Reads one value. What comes after it does not matter.
+pub fn Ron.parse(text: str) -> Ron fails { BadTrace } {
+    let r = Reader { text: text.clone() }
+    r.value()?
+}
+
+/// Reads the values of a list one by one. A list without an end is fine: the program that wrote it may have died.
+pub fn Ron.for_each_in(text: str, f: |Ron| -> () fails E) fails { BadTrace, E } {
+    let r = Reader { text: text.clone() }
+    r.skip_space()
+    if !r.take('[') { fail r.bad("a list") }
+    loop {
+        r.skip_space()
+        if r.at >= r.text.len() || r.take(']') { return }
+        let v = r.value()?
+        f(v)?
+        r.skip_space()
+        let _ = r.take(',')
+    }
+}
+
+priv fn Reader.bad(r: Reader, what: str) -> BadTrace {
+    let line: u64 = 1
+    for i in 0..std.num.min(r.at, r.text.len()) { if r.text.byte(i) == '\n' { line += 1 } }
+    BadTrace { why: "line $line: expected $what" }
+}
+
+priv fn Reader.peek(r: Reader) -> u8 { if r.at < r.text.len() { r.text.byte(r.at) } else { 0 } }
+priv fn Reader.take(mut r: Reader, b: u8) -> bool {
+    if r.peek() != b { return false }
+    r.at += 1
+    true
+}
+
+/// Past space and comments.
+priv fn Reader.skip_space(mut r: Reader) {
+    while r.at < r.text.len() {
+        let b = r.text.byte(r.at)
+        if b == ' ' || b == '\n' || b == '\r' || b == '\t' {
+            r.at += 1
+        } else if b == '/' && r.at + 1 < r.text.len() && r.text.byte(r.at + 1) == '/' {
+            while r.at < r.text.len() && r.text.byte(r.at) != '\n' { r.at += 1 }
+        } else if b == '/' && r.at + 1 < r.text.len() && r.text.byte(r.at + 1) == '*' {
+            r.at += 2
+            while r.at < r.text.len() && !(r.text.byte(r.at) == '*' && r.at + 1 < r.text.len() && r.text.byte(r.at + 1) == '/') { r.at += 1 }
+            r.at += 2
+        } else { return }
+    }
+}
+
+priv fn is_word_byte(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-' || b == '+' || b == '.' }
+
+priv fn Reader.word(mut r: Reader) -> str {
+    // A name that would not do for a variable is marked.
+    if r.peek() == 'r' && r.at + 1 < r.text.len() && r.text.byte(r.at + 1) == '#' { r.at += 2 }
+    let start = r.at
+    while is_word_byte(r.peek()) { r.at += 1 }
+    r.text[start..r.at].clone()
+}
+
+priv fn Reader.value(mut r: Reader) -> Ron fails { BadTrace } {
+    r.skip_space()
+    let b = r.peek()
+    if b == '"' { return Ron.Text(r.quoted()?) }
+    if r.take('[') {
+        let out: Vec<Ron> = []
+        loop {
+            r.skip_space()
+            if r.take(']') { return Ron.List(move out) }
+            out.push(r.value()?)
+            r.skip_space()
+            if !r.take(',') && r.peek() != ']' { fail r.bad("a comma or the end of a list") }
+        }
+    }
+    if r.take('{') {
+        let keys: Vec<Ron> = []
+        let values: Vec<Ron> = []
+        loop {
+            r.skip_space()
+            if r.take('}') { return Ron.Map { keys: move keys, values: move values } }
+            keys.push(r.value()?)
+            r.skip_space()
+            if !r.take(':') { fail r.bad("a colon") }
+            values.push(r.value()?)
+            r.skip_space()
+            if !r.take(',') && r.peek() != '}' { fail r.bad("a comma or the end of a map") }
+        }
+    }
+    let name = ""
+    if b != '(' {
+        name = r.word()
+        if name.is_empty() { fail r.bad("a value") }
+        r.skip_space()
+        if r.peek() != '(' { return Ron.Word(move name) }
+    }
+    let _ = r.take('(')
+    r.fields(move name)?
+}
+
+/// Past `(`.
+priv fn Reader.fields(mut r: Reader, move name: str) -> Ron fails { BadTrace } {
+    let names: Vec<str> = []
+    let values: Vec<Ron> = []
+    loop {
+        r.skip_space()
+        if r.take(')') { return Ron.Group { name: move name, names: move names, values: move values } }
+        // `x: 1`, or only `1`: it takes a look at what comes after the word to know.
+        let start = r.at
+        let field = r.word()
+        r.skip_space()
+        if !field.is_empty() && r.take(':') { names.push(move field) } else { r.at = start }
+        values.push(r.value()?)
+        r.skip_space()
+        if !r.take(',') && r.peek() != ')' { fail r.bad("a comma or the end of `(`") }
+    }
+}
+
+priv fn Reader.quoted(mut r: Reader) -> str fails { BadTrace } {
+    let _ = r.take('"')
+    let out = ""
+    let start = r.at
+    loop {
+        if r.at >= r.text.len() { fail r.bad("the end of a text") }
+        let b = r.peek()
+        if b == '"' {
+            out.push(r.text[start..r.at])
+            r.at += 1
+            return out
+        }
+        if b != '\\' {
+            r.at += 1
+            continue
+        }
+        out.push(r.text[start..r.at])
+        r.at += 1
+        let c = r.peek()
+        r.at += 1
+        match c {
+            'n' => out.push("\n"),
+            'r' => out.push("\r"),
+            't' => out.push("\t"),
+            '0' => out.push("\0"),
+            '"' => out.push("\""),
+            '\'' => out.push("'"),
+            '\\' => out.push("\\"),
+            'x' => out.push(r.escaped(2)?),
+            'u' => {
+                if !r.take('{') { fail r.bad("`{`") }
+                let end = r.at
+                while end < r.text.len() && r.text.byte(end) != '}' { end += 1 }
+                out.push(r.escaped(end - r.at)?)
+                r.at += 1
+            }
+            _ => fail r.bad("something that can follow `\\`"),
+        }
+        start = r.at
+    }
+}
+
+/// The character with that number, of so many hexadecimal digits.
+priv fn Reader.escaped(mut r: Reader, digits: u64) -> str fails { BadTrace } {
+    let v: u32 = 0
+    for _ in 0..digits {
+        let .Some(d) = digit(r.peek(), 16) else { fail r.bad("a hexadecimal digit") }
+        if v >= 0x1000_0000 { fail r.bad("a character") }
+        v = v * 16 + d.to_u32()
+        r.at += 1
+    }
+    let .Some(c) = std.text.Char.check(v) else { fail r.bad("a character") }
+    let out = ""
+    std.text.push_char(mut out, c)
+    out
+}
+
+fn digit(b: u8, base: u64) -> Option<u64> {
+    let d: u64 = 99
+    if b >= '0' && b <= '9' { d = (b - '0').to_u64() } else if b >= 'a' && b <= 'f' { d = (b - 'a').to_u64() + 10 } else if b >= 'A' && b <= 'F' { d = (b - 'A').to_u64() + 10 }
+    if d < base { .Some(d) } else { .None }
+}

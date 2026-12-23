@@ -1,0 +1,153 @@
+/// Getting what a value has to be, or why it is not that.
+namespace bgpu_player
+
+fn Ron.kind(v: Ron) -> str {
+    match v {
+        .Word(w) => "`$w`",
+        .Text(t) => "\"$t\"",
+        .List(_) => "a list",
+        .Group { name, .. } => if name.is_empty() { "`(..)`" } else { "`$name(..)`" },
+        .Map { .. } => "a map",
+    }
+}
+@cold fn Ron.not(v: Ron, what: str) -> BadTrace { BadTrace { why: "expected $what, not ${v.kind()}" } }
+
+/// The name of a variant, with or without something in it.
+fn Ron.name(v: Ron) -> view str from { v } {
+    match v {
+        .Word(w) => w,
+        .Group { name, .. } => name,
+        _ => "",
+    }
+}
+
+fn Ron.find(v: Ron, field: str) -> Option<view Ron> from { v } {
+    let .Group { names, values, .. } = v else { return .None }
+    for i in 0..names.len() { if names[i] == field { return .Some(values[i]) } }
+    .None
+}
+fn Ron.at(v: Ron, field: str) -> view Ron from { v } fails { BadTrace } {
+    let .Some(x) = v.find(field) else { fail BadTrace { why: "`$field` is missing in ${v.kind()}" } }
+    x
+}
+/// The value number `i` in parentheses.
+fn Ron.nth(v: Ron, i: u64) -> view Ron from { v } fails { BadTrace } {
+    let .Group { values, .. } = v else { fail v.not("something in parentheses") }
+    if i >= values.len() { fail BadTrace { why: "${v.kind()} has too little in it" } }
+    values[i]
+}
+
+fn Ron.list(v: Ron) -> [Ron] from { v } fails { BadTrace } {
+    match v {
+        .List(all) => all,
+        // `(1, 2, 3)`
+        .Group { values, .. } => values,
+        _ => fail v.not("a list"),
+    }
+}
+
+/// What is in `Some`. A field that is not there is `None`, as wgpu leaves out some that it added later.
+fn Ron.option(v: Ron, field: str) -> Option<view Ron> from { v } fails { BadTrace } {
+    let .Some(x) = v.find(field) else { return .None }
+    x.some()?
+}
+fn Ron.some(v: Ron) -> Option<view Ron> from { v } fails { BadTrace } {
+    match v {
+        .Word(w) => if w == "None" { .None } else { fail v.not("`None` or `Some`") },
+        .Group { name, .. } => if name == "Some" { .Some(v.nth(0)?) } else { fail v.not("`None` or `Some`") },
+        _ => fail v.not("`None` or `Some`"),
+    }
+}
+
+fn Ron.text(v: Ron) -> str fails { BadTrace } { if v is .Text(t) { t.clone() } else { fail v.not("a text") } }
+fn Ron.flag(v: Ron) -> bool fails { BadTrace } {
+    let .Word(w) = v else { fail v.not("`true` or `false`") }
+    if w == "true" { true } else if w == "false" { false } else { fail v.not("`true` or `false`") }
+}
+
+/// A number without a sign, in any base.
+fn Ron.number(v: Ron) -> u64 fails { BadTrace } {
+    let .Word(w) = v else { fail v.not("a number") }
+    let base: u64 = if w.starts_with("0x") { 16 } else if w.starts_with("0b") { 2 } else if w.starts_with("0o") { 8 } else { 10 }
+    let out: u64 = 0
+    let start: u64 = if base == 10 { 0 } else { 2 }
+    if w.len() <= start { fail v.not("a number") }
+    for i in start..w.len() {
+        if w.byte(i) == '_' { continue }
+        let .Some(d) = digit(w.byte(i), base) else { fail v.not("a number") }
+        if out > (u64.MAX - d) / base { fail v.not("a number of 64 bits") }
+        out = out * base + d
+    }
+    out
+}
+fn Ron.small(v: Ron) -> u32 fails { BadTrace } {
+    let n = v.number()?
+    if n > u32.MAX.to_u64() { fail v.not("a number of 32 bits") }
+    n.to_u32()
+}
+fn Ron.byte(v: Ron) -> u8 fails { BadTrace } {
+    let n = v.number()?
+    if n > 0xFF { fail v.not("a byte") }
+    n.to_u8()
+}
+fn Ron.signed(v: Ron) -> i32 fails { BadTrace } {
+    let .Word(w) = v else { fail v.not("a number") }
+    let n = try { std.num.parse_i64(w)? } catch { _ => fail v.not("a number") }
+    if n < i32.MIN.to_i64() || n > i32.MAX.to_i64() { fail v.not("a number of 32 bits") }
+    n.to_i32()
+}
+fn Ron.wide_float(v: Ron) -> f64 fails { BadTrace } {
+    let .Word(w) = v else { fail v.not("a number") }
+    match w {
+        "inf" => f64.INFINITY,
+        "-inf" => -f64.INFINITY,
+        "NaN" | "-NaN" => f64.NAN,
+        _ => try { std.num.parse_f64(w)? } catch { _ => fail v.not("a number") },
+    }
+}
+fn Ron.float(v: Ron) -> f32 fails { BadTrace } { v.wide_float()?.to_f32() }
+
+fn Ron.option_number(v: Ron, field: str) -> Option<u64> fails { BadTrace } { if v.option(field)? is .Some(x) { .Some(x.number()?) } else { .None } }
+fn Ron.option_small(v: Ron, field: str) -> Option<u32> fails { BadTrace } { if v.option(field)? is .Some(x) { .Some(x.small()?) } else { .None } }
+/// Fields that a trace may leave out.
+fn Ron.flag_or(v: Ron, field: str, or: bool) -> bool fails { BadTrace } { if v.find(field) is .Some(x) { x.flag()? } else { or } }
+fn Ron.small_or(v: Ron, field: str, or: u32) -> u32 fails { BadTrace } { if v.find(field) is .Some(x) { x.small()? } else { or } }
+/// A label, or an empty text.
+fn Ron.label(v: Ron) -> str fails { BadTrace } { if v.option("label")? is .Some(x) { x.text()? } else { "" } }
+fn Ron.smalls(v: Ron) -> Vec<u32> fails { BadTrace } {
+    let out: Vec<u32> = []
+    for x in v.list()? { out.push(x.small()?) }
+    out
+}
+fn Ron.bytes(v: Ron) -> Vec<u8> fails { BadTrace } {
+    let out: Vec<u8> = []
+    for x in v.list()? { out.push(x.byte()?) }
+    out
+}
+
+/// The number in `PointerId(5)`.
+fn Ron.id(v: Ron) -> u64 fails { BadTrace } { if v.name() == "PointerId" { v.nth(0)?.number()? } else { fail v.not("a `PointerId`") } }
+fn Ron.option_id(v: Ron, field: str) -> Option<u64> fails { BadTrace } { if v.option(field)? is .Some(x) { .Some(x.id()?) } else { .None } }
+
+/// `"A | B | 0x10"`, with the bits that `named` gives each name.
+fn Ron.flags(v: Ron, named: str -> Option<u64>) -> u64 fails { BadTrace } {
+    let text = v.text()?
+    let out: u64 = 0
+    for part in text.split("|") {
+        let name = part.trim().clone()
+        if name.is_empty() { continue }
+        if named(name) is .Some(bits) { out = out | bits } else { out = out | Ron.Word(name).number()? }
+    }
+    out
+}
+
+/// The variant of that name, which may be written `OneMinusSrc`, `one-minus-src` or `oneminussrc`.
+fn Ron.pick<T: std.Show + std.Copy>(v: Ron, all: Vec<T>) -> T fails { BadTrace } {
+    let .Word(w) = v else { fail v.not("a name") }
+    for x in all {
+        let name = bnaga.rust_debug(std.text.show(x))
+        if name == w || bgpu_core.kebab_name(name) == w || bgpu_core.lower_name(name) == w { return x }
+    }
+    fail v.not("one of its names")
+}
+fn Ron.option_pick<T: std.Show + std.Copy>(v: Ron, field: str, all: Vec<T>) -> Option<T> fails { BadTrace } { if v.option(field)? is .Some(x) { .Some(x.pick(all)?) } else { .None } }

@@ -1,0 +1,200 @@
+/// Actions that make shaders, pipelines, and what binds resources to them.
+namespace bgpu_player
+
+fn read_layout_entry(v: Ron) -> bgpu_types.BindGroupLayoutEntry fails { BadTrace } {
+    let ty: Option<bgpu_types.BindingType> = .None
+    if v.option("buffer")? is .Some(b) {
+        let kind: bgpu_types.BufferBindingType = .Uniform
+        if b.find("ty") is .Some(t) && t.name() == "Storage" { kind = .Storage { read_only: t.at("read_only")?.flag()? } }
+        ty = .Some(.Buffer { ty: kind, has_dynamic_offset: b.flag_or("has_dynamic_offset", false)?, min_binding_size: b.option_number("min_binding_size")? })
+    }
+    if v.option("sampler")? is .Some(s) { ty = .Some(.Sampler(s.at("ty")?.pick([.Filtering, .NonFiltering, .Comparison])?)) }
+    if v.option("texture")? is .Some(t) {
+        let sample_type: bgpu_types.TextureSampleType = .Float { filterable: true }
+        if t.find("sample_type") is .Some(s) {
+            sample_type = match s.name() { "Depth" => .Depth, "Sint" => .Sint, "Uint" => .Uint, _ => .Float { filterable: s.at("filterable")?.flag()? } }
+        }
+        let view_dimension = if t.find("view_dimension") is .Some(x) { read_view_dimension(x)? } else { bgpu_types.TextureViewDimension.D2 }
+        ty = .Some(.Texture { sample_type, view_dimension, multisampled: t.flag_or("multisampled", false)? })
+    }
+    if v.option("storage_texture")? is .Some(t) {
+        let view_dimension = if t.find("view_dimension") is .Some(x) { read_view_dimension(x)? } else { bgpu_types.TextureViewDimension.D2 }
+        ty = .Some(.StorageTexture { access: t.at("access")?.pick([.WriteOnly, .ReadOnly, .ReadWrite, .Atomic])?, format: read_format(t.at("format")?)?, view_dimension })
+    }
+    if v.option("external_texture")? is .Some(_) { ty = .Some(.ExternalTexture) }
+    if v.option("acceleration_structure")? is .Some(x) { ty = .Some(.AccelerationStructure { vertex_return: x.at("vertex_return")?.flag()? }) }
+    let .Some(found) = ty else { fail BadTrace { why: "a binding without a type" } }
+    bgpu_types.BindGroupLayoutEntry { binding: v.at("binding")?.small()?, visibility: v.at("visibility")?.flags({ n => bgpu_types.ShaderStages.from_name(n) })?, ty: found, count: v.option_small("count")? }
+}
+
+/// What a group has at one binding, before it is known where the lists end up.
+priv struct Bound { binding: u32, kind: str, buffers: Vec<bgpu_core.BufferBinding> = [], samplers: Vec<bgpu_core.SamplerId> = [], views: Vec<bgpu_core.TextureViewId> = [], tlases: Vec<bgpu_core.TlasId> = [], externals: Vec<bgpu_core.ExternalTextureId> = [] }
+
+priv fn Bound.resource(b: Bound) -> bgpu_core.BindingResource from { b } {
+    match b.kind {
+        "Buffer" => .Buffer(b.buffers[0]),
+        "BufferArray" => .BufferArray(b.buffers),
+        "Sampler" => .Sampler(b.samplers[0]),
+        "SamplerArray" => .SamplerArray(b.samplers),
+        "TextureView" => .TextureView(b.views[0]),
+        "TextureViewArray" => .TextureViewArray(b.views),
+        "AccelerationStructure" => .AccelerationStructure(b.tlases[0]),
+        "AccelerationStructureArray" => .AccelerationStructureArray(b.tlases),
+        _ => .ExternalTexture(b.externals[0]),
+    }
+}
+
+priv fn Player.bound(p: Player, v: Ron) -> Bound fails { BadTrace } {
+    let r = v.at("resource")?
+    let b = Bound { binding: v.at("binding")?.small()?, kind: r.name().to_owned() }
+    let x = r.nth(0)?
+    match b.kind {
+        "Buffer" => b.buffers.push(p.buffer_binding(x)?),
+        "Sampler" => b.samplers.push(need(p.samplers, x.id()?, "sampler")?),
+        "TextureView" => b.views.push(p.view_(x)?),
+        "AccelerationStructure" => b.tlases.push(need(p.tlases, x.id()?, "top level structure")?),
+        "ExternalTexture" => b.externals.push(need(p.external_textures, x.id()?, "external texture")?),
+        "BufferArray" => for y in x.list()? { b.buffers.push(p.buffer_binding(y)?) },
+        "SamplerArray" => for y in x.list()? { b.samplers.push(need(p.samplers, y.id()?, "sampler")?) },
+        "TextureViewArray" => for y in x.list()? { b.views.push(p.view_(y)?) },
+        "AccelerationStructureArray" => for y in x.list()? { b.tlases.push(need(p.tlases, y.id()?, "top level structure")?) },
+        _ => fail r.not("something that can be bound"),
+    }
+    b
+}
+priv fn Player.buffer_binding(p: Player, v: Ron) -> bgpu_core.BufferBinding fails { BadTrace } {
+    bgpu_core.BufferBinding { buffer: p.buffer(v.at("buffer")?)?, offset: v.at("offset")?.number()?, size: v.option_number("size")? }
+}
+
+/// Whether it was one of the actions that are here.
+fn Player.create_pipeline(mut p: Player, d: bgpu_core.Device, a: Ron) -> bool needs { bgpu_hal.Gpu, std.Log, std.Unsafe } fails { BadTrace } {
+    match a.name() {
+        "CreateBindGroupLayout" => {
+            let v = a.nth(1)?
+            let label = v.label()?
+            let entries: Vec<bgpu_types.BindGroupLayoutEntry> = []
+            for e in v.at("entries")?.list()? { entries.push(read_layout_entry(e)?) }
+            let _ = p.layouts.insert(a.nth(0)?.id()?, d.create_bind_group_layout(bgpu_core.BindGroupLayoutDescriptor { label, entries }))
+        }
+        "GetRenderPipelineBindGroupLayout" => {
+            let from_ = need(p.render_pipelines, a.at("pipeline")?.id()?, "render pipeline")?
+            let _ = p.layouts.insert(a.at("id")?.id()?, d.render_pipeline_bind_group_layout(from_, a.at("index")?.small()?))
+        }
+        "GetComputePipelineBindGroupLayout" => {
+            let from_ = need(p.compute_pipelines, a.at("pipeline")?.id()?, "compute pipeline")?
+            let _ = p.layouts.insert(a.at("id")?.id()?, d.compute_pipeline_bind_group_layout(from_, a.at("index")?.small()?))
+        }
+        "GetRayTracingPipelineBindGroupLayout" => {
+            let from_ = need(p.ray_pipelines, a.at("pipeline")?.id()?, "ray tracing pipeline")?
+            let _ = p.layouts.insert(a.at("id")?.id()?, d.ray_tracing_pipeline_bind_group_layout(from_, a.at("index")?.small()?))
+        }
+        "CreatePipelineLayout" => {
+            let v = a.nth(1)?
+            let label = v.label()?
+            let layouts: Vec<Option<bgpu_core.BindGroupLayoutId>> = []
+            for x in v.at("bind_group_layouts")?.list()? { layouts.push(if x.some()? is .Some(l) { .Some(need(p.layouts, l.id()?, "bind group layout")?) } else { .None }) }
+            let desc = bgpu_core.PipelineLayoutDescriptor { label, bind_group_layouts: layouts, immediate_size: v.at("immediate_size")?.small()? }
+            let _ = p.pipeline_layouts.insert(a.nth(0)?.id()?, d.create_pipeline_layout(desc))
+        }
+        "CreateBindGroup" => {
+            let v = a.nth(1)?
+            let label = v.label()?
+            let all: Vec<Bound> = []
+            for e in v.at("entries")?.list()? { all.push(p.bound(e)?) }
+            let entries: Vec<bgpu_core.BindGroupEntry> = []
+            for i in 0..all.len() { entries.push(bgpu_core.BindGroupEntry { binding: all[i].binding, resource: all[i].resource() }) }
+            let layout = need(p.layouts, v.at("layout")?.id()?, "bind group layout")?
+            let _ = p.groups.insert(a.nth(0)?.id()?, d.create_bind_group(bgpu_core.BindGroupDescriptor { label, layout, entries }))
+        }
+        "CreatePipelineCache" => {
+            let v = a.at("desc")?
+            let label = v.label()?
+            let desc = bgpu_core.PipelineCacheDescriptor { label, fallback: v.at("fallback")?.flag()? }
+            let data: Vec<u8> = []
+            if v.option("data")? is .Some(x) {
+                data = x.bytes()?
+                desc.data = .Some(data)
+            }
+            let _ = p.caches.insert(a.at("id")?.id()?, d.create_pipeline_cache(desc))
+        }
+        "CreateComputePipeline" => {
+            let v = a.at("desc")?
+            let label = v.label()?
+            let stage = p.stage(v.at("stage")?)?
+            let desc = bgpu_core.ComputePipelineDescriptor { label, layout: p.layout_of(v)?, stage: stage.desc(), cache: p.cache_of(v)? }
+            let _ = p.compute_pipelines.insert(a.at("id")?.id()?, d.create_compute_pipeline(desc))
+        }
+        "CreateRayTracingPipeline" => p.create_ray_pipeline(d, a)?,
+        "CreateGeneralRenderPipeline" => p.create_render_pipeline(d, a)?,
+        "CreateRenderBundle" => p.create_bundle(d, a)?,
+        _ => return false,
+    }
+    true
+}
+
+fn Player.create_shader(mut p: Player, d: bgpu_core.Device, a: Ron) needs { bgpu_hal.Gpu, std.sys.Fs } fails { PlayError } {
+    let from_ = try { a.at("data")? } catch { e => fail PlayError.Bad(move e) }
+    let bytes = p.data(from_)?
+    try {
+        let label = a.at("desc")?.label()?
+        let desc = bgpu_core.ShaderModuleDescriptor { label }
+        if a.at("desc")?.find("runtime_checks") is .Some(c) {
+            desc.runtime_checks = bgpu_types.ShaderRuntimeChecks {
+                bounds_checks: c.at("bounds_checks")?.flag()?, force_loop_bounding: c.at("force_loop_bounding")?.flag()?,
+                ray_query_initialization_tracking: c.at("ray_query_initialization_tracking")?.flag()?, task_shader_dispatch_tracking: c.at("task_shader_dispatch_tracking")?.flag()?,
+                mesh_shader_primitive_indices_clamp: c.at("mesh_shader_primitive_indices_clamp")?.flag()?, int_div_checks: c.at("int_div_checks")?.flag()?,
+            }
+        }
+        let kind = data_kind(from_)?
+        let words: Vec<u32> = if kind == "spv" { words_of(bytes) } else { [] }
+        let source: bgpu_core.ShaderSource = match kind {
+            "wgsl" => .Wgsl(text_of(bytes)?),
+            "spv" => .SpirV(words, bnaga.spv_in.Options {}),
+            other => fail BadTrace { why: "a shader in $other cannot be read" },
+        }
+        let _ = p.shaders.insert(a.at("id")?.id()?, d.create_shader_module(desc, move source))
+    } catch { e => fail PlayError.Bad(move e) }
+}
+
+/// What a file name ends in, or what `String` and `Binary` say.
+priv fn data_kind(v: Ron) -> str fails { BadTrace } {
+    if v.name() != "File" { return v.nth(0)?.name().to_owned() }
+    let name = v.nth(0)?.text()?
+    let parts = name.split(".")
+    parts[parts.len() - 1].clone()
+}
+
+fn text_of(bytes: [u8]) -> str fails { BadTrace } { try { std.text.from_utf8(bytes.to_vec())? } catch { _ => fail BadTrace { why: "a text that is not UTF-8" } } }
+fn words_of(bytes: [u8]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in 0..bytes.len() / 4 { out.push(bytes[i * 4].to_u32() | bytes[i * 4 + 1].to_u32() << 8 | bytes[i * 4 + 2].to_u32() << 16 | bytes[i * 4 + 3].to_u32() << 24) }
+    out
+}
+
+fn Player.create_passthrough(mut p: Player, d: bgpu_core.Device, a: Ron) needs { bgpu_hal.Gpu, std.Log, std.Unsafe, std.sys.Fs } fails { PlayError } {
+    let desc = bgpu_types.CreateShaderModuleDescriptorPassthrough {}
+    let files = try { a.at("data")?.list()? } catch { e => fail PlayError.Bad(move e) }
+    for f in files {
+        let bytes = p.data(f)?
+        try {
+            match data_kind(f)? {
+                "spv" => desc.spirv = .Some(words_of(bytes)),
+                "dxil" => desc.dxil = .Some(move bytes),
+                "metallib" => desc.metallib = .Some(move bytes),
+                "hlsl" => desc.hlsl = .Some(text_of(bytes)?),
+                "metal" => desc.msl = .Some(text_of(bytes)?),
+                "glsl" => desc.glsl = .Some(text_of(bytes)?),
+                "wgsl" => desc.wgsl = .Some(text_of(bytes)?),
+                other => fail BadTrace { why: "a shader in $other cannot be read" },
+            }
+        } catch { e => fail PlayError.Bad(move e) }
+    }
+    try {
+        desc.label = a.label()?
+        for e in a.at("entry_points")?.list()? {
+            let size = e.at("workgroup_size")?
+            desc.entry_points.push(bgpu_types.PassthroughShaderEntryPoint { name: e.at("name")?.text()?, workgroup_size: (size.nth(0)?.small()?, size.nth(1)?.small()?, size.nth(2)?.small()?) })
+        }
+        let _ = p.shaders.insert(a.at("id")?.id()?, d.create_shader_module_passthrough(desc))
+    } catch { e => fail PlayError.Bad(move e) }
+}
