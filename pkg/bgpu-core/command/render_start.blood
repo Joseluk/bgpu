@@ -19,7 +19,7 @@ struct PassInfo {
 @derive(Copy) struct Divergent { view: u32, is_depth: bool }
 
 /// What must be the same for all attachments, as they are gone through.
-priv struct Alike {
+@derive(Copy) priv struct Alike {
     extent: Option<bgpu_types.Extent3d> = .None
     samples: u32 = 0
     location: AttachmentLocation = .Color { index: u64.MAX, resolve: false }

@@ -133,7 +133,7 @@ fn draw_indirect(mut s: State, mut g: Gear, mut w: Work, mut p: RenderProgress, 
     record_indirect(mut g, e, family, w.draw_buffers[at.buffer.to_u64()].raw, at.offset, together)
 }
 
-fn draw_indirect_count(mut s: State, mut g: Gear, mut w: Work, mut p: RenderProgress, m: Tape, d: CountedDraws) needs { bgpu_hal.Gpu, std.Log } fails { RenderPassErrorInner } {
+fn draw_indirect_count(mut s: State, mut g: Gear, mut w: Work, mut p: RenderProgress, m: Tape, d: CountedDraws) needs { bgpu_hal.Gpu } fails { RenderPassErrorInner } {
     let family = d.family
     let _ = prepare_draw(mut s, mut g, mut w, mut p, family)?
     if family is .DrawMeshTasks { check_views(s, p)? }

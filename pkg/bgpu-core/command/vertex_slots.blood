@@ -57,7 +57,7 @@ fn State.vertex_range(s: State, i: u32, offset: u64, size: Option<u64>) -> Verte
 }
 
 /// What a pipeline has to have to draw, but for what only a pass or only a bundle asks.
-struct DrawNeeds { family: DrawCommandFamily, index_format: Option<bgpu_types.IndexFormat>, lacks_blend_constant: bool = false, checks_family: bool }
+@derive(Copy) struct DrawNeeds { family: DrawCommandFamily, index_format: Option<bgpu_types.IndexFormat>, lacks_blend_constant: bool = false, checks_family: bool }
 
 /// Requires that all that render pipeline `i` needs is set.
 @inline
@@ -95,12 +95,15 @@ fn PassContext.incompatibility(a: PassContext, b: PassContext, move res: Resourc
     PassCompatibilityError.IncompatibleMultiview { expected: a.multiview_mask, actual: b.multiview_mask, res: move res }
 }
 
+/// Which aspects of the depth attachment may not be written.
+@derive(Copy) struct ReadOnlyAspects { depth: bool = false, stencil: bool = false }
+
 /// Requires that render pipeline `i` is for these attachments, and writes none that is only read.
-fn check_pipeline_fits(s: State, context: PassContext, is_depth_read_only: bool, is_stencil_read_only: bool, i: u32) fails { RenderCommandError } {
+fn check_pipeline_fits(s: State, context: PassContext, read_only: ReadOnlyAspects, i: u32) fails { RenderCommandError } {
     let x = s.render_pipelines.items[i.to_u64()]
     if context != x.pass { fail RenderCommandError.IncompatiblePipelineTargets(context.incompatibility(x.pass, s.render_pipeline_ident(i))) }
-    if is_depth_read_only && x.flags & PipelineFlags.WRITES_DEPTH != 0 { fail RenderCommandError.IncompatibleDepthAccess(s.render_pipeline_ident(i)) }
-    if is_stencil_read_only && x.flags & PipelineFlags.WRITES_STENCIL != 0 { fail RenderCommandError.IncompatibleStencilAccess(s.render_pipeline_ident(i)) }
+    if read_only.depth && x.flags & PipelineFlags.WRITES_DEPTH != 0 { fail RenderCommandError.IncompatibleDepthAccess(s.render_pipeline_ident(i)) }
+    if read_only.stencil && x.flags & PipelineFlags.WRITES_STENCIL != 0 { fail RenderCommandError.IncompatibleStencilAccess(s.render_pipeline_ident(i)) }
 }
 
 /// The bytes that the arguments of one indirect draw take.

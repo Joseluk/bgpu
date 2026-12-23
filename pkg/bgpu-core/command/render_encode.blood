@@ -260,7 +260,7 @@ fn PassState.merge_group(mut p: PassState, s: State, group: u32) fails { UsageCo
 priv fn set_render_pipeline(mut s: State, mut g: Gear, mut w: Work, mut p: RenderProgress, i: u32) needs { bgpu_hal.Gpu } fails { RenderCommandError } {
     let k = i.to_u64()
     if s.render_pipelines.items[k].fits_in != p.number {
-        check_pipeline_fits(s, p.info.context, p.info.is_depth_read_only, p.info.is_stencil_read_only, i)?
+        check_pipeline_fits(s, p.info.context, ReadOnlyAspects { depth: p.info.is_depth_read_only, stencil: p.info.is_stencil_read_only }, i)?
         s.render_pipelines.items[k].fits_in = p.number
         if s.render_pipelines.mark(i, s.mark) { w.held.render_pipelines.push(i) }
     }

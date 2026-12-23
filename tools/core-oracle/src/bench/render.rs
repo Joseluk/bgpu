@@ -58,7 +58,7 @@ pub fn render() {
         let bundle = bundle.unwrap();
         let e = d.create_command_encoder(&wgt::CommandEncoderDescriptor { label: None });
         let mut c = None;
-        keep(5, time(|| { let mut p = begin(&e); p.execute_bundles(&[bundle.clone()]); p.end(); c = Some(e.finish(&wgt::CommandBufferDescriptor { label: None })); }));
+        keep(5, time(|| { let mut p = begin(&e); p.execute_bundles(std::slice::from_ref(&bundle)); p.end(); c = Some(e.finish(&wgt::CommandBufferDescriptor { label: None })); }));
         keep(6, time(|| { q.submit(&[c.unwrap()]).unwrap(); }));
     }
     let names = ["a pass of 100,000 draws that change everything, recorded", "the same, finished", "the same, submitted", "the same draws into a bundle, recorded", "the bundle, finished", "a pass that runs the bundle, recorded and finished", "the same, submitted"];

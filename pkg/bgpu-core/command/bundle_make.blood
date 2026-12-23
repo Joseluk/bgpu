@@ -32,8 +32,9 @@ struct RenderBundle {
     /// What it reads that may never have been written.
     buffer_inits: Vec<BufferInitAction> = []
     texture_inits: Vec<TextureInitAction> = []
-    /// How many things had been destroyed when all that it names was last seen to be there.
-    destroys: u64 = 0
+    /// How many things had been destroyed when all that it names was last seen to be there. At first that was never: it may
+    /// have been made of what was already destroyed.
+    destroys: Option<u64> = .None
     held: Held = Held {}
 }
 
@@ -52,12 +53,12 @@ priv struct BundleProgress {
     words: u64 = 0
 }
 
-fn make_bundle(mut s: State, g: Gear, label: str, target: BundleTarget, t: RenderTape, error: Option<RenderBundleError>) -> RenderBundle needs { bgpu_hal.Gpu, std.Log } fails { RenderBundleError } {
+fn make_bundle(mut s: State, g: Gear, label: str, target: BundleTarget, t: RenderTape, error: Option<RenderBundleError>) -> RenderBundle needs { bgpu_hal.Gpu } fails { RenderBundleError } {
     if !s.valid { fail RenderBundleError { scope: .Bundle, inner: .Device(.Lost) } }
     s.pass_number += 1
     // Whatever is held by this one is marked with this number.
     s.mark += 1
-    let p = BundleProgress { out: RenderBundle { label: label.clone(), target, text: t.more.text.clone(), destroys: s.destroys }, state: s.new_pass(), number: s.pass_number }
+    let p = BundleProgress { out: RenderBundle { label: label.clone(), target, text: t.more.text.clone() }, state: s.new_pass(), number: s.pass_number }
     let failed: Option<RenderBundleError> = .None
     let clock: u64 = 0
     for c in t.commands {
@@ -183,12 +184,12 @@ priv fn set_bundle_pipeline(mut s: State, g: Gear, mut p: BundleProgress, t: Ren
     if !s.render_pipelines.is_good(n, clock) {
         // One that was made with errors has no targets, and wgpu tells that first.
         let at = t.more.ref_of(n, s.facts.tag)
-        if s.find_at(.RenderPipeline, at, clock) is .Some(bad) { try { check_pipeline_fits(s, p.out.target.context, false, false, bad)? } catch { e => fail command_error(move e) } }
+        if s.find_at(.RenderPipeline, at, clock) is .Some(bad) { try { check_pipeline_fits(s, p.out.target.context, ReadOnlyAspects {}, bad)? } catch { e => fail command_error(move e) } }
         i = named(s, g, t, .RenderPipeline, n, clock)?
     }
     let k = i.to_u64()
     if s.render_pipelines.items[k].fits_in != p.number {
-        try { check_pipeline_fits(s, p.out.target.context, p.out.target.is_depth_read_only, p.out.target.is_stencil_read_only, i)? } catch { e => fail command_error(move e) }
+        try { check_pipeline_fits(s, p.out.target.context, ReadOnlyAspects { depth: p.out.target.is_depth_read_only, stencil: p.out.target.is_stencil_read_only }, i)? } catch { e => fail command_error(move e) }
         s.render_pipelines.items[k].fits_in = p.number
         p.out.held.render_pipelines.push(i)
     }

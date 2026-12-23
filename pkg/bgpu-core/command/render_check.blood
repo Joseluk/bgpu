@@ -94,8 +94,8 @@ priv fn check_depth_target(v: TextureView, at: u32, d: NamedDepthStencil, is_str
         depth.read_only = d.depth.read_only
         depth.store = d.depth.store_op ?? .Store
         match d.depth.load_op {
-            .Some(.Clear(v)) => {
-                let .Some(value) = v else { fail AttachmentError.NoClearValue }
+            .Some(.Clear(asked)) => {
+                let .Some(value) = asked else { fail AttachmentError.NoClearValue }
                 if !(value >= 0.0 && value <= 1.0) { fail AttachmentError.ClearValueOutOfRange(value) }
                 depth.load = .Clear(value)
             }
@@ -113,7 +113,7 @@ priv fn check_depth_target(v: TextureView, at: u32, d: NamedDepthStencil, is_str
         stencil.store = d.stencil.store_op ?? .Store
         match d.stencil.load_op {
             // Only the low 8 bits of a stencil value count.
-            .Some(.Clear(v)) => stencil.load = .Clear((v ?? 0) & 255),
+            .Some(.Clear(asked)) => stencil.load = .Clear((asked ?? 0) & 255),
             .Some(.DontCare(token)) => stencil.load = .DontCare(token),
             _ => (),
         }

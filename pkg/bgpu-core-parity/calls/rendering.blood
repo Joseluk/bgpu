@@ -55,7 +55,7 @@ fn Run.call_render(mut r: Run, l: Line) -> Option<str> needs { bgpu_hal.Gpu, std
     let .Some(i) = last_named(r.names.bundle_encoders, who) else { return .None }
     if op == "finish" {
         let label = l.label()
-        let _ = try { r.names.bundle_encoders.remove(i)? }
+        if try { r.names.bundle_encoders.remove(i)? } is .Err(_) { return .None }
         // Only the last can be taken out, so those after it wait elsewhere.
         let after: Vec<bgpu_core.RenderBundleEncoder> = Vec.new_linear()
         while r.bundle_encoders.len_linear() > i + 1 { if move try { r.bundle_encoders.pop_linear()? } is .Ok(e) { after.push_linear(move e) } }
@@ -76,7 +76,7 @@ priv fn Names.render_pass(n: Names, name: str) -> Option<u64> {
     .None
 }
 
-priv fn Run.begin_render(mut r: Run, encoder: u64, l: Line) -> Option<str> needs { bgpu_hal.Gpu, std.Log } {
+priv fn Run.begin_render(mut r: Run, encoder: u64, l: Line) -> Option<str> needs { bgpu_hal.Gpu } {
     let colors: Vec<Option<bgpu_core.RenderPassColorAttachment>> = []
     for c in l.list("colors") {
         if c == "-" {
@@ -179,7 +179,7 @@ priv fn Names.common(n: Names, op: str, l: Line) -> Common {
     }
 }
 
-priv fn Run.in_render(mut r: Run, i: u64, op: str, l: Line) -> Option<str> needs { bgpu_hal.Gpu, std.Log } {
+priv fn Run.in_render(mut r: Run, i: u64, op: str, l: Line) -> Option<str> needs { bgpu_hal.Gpu } {
     match r.names.common(op, l) {
         .Pipeline(p) => r.render_passes[i].set_pipeline(p),
         .Group { index, group, offsets } => r.render_passes[i].set_bind_group(index, group, offsets),
@@ -198,7 +198,7 @@ priv fn Run.in_render(mut r: Run, i: u64, op: str, l: Line) -> Option<str> needs
     .Some(DONE)
 }
 
-priv fn Run.only_in_render(mut r: Run, i: u64, op: str, l: Line) -> Option<str> needs { bgpu_hal.Gpu, std.Log } {
+priv fn Run.only_in_render(mut r: Run, i: u64, op: str, l: Line) -> Option<str> needs { bgpu_hal.Gpu } {
     match op {
         "blend" => {
             let text = "${l.word(0)};${l.word(1)};${l.word(2)};${l.word(3)}"
@@ -242,7 +242,7 @@ priv fn Run.only_in_render(mut r: Run, i: u64, op: str, l: Line) -> Option<str> 
     .Some(DONE)
 }
 
-priv fn Run.make_bundle_encoder(mut r: Run, l: Line) -> Option<str> needs { bgpu_hal.Gpu, std.Log } {
+priv fn Run.make_bundle_encoder(mut r: Run, l: Line) -> Option<str> needs { bgpu_hal.Gpu } {
     let formats: Vec<Option<bgpu_types.TextureFormat>> = []
     for f in l.list("colors") { formats.push(if f == "-" { .None } else { .Some(format(f)) }) }
     let label = l.label()
@@ -257,7 +257,7 @@ priv fn Run.make_bundle_encoder(mut r: Run, l: Line) -> Option<str> needs { bgpu
     .Some(DONE)
 }
 
-priv fn Run.in_bundle(mut r: Run, i: u64, op: str, l: Line) -> Option<str> needs { bgpu_hal.Gpu, std.Log } {
+priv fn Run.in_bundle(mut r: Run, i: u64, op: str, l: Line) -> Option<str> needs { bgpu_hal.Gpu } {
     match r.names.common(op, l) {
         .Pipeline(p) => r.bundle_encoders[i].set_pipeline(p),
         .Group { index, group, offsets } => r.bundle_encoders[i].set_bind_group(index, group, offsets),

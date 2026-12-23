@@ -31,9 +31,9 @@ priv fn run_bundle_calls(mut s: State, mut g: Gear, mut w: Work, mut p: RenderPr
         w.memory.register(mut p.state.discarded, t.init, a, t.desc.dimension is .D3, .None)
     }
     let end = b.calls.len()
-    if b.destroys != s.destroys {
+    if b.destroys != .Some(s.destroys) {
         end = s.whole_calls(b)
-        if end == b.calls.len() { b.destroys = s.destroys }
+        if end == b.calls.len() { b.destroys = .Some(s.destroys) }
     }
     let e = w.encoder.to_u64()
     let has_labels = s.has_hal_labels()

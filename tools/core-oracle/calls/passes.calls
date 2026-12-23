@@ -1978,3 +1978,647 @@ encoder E342
 E342.render P342 colors=LS/clear/store depth=KV/clear:1/store/rw/-/-/rw multiview=3
 P342.end
 finish E342 C342
+# Bundles of what is destroyed: before it is made, between that and the first pass, and between passes
+instance
+adapter
+device dev
+texture CT size=4x4x1 format=rgba8unorm usage=RENDER_ATTACHMENT
+view CV CT
+shader SM <<
+@group(0) @binding(0) var<uniform> u: vec4f;
+@group(0) @binding(1) var t: texture_2d<f32>;
+@vertex fn vs(@location(0) p: vec4f) -> @builtin(position) vec4f { return p + u; }
+@fragment fn fs() -> @location(0) vec4f { return textureLoad(t, vec2(0), 0); }
+.
+render RP vmodule=SM fmodule=SM targets=rgba8unorm buffers=16/v/Float32x4@0+0
+getlayout GL RP 0
+buffer UB size=16 usage=UNIFORM
+texture ST size=4x4x1 usage=TEXTURE_BINDING|COPY_DST
+view SV ST
+buffer VB size=48 usage=VERTEX
+buffer IB size=8 usage=INDEX
+buffer DB size=64 usage=INDIRECT
+buffer NB size=64 usage=VERTEX
+group BG GL 0:UB 1:SV
+destroy UB
+bundle B343 colors=rgba8unorm
+B343.pipeline RP
+B343.group 0 BG
+B343.vertex 0 VB 0
+B343.index IB Uint16 0
+B343.draw 3 1 0 0
+B343.drawindexed 3 1 0 0 0
+B343.indirect Draw DB 0
+B343.indirect DrawIndexed DB 16
+B343.vertex 0 NB 0
+B343.draw 3 1 0 0
+B343.finish D343
+encoder E344
+E344.render P344 colors=CV/clear/store
+P344.bundles D343
+P344.pipeline RP
+P344.end
+finish E344 C344
+submit C344
+encoder E345
+E345.render P345 colors=CV/clear/store
+P345.bundles D343 D343
+P345.end
+finish E345 C345
+submit C345
+poll wait
+buffer UB size=16 usage=UNIFORM
+texture ST size=4x4x1 usage=TEXTURE_BINDING|COPY_DST
+view SV ST
+buffer VB size=48 usage=VERTEX
+buffer IB size=8 usage=INDEX
+buffer DB size=64 usage=INDIRECT
+buffer NB size=64 usage=VERTEX
+group BG GL 0:UB 1:SV
+bundle B346 colors=rgba8unorm
+B346.pipeline RP
+B346.group 0 BG
+B346.vertex 0 VB 0
+B346.index IB Uint16 0
+B346.draw 3 1 0 0
+B346.drawindexed 3 1 0 0 0
+B346.indirect Draw DB 0
+B346.indirect DrawIndexed DB 16
+B346.vertex 0 NB 0
+B346.draw 3 1 0 0
+B346.finish D346
+destroy UB
+encoder E347
+E347.render P347 colors=CV/clear/store
+P347.bundles D346
+P347.pipeline RP
+P347.end
+finish E347 C347
+submit C347
+encoder E348
+E348.render P348 colors=CV/clear/store
+P348.bundles D346 D346
+P348.end
+finish E348 C348
+submit C348
+poll wait
+buffer UB size=16 usage=UNIFORM
+texture ST size=4x4x1 usage=TEXTURE_BINDING|COPY_DST
+view SV ST
+buffer VB size=48 usage=VERTEX
+buffer IB size=8 usage=INDEX
+buffer DB size=64 usage=INDIRECT
+buffer NB size=64 usage=VERTEX
+group BG GL 0:UB 1:SV
+bundle B349 colors=rgba8unorm
+B349.pipeline RP
+B349.group 0 BG
+B349.vertex 0 VB 0
+B349.index IB Uint16 0
+B349.draw 3 1 0 0
+B349.drawindexed 3 1 0 0 0
+B349.indirect Draw DB 0
+B349.indirect DrawIndexed DB 16
+B349.vertex 0 NB 0
+B349.draw 3 1 0 0
+B349.finish D349
+encoder E350
+E350.render P350 colors=CV/clear/store
+P350.bundles D349
+P350.pipeline RP
+P350.end
+finish E350 C350
+submit C350
+destroy UB
+encoder E351
+E351.render P351 colors=CV/clear/store
+P351.bundles D349 D349
+P351.end
+finish E351 C351
+submit C351
+poll wait
+buffer UB size=16 usage=UNIFORM
+texture ST size=4x4x1 usage=TEXTURE_BINDING|COPY_DST
+view SV ST
+buffer VB size=48 usage=VERTEX
+buffer IB size=8 usage=INDEX
+buffer DB size=64 usage=INDIRECT
+buffer NB size=64 usage=VERTEX
+group BG GL 0:UB 1:SV
+destroy ST
+bundle B352 colors=rgba8unorm
+B352.pipeline RP
+B352.group 0 BG
+B352.vertex 0 VB 0
+B352.index IB Uint16 0
+B352.draw 3 1 0 0
+B352.drawindexed 3 1 0 0 0
+B352.indirect Draw DB 0
+B352.indirect DrawIndexed DB 16
+B352.vertex 0 NB 0
+B352.draw 3 1 0 0
+B352.finish D352
+encoder E353
+E353.render P353 colors=CV/clear/store
+P353.bundles D352
+P353.pipeline RP
+P353.end
+finish E353 C353
+submit C353
+encoder E354
+E354.render P354 colors=CV/clear/store
+P354.bundles D352 D352
+P354.end
+finish E354 C354
+submit C354
+poll wait
+buffer UB size=16 usage=UNIFORM
+texture ST size=4x4x1 usage=TEXTURE_BINDING|COPY_DST
+view SV ST
+buffer VB size=48 usage=VERTEX
+buffer IB size=8 usage=INDEX
+buffer DB size=64 usage=INDIRECT
+buffer NB size=64 usage=VERTEX
+group BG GL 0:UB 1:SV
+bundle B355 colors=rgba8unorm
+B355.pipeline RP
+B355.group 0 BG
+B355.vertex 0 VB 0
+B355.index IB Uint16 0
+B355.draw 3 1 0 0
+B355.drawindexed 3 1 0 0 0
+B355.indirect Draw DB 0
+B355.indirect DrawIndexed DB 16
+B355.vertex 0 NB 0
+B355.draw 3 1 0 0
+B355.finish D355
+destroy ST
+encoder E356
+E356.render P356 colors=CV/clear/store
+P356.bundles D355
+P356.pipeline RP
+P356.end
+finish E356 C356
+submit C356
+encoder E357
+E357.render P357 colors=CV/clear/store
+P357.bundles D355 D355
+P357.end
+finish E357 C357
+submit C357
+poll wait
+buffer UB size=16 usage=UNIFORM
+texture ST size=4x4x1 usage=TEXTURE_BINDING|COPY_DST
+view SV ST
+buffer VB size=48 usage=VERTEX
+buffer IB size=8 usage=INDEX
+buffer DB size=64 usage=INDIRECT
+buffer NB size=64 usage=VERTEX
+group BG GL 0:UB 1:SV
+bundle B358 colors=rgba8unorm
+B358.pipeline RP
+B358.group 0 BG
+B358.vertex 0 VB 0
+B358.index IB Uint16 0
+B358.draw 3 1 0 0
+B358.drawindexed 3 1 0 0 0
+B358.indirect Draw DB 0
+B358.indirect DrawIndexed DB 16
+B358.vertex 0 NB 0
+B358.draw 3 1 0 0
+B358.finish D358
+encoder E359
+E359.render P359 colors=CV/clear/store
+P359.bundles D358
+P359.pipeline RP
+P359.end
+finish E359 C359
+submit C359
+destroy ST
+encoder E360
+E360.render P360 colors=CV/clear/store
+P360.bundles D358 D358
+P360.end
+finish E360 C360
+submit C360
+poll wait
+buffer UB size=16 usage=UNIFORM
+texture ST size=4x4x1 usage=TEXTURE_BINDING|COPY_DST
+view SV ST
+buffer VB size=48 usage=VERTEX
+buffer IB size=8 usage=INDEX
+buffer DB size=64 usage=INDIRECT
+buffer NB size=64 usage=VERTEX
+group BG GL 0:UB 1:SV
+destroy VB
+bundle B361 colors=rgba8unorm
+B361.pipeline RP
+B361.group 0 BG
+B361.vertex 0 VB 0
+B361.index IB Uint16 0
+B361.draw 3 1 0 0
+B361.drawindexed 3 1 0 0 0
+B361.indirect Draw DB 0
+B361.indirect DrawIndexed DB 16
+B361.vertex 0 NB 0
+B361.draw 3 1 0 0
+B361.finish D361
+encoder E362
+E362.render P362 colors=CV/clear/store
+P362.bundles D361
+P362.pipeline RP
+P362.end
+finish E362 C362
+submit C362
+encoder E363
+E363.render P363 colors=CV/clear/store
+P363.bundles D361 D361
+P363.end
+finish E363 C363
+submit C363
+poll wait
+buffer UB size=16 usage=UNIFORM
+texture ST size=4x4x1 usage=TEXTURE_BINDING|COPY_DST
+view SV ST
+buffer VB size=48 usage=VERTEX
+buffer IB size=8 usage=INDEX
+buffer DB size=64 usage=INDIRECT
+buffer NB size=64 usage=VERTEX
+group BG GL 0:UB 1:SV
+bundle B364 colors=rgba8unorm
+B364.pipeline RP
+B364.group 0 BG
+B364.vertex 0 VB 0
+B364.index IB Uint16 0
+B364.draw 3 1 0 0
+B364.drawindexed 3 1 0 0 0
+B364.indirect Draw DB 0
+B364.indirect DrawIndexed DB 16
+B364.vertex 0 NB 0
+B364.draw 3 1 0 0
+B364.finish D364
+destroy VB
+encoder E365
+E365.render P365 colors=CV/clear/store
+P365.bundles D364
+P365.pipeline RP
+P365.end
+finish E365 C365
+submit C365
+encoder E366
+E366.render P366 colors=CV/clear/store
+P366.bundles D364 D364
+P366.end
+finish E366 C366
+submit C366
+poll wait
+buffer UB size=16 usage=UNIFORM
+texture ST size=4x4x1 usage=TEXTURE_BINDING|COPY_DST
+view SV ST
+buffer VB size=48 usage=VERTEX
+buffer IB size=8 usage=INDEX
+buffer DB size=64 usage=INDIRECT
+buffer NB size=64 usage=VERTEX
+group BG GL 0:UB 1:SV
+bundle B367 colors=rgba8unorm
+B367.pipeline RP
+B367.group 0 BG
+B367.vertex 0 VB 0
+B367.index IB Uint16 0
+B367.draw 3 1 0 0
+B367.drawindexed 3 1 0 0 0
+B367.indirect Draw DB 0
+B367.indirect DrawIndexed DB 16
+B367.vertex 0 NB 0
+B367.draw 3 1 0 0
+B367.finish D367
+encoder E368
+E368.render P368 colors=CV/clear/store
+P368.bundles D367
+P368.pipeline RP
+P368.end
+finish E368 C368
+submit C368
+destroy VB
+encoder E369
+E369.render P369 colors=CV/clear/store
+P369.bundles D367 D367
+P369.end
+finish E369 C369
+submit C369
+poll wait
+buffer UB size=16 usage=UNIFORM
+texture ST size=4x4x1 usage=TEXTURE_BINDING|COPY_DST
+view SV ST
+buffer VB size=48 usage=VERTEX
+buffer IB size=8 usage=INDEX
+buffer DB size=64 usage=INDIRECT
+buffer NB size=64 usage=VERTEX
+group BG GL 0:UB 1:SV
+destroy IB
+bundle B370 colors=rgba8unorm
+B370.pipeline RP
+B370.group 0 BG
+B370.vertex 0 VB 0
+B370.index IB Uint16 0
+B370.draw 3 1 0 0
+B370.drawindexed 3 1 0 0 0
+B370.indirect Draw DB 0
+B370.indirect DrawIndexed DB 16
+B370.vertex 0 NB 0
+B370.draw 3 1 0 0
+B370.finish D370
+encoder E371
+E371.render P371 colors=CV/clear/store
+P371.bundles D370
+P371.pipeline RP
+P371.end
+finish E371 C371
+submit C371
+encoder E372
+E372.render P372 colors=CV/clear/store
+P372.bundles D370 D370
+P372.end
+finish E372 C372
+submit C372
+poll wait
+buffer UB size=16 usage=UNIFORM
+texture ST size=4x4x1 usage=TEXTURE_BINDING|COPY_DST
+view SV ST
+buffer VB size=48 usage=VERTEX
+buffer IB size=8 usage=INDEX
+buffer DB size=64 usage=INDIRECT
+buffer NB size=64 usage=VERTEX
+group BG GL 0:UB 1:SV
+bundle B373 colors=rgba8unorm
+B373.pipeline RP
+B373.group 0 BG
+B373.vertex 0 VB 0
+B373.index IB Uint16 0
+B373.draw 3 1 0 0
+B373.drawindexed 3 1 0 0 0
+B373.indirect Draw DB 0
+B373.indirect DrawIndexed DB 16
+B373.vertex 0 NB 0
+B373.draw 3 1 0 0
+B373.finish D373
+destroy IB
+encoder E374
+E374.render P374 colors=CV/clear/store
+P374.bundles D373
+P374.pipeline RP
+P374.end
+finish E374 C374
+submit C374
+encoder E375
+E375.render P375 colors=CV/clear/store
+P375.bundles D373 D373
+P375.end
+finish E375 C375
+submit C375
+poll wait
+buffer UB size=16 usage=UNIFORM
+texture ST size=4x4x1 usage=TEXTURE_BINDING|COPY_DST
+view SV ST
+buffer VB size=48 usage=VERTEX
+buffer IB size=8 usage=INDEX
+buffer DB size=64 usage=INDIRECT
+buffer NB size=64 usage=VERTEX
+group BG GL 0:UB 1:SV
+bundle B376 colors=rgba8unorm
+B376.pipeline RP
+B376.group 0 BG
+B376.vertex 0 VB 0
+B376.index IB Uint16 0
+B376.draw 3 1 0 0
+B376.drawindexed 3 1 0 0 0
+B376.indirect Draw DB 0
+B376.indirect DrawIndexed DB 16
+B376.vertex 0 NB 0
+B376.draw 3 1 0 0
+B376.finish D376
+encoder E377
+E377.render P377 colors=CV/clear/store
+P377.bundles D376
+P377.pipeline RP
+P377.end
+finish E377 C377
+submit C377
+destroy IB
+encoder E378
+E378.render P378 colors=CV/clear/store
+P378.bundles D376 D376
+P378.end
+finish E378 C378
+submit C378
+poll wait
+buffer UB size=16 usage=UNIFORM
+texture ST size=4x4x1 usage=TEXTURE_BINDING|COPY_DST
+view SV ST
+buffer VB size=48 usage=VERTEX
+buffer IB size=8 usage=INDEX
+buffer DB size=64 usage=INDIRECT
+buffer NB size=64 usage=VERTEX
+group BG GL 0:UB 1:SV
+destroy DB
+bundle B379 colors=rgba8unorm
+B379.pipeline RP
+B379.group 0 BG
+B379.vertex 0 VB 0
+B379.index IB Uint16 0
+B379.draw 3 1 0 0
+B379.drawindexed 3 1 0 0 0
+B379.indirect Draw DB 0
+B379.indirect DrawIndexed DB 16
+B379.vertex 0 NB 0
+B379.draw 3 1 0 0
+B379.finish D379
+encoder E380
+E380.render P380 colors=CV/clear/store
+P380.bundles D379
+P380.pipeline RP
+P380.end
+finish E380 C380
+submit C380
+encoder E381
+E381.render P381 colors=CV/clear/store
+P381.bundles D379 D379
+P381.end
+finish E381 C381
+submit C381
+poll wait
+buffer UB size=16 usage=UNIFORM
+texture ST size=4x4x1 usage=TEXTURE_BINDING|COPY_DST
+view SV ST
+buffer VB size=48 usage=VERTEX
+buffer IB size=8 usage=INDEX
+buffer DB size=64 usage=INDIRECT
+buffer NB size=64 usage=VERTEX
+group BG GL 0:UB 1:SV
+bundle B382 colors=rgba8unorm
+B382.pipeline RP
+B382.group 0 BG
+B382.vertex 0 VB 0
+B382.index IB Uint16 0
+B382.draw 3 1 0 0
+B382.drawindexed 3 1 0 0 0
+B382.indirect Draw DB 0
+B382.indirect DrawIndexed DB 16
+B382.vertex 0 NB 0
+B382.draw 3 1 0 0
+B382.finish D382
+destroy DB
+encoder E383
+E383.render P383 colors=CV/clear/store
+P383.bundles D382
+P383.pipeline RP
+P383.end
+finish E383 C383
+submit C383
+encoder E384
+E384.render P384 colors=CV/clear/store
+P384.bundles D382 D382
+P384.end
+finish E384 C384
+submit C384
+poll wait
+buffer UB size=16 usage=UNIFORM
+texture ST size=4x4x1 usage=TEXTURE_BINDING|COPY_DST
+view SV ST
+buffer VB size=48 usage=VERTEX
+buffer IB size=8 usage=INDEX
+buffer DB size=64 usage=INDIRECT
+buffer NB size=64 usage=VERTEX
+group BG GL 0:UB 1:SV
+bundle B385 colors=rgba8unorm
+B385.pipeline RP
+B385.group 0 BG
+B385.vertex 0 VB 0
+B385.index IB Uint16 0
+B385.draw 3 1 0 0
+B385.drawindexed 3 1 0 0 0
+B385.indirect Draw DB 0
+B385.indirect DrawIndexed DB 16
+B385.vertex 0 NB 0
+B385.draw 3 1 0 0
+B385.finish D385
+encoder E386
+E386.render P386 colors=CV/clear/store
+P386.bundles D385
+P386.pipeline RP
+P386.end
+finish E386 C386
+submit C386
+destroy DB
+encoder E387
+E387.render P387 colors=CV/clear/store
+P387.bundles D385 D385
+P387.end
+finish E387 C387
+submit C387
+poll wait
+buffer UB size=16 usage=UNIFORM
+texture ST size=4x4x1 usage=TEXTURE_BINDING|COPY_DST
+view SV ST
+buffer VB size=48 usage=VERTEX
+buffer IB size=8 usage=INDEX
+buffer DB size=64 usage=INDIRECT
+buffer NB size=64 usage=VERTEX
+group BG GL 0:UB 1:SV
+destroy NB
+bundle B388 colors=rgba8unorm
+B388.pipeline RP
+B388.group 0 BG
+B388.vertex 0 VB 0
+B388.index IB Uint16 0
+B388.draw 3 1 0 0
+B388.drawindexed 3 1 0 0 0
+B388.indirect Draw DB 0
+B388.indirect DrawIndexed DB 16
+B388.vertex 0 NB 0
+B388.draw 3 1 0 0
+B388.finish D388
+encoder E389
+E389.render P389 colors=CV/clear/store
+P389.bundles D388
+P389.pipeline RP
+P389.end
+finish E389 C389
+submit C389
+encoder E390
+E390.render P390 colors=CV/clear/store
+P390.bundles D388 D388
+P390.end
+finish E390 C390
+submit C390
+poll wait
+buffer UB size=16 usage=UNIFORM
+texture ST size=4x4x1 usage=TEXTURE_BINDING|COPY_DST
+view SV ST
+buffer VB size=48 usage=VERTEX
+buffer IB size=8 usage=INDEX
+buffer DB size=64 usage=INDIRECT
+buffer NB size=64 usage=VERTEX
+group BG GL 0:UB 1:SV
+bundle B391 colors=rgba8unorm
+B391.pipeline RP
+B391.group 0 BG
+B391.vertex 0 VB 0
+B391.index IB Uint16 0
+B391.draw 3 1 0 0
+B391.drawindexed 3 1 0 0 0
+B391.indirect Draw DB 0
+B391.indirect DrawIndexed DB 16
+B391.vertex 0 NB 0
+B391.draw 3 1 0 0
+B391.finish D391
+destroy NB
+encoder E392
+E392.render P392 colors=CV/clear/store
+P392.bundles D391
+P392.pipeline RP
+P392.end
+finish E392 C392
+submit C392
+encoder E393
+E393.render P393 colors=CV/clear/store
+P393.bundles D391 D391
+P393.end
+finish E393 C393
+submit C393
+poll wait
+buffer UB size=16 usage=UNIFORM
+texture ST size=4x4x1 usage=TEXTURE_BINDING|COPY_DST
+view SV ST
+buffer VB size=48 usage=VERTEX
+buffer IB size=8 usage=INDEX
+buffer DB size=64 usage=INDIRECT
+buffer NB size=64 usage=VERTEX
+group BG GL 0:UB 1:SV
+bundle B394 colors=rgba8unorm
+B394.pipeline RP
+B394.group 0 BG
+B394.vertex 0 VB 0
+B394.index IB Uint16 0
+B394.draw 3 1 0 0
+B394.drawindexed 3 1 0 0 0
+B394.indirect Draw DB 0
+B394.indirect DrawIndexed DB 16
+B394.vertex 0 NB 0
+B394.draw 3 1 0 0
+B394.finish D394
+encoder E395
+E395.render P395 colors=CV/clear/store
+P395.bundles D394
+P395.pipeline RP
+P395.end
+finish E395 C395
+submit C395
+destroy NB
+encoder E396
+E396.render P396 colors=CV/clear/store
+P396.bundles D394 D394
+P396.end
+finish E396 C396
+submit C396
+poll wait

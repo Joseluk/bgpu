@@ -164,7 +164,7 @@ pub fn RenderBundleEncoder.finish(move e: RenderBundleEncoder, label: str) -> Re
     id
 }
 
-priv fn add_bundle(mut s: State, g: Gear, label: str, encoder_label: str, target: BundleTarget, tape: RenderTape, error: Option<RenderBundleError>, is_dead: bool) -> u32 needs { bgpu_hal.Gpu, std.Log } {
+priv fn add_bundle(mut s: State, g: Gear, label: str, encoder_label: str, target: BundleTarget, tape: RenderTape, error: Option<RenderBundleError>, is_dead: bool) -> u32 needs { bgpu_hal.Gpu } {
     match move try {
         if is_dead { fail RenderBundleError { scope: .Bundle, inner: .Ended } }
         make_bundle(mut s, g, label, target, tape, error)?
