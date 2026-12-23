@@ -87,7 +87,7 @@ priv fn selector_of(p: Vec<str>) -> Option<bgpu_types.TextureSelector> {
     .Some(bgpu_types.TextureSelector { mips: bgpu_types.MipRange { start: m, end: m + (mc ?? 0) }, layers: bgpu_types.MipRange { start: a, end: a + (ac ?? 0) } })
 }
 
-priv fn Run.encode(mut r: Run, i: u64, op: str, l: Line) -> Option<str> needs { bgpu_hal.Gpu, std.Log } {
+priv fn Run.encode(mut r: Run, i: u64, op: str, l: Line) -> Option<str> needs { bgpu_hal.Gpu } {
     match op {
         "copybb" => {
             let .Some(a) = r.names.buffers.lookup(l.word(0)) else { return missing(l.word(0)) }
@@ -166,7 +166,7 @@ priv fn Run.encode(mut r: Run, i: u64, op: str, l: Line) -> Option<str> needs { 
     .Some(DONE)
 }
 
-priv fn Run.in_pass(mut r: Run, i: u64, op: str, l: Line) -> Option<str> needs { bgpu_hal.Gpu, std.Log } {
+priv fn Run.in_pass(mut r: Run, i: u64, op: str, l: Line) -> Option<str> needs { bgpu_hal.Gpu } {
     match op {
         "pipeline" => {
             let .Some(p) = r.names.compute.lookup(l.word(0)) else { return missing(l.word(0)) }

@@ -69,9 +69,9 @@ fn rust_option_index_format(f: Option<bgpu_types.IndexFormat>) -> str { if f is 
 
 /// As `{}`.
 fn rust_f32(v: f32) -> str {
-    let out = std.text.Builder.new()
+    let out = ""
     bnaga.back.push_f32(mut out, v)
-    out.finish()
+    out
 }
 
 fn rust_resource_binding(b: bnaga.ResourceBinding) -> str { "ResourceBinding { group: ${b.group}, binding: ${b.binding} }" }
