@@ -401,5 +401,6 @@ pub fn Device.check_if_oom(d: Device) needs { Gpu, std.Log } fails { DeviceError
 pub fn Device.take_calls(d: Device) -> Vec<str> {
     match d.backend {
         .Noop => d.noop[0].take_calls(),
+        .Vulkan => [],
     }
 }

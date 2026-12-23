@@ -71,7 +71,7 @@ fn instance_desc(options: view bgpu_types.BackendOptions, validate: bool) -> bgp
 
 /// A session with a device that is open.
 fn Session.over(move instance: bgpu_hal.Instance, move adapter: bgpu_hal.Adapter, features: bgpu_types.Features, move opened: bgpu_hal.OpenDevice) -> Session needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
-    let (d, queue) = bgpu_hal.OpenDevice.split(move opened)
+    let (d, queue) = bgpu_hal.OpenDevice.into_parts(move opened)
     let encoder = try { d.create_command_encoder(.Some("example"))? } catch {
         e => {
             bgpu_hal.Queue.close(move queue)
