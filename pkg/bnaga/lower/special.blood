@@ -88,7 +88,7 @@ priv fn declare_predeclared(mut m: Module, kind: PredeclaredType) -> TypeId {
             let b = plain_type(mut m, .Scalar(BOOL))
             let v = plain_type(mut m, .Scalar(s))
             let w = s.width.to_u32()
-            declare_struct(mut m, "__atomic_compare_exchange_result<${if s.kind is .Sint { "Sint" } else { "Uint" }},$w>", ["old_value", "exchanged"], [
+            declare_struct(mut m, "__atomic_compare_exchange_result<${bare_name("${s.kind}")},$w>", ["old_value", "exchanged"], [
                 Field { ty: v, offset: 0 }, Field { ty: b, offset: w },
             ], w * 2)
         }
