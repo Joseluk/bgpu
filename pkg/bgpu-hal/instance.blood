@@ -17,7 +17,7 @@ pub enum Adapter {
     Dx12(bgpu_hal.dx12.Adapter),
 }
 
-/// The back ends this build of the package can use on this system.
+/// The back ends of this package. `Instance.init` fails with those that this system does not have.
 pub fn backends() -> [Backend; 3] { [.Noop, .Vulkan, .Dx12] }
 
 pub fn Instance.init(backend: Backend, desc: InstanceDescriptor) -> Instance needs { Gpu, std.Log } fails { InstanceError } {
