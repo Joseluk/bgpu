@@ -1,0 +1,23 @@
+/// The lists that the random arguments of [[run_rest]] draw from, in the oracle's order.
+namespace bgpu_core_parity
+
+priv const FORMATS: [str; 70] = [
+    "r8unorm", "r8snorm", "r8uint", "r8sint", "r16uint", "r16sint", "r16unorm", "r16snorm", "r16float", "rg8unorm",
+    "rg8snorm", "rg8uint", "rg8sint", "r32uint", "r32sint", "r32float", "rg16uint", "rg16sint", "rg16unorm",
+    "rg16snorm", "rg16float", "rgba8unorm", "rgba8unorm-srgb", "rgba8snorm", "rgba8uint", "rgba8sint", "bgra8unorm",
+    "bgra8unorm-srgb", "rgb10a2uint", "rgb10a2unorm", "rg11b10ufloat", "r64uint", "rg32uint", "rg32sint",
+    "rg32float", "rgba16uint", "rgba16sint", "rgba16unorm", "rgba16snorm", "rgba16float", "rgba32uint",
+    "rgba32sint", "rgba32float", "rgb9e5ufloat", "bc1-rgba-unorm", "bc1-rgba-unorm-srgb", "bc2-rgba-unorm",
+    "bc2-rgba-unorm-srgb", "bc3-rgba-unorm", "bc3-rgba-unorm-srgb", "bc4-r-unorm", "bc4-r-snorm", "bc5-rg-unorm",
+    "bc5-rg-snorm", "bc6h-rgb-ufloat", "bc6h-rgb-float", "bc7-rgba-unorm", "bc7-rgba-unorm-srgb", "etc2-rgb8unorm",
+    "etc2-rgb8unorm-srgb", "etc2-rgb8a1unorm", "etc2-rgb8a1unorm-srgb", "etc2-rgba8unorm", "etc2-rgba8unorm-srgb",
+    "eac-r11unorm", "eac-r11snorm", "eac-rg11unorm", "eac-rg11snorm", "astc-4x4-unorm", "astc-12x12-unorm-srgb",
+]
+
+priv const ALL_VERTEX_FORMATS: [bgpu_types.VertexFormat; 46] = [
+    .Uint8, .Uint8x2, .Uint8x4, .Sint8, .Sint8x2, .Sint8x4, .Unorm8, .Unorm8x2, .Unorm8x4, .Snorm8, .Snorm8x2,
+    .Snorm8x4, .Uint16, .Uint16x2, .Uint16x4, .Sint16, .Sint16x2, .Sint16x4, .Unorm16, .Unorm16x2, .Unorm16x4,
+    .Snorm16, .Snorm16x2, .Snorm16x4, .Float16, .Float16x2, .Float16x4, .Float32, .Float32x2, .Float32x3,
+    .Float32x4, .Uint32, .Uint32x2, .Uint32x3, .Uint32x4, .Sint32, .Sint32x2, .Sint32x3, .Sint32x4, .Float64,
+    .Float64x2, .Float64x3, .Float64x4, .Unorm10_10_10_2, .Unorm8x4Bgra, .Snorm10_10_10_2,
+]

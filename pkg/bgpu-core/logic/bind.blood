@@ -158,9 +158,7 @@ pub fn layout_differences(expected: LayoutEntries, assigned: LayoutEntries) -> V
             continue
         }
         if a.visibility != e.visibility {
-            let want = flags_debug("ShaderStages", bgpu_types.ShaderStages.text(e.visibility))
-            let got = flags_debug("ShaderStages", bgpu_types.ShaderStages.text(a.visibility))
-            out.push("$start visibility: expected $want, got $got")
+            out.push("$start visibility: expected ${stages_debug(e.visibility)}, got ${stages_debug(a.visibility)}")
         }
         if a.ty != e.ty { out.push("$start type: expected ${binding_type_debug(e.ty)}, got ${binding_type_debug(a.ty)}") }
         if a.count != e.count { out.push("$start count: expected ${bnaga.rust_debug("${e.count}")}, got ${bnaga.rust_debug("${a.count}")}") }

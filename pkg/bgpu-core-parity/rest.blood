@@ -1,0 +1,376 @@
+/// Random arguments for what is neither tracking nor pipelines, as in the oracle's `rest.rs`.
+namespace bgpu_core_parity
+
+priv fn bits64(mut r: Random) -> u64 {
+    let a = r.below(1 << 31).to_u64()
+    let b = r.below(1 << 31).to_u64()
+    let c = r.below(1 << 31).to_u64()
+    (a << 33) ^ (b << 16) ^ c
+}
+
+priv fn low32(x: u64) -> u32 { (x & 0xFFFF_FFFF).to_u32() }
+
+priv fn words_text(f: bgpu_types.Features) -> str { "[${f.features_wgpu}, ${f.features_webgpu}]" }
+
+priv fn usages(mut out: std.text.Builder, mut r: Random, steps: u32) fails { BadCase } {
+    for i in 0..128 + steps {
+        let first: u64 = 0
+        let second: u64 = 0
+        if i < 64 { first = 1u64 << i } else if i < 128 { second = 1u64 << (i - 64) } else {
+            first = bits64(mut r)
+            second = bits64(mut r)
+        }
+        let features = bgpu_types.Features.from_bits_truncate(bgpu_types.FeatureBits { words: [first, second] })
+        let caps = bgpu_core.shader_capabilities(features, low32(second) & bgpu_types.DownlevelFlags.ALL_BITS)
+        let aspects = ((second >> 40) & 0x3F).to_u8()
+        let flags = low32(second >> 20) & bgpu_types.TextureFormatFeatureFlags.ALL_BITS
+        let texture = bgpu_core.map_texture_usage(low32(first), aspects, flags)
+        let back = bgpu_core.map_texture_usage_from_hal(low32(first) & bgpu_types.TextureUses.ALL_BITS)
+        out.push_str("$caps ${bgpu_core.bind_group_layout_flags(features)} ${bgpu_core.map_buffer_usage(first)} $texture $back\n")
+    }
+    for name in FORMATS {
+        let format = format_named(name)?
+        for dimension in [bgpu_types.TextureDimension.D1, bgpu_types.TextureDimension.D2, bgpu_types.TextureDimension.D3] {
+            let usage = r.below(1 << 17) & bgpu_types.TextureUsages.ALL_BITS
+            let allowed_usages = r.below(1 << 17) & bgpu_types.TextureUsages.ALL_BITS
+            let features = bgpu_types.TextureFormatFeatures { allowed_usages, flags: r.below(1 << 11) }
+            let size = bgpu_types.Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }
+            let desc = bgpu_types.TextureDescriptor { size, mip_level_count: 1, sample_count: 1, dimension, format, usage }
+            out.push_str("${bgpu_core.map_texture_usage_for_texture(desc, features)}\n")
+        }
+        let storage = bgpu_core.storage_format(format)
+        if storage is .Some(s) { assert bgpu_core.texture_format(s) == format }
+        out.push_str("${bgpu_core.format_debug(format)} ${bnaga.rust_debug("$storage")} ${bgpu_core.is_external_image_copy_target(format)}\n")
+    }
+}
+
+priv fn color_limits(mut out: std.text.Builder, mut r: Random, steps: u32) fails { BadCase } {
+    let all: Vec<bgpu_types.TextureFormat> = []
+    for name in FORMATS {
+        let f = format_named(name)?
+        if f.target_pixel_byte_cost().is_some() { all.push(f) }
+    }
+    for _ in 0..steps {
+        let list: Vec<bgpu_types.TextureFormat> = []
+        for _ in 0..r.below(9) { list.push(all[r.below(all.len().to_u32()).to_u64()]) }
+        let bytes = try { bgpu_core.check_color_attachment_bytes_per_sample(list, r.below(80))?; "ok" } catch { e => e.text() }
+        let count = try { bgpu_core.check_color_attachment_count(list.len(), r.below(9))?; "ok" } catch { e => e.text() }
+        out.push_str("$bytes\n$count\n")
+    }
+}
+
+priv const LIMIT_VALUES: [u32; 18] = [0, 1, 4, 8, 9, 16, 29, 30, 48, 64, 256, 1024, 16384, 32768, 49152, 65536, 1 << 29, 1 << 30]
+
+priv fn push_limits(mut out: std.text.Builder, l: bgpu_types.Limits) {
+    bgpu_types.Limits.unlimited().check_limits_with_fail_fn(l, false) { (name, _, value) -> () => out.push_str("$name=$value ") }
+    out.push_str("\n")
+}
+
+priv fn buckets(mut out: std.text.Builder, mut r: Random, steps: u32) {
+    for step in 0..steps {
+        let info = bgpu_types.AdapterInfo.new(if r.one_in(4) { .Cpu } else { .DiscreteGpu }, .Noop)
+        info.subgroup_min_size = 4u32 << r.below(5)
+        info.subgroup_max_size = info.subgroup_min_size << r.below(4)
+        let limits = bgpu_types.Limits.unlimited()
+        let features = bgpu_types.Features.all()
+        if step > 0 {
+            for _ in 0..r.below(3) {
+                let value = LIMIT_VALUES[r.below(18).to_u64()]
+                match r.below(10) {
+                    0 => limits.max_bind_groups = value,
+                    1 => limits.max_buffer_size = value.to_u64(),
+                    2 => limits.max_color_attachment_bytes_per_sample = value,
+                    3 => limits.max_compute_workgroup_storage_size = value,
+                    4 => limits.max_sampled_textures_per_shader_stage = value,
+                    5 => limits.max_storage_buffer_binding_size = value.to_u64(),
+                    6 => limits.max_storage_buffers_per_shader_stage = value,
+                    7 => limits.max_vertex_attributes = value,
+                    8 => limits.max_texture_dimension_1d = value,
+                    _ => limits.max_dynamic_uniform_buffers_per_pipeline_layout = value,
+                }
+            }
+            if r.one_in(2) {
+                let less = if r.one_in(2) { bgpu_types.Features.from_parts(1u64 << r.below(64), 0) } else { bgpu_types.Features.from_parts(0, 1u64 << r.below(24)) }
+                features.remove(less)
+            }
+        }
+        if !bgpu_core.apply_limit_buckets(mut limits, mut info, mut features) {
+            out.push_str("none\n")
+            continue
+        }
+        if info.limit_bucket is .Some(was) {
+            out.push_str("${was.name} ${info.subgroup_min_size}..${info.subgroup_max_size} ${words_text(features)}")
+            out.push_str(" was ${was.raw_subgroup_min_size}..${was.raw_subgroup_max_size} ${words_text(was.raw_features)}\n")
+            push_limits(mut out, limits)
+            push_limits(mut out, was.raw_limits)
+        }
+    }
+}
+
+priv fn draws(mut out: std.text.Builder, mut r: Random, steps: u32) {
+    for _ in 0..steps {
+        let sizes: Vec<Option<u64>> = []
+        let layout: Vec<Option<bgpu_core.VertexStep>> = []
+        for _ in 0..r.below(5) {
+            sizes.push(if r.below(8) > 0 { .Some(r.below(400).to_u64()) } else { .None })
+            let stride = r.below(4).to_u64() * 8
+            let last_stride = r.below(40).to_u64()
+            let mode: bgpu_types.VertexStepMode = if r.one_in(2) { .Vertex } else { .Instance }
+            layout.push(if r.below(8) > 0 { .Some(bgpu_core.VertexStep { stride, last_stride, mode }) } else { .None })
+        }
+        let limits = bgpu_core.VertexLimits.new(sizes, layout)
+        let first = r.below(20)
+        let count = r.below(30)
+        let vertices = try { limits.check_vertices(first, count)?; "ok" } catch { e => e.text() }
+        let instances = try { limits.check_instances(first, count)?; "ok" } catch { e => e.text() }
+        out.push_str("${limits.vertex_limit} ${limits.instance_limit}\n$vertices\n$instances\n")
+    }
+    out.push_str("${try { bgpu_core.check_indices(5, 3, 6)?; "ok" } catch { e => e.text() }}\n")
+    let limits = bgpu_types.Limits { max_mesh_multiview_view_count: 2, ..bgpu_types.Limits.defaults() }
+    out.push_str("${try { bgpu_core.check_mesh_multiview(bgpu_types.Features.all(), limits, .Some(0x15))?; "ok" } catch { e => e.text() }}\n")
+}
+
+priv fn indirect(mut out: std.text.Builder, mut r: Random, steps: u32) {
+    let pool = bgpu_core.PoolCursor.new()
+    for _ in 0..steps {
+        let more = 64 + r.below(2000).to_u64()
+        let align = 1u32 << r.below(9)
+        let limits = bgpu_types.Limits { max_storage_buffer_binding_size: 2 * align.to_u64() + more, min_storage_buffer_offset_alignment: align, ..bgpu_types.Limits.defaults() }
+        let size = 20 + 4 * r.below(1500).to_u64()
+        let dispatch_limits = bgpu_types.Limits { min_storage_buffer_offset_alignment: 32u32 << r.below(4), ..bgpu_types.Limits.defaults() }
+        let offset = 4 * r.below(((size - 12) / 4 + 1).to_u32()).to_u64()
+        let d = bgpu_core.IndirectDispatchOffsets.new(dispatch_limits, offset, size)
+        out.push_str("${bgpu_core.indirect_dispatch_binding_size(size, dispatch_limits)} ${d.aligned_offset} ${d.offset_remainder}\n")
+        let indexed = r.one_in(2)
+        let args: u64 = if indexed { 20 } else { 16 }
+        offset = 4 * r.below(((size - args) / 4 + 1).to_u32()).to_u64()
+        let o = bgpu_core.IndirectDrawOffsets.new(size, limits, offset)
+        let at = pool.take(args + if r.one_in(9) { 4096u64 } else { 0u64 })
+        let a = bits64(mut r)
+        a = a >> (r.below(63) + 1)
+        let b = bits64(mut r)
+        b = b >> (r.below(63) + 1)
+        let m = bgpu_core.DrawMetadata.new(indexed, o.rest, at.offset, a, b)
+        out.push_str("${bgpu_core.indirect_draw_binding_size(size, limits)} ${o.dynamic} ${o.rest} ${at.buffer} ${at.offset}")
+        out.push_str(" ${m.src_offset} ${m.dst_offset} ${m.vertex_or_index_limit} ${m.instance_limit}\n")
+    }
+}
+
+priv fn timestamps(mut out: std.text.Builder, mut r: Random, steps: u32) {
+    for i in 0..steps + 81 * 9 {
+        let bits = if i < 81 * 9 { ((i / 9 + 87) << 23) + i % 9 - 4 } else { (87u32 << 23) + r.below(80 << 23) }
+        let f = bgpu_core.TimestampFraction.new(std.f32.from_bits(bits))
+        out.push_str("$bits ${f.multiplier} ${f.shift}\n")
+    }
+}
+
+priv fn random_entry(mut r: Random, binding: u32) -> bgpu_types.BindGroupLayoutEntry {
+    let n = r.below(3).to_u64() * 16
+    let size: Option<u64> = if n == 0 { .None } else { .Some(n) }
+    let ty: bgpu_types.BindingType = match r.below(6) {
+        0 => {
+            let read_only = r.one_in(2)
+            .Buffer { ty: .Storage { read_only }, has_dynamic_offset: r.one_in(2), min_binding_size: size }
+        }
+        1 => .Buffer { ty: .Uniform, has_dynamic_offset: false, min_binding_size: size },
+        2 => .Sampler(.NonFiltering),
+        3 => .Texture { sample_type: .Float { filterable: r.one_in(2) }, view_dimension: .CubeArray, multisampled: false },
+        4 => .StorageTexture { access: .ReadWrite, format: .Astc { block: .B10x5, channel: .Hdr }, view_dimension: .D3 },
+        _ => .AccelerationStructure { vertex_return: r.one_in(2) },
+    }
+    let web = r.below(8).to_u64()
+    let visibility = web | (r.below(64).to_u64() << 32)
+    let count = r.below(3)
+    bgpu_types.BindGroupLayoutEntry { binding, visibility, ty, count: if count == 0 { .None } else { .Some(count) } }
+}
+
+priv struct Layout { entries: bgpu_core.LayoutEntries, exclusive: bgpu_core.ExclusivePipeline }
+
+priv fn exclusive_name(e: bgpu_core.ExclusivePipeline) -> str {
+    match e { .None => "None", .Render(_) => "RenderPipeline", .Compute(_) => "ComputePipeline", .RayTracing(_) => "RayTracingPipeline" }
+}
+
+/// Why `assigned` cannot be where `expected` is wanted: nothing if they are the same layout.
+priv fn mismatch(layouts: Vec<Layout>, expected: u32, assigned: u32) -> Vec<str> {
+    if expected == assigned { return [] }
+    let e = layouts[expected.to_u64()]
+    let a = layouts[assigned.to_u64()]
+    if !e.exclusive.matches(a.exclusive) { return [bgpu_core.exclusive_pipelines_text(exclusive_name(e.exclusive), exclusive_name(a.exclusive))] }
+    bgpu_core.layout_differences(e.entries, a.entries)
+}
+
+priv fn problem_text(p: bgpu_core.BindProblem, layouts: Vec<Layout>, binder: bgpu_core.Binder, expected: bgpu_core.BoundLayout) -> str {
+    match p {
+        .MissingBindGroup { index } => "The current set P expects a BindGroup to be set at index $index",
+        .IncompatibleBindGroup { index, expected: e, assigned: a } => {
+            let why = mismatch(layouts, e, a)[0]
+            "The l$a of current set g${binder.group(index) ?? 0} at index $index is not compatible with the corresponding l$e of P | $why"
+        }
+        .BindingSizeTooSmall { index, nth, shader_size, bound_size } => {
+            let layout = expected.groups[index.to_u64()] ?? 0
+            let binding = layouts[layout.to_u64()].entries.late_sized_bindings()[nth.to_u64()]
+            bgpu_core.late_size_text(index, binding, shader_size, bound_size)
+        }
+    }
+}
+
+priv fn binding(mut out: std.text.Builder, mut r: Random, steps: u32) fails { BadCase } {
+    let layouts: Vec<Layout> = []
+    for index in 0..12u32 {
+        let list: Vec<bgpu_types.BindGroupLayoutEntry> = []
+        for _ in 0..r.below(4) {
+            let b = r.below(5)
+            let new = random_entry(mut r, b)
+            // The last one with a binding stays.
+            list.retain { e => e.binding != b }
+            list.push(new)
+        }
+        list.push(random_entry(mut r, 100 + index))
+        let exclusive: bgpu_core.ExclusivePipeline = match r.below(8) {
+            0 => .Render(r.below(2)),
+            1 => .Compute(r.below(2)),
+            2 => .RayTracing(r.below(2)),
+            _ => .None,
+        }
+        layouts.push(Layout { entries: try { bgpu_core.LayoutEntries.from_slice(list)? } catch { e => fail BadCase { why: e.text() } }, exclusive })
+    }
+    let pipelines: Vec<bgpu_core.BoundLayout> = []
+    for _ in 0..6 {
+        let p = bgpu_core.BoundLayout {}
+        for i in 0..r.below(9) { if !r.one_in(4) { p.groups[i.to_u64()] = .Some(r.below(12)) } }
+        p.immediate_size = r.below(2) * 4
+        pipelines.push(p)
+    }
+    let binder = bgpu_core.Binder.new()
+    let layout: u32 = 0
+    for step in 0..steps {
+        let op = r.below(12)
+        if op <= 2 {
+            layout = r.below(6)
+            let changed = binder.change_pipeline_layout(layout, pipelines[layout.to_u64()])
+            out.push_str("$step: layout $layout $changed\n")
+        } else if op <= 8 {
+            let index = r.below(8)
+            let own = r.below(12)
+            if pipelines[layout.to_u64()].groups[index.to_u64()] is .Some(l) { if r.below(8) > 0 { own = l } }
+            let sizes: Vec<u64> = []
+            for _ in layouts[own.to_u64()].entries.late_sized_bindings() { sizes.push(8 + r.below(40).to_u64()) }
+            let offsets: Vec<u32> = []
+            for _ in 0..r.below(3) { offsets.push(r.below(1000)) }
+            binder.assign_group(index, step, own, offsets, sizes)
+            out.push_str("$step: group $index\n")
+        } else if op == 9 {
+            let index = r.below(8)
+            binder.clear_group(index)
+            out.push_str("$step: clear $index\n")
+        } else if op == 10 && r.one_in(10) {
+            binder.reset()
+            out.push_str("$step: reset\n")
+        } else { out.push_str("$step: start ${binder.take_rebind_start()}\n") }
+
+        for i in r.below(4)..8 { if binder.valid_group(i) is .Some(g) { out.push_str("$i=$g${list_text(binder.dynamic_offsets(i).to_vec())} ") } }
+        let active: Vec<u32> = []
+        for i in 0..8u32 { if binder.active_group(i) is .Some(g) { active.push(g) } }
+        out.push_str("${list_text(active)} ${bnaga.rust_debug("${binder.last_assigned_index()}")}\n")
+        let expected = if binder.pipeline_layout() is .Some(p) { pipelines[p.to_u64()] } else { bgpu_core.BoundLayout {} }
+        let late: Vec<Vec<u64>> = []
+        for i in 0..8 {
+            let own: Vec<u64> = []
+            if expected.groups[i] is .Some(l) { for _ in layouts[l.to_u64()].entries.late_sized_bindings() { own.push(r.below(16).to_u64()) } }
+            late.push(own)
+        }
+        let answer = try { binder.check_compatibility(late)?; "ok" } catch { p => problem_text(p, layouts, binder, expected) }
+        out.push_str("$answer\n")
+        let a = r.below(12)
+        let why = mismatch(layouts, a, r.below(12))
+        if !why.is_empty() { out.push_str("${std.text.join(why, " | ")}\n") }
+    }
+}
+
+priv fn memory(mut out: std.text.Builder, mut r: Random, steps: u32) {
+    for step in 0..steps {
+        let layers: [u32; 3] = [5, 5, 1]
+        let status: Vec<bgpu_core.TextureInitTracker> = [bgpu_core.TextureInitTracker.new(3, n) for n in layers]
+        let written: Vec<bgpu_hal.IndexRange> = []
+        for _ in 0..r.below(6) {
+            let t = r.below(3).to_u64()
+            let mip = r.below(3)
+            status[t].drain(mut written, mip, bgpu_hal.IndexRange { start: r.below(layers[t]), end: layers[t] })
+        }
+        let actions = bgpu_core.TextureMemoryActions {}
+        out.push_str("$step:\n")
+        for _ in 0..r.below(10) {
+            let t = r.below(3)
+            let mip = r.below(3)
+            if r.one_in(2) {
+                actions.discards.push(bgpu_core.SurfaceDiscard { index: t, mip, layer_or_depth_slice: r.below(5) })
+                continue
+            }
+            let n = layers[t.to_u64()]
+            let from = r.below(n)
+            let mips = bgpu_hal.IndexRange { start: mip, end: mip + 1 + r.below(3 - mip) }
+            let range = bgpu_core.TextureInitRange { mips, layers: bgpu_hal.IndexRange { start: from, end: from + 1 + r.below(n - from) } }
+            let kind: bgpu_core.MemoryInitKind = if r.one_in(2) { .ImplicitlyInitialized } else { .NeedsInitializedMemory }
+            let slice = r.below(4)
+            let slices: Option<bgpu_hal.IndexRange> = if t == 2 && r.one_in(2) { .Some(bgpu_hal.IndexRange { start: slice, end: slice + 1 }) } else { .None }
+            let now: Vec<bgpu_core.SurfaceDiscard> = []
+            actions.register(mut now, status[t.to_u64()], bgpu_core.TextureInitAction { index: t, range, kind }, t == 2, slices)
+            for c in now { out.push_str("now ${c.index} ${c.mip} ${c.layer_or_depth_slice}\n") }
+        }
+        for a in actions.actions {
+            let g = a.range
+            out.push_str("${a.index} ${g.mips.start}..${g.mips.end} ${g.layers.start}..${g.layers.end} ${bnaga.rust_debug("${a.kind}")}\n")
+        }
+        for d in actions.discards { out.push_str("discard ${d.index} ${d.mip} ${d.layer_or_depth_slice}\n") }
+        let buffers: Vec<bgpu_core.BufferInitTracker> = [bgpu_core.BufferInitTracker.new(64 * (i + 1)) for i in 0..3u64]
+        let clears: Vec<bgpu_core.BufferClear> = []
+        for _ in 0..r.below(12) {
+            let b = r.below(3)
+            let from = 4 * r.below(16 * (b + 1))
+            let to = from + 1 + r.below(64 * (b + 1) - from)
+            let kind: bgpu_core.MemoryInitKind = if r.one_in(2) { .ImplicitlyInitialized } else { .NeedsInitializedMemory }
+            let range = bgpu_hal.MemoryRange { start: from.to_u64(), end: to.to_u64() }
+            bgpu_core.plan_buffer_init(mut clears, mut buffers[b.to_u64()], bgpu_core.BufferInitAction { index: b, range, kind })
+        }
+        bgpu_core.join_buffer_clears(mut clears)
+        for c in clears { out.push_str("clear ${c.index} ${c.start}..${c.end}\n") }
+    }
+}
+
+priv fn texts(mut out: std.text.Builder) {
+    let bind = bnaga.ResourceBinding { group: 1, binding: 2 }
+    let list: Vec<bgpu_core.StageError> = [
+        .NoEntryPointWithName("a \"b\""),
+        .NoEntryPointWithNameForStage { name: "x", stage: .RayGeneration },
+        .NoEntryPoints,
+        .NoEntryPointForStage(.Mesh),
+        .AmbiguousEntryPoint,
+        .AmbiguousEntryPointForStage(.ClosestHit),
+        .InvalidWorkgroupSize(.Zero { dimensions: [1, 0, 2] }),
+        .DrawIdError,
+        .PerVertexNotTriangles,
+        .Binding { bind, error: .BadStorageFormat(.Rgba8UnormSrgb) },
+        .Binding { bind, error: .WrongBufferAddressSpace { space: .TaskPayload } },
+    ]
+    for e in list {
+        out.push_str(e.text())
+        if e.source() is .Some(s) { out.push_str(" | $s") }
+        out.push_str("\n")
+    }
+    for f in ALL_VERTEX_FORMATS { out.push_str("${bnaga.rust_debug("$f")} ${bgpu_core.InterfaceVar.vertex_attribute(f).text()}\n") }
+}
+
+pub fn run_rest(seed: u64, steps: u32) -> str fails { BadCase } {
+    let r = Random.new(seed)
+    let out = std.text.Builder.new()
+    usages(mut out, mut r, steps)?
+    color_limits(mut out, mut r, steps)?
+    buckets(mut out, mut r, steps)
+    draws(mut out, mut r, steps)
+    indirect(mut out, mut r, steps)
+    timestamps(mut out, mut r, steps)
+    binding(mut out, mut r, steps)?
+    memory(mut out, mut r, steps)
+    texts(mut out)
+    out.finish()
+}

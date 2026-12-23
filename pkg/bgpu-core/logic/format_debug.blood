@@ -1,4 +1,4 @@
-/// Texture formats in messages.
+/// Texture formats and shader stages in messages.
 namespace bgpu_core
 
 /// A format as Rust's `Debug` shows it, which is not its name in WebGPU.
@@ -83,4 +83,12 @@ pub fn format_debug(f: bgpu_types.TextureFormat) -> str {
         .EacRg11Unorm => "EacRg11Unorm",
         .EacRg11Snorm => "EacRg11Snorm",
     }
+}
+
+/// `ShaderStages` bits as Rust's `Debug` shows them: the stages of WebGPU and those of wgpu apart.
+@cold
+pub fn stages_debug(bits: u64) -> str {
+    let web = flags_debug("ShaderStagesWebGPU", bgpu_types.ShaderStages.text(bits & 0xFFFF_FFFF))
+    let own = flags_debug("ShaderStagesWGPU", bgpu_types.ShaderStages.text(bits & ~0xFFFF_FFFF))
+    "ShaderStages { features_webgpu: $web, features_wgpu: $own }"
 }

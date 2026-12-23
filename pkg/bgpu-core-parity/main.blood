@@ -3,6 +3,10 @@
 /// `bgpu-core-parity track SEED STEPS FILE` and `bgpu-core-parity init SEED STEPS FILE` do the same random things as the
 /// oracle: see [[run_tracking]] and [[run_initialization]].
 ///
+/// `bgpu-core-parity rest SEED STEPS FILE` does it for all the rest: see [[run_rest]].
+///
+/// `bgpu-core-parity internal DIR` writes the shaders wgpu uses on its own, and their labels.
+///
 /// `bgpu-core-parity validation SHADERS DIR` answers the cases the oracle wrote in DIR: see [[run_validation]].
 namespace bgpu_core_parity
 
@@ -14,6 +18,16 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         let text = if args[0] == "track" { run_tracking(seed, steps) } else { run_initialization(seed, steps) }
         return write(args[3], text)
     }
+    if args.len() == 4 && args[0] == "rest" {
+        let text = try { run_rest(number(args[1]), number(args[2]).to_u32())? } catch {
+            BadCase { why } => {
+                std.sys.Stdio.eprintln(why)
+                return 1
+            }
+        }
+        return write(args[3], text)
+    }
+    if args.len() == 2 && args[0] == "internal" { return write_internal(args[1]) }
     if args.len() == 3 && args[0] == "validation" {
         try { run_validation(args[1], args[2])? } catch {
             BadCase { why } => {
@@ -27,7 +41,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         }
         return 0
     }
-    std.sys.Stdio.eprintln("usage: bgpu-core-parity track|init SEED STEPS FILE\n       bgpu-core-parity validation SHADERS DIR")
+    std.sys.Stdio.eprintln("usage: bgpu-core-parity track|init|rest SEED STEPS FILE\n       bgpu-core-parity validation SHADERS DIR\n       bgpu-core-parity internal DIR")
     2
 }
 
@@ -41,6 +55,40 @@ priv fn write(path: str, text: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
         }
     }
     0
+}
+
+priv fn write_internal(dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let limits = bgpu_types.Limits {
+        max_compute_workgroups_per_dimension: 1234, max_compute_workgroup_size_y: 257, max_ray_dispatch_count: 99, ..bgpu_types.Limits.defaults()
+    }
+    let labels: Vec<str> = [
+        bgpu_core.INDIRECT_DISPATCH_SRC_BIND_GROUP_LABEL, bgpu_core.INDIRECT_DRAW_SRC_BIND_GROUP_LABEL, bgpu_core.INDIRECT_DRAW_DST_BUFFER_LABEL,
+        bgpu_core.INDIRECT_DRAW_DST_BIND_GROUP_LABEL, bgpu_core.INDIRECT_DRAW_METADATA_BUFFER_LABEL,
+        bgpu_core.INDIRECT_DRAW_METADATA_BIND_GROUP_LABEL, bgpu_core.INDIRECT_DRAW_PASS_LABEL, bgpu_core.TIMESTAMP_NORMALIZATION_PASS_LABEL,
+    ]
+    let failed: u8 = 0
+    let dispatch = bgpu_core.IndirectDispatchValidation.for_dispatch(limits)
+    let trace = bgpu_core.IndirectDispatchValidation.for_trace_rays(limits)
+    for v in [dispatch.clone(), trace.clone()] {
+        labels.push(v.dst_buffer_label.clone())
+        labels.push(v.dst_bind_group_label.clone())
+        push_labels(mut labels, v.pipeline)
+    }
+    let draw = bgpu_core.indirect_draw_validation(bgpu_types.Features.empty(), .Noop)
+    push_labels(mut labels, draw)
+    failed |= write("$dir/dispatch.wgsl", dispatch.pipeline.wgsl) | write("$dir/trace_rays.wgsl", trace.pipeline.wgsl) | write("$dir/draw.wgsl", draw.wgsl)
+    if bgpu_core.timestamp_normalization(2.5) is .Some(t) {
+        push_labels(mut labels, t)
+        failed |= write("$dir/timestamps.wgsl", t.wgsl)
+    }
+    failed | write("$dir/labels.txt", std.text.join(labels, "\n"))
+}
+
+priv fn push_labels(mut out: Vec<str>, p: bgpu_core.InternalPipeline) {
+    out.push(p.module_label.clone())
+    out.push(p.layout_label.clone())
+    out.push(p.pipeline_label.clone())
+    for g in p.groups { out.push(g.label.clone()) }
 }
 
 /// The same pseudorandom numbers the oracle draws.

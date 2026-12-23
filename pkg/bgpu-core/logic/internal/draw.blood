@@ -94,6 +94,8 @@ pub fn DrawMetadata.new(indexed: bool, src_offset: u64, dst_offset: u64, vertex_
 /// Hands out room in buffers of `INDIRECT_DRAW_BUFFER_SIZE`, one after another.
 @derive(Copy) pub struct PoolCursor { priv next: PoolPlace = PoolPlace { buffer: 0, offset: 0 } }
 
+pub fn PoolCursor.new() -> PoolCursor { PoolCursor {} }
+
 /// Room for `size` bytes. If the buffer it names does not exist yet, the caller makes it.
 pub fn PoolCursor.take(mut c: PoolCursor, size: u64) -> PoolPlace {
     if c.next.offset + size > INDIRECT_DRAW_BUFFER_SIZE { c.next = PoolPlace { buffer: c.next.buffer + 1, offset: 0 } }

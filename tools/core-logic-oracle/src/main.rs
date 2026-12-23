@@ -3,13 +3,19 @@
 //!
 //! `core-logic-oracle track FILE SEED STEPS`: see `tracking.rs`.
 //!
+//! `core-logic-oracle rest FILE SEED STEPS`: see `rest.rs`.
+//!
+//! `core-logic-oracle internal DIR`: see `internal.rs`.
+//!
 //! `core-logic-oracle cases SHADERS DIR` and `core-logic-oracle validation DIR`: see `pipelines.rs`.
 //!
 //! `core-logic-oracle init FILE SEED STEPS`: see `initialization.rs`.
 
 mod initialization;
+mod internal;
 mod pipelines;
 mod random;
+mod rest;
 mod tracking;
 mod wgpu_core;
 
@@ -28,13 +34,17 @@ fn main() -> ExitCode {
             file,
             &initialization::run(number(seed), number(steps) as u32),
         ),
+        ["rest", file, seed, steps] => {
+            compare("rest", file, &rest::run(number(seed), number(steps) as u32))
+        }
         ["cases", shaders, dir] => pipelines::write_cases(Path::new(shaders), Path::new(dir)),
+        ["internal", dir] => internal::compare(Path::new(dir)),
         ["validation", dir] => pipelines::compare(Path::new(dir)),
         _ => {
             eprintln!(
-                "usage: core-logic-oracle track|init FILE SEED STEPS
+                "usage: core-logic-oracle track|init|rest FILE SEED STEPS
        core-logic-oracle cases SHADERS DIR
-       core-logic-oracle validation DIR"
+       core-logic-oracle validation|internal DIR"
             );
             ExitCode::from(2)
         }
