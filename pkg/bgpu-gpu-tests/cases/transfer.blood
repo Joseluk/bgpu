@@ -1,0 +1,102 @@
+/// Copies between textures and buffers with rows of any length, and copies that go outside.
+namespace bgpu_gpu_tests
+
+fn transfer_tests(mut t: Tests) needs { Test } {
+    let rows = bgpu_types.Features.UNRESTRICTED_BYTES_PER_ROW
+    if t.picks("transfer::copy_overflow_z", Params {}) { copy_far_outside(t.c()) }
+    if t.picks("transfer::copy_texture_to_texture_3d", Params {}) { copy_volumes(t.c()) }
+    if t.picks("transfer::copy_unaligned_rows", Params { features: rows }) {
+        for format in [bgpu_types.TextureFormat.R8Unorm, .Rg8Unorm, .Rgba8Unorm, .Rgba32Float, .Depth16Unorm, .Stencil8] { copy_odd_rows(t.c(), format) }
+    }
+    if t.picks("transfer::copy_unaligned_compressed_rows", Params { features: rows.union(bgpu_types.Features.TEXTURE_COMPRESSION_BC), skips: [on(GL)] }) {
+        for format in [bgpu_types.TextureFormat.Bc1RgbaUnorm, .Bc7RgbaUnorm] { copy_odd_rows(t.c(), format) }
+    }
+    if t.picks("queue_transfer::queue_write_texture_then_destroy", Params {}) {
+        // The device keeps what it was told to write, so the texture may go before it is submitted.
+        let c = t.c()
+        let texture = plain_texture(c, 64, 32, .Rgba32Float, bgpu_types.TextureUsages.COPY_DST)
+        c.device.write_texture(.{ texture: texture }, Vec.filled(1024, 255u8), .{ bytes_per_row: .Some(1024), rows_per_image: .Some(32) }, .{ width: 64 })
+        c.device.destroy(texture)
+        let nothing: [bgpu.CommandBuffer; 0] = []
+        let _ = c.device.submit(nothing)
+        wait(c)
+    }
+    if t.picks("queue_transfer::queue_write_texture_overflow", Params {}) {
+        let far = bgpu_types.TexelCopyBufferLayout { bytes_per_row: .Some(879161360), rows_per_image: .Some(4) }
+        write_outside(t.c(), far, .{ width: 3056263286, height: 64, depth_or_array_layers: std.u32.MAX }, "end up overrunning the bounds of the destination texture")
+    }
+    if t.picks("queue_transfer::queue_write_texture_buffer_oob", Params {}) {
+        for offset in [120u64, std.u64.MAX - 3] { write_outside(t.c(), .{ offset: offset, bytes_per_row: .Some(16), rows_per_image: .Some(1) }, .{ width: 1 }, "would end up overrunning the bounds of the source buffer") }
+    }
+}
+
+priv fn write_outside(c: Context, layout: bgpu_types.TexelCopyBufferLayout, size: bgpu_types.Extent3d, message: str) needs { Test } {
+    let texture = c.device.create_texture(size: .{ width: 146, height: 25, depth_or_array_layers: 192 }, format: .Rgba32Float, usage: bgpu_types.TextureUsages.COPY_DST)
+    let errors = catch_errors(c)
+    c.device.write_texture(.{ texture: texture, origin: .{ x: 0, y: 0, z: 1 } }, Vec.filled(128, 255u8), layout, size)
+    expect_error(move errors, c, message)
+}
+
+priv fn copy_far_outside(c: Context) needs { Test } {
+    let first = plain_texture(c, 256, 256, .Rgba8Uint, bgpu_types.TextureUsages.COPY_DST)
+    let second = plain_texture(c, 256, 256, .Rgba8Uint, bgpu_types.TextureUsages.COPY_DST)
+    let errors = catch_errors(c)
+    let e = c.device.create_command_encoder()
+    e.copy_texture_to_texture(.{ texture: first, mip_level: 1 }, .{ texture: second, mip_level: 1, origin: .{ x: 0, y: 0, z: 3824276442 } }, .{ width: 100, height: 3, depth_or_array_layers: 613286111 })
+    submit(c, move e)
+    expect_error(move errors, c, "unable to select texture mip level")
+}
+
+/// Copies all of a volume of 7 by 5 by 6, some of its slices, and a box inside it.
+priv fn copy_volumes(c: Context) needs { Test } {
+    let usage = bgpu_types.TextureUsages.COPY_DST | bgpu_types.TextureUsages.COPY_SRC
+    let desc = bgpu_types.TextureDescriptor { size: .{ width: 7, height: 5, depth_or_array_layers: 6 }, dimension: .D3, format: .R8Uint, usage }
+    let data: Vec<u8> = [(i + 1).to_u8() for i in 0u64..210]
+    let from_ = c.device.create_texture_with_data(desc, data)
+    let zero = bgpu_types.Origin3d { x: 0, y: 0, z: 0 }
+    let cases: [(bgpu_types.Origin3d, bgpu_types.Origin3d, bgpu_types.Extent3d); 3] = [
+        (zero, zero, .{ width: 7, height: 5, depth_or_array_layers: 6 }),
+        (.{ x: 0, y: 0, z: 1 }, .{ x: 0, y: 0, z: 2 }, .{ width: 7, height: 5, depth_or_array_layers: 4 }),
+        (.{ x: 1, y: 1, z: 2 }, .{ x: 3, y: 0, z: 1 }, .{ width: 3, height: 3, depth_or_array_layers: 2 }),
+    ]
+    for (from_at, to_at, size) in cases {
+        let wanted = Vec.filled(210, 0u8)
+        for z in 0..size.depth_or_array_layers { for y in 0..size.height { for x in 0..size.width {
+            let a = ((from_at.z + z) * 5 + from_at.y + y) * 7 + from_at.x + x
+            let b = ((to_at.z + z) * 5 + to_at.y + y) * 7 + to_at.x + x
+            wanted[b.to_u64()] = data[a.to_u64()]
+        } } }
+        let to = c.device.create_texture(desc)
+        let readback = Readback.new(c, to)
+        let e = c.device.create_command_encoder()
+        e.copy_texture_to_texture(.{ texture: from_, origin: from_at }, .{ texture: to, origin: to_at }, size)
+        readback.copy_from(c, mut e, to)
+        submit(c, move e)
+        check_list(readback.read(c), wanted, "the volume")
+    }
+}
+
+/// Copies to a texture of 3 by 2 blocks and 2 layers and back, with a block to spare in each row and a row in each image.
+priv fn copy_odd_rows(c: Context, format: bgpu_types.TextureFormat) needs { Test } {
+    if format.is_depth_stencil_format() && c.adapter.get_downlevel_capabilities().flags & bgpu_types.DownlevelFlags.DEPTH_TEXTURE_AND_BUFFER_COPIES == 0 { return }
+    let (block_width, block_height) = format.block_dimensions()
+    let block = format.block_copy_size(.None) ?? 1
+    let row = 4 * block
+    let image = row * 3
+    let size = bgpu_types.Extent3d { width: 3 * block_width, height: 2 * block_height, depth_or_array_layers: 2 }
+    let layout = bgpu_types.TexelCopyBufferLayout { offset: 16, bytes_per_row: .Some(row), rows_per_image: .Some(3) }
+    let data: Vec<u8> = []
+    for i in 0u32..16 + 2 * image {
+        let at = if i < 16 { 0 } else { i - 16 }
+        let is_used = i >= 16 && at % image / row < 2 && at % row < 3 * block
+        data.push(if is_used { ((at % 256) | 1).to_u8() } else { 0 })
+    }
+    let from_ = c.device.create_buffer_init(contents: data, usage: bgpu_types.BufferUsages.COPY_SRC)
+    let texture = c.device.create_texture(size: size, format: format, usage: bgpu_types.TextureUsages.COPY_DST | bgpu_types.TextureUsages.COPY_SRC)
+    let to = readable(c, data.len())
+    let e = c.device.create_command_encoder()
+    e.copy_buffer_to_texture(.{ buffer: from_, layout: layout }, .{ texture: texture }, size)
+    e.copy_texture_to_buffer(.{ texture: texture }, .{ buffer: to, layout: layout }, size)
+    submit(c, move e)
+    check_list(bytes_in(c, to), data, "the ${format.name()} texture")
+}

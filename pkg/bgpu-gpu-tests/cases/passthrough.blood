@@ -1,0 +1,71 @@
+/// Shaders that go to the driver as they are.
+namespace bgpu_gpu_tests
+
+fn passthrough(mut t: Tests) needs { Test } {
+    let params = Params { features: bgpu_types.Features.PASSTHROUGH_SHADERS }
+    if t.picks("passthrough::hlsl_passthrough_shader", only_on(params.clone(), DX12)) { pass_through(t.c(), .{ hlsl: .Some(PASS_HLSL) }, .{ hlsl: .Some(PASS_HLSL) }, true) }
+    if t.picks("passthrough::dxil_passthrough_shader", only_on(params.clone(), DX12)) { pass_through(t.c(), .{ dxil: .Some(from_hex(PASS_DXIL_VERTEX)) }, .{ dxil: .Some(from_hex(PASS_DXIL_FRAGMENT)) }, true) }
+    if t.picks("passthrough::spirv_passthrough_shader", only_on(params.clone(), VULKAN)) { pass_through(t.c(), .{ spirv: .Some(pass_words()) }, .{ spirv: .Some(pass_words()) }, true) }
+    if t.picks("passthrough::glsl_passthrough_shader", only_on(params.clone(), GL)) { pass_through(t.c(), .{ glsl: .Some(glsl(PASS_GLSL_VERTEX)) }, .{ glsl: .Some(glsl(PASS_GLSL_FRAGMENT)) }, true) }
+    if t.picks("passthrough::metal_passthrough_shader", only_on(params.clone(), METAL)) { pass_through(t.c(), .{ msl: .Some(PASS_MSL) }, .{ msl: .Some(PASS_MSL) }, true) }
+    if t.picks("passthrough::all_passthrough_shaders_binary", params.clone()) {
+        let both = bgpu_types.CreateShaderModuleDescriptorPassthrough { spirv: .Some(pass_words()), wgsl: .Some(PASS_WGSL) }
+        let fragment = both.clone()
+        both.dxil = .Some(from_hex(PASS_DXIL_VERTEX))
+        both.glsl = .Some(glsl(PASS_GLSL_VERTEX))
+        fragment.dxil = .Some(from_hex(PASS_DXIL_FRAGMENT))
+        fragment.glsl = .Some(glsl(PASS_GLSL_FRAGMENT))
+        pass_through(t.c(), both, fragment, true)
+    }
+    if t.picks("passthrough::all_passthrough_shaders_source", params.clone()) { pass_through(t.c(), every_source(PASS_GLSL_VERTEX), every_source(PASS_GLSL_FRAGMENT), true) }
+    // Nobody can tell what they bind, so they need a layout.
+    if t.picks("passthrough::passthrough_shaders_explicit_layout_validation", Params { failures: [everywhere()], ..params }) { pass_through(t.c(), every_source(PASS_GLSL_VERTEX), every_source(PASS_GLSL_FRAGMENT), false) }
+}
+
+/// Skips it on every other back end.
+fn only_on(move p: Params, backends: u32) -> Params {
+    p.skips.push(on(bgpu_types.Backends.ALL_BITS & (backends ^ std.u32.MAX)))
+    p
+}
+
+priv fn glsl(source: str) -> str { "#version 330 core\n$source" }
+
+priv fn every_source(of_glsl: str) -> bgpu_types.CreateShaderModuleDescriptorPassthrough {
+    bgpu_types.CreateShaderModuleDescriptorPassthrough { spirv: .Some(pass_words()), hlsl: .Some(PASS_HLSL), msl: .Some(PASS_MSL), glsl: .Some(glsl(of_glsl)), wgsl: .Some(PASS_WGSL) }
+}
+
+/// The bytes that a text in hexadecimal says, in lines.
+priv fn from_hex(text: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let high: u8 = 0
+    let has_high = false
+    for b in std.bytes.of_str(text) {
+        if b == 10 { continue }
+        let x: u8 = if b >= 97 { b - 87 } else { b - 48 }
+        if has_high { out.push(high * 16 + x) } else { high = x }
+        has_high = !has_high
+    }
+    out
+}
+
+/// The shaders as SPIR-V, which our own compiler writes.
+priv fn pass_words() -> Vec<u32> {
+    try {
+        let m = bnaga.lower(bnaga.wgsl.parse(PASS_WGSL, bnaga.wgsl.Options {})?)?
+        let info = bnaga.validate(m, bnaga.ValidationOptions {})?
+        bnaga.spv.write(m, info, bnaga.spv.Options {}, .None)?
+    } catch { _ => [] }
+}
+
+/// Makes a pipeline with a vertex and a fragment shader.
+priv fn pass_through(c: Context, move vertex: bgpu_types.CreateShaderModuleDescriptorPassthrough, move fragment: bgpu_types.CreateShaderModuleDescriptorPassthrough, has_layout: bool) needs { Test } {
+    vertex.entry_points = [.{ name: "vs_main", workgroup_size: (0, 0, 0) }]
+    fragment.entry_points = [.{ name: "fs_main", workgroup_size: (0, 0, 0) }]
+    let (first, second) = (c.device.create_shader_module_passthrough(vertex), c.device.create_shader_module_passthrough(fragment))
+    let nothing: [bgpu.BindGroupLayout; 0] = []
+    let _ = c.device.create_render_pipeline(
+        layout: if has_layout { .Some(layout_of(c, nothing)) } else { .None },
+        vertex: .{ module: first, entry_point: "vs_main" },
+        fragment: .Some(.{ module: second, entry_point: "fs_main", targets: [.Some(.{ format: .Rgba8Unorm })] }),
+    )
+}

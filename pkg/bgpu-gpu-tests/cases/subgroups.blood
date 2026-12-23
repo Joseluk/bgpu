@@ -1,0 +1,137 @@
+/// Subgroup operations, pipeline caches, one render target after another, and memory that runs out.
+namespace bgpu_gpu_tests
+
+fn subgroups(mut t: Tests) needs { Test } {
+    let params = Params { features: bgpu_types.Features.SUBGROUP, ..plain_params() }
+    let on_metal = on(METAL).panic("thread 1 failed tests: 28,\n").panic("thread 0 failed tests: 27,\nthread 1 failed tests: 27, 28,\n").panic("thread 0 failed tests: 27, 29,\nthread 1 failed tests: 27, 28, 29,\n")
+    if t.picks("subgroup_operations::subgroup_operations", Params { failures: [on_metal], ..params.clone() }) { run_masks(t.c(), SUBGROUP_SHADER, 37) }
+    if t.picks("subgroup_operations::subgroup_operations_upper_lanes", params.clone()) { run_masks(t.c(), UPPER_LANES, 14) }
+    if t.picks("subgroup_ballot_find_bit::subgroup_ballot_find_bit", params) {
+        let c = t.c()
+        // WGSL has no such functions.
+        match move try { bnaga.glsl_in.parse(BALLOT_FIND_BIT, .{ stage: .Compute })? } {
+            .Ok(m) => {
+                let module = c.device.create_shader_module_from_naga("subgroup_ballot_find_bit", move m)
+                check_list(run_storage(c, c.device.create_compute_pipeline(module: module, entry_point: "main"), 256), Vec.filled(64, 1u32), "the invocations")
+            }
+            .Err(_) => give_up("the GLSL does not parse"),
+        }
+    }
+    if t.picks("pipeline_cache::pipeline_cache", with_feature(bgpu_types.Features.PIPELINE_CACHE)) { use_cache_twice(t.c()) }
+    if t.picks("framebuffer_reuse::renderbuffer_to_texture_attachments", Params {}) { change_targets(t.c()) }
+    if t.picks("compute_pass_transition_resources::compute_pass_transition_resources", Params {}) {
+        let c = t.c()
+        let b = c.device.create_buffer(size: 128, usage: bgpu_types.BufferUsages.STORAGE)
+        let e = c.device.create_command_encoder()
+        let pass = e.begin_compute_pass()
+        pass.transition_resources([.{ buffer: b, state: bgpu_types.BufferUses.STORAGE_READ_WRITE }], [])
+        pass.end(mut e)
+        submit(c, move e)
+    }
+    let budgets = bgpu_types.Backends.ALL_BITS & ((DX12 | VULKAN) ^ std.u32.MAX)
+    let no_llvmpipe = on_adapter(VULKAN, "llvmpipe")
+    if t.picks("oom::texture_oom_test", Params { skips: [on(budgets), no_llvmpipe.clone()] }) { run_out(t.c(), .Texture) }
+    if t.picks("oom::buffer_oom_test", Params { skips: [on(budgets), no_llvmpipe.clone()] }) { run_out(t.c(), .Buffer) }
+    if t.picks("oom::mapping_buffer_oom_test", Params { skips: [on(budgets), no_llvmpipe] }) { run_out(t.c(), .Mapped) }
+    if t.picks("oom::query_set_oom_test", Params { skips: [on(bgpu_types.Backends.ALL_BITS & (DX12 ^ std.u32.MAX))] }) { run_out(t.c(), .Queries) }
+}
+
+/// Dispatches once with a new buffer of zeros, and gives what is in it then.
+priv fn run_storage(c: Context, pipeline: bgpu.ComputePipeline, size: u64) -> Vec<u32> needs { Test } {
+    let b = c.device.create_buffer(size: size, usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)
+    dispatch_once(c, pipeline, group_of(c, c.device.get_bind_group_layout(pipeline, 0), [b.as_entire_binding()]))
+    bgpu.to_u32s(download(c, b))
+}
+
+/// Each of 128 invocations sets a bit for each test that it passes.
+priv fn run_masks(c: Context, source: str, tests: u64) needs { Test } {
+    let got = bgpu.to_u64s(bgpu.bytes_of(run_storage(c, compute_pipeline(c, source, "main"), 1024)))
+    let message = ""
+    for i in 0..got.len() {
+        let wrong = got[i] ^ ((1u64 << tests) - 1)
+        if wrong == 0 { continue }
+        message = "${message}thread $i failed tests:"
+        for bit in 0u64..64 { if wrong >> bit & 1 != 0 { message = "$message $bit," } }
+        message = "$message\n"
+    }
+    if !message.is_empty() { give_up(message) }
+}
+
+/// Makes the same pipeline with an empty cache, and then with one that has the data of the first.
+priv fn use_cache_twice(c: Context) needs { Test } {
+    let body = ""
+    for i in 0..256 { body = "$body    output[$i] = ${i}u;\n" }
+    let source = "@group(0) @binding(0)
+var<storage, read_write> output: array<u32>;
+
+@compute @workgroup_size(1)
+fn main() {
+$body}"
+    let module = c.device.create_shader_module(label: "shader", source: .Wgsl(source))
+    let data: Option<Vec<u8>> = .None
+    for turn in 0..2 {
+        let cache = if data is .Some(d) { c.device.create_pipeline_cache(label: "pipeline_cache", data: .Some(d), fallback: false) } else { c.device.create_pipeline_cache(label: "pipeline_cache", data: .None, fallback: false) }
+        let pipeline = c.device.create_compute_pipeline(label: "pipeline", module: module, entry_point: "main", cache: .Some(cache))
+        let wanted: Vec<u32> = [i.to_u32() for i in 0..256]
+        check_list(run_storage(c, pipeline, 1024), wanted, "the numbers in turn $turn")
+        if turn == 0 { data = c.device.get_pipeline_cache_data(cache) }
+        check(data.is_some(), "the cache has data")
+    }
+}
+
+/// Draws with four samples, then with a depth buffer and then without, in one encoder.
+priv fn change_targets(c: Context) needs { Test } {
+    let module = c.device.create_shader_module(source: .Wgsl("@vertex fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+    let p = array(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+    return vec4f(p[index], 0.0, 1.0);
+}
+@fragment fn fs_main() -> @location(0) vec4f { return vec4f(1.0, 0.0, 0.0, 1.0); }"))
+    let e = c.device.create_command_encoder()
+    let seen: Vec<(bgpu.Texture, Readback)> = []
+    for n in 0..3 {
+        let samples: u32 = if n == 0 { 4 } else { 1 }
+        let format: bgpu_types.TextureFormat = if n == 0 { .Depth24PlusStencil8 } else { .Depth24Plus }
+        let attachment = bgpu_types.TextureUsages.RENDER_ATTACHMENT
+        let size = bgpu_types.Extent3d { width: 4, height: 4 }
+        let color = c.device.create_texture(size: size, sample_count: samples, format: .Rgba8Unorm, usage: if n == 0 { attachment } else { attachment | bgpu_types.TextureUsages.COPY_SRC })
+        let state = bgpu_types.DepthStencilState { format, depth_write_enabled: .Some(false), depth_compare: .Some(.Always) }
+        let pipeline = c.device.create_render_pipeline(
+            vertex: .{ module: module, entry_point: "vs_main" }, depth_stencil: if n == 2 { .None } else { .Some(state) }, multisample: .{ count: samples },
+            fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: .Rgba8Unorm })] }),
+        )
+        let colors: [Option<bgpu.RenderPassColorAttachment>; 1] = [.Some(.{ view: c.device.create_view(color), ops: .{ load: .Clear(bgpu_types.Color.GREEN) } })]
+        let desc = bgpu.RenderPassDescriptor { color_attachments: colors }
+        if n < 2 {
+            let depth = c.device.create_view(c.device.create_texture(size: size, sample_count: samples, format: format, usage: attachment))
+            let ops = bgpu.RenderPassDepthStencilAttachment { view: depth, depth_ops: .Some(.{ load: .Clear(1.0), store: .Discard }) }
+            if n == 0 { ops.stencil_ops = .Some(.{ load: .Clear(0), store: .Discard }) }
+            desc.depth_stencil_attachment = .Some(ops)
+        }
+        let pass = e.begin_render_pass(desc)
+        pass.set_pipeline(pipeline)
+        pass.draw(0..3)
+        pass.end(mut e)
+        if n > 0 { seen.push((color, Readback.new(c, color))) }
+    }
+    for (texture, readback) in seen { readback.copy_from(c, mut e, texture) }
+    submit(c, move e)
+    let red: Vec<u8> = [if i % 4 == 0 || i % 4 == 3 { 255u8 } else { 0 } for i in 0u64..64]
+    for (_, readback) in seen { readback.expect(c, red) }
+}
+
+@derive(Copy) enum Eater { Texture, Buffer, Mapped, Queries }
+
+/// Makes more and more of them until the device says that there is no memory left.
+priv fn run_out(c: Context, what: Eater) needs { Test } {
+    for _ in 0..1000000 {
+        let errors = c.device.push_error_scope(.OutOfMemory)
+        match what {
+            .Texture => { let _ = plain_texture(c, 2048, 2048, .Rgba16Float, bgpu_types.TextureUsages.RENDER_ATTACHMENT) }
+            .Buffer => { let _ = c.device.create_buffer(size: 256 * 1024 * 1024, usage: bgpu_types.BufferUsages.STORAGE) }
+            .Mapped => { let _ = c.device.create_buffer(size: 256 * 1024 * 1024, usage: bgpu_types.BufferUsages.COPY_SRC | bgpu_types.BufferUsages.MAP_WRITE) }
+            .Queries => { let _ = c.device.create_query_set(ty: .Occlusion, count: 4096) }
+        }
+        if (move errors).pop(c.device).is_some() { return }
+    }
+    give_up("the memory did not run out")
+}

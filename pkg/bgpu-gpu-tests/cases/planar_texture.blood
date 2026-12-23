@@ -1,0 +1,190 @@
+/// Textures with a plane for the brightness and one, of half the size, for the color.
+namespace bgpu_gpu_tests
+
+fn planar_texture(mut t: Tests) needs { Test } {
+    let nv12 = Params { features: bgpu_types.Features.TEXTURE_FORMAT_NV12 }
+    let p010 = Params { features: bgpu_types.Features.TEXTURE_FORMAT_P010.union(bgpu_types.Features.TEXTURE_FORMAT_16BIT_NORM) }
+    if t.picks("planar_texture::nv12_texture_creation_sampling", nv12.clone()) { sample_planes(t.c(), .NV12, .R8Unorm, .Rg8Unorm) }
+    if t.picks("planar_texture::p010_texture_creation_sampling", p010.clone()) { sample_planes(t.c(), .P010, .R16Unorm, .Rg16Unorm) }
+    if t.picks("planar_texture::nv12_texture_rendering", nv12.clone()) { draw_on_planes(t.c()) }
+    if t.picks("planar_texture::nv12_texture_copying", nv12.clone()) { copy_whole(t.c(), .NV12) }
+    if t.picks("planar_texture::p010_texture_copying", p010.clone()) { copy_whole(t.c(), .P010) }
+    if t.picks("planar_texture::nv12_plane_to_single_plane_copy", nv12.clone()) { take_planes_out(t.c()) }
+    if t.picks("planar_texture::nv12_all_planes_partial_copy", nv12.clone()) { copy_part_of_all(t.c(), .NV12) }
+    if t.picks("planar_texture::p010_all_planes_partial_copy", p010.clone()) { copy_part_of_all(t.c(), .P010) }
+    if t.picks("planar_texture::nv12_copy_into_plane", nv12.clone()) { copy_into_planes(t.c(), .NV12) }
+    if t.picks("planar_texture::p010_copy_into_plane", p010.clone()) { copy_into_planes(t.c(), .P010) }
+    let own = bgpu_types.Features.TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
+    if t.picks("planar_texture::nv12_format_features_match_create_texture", nv12.clone()) { try_usages(t.c(), .NV12) }
+    if t.picks("planar_texture::p010_format_features_match_create_texture", p010.clone()) { try_usages(t.c(), .P010) }
+    if t.picks("planar_texture::nv12_adapter_format_features_match_create_texture", Params { features: nv12.features.union(own) }) { try_usages(t.c(), .NV12) }
+    if t.picks("planar_texture::p010_adapter_format_features_match_create_texture", Params { features: p010.features.union(own) }) { try_usages(t.c(), .P010) }
+}
+
+priv const PLANES: [bgpu_types.TextureAspect; 2] = [.Plane0, .Plane1]
+
+priv fn sample_planes(c: Context, format: bgpu_types.TextureFormat, luma: bgpu_types.TextureFormat, chroma: bgpu_types.TextureFormat) needs { Test } {
+    let texture = plain_texture(c, 256, 128, format, bgpu_types.TextureUsages.TEXTURE_BINDING)
+    let y = c.device.create_view(texture, .{ format: .Some(luma), aspect: .Plane0 })
+    let uv = c.device.create_view(texture, .{ format: .Some(chroma), aspect: .Plane1 })
+    let module = c.device.create_shader_module(source: .Wgsl(PLANAR_SAMPLING))
+    let pipeline = c.device.create_render_pipeline(
+        label: "planar texture pipeline",
+        vertex: .{ module: module, entry_point: "vs_main" },
+        primitive: .{ topology: .TriangleStrip, strip_index_format: .Some(.Uint32) },
+        fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: .Bgra8UnormSrgb })] }),
+    )
+    let group = group_of(c, c.device.get_bind_group_layout(pipeline, 0), [.Sampler(c.device.create_sampler(min_filter: .Linear, mag_filter: .Linear)), .TextureView(y), .TextureView(uv)])
+    let target = plain_texture(c, 256, 128, .Bgra8UnormSrgb, bgpu_types.TextureUsages.RENDER_ATTACHMENT)
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_render_pass(color_attachments: [.Some(cleared(c.device.create_view(target)))])
+    pass.set_pipeline(pipeline)
+    pass.set_bind_group(0, group)
+    pass.draw(0..4)
+    pass.end(mut e)
+    submit(c, move e)
+}
+
+priv fn draw_on_planes(c: Context) needs { Test } {
+    let texture = plain_texture(c, 256, 128, .NV12, bgpu_types.TextureUsages.RENDER_ATTACHMENT)
+    let module = c.device.create_shader_module(source: .Wgsl(PLANAR_RENDERING))
+    let e = c.device.create_command_encoder()
+    for plane in PLANES {
+        let format: bgpu_types.TextureFormat = if plane is .Plane0 { .R8Unorm } else { .Rg8Unorm }
+        let pipeline = c.device.create_render_pipeline(
+            vertex: .{ module: module, entry_point: "vs_main" },
+            primitive: .{ topology: .TriangleStrip, strip_index_format: .Some(.Uint32) },
+            fragment: .Some(.{ module: module, entry_point: if plane is .Plane0 { "fs_y_main" } else { "fs_uv_main" }, targets: [.Some(.{ format: format })] }),
+        )
+        let pass = e.begin_render_pass(color_attachments: [.Some(cleared(c.device.create_view(texture, .{ format: .Some(format), aspect: plane })))])
+        pass.set_pipeline(pipeline)
+        pass.draw(0..3)
+        pass.end(mut e)
+    }
+    submit(c, move e)
+}
+
+priv fn copy_whole(c: Context, format: bgpu_types.TextureFormat) needs { Test } {
+    let from_ = plain_texture(c, 256, 128, format, bgpu_types.TextureUsages.COPY_SRC)
+    let to = plain_texture(c, 256, 128, format, bgpu_types.TextureUsages.COPY_DST)
+    let e = c.device.create_command_encoder()
+    e.copy_texture_to_texture(.{ texture: from_ }, .{ texture: to }, from_.size())
+    submit(c, move e)
+}
+
+/// The size of a plane of a texture of 256 by 128, and the bytes of its texels.
+@derive(Copy) struct Plane { width: u32, height: u32, texel: u32 }
+
+priv fn plane_of(format: bgpu_types.TextureFormat, aspect: bgpu_types.TextureAspect) -> Plane {
+    let (across, down) = format.subsampling_factors(aspect.to_plane())
+    let own = format.aspect_specific_format(aspect) ?? format
+    Plane { width: 256 / across, height: 128 / down, texel: own.block_copy_size(.None) ?? 1 }
+}
+priv fn Plane.row(p: Plane) -> u32 { p.width * p.texel }
+priv fn Plane.size(p: Plane) -> bgpu_types.Extent3d { bgpu_types.Extent3d { width: p.width, height: p.height } }
+
+/// Copies a rectangle of texels between two images of the plane.
+priv fn Plane.copy_part(p: Plane, from_: [u8], from_at: (u32, u32), mut to: Vec<u8>, to_at: (u32, u32), size: (u32, u32)) {
+    let (fx, fy) = from_at
+    let (tx, ty) = to_at
+    let (width, height) = size
+    for y in 0..height { for x in 0..width * p.texel { to[((ty + y) * p.row() + tx * p.texel + x).to_u64()] = from_[((fy + y) * p.row() + fx * p.texel + x).to_u64()] } }
+}
+
+priv fn both_ways(c: Context, width: u32, height: u32, format: bgpu_types.TextureFormat) -> bgpu.Texture needs { Test } {
+    plain_texture(c, width, height, format, bgpu_types.TextureUsages.COPY_SRC | bgpu_types.TextureUsages.COPY_DST)
+}
+
+/// Fills an aspect with bytes that depend on their place and on `seed`, and gives them.
+priv fn fill(c: Context, texture: bgpu.Texture, aspect: bgpu_types.TextureAspect, p: Plane, seed: u32) -> Vec<u8> needs { Test } {
+    let data: Vec<u8> = [((i.to_u32() + (seed << 20)).wrapping_mul(2654435761) >> 24).to_u8() for i in 0..(p.row() * p.height).to_u64()]
+    c.device.write_texture(.{ texture: texture, aspect: aspect }, data, .{ bytes_per_row: .Some(p.row()) }, p.size())
+    data
+}
+
+priv fn expect_plane(c: Context, texture: bgpu.Texture, aspect: bgpu_types.TextureAspect, p: Plane, wanted: [u8]) needs { Test } {
+    let padded = bgpu_types.align_to_u32(p.row(), 256)
+    let to = readable(c, (padded * p.height).to_u64())
+    let e = c.device.create_command_encoder()
+    e.copy_texture_to_buffer(.{ texture: texture, aspect: aspect }, .{ buffer: to, layout: .{ bytes_per_row: .Some(padded) } }, p.size())
+    submit(c, move e)
+    let bytes = bytes_in(c, to)
+    let got: Vec<u8> = []
+    for y in 0..p.height.to_u64() { got.append_copy(bytes.view_of()[y * padded.to_u64()..y * padded.to_u64() + p.row().to_u64()].to_vec()) }
+    check_list(got, wanted, "the plane $aspect")
+}
+
+/// Copies each plane to a texture that is only that.
+priv fn take_planes_out(c: Context) needs { Test } {
+    let texture = both_ways(c, 256, 128, .NV12)
+    for aspect in PLANES {
+        let p = plane_of(.NV12, aspect)
+        let data = fill(c, texture, aspect, p, 1)
+        let to = both_ways(c, p.width, p.height, if aspect is .Plane0 { .R8Unorm } else { .Rg8Unorm })
+        let e = c.device.create_command_encoder()
+        e.copy_texture_to_texture(.{ texture: texture, aspect: aspect }, .{ texture: to }, p.size())
+        submit(c, move e)
+        expect_plane(c, to, .All, p, data)
+    }
+}
+
+/// Copies a part of both planes at once: the one for the color moves by half as much.
+priv fn copy_part_of_all(c: Context, format: bgpu_types.TextureFormat) needs { Test } {
+    let from_ = both_ways(c, 256, 128, format)
+    let to = both_ways(c, 256, 128, format)
+    let (first, second) = (plane_of(format, .Plane0), plane_of(format, .Plane1))
+    let (luma, chroma) = (fill(c, from_, .Plane0, first, 1), fill(c, from_, .Plane1, second, 2))
+    let (wanted_luma, wanted_chroma) = (fill(c, to, .Plane0, first, 3), fill(c, to, .Plane1, second, 4))
+    let e = c.device.create_command_encoder()
+    e.copy_texture_to_texture(.{ texture: from_, origin: .{ x: 4, y: 2, z: 0 } }, .{ texture: to, origin: .{ x: 2, y: 6, z: 0 } }, .{ width: 240, height: 112 })
+    submit(c, move e)
+    first.copy_part(luma, (4, 2), mut wanted_luma, (2, 6), (240, 112))
+    second.copy_part(chroma, (2, 1), mut wanted_chroma, (1, 3), (120, 56))
+    expect_plane(c, to, .Plane0, first, wanted_luma)
+    expect_plane(c, to, .Plane1, second, wanted_chroma)
+}
+
+/// Copies parts to one plane or the other, from textures of one plane and of two.
+priv fn copy_into_planes(c: Context, format: bgpu_types.TextureFormat) needs { Test } {
+    let to = both_ways(c, 256, 128, format)
+    let planar = both_ways(c, 256, 128, format)
+    let e = c.device.create_command_encoder()
+    let wanted: Vec<Vec<u8>> = []
+    for i in 0u32..2 {
+        let aspect = PLANES[i.to_u64()]
+        let p = plane_of(format, aspect)
+        let image = fill(c, to, aspect, p, 1 + i)
+        let of_planar = fill(c, planar, aspect, p, 3 + i)
+        let single = both_ways(c, p.width, p.height, format.aspect_specific_format(aspect) ?? format)
+        let of_single = fill(c, single, .All, p, 5 + i)
+        let copies: [(bool, (u32, u32), (u32, u32), (u32, u32)); 2] = if i == 0 { [(false, (8, 4), (16, 2), (64, 32)), (true, (0, 2), (100, 80), (40, 20))] } else { [(false, (4, 2), (8, 10), (32, 16)), (true, (10, 0), (60, 40), (20, 12))] }
+        for (from_planar, from_at, to_at, size) in copies {
+            let (fx, fy) = from_at
+            let (tx, ty) = to_at
+            let (width, height) = size
+            let source: bgpu_types.TexelCopyTextureInfo<bgpu.Texture> = if from_planar { .{ texture: planar, aspect: aspect, origin: .{ x: fx, y: fy, z: 0 } } } else { .{ texture: single, origin: .{ x: fx, y: fy, z: 0 } } }
+            e.copy_texture_to_texture(source, .{ texture: to, aspect: aspect, origin: .{ x: tx, y: ty, z: 0 } }, .{ width: width, height: height })
+            p.copy_part(if from_planar { of_planar } else { of_single }, from_at, mut image, to_at, size)
+        }
+        wanted.push(image)
+    }
+    submit(c, move e)
+    for i in 0..2 { expect_plane(c, to, PLANES[i], plane_of(format, PLANES[i]), wanted[i]) }
+}
+
+/// A texture can be made with exactly the usages that the format is said to have.
+priv fn try_usages(c: Context, format: bgpu_types.TextureFormat) needs { Test } {
+    let features = c.device.features()
+    let of_adapter = c.adapter.get_texture_format_features(format).allowed_usages
+    let promised = format.guaranteed_format_features(features).allowed_usages
+    let flags = c.adapter.get_downlevel_capabilities().flags
+    let asks_adapter = features.contains(bgpu_types.Features.TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES) || flags & bgpu_types.DownlevelFlags.WEBGPU_TEXTURE_FORMAT_SUPPORT == 0
+    let wanted = if asks_adapter { of_adapter } else { promised }
+    for usage in [bgpu_types.TextureUsages.COPY_SRC, bgpu_types.TextureUsages.COPY_DST, bgpu_types.TextureUsages.TEXTURE_BINDING, bgpu_types.TextureUsages.STORAGE_BINDING, bgpu_types.TextureUsages.RENDER_ATTACHMENT] {
+        let errors = catch_errors(c)
+        let _ = plain_texture(c, 256, 128, format, usage)
+        let is_made = (move errors).pop(c.device).is_none()
+        if is_made != (wanted & usage != 0) { give_up("a texture with the usage $usage ${if is_made { "can" } else { "cannot" }} be made, unlike what the format says") }
+        if !asks_adapter { check(promised & usage == 0 || of_adapter & usage != 0, "the adapter has the usage $usage, which every one has") }
+    }
+}

@@ -1,0 +1,158 @@
+/// External textures: planes, conversions of color, and transforms.
+namespace bgpu_gpu_tests
+
+fn external_texture(mut t: Tests) needs { Test } {
+    let params = with_feature(bgpu_types.Features.EXTERNAL_TEXTURE)
+    if t.picks("external_texture::external_texture_dimensions", params.clone()) { ask_size(t.c()) }
+    if t.picks("external_texture::external_texture_load", params.clone()) { show_plain(t.c(), false) }
+    if t.picks("external_texture::external_texture_sample", params.clone()) { show_plain(t.c(), true) }
+    if t.picks("external_texture::external_texture_load_yuv", params.clone()) { show_yuv(t.c(), false) }
+    if t.picks("external_texture::external_texture_sample_yuv", params.clone()) { show_yuv(t.c(), true) }
+    if t.picks("external_texture::external_texture_load_transform", params.clone()) { show_turned(t.c(), false) }
+    if t.picks("external_texture::external_texture_sample_transform", params.clone()) { show_turned(t.c(), true) }
+    if t.picks("external_texture::external_texture_load_invalid_address", params.clone()) { load_outside(t.c()) }
+    if t.picks("external_texture::external_texture_from_view_zero_init_after_discard", params.clone()) {
+        check_list(texels_of(t.c(), .TextureView(discarded(t.c())), SQUARE, false), Vec.filled(16, 0.0f32), "the texels")
+    }
+    if t.picks("external_texture::external_texture_zero_init_after_discard", params) {
+        let e = t.c().device.create_external_texture(plain_external(2, 2), [discarded(t.c())])
+        check_list(texels_of(t.c(), .ExternalTexture(e), SQUARE, false), Vec.filled(16, 0.0f32), "the texels")
+    }
+}
+
+/// Red, green, blue and yellow.
+priv const FOUR: [u8; 16] = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255]
+priv const SQUARE: [f32; 8] = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0]
+/// The middles of the texels of a texture of 2 by 2.
+priv const MIDDLES: [f32; 8] = [0.25, 0.25, 0.75, 0.25, 0.25, 0.75, 0.75, 0.75]
+
+/// The colors with these numbers in [[FOUR]].
+priv fn those(order: [u64]) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in order { for j in 0..4 { out.push(FOUR[i * 4 + j].to_f32() / 255.0) } }
+    out
+}
+
+priv fn seen_texture(c: Context, width: u32, height: u32, format: bgpu_types.TextureFormat, data: [u8]) -> bgpu.TextureView needs { Test } {
+    c.device.create_view(c.device.create_texture_with_data(.{ size: .{ width: width, height: height }, format: format, usage: bgpu_types.TextureUsages.COPY_DST | bgpu_types.TextureUsages.TEXTURE_BINDING }, data))
+}
+
+/// Cleared to red and then discarded, so that the memory is not zeros though the texture counts as never written.
+priv fn discarded(c: Context) -> bgpu.TextureView needs { Test } {
+    let seen = c.device.create_view(plain_texture(c, 2, 2, .Rgba8Unorm, bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.TEXTURE_BINDING))
+    let e = c.device.create_command_encoder()
+    e.begin_render_pass(color_attachments: [.Some(.{ view: seen, ops: .{ load: .Clear(bgpu_types.Color.RED) } })]).end(mut e)
+    e.begin_render_pass(color_attachments: [.Some(.{ view: seen, ops: .{ load: .Load, store: .Discard } })]).end(mut e)
+    submit(c, move e)
+    seen
+}
+
+/// Loads the texels at these coordinates, or samples there.
+priv fn texels_of(c: Context, what: bgpu.BindingResource, at: [f32], samples: bool) -> Vec<f32> needs { Test } {
+    let ty = if samples { "f32" } else { "u32" }
+    let read = if samples { "textureSampleBaseClampToEdge(tex, samp, coords[id.x])" } else { "textureLoad(tex, coords[id.x])" }
+    let source = "@group(0) @binding(0) var tex: texture_external;
+@group(0) @binding(1) var<storage, read> coords: array<vec2<$ty>>;
+@group(0) @binding(2) var<storage, read_write> output: array<vec4<f32>>;
+${if samples { "@group(0) @binding(3) var samp: sampler;" } else { "" }}
+
+@compute @workgroup_size(1)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    output[id.x] = $read;
+}"
+    let pipeline = compute_pipeline(c, source, "main")
+    let whole: Vec<u32> = [x.to_u32() for x in at]
+    let places = c.device.create_buffer_init(contents: if samples { bgpu.bytes_of(at) } else { bgpu.bytes_of(whole) }, usage: bgpu_types.BufferUsages.STORAGE)
+    let output = c.device.create_buffer(size: at.len() * 8, usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)
+    let layout = c.device.get_bind_group_layout(pipeline, 0)
+    let group = if samples { group_of(c, layout, [what, places.as_entire_binding(), output.as_entire_binding(), .Sampler(c.device.create_sampler())]) } else { group_of(c, layout, [what, places.as_entire_binding(), output.as_entire_binding()]) }
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_compute_pass()
+    dispatch(mut pass, pipeline, group, (at.len() / 2).to_u32())
+    pass.end(mut e)
+    submit(c, move e)
+    bgpu.to_f32s(download(c, output))
+}
+
+/// The size is the one that was declared, and not the one of the plane.
+priv fn ask_size(c: Context) needs { Test } {
+    let source = "@group(0) @binding(0) var tex: texture_external;
+@group(0) @binding(1) var<storage, read_write> output: vec2<u32>;
+
+@compute @workgroup_size(1)
+fn main() {
+    output = textureDimensions(tex);
+}"
+    let pipeline = compute_pipeline(c, source, "main")
+    let seen = c.device.create_view(plain_texture(c, 128, 64, .Rgba8Unorm, bgpu_types.TextureUsages.COPY_DST | bgpu_types.TextureUsages.TEXTURE_BINDING))
+    let external = c.device.create_external_texture(plain_external(32, 16), [seen])
+    for is_external in [false, true] {
+        let output = c.device.create_buffer(size: 8, usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)
+        let what: bgpu.BindingResource = if is_external { .ExternalTexture(external) } else { .TextureView(seen) }
+        dispatch_once(c, pipeline, group_of(c, c.device.get_bind_group_layout(pipeline, 0), [what, output.as_entire_binding()]))
+        check_list(bgpu.to_u32s(download(c, output)), if is_external { [32u32, 16] } else { [128u32, 64] }, "the size")
+    }
+}
+
+priv fn show_plain(c: Context, samples: bool) needs { Test } {
+    let seen = seen_texture(c, 2, 2, .Rgba8Unorm, FOUR)
+    let external = c.device.create_external_texture(plain_external(2, 2), [seen])
+    let at = if samples { MIDDLES } else { SQUARE }
+    check_list(texels_of(c, .TextureView(seen), at, samples), those([0, 1, 2, 3]), "the view")
+    check_list(texels_of(c, .ExternalTexture(external), at, samples), those([0, 1, 2, 3]), "the external texture")
+}
+
+/// Three planes of a video in BT.601. The answers are in sRGB, and go a little beyond 0 and 1.
+priv fn show_yuv(c: Context, samples: bool) needs { Test } {
+    let (r, g, b, y) = (0x51u8, 0x91u8, 0x29u8, 0xD2u8)
+    let luma = seen_texture(c, 4, 4, .R8Unorm, [r, r, g, g, r, r, g, g, b, b, y, y, b, b, y, y])
+    let blue = seen_texture(c, 2, 2, .R8Unorm, [0x5A, 0x35, 0xF0, 0x10])
+    let red = seen_texture(c, 2, 2, .R8Unorm, [0xF0, 0x22, 0x6E, 0x92])
+    let desc = plain_external(4, 4)
+    desc.format = .Yu12
+    desc.yuv_conversion_matrix = [1.1643835, 1.1643834, 1.1643835, 0.0, 0.0, -0.39176223, 2.017232, 0.0, 1.5960265, -0.81296754, 0.0, 0.0, -0.8742022, 0.5316678, -1.0856307, 1.0]
+    desc.gamut_conversion_matrix = [0.93954253, 0.017772198, -0.0016215984, 0.050181333, 0.96579295, -0.0043697506, 0.010276437, 0.016434949, 1.0059911]
+    desc.src_transfer_function = .{ a: 1.055, b: 0.003130805, g: 2.4, k: 12.92 }
+    desc.dst_transfer_function = desc.src_transfer_function
+    let external = c.device.create_external_texture(desc, [luma, blue, red])
+    let at: [f32; 8] = if samples { [0.375, 0.375, 0.625, 0.375, 0.375, 0.625, 0.625, 0.625] } else { [1.0, 1.0, 2.0, 1.0, 1.0, 2.0, 2.0, 2.0] }
+    let wanted: [f32; 16] = [0.9729456, 0.14179438, -0.020958992, 1.0, 0.24823427, 0.98481035, -0.056470133, 1.0, 0.10159736, 0.13545112, 1.0026299, 1.0, 0.99547076, 0.9927421, -0.07742912, 1.0]
+    check_near(texels_of(c, .ExternalTexture(external), at, samples), wanted, 0.01, "the texels")
+}
+
+priv fn show_one(c: Context, seen: bgpu.TextureView, width: u32, height: u32, transform: [f32; 6], samples: bool, at: [f32], order: [u64], what: str) needs { Test } {
+    let desc = plain_external(width, height)
+    if samples { desc.sample_transform = transform } else { desc.load_transform = transform }
+    check_list(texels_of(c, .ExternalTexture(c.device.create_external_texture(desc, [seen])), at, samples), those(order), what)
+}
+
+/// Mirrored, turned and cut.
+priv fn show_turned(c: Context, samples: bool) needs { Test } {
+    let square = seen_texture(c, 2, 2, .Rgba8Unorm, FOUR)
+    let at = if samples { MIDDLES } else { SQUARE }
+    show_one(c, square, 2, 2, [-1.0, 0.0, 0.0, 1.0, 1.0, 0.0], samples, at, [1, 0, 3, 2], "left for right")
+    show_one(c, square, 2, 2, [1.0, 0.0, 0.0, -1.0, 0.0, 1.0], samples, at, [2, 3, 0, 1], "upside down")
+    let row = seen_texture(c, 4, 1, .Rgba8Unorm, FOUR)
+    let down: [f32; 8] = if samples { [0.5, 0.125, 0.5, 0.375, 0.5, 0.625, 0.5, 0.875] } else { [0.0, 0.0, 0.0, 1.0, 0.0, 2.0, 0.0, 3.0] }
+    let across: [f32; 8] = if samples { [0.125, 0.5, 0.375, 0.5, 0.625, 0.5, 0.875, 0.5] } else { [0.0, 0.0, 1.0, 0.0, 2.0, 0.0, 3.0, 0.0] }
+    show_one(c, row, 1, 4, if samples { [0.0, -1.0, 1.0, 0.0, 0.0, 1.0] } else { [0.0, 1.0, 1.0, 0.0, 0.0, 0.0] }, samples, down, [0, 1, 2, 3], "a quarter turn")
+    show_one(c, row, 4, 1, if samples { [-1.0, 0.0, 0.0, -1.0, 1.0, 1.0] } else { [-1.0, 0.0, 0.0, 0.0, 3.0, 0.0] }, samples, across, [3, 2, 1, 0], "half a turn")
+    show_one(c, row, 1, 4, if samples { [0.0, 1.0, -1.0, 0.0, 1.0, 0.0] } else { [0.0, 0.0, -1.0, 0.0, 3.0, 0.0] }, samples, down, [3, 2, 1, 0], "three quarters of a turn")
+    // The middle of a texture with a black border. It is sampled at its corners, where the border must not show.
+    let data: Vec<u8> = []
+    for y in 0u64..4 { for x in 0u64..4 {
+        let is_inside = x % 3 != 0 && y % 3 != 0
+        for j in 0..4 { data.push(if is_inside { FOUR[((y - 1) * 2 + x - 1) * 4 + j] } else if j == 3 { 255 } else { 0 }) }
+    } }
+    show_one(c, seen_texture(c, 4, 4, .Rgba8Unorm, data), 2, 2, if samples { [0.5, 0.0, 0.0, 0.5, 0.25, 0.25] } else { [0.5, 0.0, 0.0, 0.5, 1.0, 1.0] }, samples, SQUARE, [0, 1, 2, 3], "the middle")
+}
+
+/// Only the first texel is part of the external texture. The others give it or black, but never what the plane has there.
+priv fn load_outside(c: Context) needs { Test } {
+    let external = c.device.create_external_texture(plain_external(1, 1), [seen_texture(c, 2, 2, .Rgba8Unorm, FOUR)])
+    let got = texels_of(c, .ExternalTexture(external), SQUARE, false)
+    for i in 0..4 {
+        let (r, g, b, a) = (got[i * 4], got[i * 4 + 1], got[i * 4 + 2], got[i * 4 + 3])
+        check(g == 0.0 && b == 0.0 && ((r == 1.0 && a == 1.0) || (r == 0.0 && (a == 0.0 || a == 1.0))), "texel $i is red or black: $r, $g, $b, $a")
+    }
+}

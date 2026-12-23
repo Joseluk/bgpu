@@ -1,0 +1,146 @@
+/// Reading and writing outside of arrays and buffers.
+namespace bgpu_gpu_tests
+
+fn indexing(mut t: Tests) needs { Test } {
+    if t.picks("oob_indexing::restrict_workgroup_private_function_let", Params { skips: [on(GL)], ..compute_params() }) { go_past_the_last(t.c()) }
+    if t.picks("oob_indexing::d3d12_restrict_dynamic_buffers", Params { skips: [on(bgpu_types.Backends.ALL_BITS & (DX12 ^ std.u32.MAX))], ..compute_params() }) { read_past_binding(t.c()) }
+    if t.picks("oob_indexing::dynamic_storage_buffer_binding_size", Params { failures: [on(DX12)], ..compute_params() }) { fill_binding(t.c()) }
+}
+
+/// An index that is too high means the last element. FXC cannot write to vectors and matrices by index.
+priv fn go_past_the_last(c: Context) needs { Test } {
+    let is_dx12 = c.is_on(.Dx12)
+    let opt = if is_dx12 { "//" } else { "" }
+    let source = "@group(0) @binding(0)
+var<storage, read_write> in: u32;
+@group(0) @binding(1)
+var<storage, read_write> out: array<u32>;
+
+var<workgroup> wg_array: array<u32, 3>;
+var<workgroup> wg_vec: vec3u;
+var<workgroup> wg_mat: mat3x3f;
+
+var<private> private_array: array<u32, 3>;
+var<private> private_vec: vec3u;
+var<private> private_mat: mat3x3f;
+
+@compute @workgroup_size(1)
+fn main() {
+    let i = in;
+
+    var var_array = array<u32, 3>();
+    wg_array[i] = 1u;
+    private_array[i] = 1u;
+    var_array[i] = 1u;
+    let let_array = var_array;
+    out[0] = wg_array[i];
+    out[1] = private_array[i];
+    out[2] = var_array[i];
+    out[3] = let_array[i];
+
+    var var_vec = vec3u();
+    wg_vec[i] = 1u;
+    $opt private_vec[i] = 1u;
+    $opt var_vec[i] = 1u;
+    let let_vec = var_vec;
+    out[4] = wg_vec[i];
+    out[5] = private_vec[i];
+    out[6] = var_vec[i];
+    out[7] = let_vec[i];
+
+    var var_mat = mat3x3f();
+    wg_mat[i][0] = 1f;
+    $opt private_mat[i][0] = 1f;
+    $opt var_mat[i][0] = 1f;
+    let let_mat = var_mat;
+    out[8] = u32(wg_mat[i][0]);
+    out[9] = u32(private_mat[i][0]);
+    out[10] = u32(var_mat[i][0]);
+    out[11] = u32(let_mat[i][0]);
+}"
+    let pipeline = compute_pipeline(c, source, "main")
+    let index = c.device.create_buffer_init(contents: bgpu.bytes_of([4u32]), usage: bgpu_types.BufferUsages.STORAGE)
+    let out = c.device.create_buffer(size: 48, usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)
+    dispatch_once(c, pipeline, group_of(c, c.device.get_bind_group_layout(pipeline, 0), [index.as_entire_binding(), out.as_entire_binding()]))
+    let wanted: Vec<u32> = if is_dx12 { [1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 0] } else { Vec.filled(12, 1u32) }
+    check_list(bgpu.to_u32s(download(c, out)), wanted, "what was read back")
+}
+
+/// A binding of 16 bytes at an offset of 256. Uniforms take the last element, and storage goes on to the end of the buffer.
+priv fn read_past_binding(c: Context) needs { Test } {
+    let source = "@group(0) @binding(0)
+var<storage, read_write> in: u32;
+@group(0) @binding(1)
+var<storage, read_write> out: array<u32>;
+
+struct T {
+    @size(16)
+    t: u32
+}
+
+@group(0) @binding(2)
+var<uniform> in_data_uniform: array<T, 1>;
+
+@group(0) @binding(3)
+var<storage, read_write> in_data_storage: array<T, 1>;
+
+@compute @workgroup_size(1)
+fn main() {
+    let i = in;
+    out[0] = in_data_uniform[i].t;
+    out[1] = in_data_storage[i].t;
+    out[2] = in_data_storage[i+1].t;
+}"
+    let stage = bgpu_types.ShaderStages.COMPUTE
+    let layout = c.device.create_bind_group_layout(entries: [
+        storage_entry(0, stage), storage_entry(1, stage), .{ binding: 2, visibility: stage, ty: .Buffer { ty: .Uniform, has_dynamic_offset: true, min_binding_size: .None } },
+        .{ binding: 3, visibility: stage, ty: .Buffer { ty: .Storage { read_only: false }, has_dynamic_offset: true, min_binding_size: .None } },
+    ])
+    let index = c.device.create_buffer_init(contents: bgpu.bytes_of([1u32]), usage: bgpu_types.BufferUsages.STORAGE)
+    let out = c.device.create_buffer(size: 12, usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)
+    let uniforms = c.device.create_buffer(size: 288, usage: bgpu_types.BufferUsages.UNIFORM | bgpu_types.BufferUsages.COPY_DST)
+    let storage = c.device.create_buffer(size: 288, usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_DST)
+    for b in [uniforms, storage] { c.device.write_buffer(b, 256, bgpu.bytes_of([1u32, 2, 2, 2, 3, 4, 4, 4])) }
+    let pipeline = compute_pipeline(c, source, "main", .Some(layout_of(c, [layout])))
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_compute_pass()
+    pass.set_pipeline(pipeline)
+    pass.set_bind_group(0, group_of(c, layout, [index.as_entire_binding(), out.as_entire_binding(), .Buffer(.{ buffer: uniforms, size: .Some(16) }), .Buffer(.{ buffer: storage, size: .Some(16) })]), [256, 256])
+    pass.dispatch_workgroups(1)
+    pass.end(mut e)
+    submit(c, move e)
+    check_list(bgpu.to_u32s(download(c, out)), [1, 3, 0], "what was read")
+}
+
+/// The length of an array is the one of its binding, which is 16 bytes of 256.
+priv fn fill_binding(c: Context) needs { Test } {
+    let source = "@group(0) @binding(0)
+var<storage, read_write> data: array<u32>;
+@group(0) @binding(1)
+var<storage, read_write> result: array<u32>;
+
+@compute @workgroup_size(1)
+fn main() {
+    let len = arrayLength(&data);
+    result[0] = len;
+    for (var i = 0u; i < len; i = i + 1u) {
+        data[i] = 2863311530u;
+    }
+}"
+    let stage = bgpu_types.ShaderStages.COMPUTE
+    let layout = c.device.create_bind_group_layout(entries: [.{ binding: 0, visibility: stage, ty: .Buffer { ty: .Storage { read_only: false }, has_dynamic_offset: true, min_binding_size: .None } }, storage_entry(1, stage)])
+    let before: u32 = 0x11111111
+    let data = c.device.create_buffer_init(contents: bgpu.bytes_of(Vec.filled(64, before)), usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)
+    let result = c.device.create_buffer(size: 4, usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)
+    let pipeline = compute_pipeline(c, source, "main", .Some(layout_of(c, [layout])))
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_compute_pass()
+    pass.set_pipeline(pipeline)
+    pass.set_bind_group(0, group_of(c, layout, [.Buffer(.{ buffer: data, size: .Some(16) }), result.as_entire_binding()]), [0])
+    pass.dispatch_workgroups(1)
+    pass.end(mut e)
+    submit(c, move e)
+    check_list(bgpu.to_u32s(download(c, result)), [4], "the length")
+    let wanted: Vec<u32> = [if i < 4 { 0xAAAAAAAAu32 } else { before } for i in 0..64]
+    check_list(bgpu.to_u32s(download(c, data)), wanted, "the buffer")
+}

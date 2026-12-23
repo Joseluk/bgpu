@@ -40,6 +40,16 @@ fn pipeline_tests(mut t: Tests) needs { Test } {
         let depth = bgpu_types.DepthStencilState { format: .Depth32Float, depth_write_enabled: .Some(true), depth_compare: .Some(.LessEqual), bias: .{ constant: 1, slope_scale: 1.0, clamp: 0.01 } }
         let _ = t.c().device.create_render_pipeline(vertex: .{ module: trivial_vertex(t.c()) }, depth_stencil: .Some(depth))
     }
+    let sizes = bgpu_types.Features.COMPUTE_PIPELINE_SUBGROUP_SIZE
+    if t.picks("pipeline::compute_pipeline_query_subgroup_size_enabled", with_feature(sizes)) { check(t.c().device.get_subgroup_size(compute_pipeline(t.c(), DOES_NOTHING)).is_some(), "the size is known") }
+    if t.picks("pipeline::compute_pipeline_query_subgroup_size_disabled", compute_params()) { check(t.c().device.get_subgroup_size(compute_pipeline(t.c(), DOES_NOTHING)).is_none(), "the size is not told") }
+    if t.picks("pipeline::compute_pipeline_query_subgroup_size_verify", Params { features: sizes.union(bgpu_types.Features.SUBGROUP), ..plain_params() }) {
+        let c = t.c()
+        let pipeline = compute_pipeline(c, "@group(0) @binding(0) var<storage, read_write> out: u32;\n@compute @workgroup_size(1)\nfn main(@builtin(subgroup_size) subgroup_size: u32) { out = subgroup_size; }")
+        let out = c.device.create_buffer(size: 4, usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)
+        dispatch_once(c, pipeline, group_of(c, c.device.get_bind_group_layout(pipeline, 0), [out.as_entire_binding()]))
+        check_list(bgpu.to_u32s(download(c, out)), [c.device.get_subgroup_size(pipeline) ?? 0], "the size that the shader sees")
+    }
 }
 
 priv fn compute_pipeline_labelled(c: Context, source: str, entry_point: str) -> bgpu.ComputePipeline needs { Test } {

@@ -1,0 +1,152 @@
+/// Devices: several of them, and what is left of one that is destroyed.
+namespace bgpu_gpu_tests
+
+fn device_tests(mut t: Tests) needs { Test } {
+    if t.picks("device::cross_device_bind_group_usage", Params { failures: [everywhere()] }) {
+        let other = second_device(t.c())
+        let nothing: [bgpu_types.BindGroupLayoutEntry; 0] = []
+        let layout = other.create_bind_group_layout(entries: nothing)
+        let _ = group_of(t.c(), layout, [])
+        other.close()
+    }
+    if t.picks("device::multiple_devices", Params {}) {
+        for _ in 0..2 { second_device(t.c()).close() }
+    }
+    if t.picks("device::request_device_error_message_native", Params {}) { ask_too_much(t.c()) }
+    if t.picks("device::device_destroy_then_more", Params { features: bgpu_types.Features.CLEAR_TEXTURE }) { use_destroyed_device(t.c()) }
+    if t.picks("device::device_destroy_then_lost", Params {}) {
+        let c = t.c()
+        check(c.device.lost().is_none(), "the device is good")
+        c.device.destroy_device()
+        try { check(c.device.poll()?.is_queue_empty(), "nothing is left to do") } catch { e => give_up(e.text()) }
+        match c.device.lost() {
+            .Some(l) => check(l.reason == .Destroyed, "it was lost because it was destroyed"),
+            .None => give_up("the device should be lost"),
+        }
+    }
+    if t.picks("device::device_destroy_then_buffer_cleanup", Params {}) {
+        let c = t.c()
+        let _ = c.device.create_buffer(size: 256, usage: bgpu_types.BufferUsages.MAP_READ)
+        let _ = c.device.create_texture(size: .{ width: 512, height: 512 }, mip_level_count: 2, format: .Rg8Uint, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT)
+        c.device.destroy_device()
+        let _ = c.instance.poll_all(true)
+    }
+    if t.picks("encoder::drop_encoder", Params {}) { t.c().device.create_command_encoder().discard() }
+    if t.picks("encoder::drop_encoder_after_error", Params {}) {
+        let c = t.c()
+        let e = c.device.create_command_encoder()
+        let pass = e.begin_render_pass(label: "renderpass", color_attachments: [.Some(cleared(c.device.create_view(plain_texture(c, 100, 100, .R8Unorm, bgpu_types.TextureUsages.RENDER_ATTACHMENT))))])
+        pass.set_viewport(0.0, 0.0, -1.0, -1.0, 0.0, 1.0)
+        pass.end(mut e)
+        let errors = catch_errors(c)
+        let _ = e.finish()
+        expect_error(move errors, c, "less than zero")
+    }
+    if t.picks("encoder::encoder_operations_fail_while_pass_alive", Params { features: bgpu_types.Features.CLEAR_TEXTURE.union(bgpu_types.Features.TIMESTAMP_QUERY) }) { use_locked_encoder(t.c()) }
+}
+
+/// The error says which features are missing.
+priv fn ask_too_much(c: Context) needs { Test } {
+    let limits = bgpu_types.Limits {}
+    limits.max_texture_dimension_1d = std.u32.MAX
+    limits.max_texture_dimension_2d = std.u32.MAX
+    limits.max_texture_dimension_3d = std.u32.MAX
+    limits.max_bind_groups = std.u32.MAX
+    limits.max_immediate_size = std.u32.MAX
+    match move try { c.adapter.request_device(required_features: bgpu_types.Features.all(), required_limits: limits)? } {
+        .Ok(d) => {
+            d.close()
+            give_up("no adapter has every feature")
+        }
+        .Err(e) => check(e.message.contains("Unsupported features were requested:"), "the error names the features: ${e.message}"),
+    }
+}
+
+priv fn two_levels(c: Context, usage: u32) -> bgpu.Texture needs { Test } { c.device.create_texture(size: .{ width: 512, height: 512 }, mip_level_count: 2, format: .Rg8Uint, usage: usage) }
+
+/// Everything that is wrong with a good device goes unnoticed with one that is gone.
+priv fn use_destroyed_device(c: Context) needs { Test } {
+    let d = c.device
+    let size = bgpu_types.Extent3d { width: 512, height: 512 }
+    let target = d.create_view(two_levels(c, bgpu_types.TextureUsages.RENDER_ATTACHMENT))
+    let from_ = two_levels(c, bgpu_types.TextureUsages.COPY_SRC)
+    let to = two_levels(c, bgpu_types.TextureUsages.COPY_DST)
+    let written = bgpu_types.BufferUsages.MAP_WRITE | bgpu_types.BufferUsages.COPY_SRC
+    let source = d.create_buffer(size: 256, usage: written)
+    let dest = d.create_buffer(size: 256, usage: bgpu_types.BufferUsages.MAP_READ | bgpu_types.BufferUsages.COPY_DST)
+    let to_map = d.create_buffer(size: 256, usage: written)
+    let to_unmap = d.create_buffer(size: 256, usage: written, mapped_at_creation: true)
+    let module = d.create_shader_module(source: .Wgsl(""))
+    let encoders: Vec<bgpu.CommandEncoder> = Vec.new_linear()
+    for _ in 0..7 { encoders.push_linear(d.create_command_encoder()) }
+    let errors = catch_errors(c)
+    d.destroy_device()
+    let _ = d.create_buffer(size: d.limits().max_buffer_size * 2, usage: written)
+    let side = d.limits().max_texture_dimension_2d * 2
+    let _ = d.create_texture(size: .{ width: side, height: side }, mip_level_count: 2, format: .Rg8Uint, usage: bgpu_types.TextureUsages.COPY_SRC)
+    let set = d.create_query_set(ty: .Occlusion, count: std.u32.MAX)
+    let far = bgpu_types.TexelCopyBufferLayout { offset: std.u64.MAX, bytes_per_row: .Some(4) }
+    let n: u32 = 0
+    encoders.drain_with(|move e: bgpu.CommandEncoder| {
+        match n {
+            0 => e.clear_texture(to, .{ aspect: .StencilOnly }),
+            1 => e.begin_compute_pass(timestamp_writes: .Some(.{ query_set: set })).end(mut e),
+            2 => e.begin_render_pass(color_attachments: [.Some(.{ view: target, depth_slice: .Some(std.u32.MAX), ops: .{ load: .Load } })]).end(mut e),
+            3 => e.copy_buffer_to_buffer(source, 0, dest, 0, .Some(std.u64.MAX)),
+            4 => e.copy_buffer_to_texture(.{ buffer: source, layout: far }, .{ texture: to }, size),
+            5 => e.copy_texture_to_buffer(.{ texture: from_ }, .{ buffer: source, layout: far }, size),
+            _ => e.copy_texture_to_texture(.{ texture: from_ }, .{ texture: to }, .{ width: 512, height: 512, depth_or_array_layers: std.u32.MAX }),
+        }
+        n += 1
+        let _ = d.submit([e.finish()])
+    })
+    let layout = d.create_bind_group_layout(entries: [uniform_entry(0, bgpu_types.ShaderStages.ALL_BITS, .Some(d.limits().max_uniform_buffer_binding_size * 2))])
+    let _ = group_of(c, layout, [source.as_entire_binding()])
+    let pipeline_layout = layout_of(c, [layout])
+    let _ = d.create_shader_module(source: .Wgsl("not a valid shader source"))
+    let _ = d.create_render_pipeline(layout: .Some(pipeline_layout), vertex: .{ module: module })
+    let _ = d.create_compute_pipeline(layout: .Some(pipeline_layout), module: module)
+    let _ = d.map_async(to_map, .Write)
+    d.unmap(to_unmap)
+    expect_valid(move errors, c)
+}
+
+/// Every call on an encoder with an open pass is an error, whether the pass ends before the encoder or not.
+priv fn use_locked_encoder(c: Context) needs { Test } {
+    let d = c.device
+    let source = d.create_buffer_init(contents: [0, 0, 0, 0], usage: bgpu_types.BufferUsages.COPY_SRC)
+    let dest = d.create_buffer_init(contents: [0, 0, 0, 0], usage: bgpu_types.BufferUsages.COPY_DST)
+    let to = plain_texture(c, 1, 1, .Rgba8Unorm, bgpu_types.TextureUsages.COPY_DST)
+    let from_ = plain_texture(c, 1, 1, .Rgba8Unorm, bgpu_types.TextureUsages.COPY_SRC)
+    let set = d.create_query_set(ty: .Timestamp, count: 1)
+    let target = d.create_view(plain_texture(c, 4, 4, .Bgra8UnormSrgb, bgpu_types.TextureUsages.RENDER_ATTACHMENT))
+    let one = bgpu_types.Extent3d { width: 1 }
+    let layout = bgpu_types.TexelCopyBufferLayout { bytes_per_row: .Some(4) }
+    let nothing: [Option<bgpu.RenderPassColorAttachment>; 0] = []
+    for draws in [false, true] { for n in 0u32..13 {
+        let errors = catch_errors(c)
+        let e = d.create_command_encoder()
+        let computing: Vec<bgpu.ComputePass> = Vec.new_linear()
+        let drawing: Vec<bgpu.RenderPass> = Vec.new_linear()
+        if draws { drawing.push_linear(e.begin_render_pass(color_attachments: [.Some(cleared(target))])) } else { computing.push_linear(e.begin_compute_pass()) }
+        match n {
+            0 => e.begin_compute_pass().end(mut e),
+            1 => e.begin_render_pass(color_attachments: nothing).end(mut e),
+            2 => e.copy_buffer_to_buffer(source, 0, dest, 0, .Some(4)),
+            3 => e.copy_buffer_to_texture(.{ buffer: source, layout: layout }, .{ texture: to }, one),
+            4 => e.copy_texture_to_buffer(.{ texture: from_ }, .{ buffer: dest, layout: layout }, one),
+            5 => e.copy_texture_to_texture(.{ texture: from_ }, .{ texture: to }, one),
+            6 => e.clear_texture(to),
+            7 => e.clear_buffer(dest),
+            8 => e.insert_debug_marker("marker"),
+            9 => e.push_debug_group("marker"),
+            10 => e.pop_debug_group(),
+            11 => e.resolve_query_set(set, 0..1, dest, 0),
+            _ => e.write_timestamp(set, 0),
+        }
+        computing.drain_with(|move p: bgpu.ComputePass| { p.end(mut e) })
+        drawing.drain_with(|move p: bgpu.RenderPass| { p.end(mut e) })
+        let _ = e.finish()
+        expect_error(move errors, c, "encoder is locked")
+    } }
+}
