@@ -38,9 +38,9 @@ those comparisons, except the ones that need a GPU.
 
 ## Performance
 
-<img src="assets/speed-shaders.svg" width="830" alt="bnaga against naga. read WGSL: 2.5× faster, read SPIR-V: 2.5× faster, validate: 1.3× faster, write SPIR-V: 2.9× faster, write HLSL: 2.1× faster, write Metal: 2.8× faster, write GLSL: 2.2× faster, write WGSL: 2.3× faster.">
+<img src="assets/speed-shaders.svg" width="830" alt="bnaga against naga. read WGSL: 2.4× faster, read SPIR-V: 2.4× faster, validate: 1.3× faster, write SPIR-V: 2.9× faster, write HLSL: 2.1× faster, write Metal: 2.9× faster, write GLSL: 2.3× faster, write WGSL: 2.4× faster.">
 
-<img src="assets/speed-core.svg" width="830" alt="bgpu-core against wgpu-core. buffer lifecycle: 1.5× faster, texture lifecycle: 1.6× faster, bind group lifecycle: 2.4× faster, write, copy, submit: 1.9× faster, 100k dispatches: 5.0× faster, 100k draws: 2.2× faster, 100k draws, bundled: 2.1× faster, run that bundle: 1.6× faster.">
+<img src="assets/speed-core.svg" width="830" alt="bgpu-core against wgpu-core. buffer lifecycle: 1.4× faster, texture lifecycle: 1.5× faster, bind group lifecycle: 2.5× faster, write, copy, submit: 1.5× faster, 100k dispatches: 4.8× faster, 100k draws: 2.4× faster, 100k draws, bundled: 2.0× faster, run that bundle: 1.7× faster.">
 
 The core is timed alone, over a back end that does nothing: this is CPU time.
 [The report](https://joseluk.github.io/bgpu/) has every time, the pictures that bgpu draws, and how to repeat

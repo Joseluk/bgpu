@@ -34,7 +34,7 @@
   <h1><img src="lockup.svg" width="365" height="128" alt="bgpu"></h1>
   <p class="lead"><b>wgpu, ported to Blood.</b> <span class="stamp">same pixels</span><b>, same errors.</b><br>
   <span class="stamp">1.3–2.9× faster</span> than <b>naga</b> at compiling shaders.<br>
-  <span class="stamp">2.2× faster</span> than <b>wgpu-core</b> at a render pass of 100,000 draws.</p>
+  <span class="stamp">2.4× faster</span> than <b>wgpu-core</b> at a render pass of 100,000 draws.</p>
   <div class="tabs">
     <div role="tablist" aria-label="Start with" hidden>
       <button role="tab" id="t-clone" aria-controls="p-clone">clone</button>
@@ -53,7 +53,7 @@
 <section aria-labelledby="shaders">
   <div class="rail">
     <h2 id="shaders">Shader compiler</h2>
-    <p>Ryzen 7 9800X3D. <b>bnaga</b> against <b>naga</b>, over the shaders of naga's own tests; fastest of at least 15 runs by turns.</p>
+    <p>Ryzen 7 9800X3D. <b>bnaga</b> against <b>naga</b>, over the shaders of naga's own tests; fastest of 20 runs by turns.</p>
     <p><b>parity</b><br>the same bytes out, for every shader in naga's tests and thousands of others</p>
   </div>
   <div>
@@ -62,17 +62,17 @@
       <colgroup><col class="c-work"><col class="c-bar"><col class="c-gain"><col class="c-time"><col class="c-time"></colgroup>
       <thead><tr role="row"><th scope="col">step</th><th scope="col" class="bar"><span class="red">bnaga</span> <span>naga (100%)</span></th><th scope="col">difference</th><th scope="col">bnaga</th><th scope="col">naga</th></tr></thead>
       <tbody>
-<tr role="row"><th scope="row" role="rowheader">read WGSL</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:39.2%"></span></td><td role="cell" class="gain">2.5× faster</td><td role="cell" class="ours">4.85 ms</td><td role="cell" class="theirs">12.4 ms</td></tr>
-<tr role="row"><th scope="row" role="rowheader">read SPIR-V</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:39.8%"></span></td><td role="cell" class="gain">2.5× faster</td><td role="cell" class="ours">329 µs</td><td role="cell" class="theirs">826 µs</td></tr>
-<tr role="row"><th scope="row" role="rowheader">validate</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:73.2%"></span></td><td role="cell" class="gain">1.3× faster</td><td role="cell" class="ours">657 µs</td><td role="cell" class="theirs">898 µs</td></tr>
-<tr role="row"><th scope="row" role="rowheader">write SPIR-V</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:33.7%"></span></td><td role="cell" class="gain">2.9× faster</td><td role="cell" class="ours">915 µs</td><td role="cell" class="theirs">2.72 ms</td></tr>
-<tr role="row"><th scope="row" role="rowheader">write HLSL</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:46.5%"></span></td><td role="cell" class="gain">2.1× faster</td><td role="cell" class="ours">1.05 ms</td><td role="cell" class="theirs">2.25 ms</td></tr>
-<tr role="row"><th scope="row" role="rowheader">write Metal</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:34.7%"></span></td><td role="cell" class="gain">2.8× faster</td><td role="cell" class="ours">1.08 ms</td><td role="cell" class="theirs">3.11 ms</td></tr>
-<tr role="row"><th scope="row" role="rowheader">write GLSL</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:43.9%"></span></td><td role="cell" class="gain">2.2× faster</td><td role="cell" class="ours">696 µs</td><td role="cell" class="theirs">1.59 ms</td></tr>
-<tr role="row"><th scope="row" role="rowheader">write WGSL</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:42.0%"></span></td><td role="cell" class="gain">2.3× faster</td><td role="cell" class="ours">637 µs</td><td role="cell" class="theirs">1.52 ms</td></tr>
+<tr role="row"><th scope="row" role="rowheader">read WGSL</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:40.5%"></span></td><td role="cell" class="gain">2.4× faster</td><td role="cell" class="ours">5.03 ms</td><td role="cell" class="theirs">12.4 ms</td></tr>
+<tr role="row"><th scope="row" role="rowheader">read SPIR-V</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:40.9%"></span></td><td role="cell" class="gain">2.4× faster</td><td role="cell" class="ours">334 µs</td><td role="cell" class="theirs">816 µs</td></tr>
+<tr role="row"><th scope="row" role="rowheader">validate</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:75.6%"></span></td><td role="cell" class="gain">1.3× faster</td><td role="cell" class="ours">677 µs</td><td role="cell" class="theirs">896 µs</td></tr>
+<tr role="row"><th scope="row" role="rowheader">write SPIR-V</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:33.9%"></span></td><td role="cell" class="gain">2.9× faster</td><td role="cell" class="ours">931 µs</td><td role="cell" class="theirs">2.75 ms</td></tr>
+<tr role="row"><th scope="row" role="rowheader">write HLSL</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:46.1%"></span></td><td role="cell" class="gain">2.1× faster</td><td role="cell" class="ours">1.04 ms</td><td role="cell" class="theirs">2.27 ms</td></tr>
+<tr role="row"><th scope="row" role="rowheader">write Metal</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:34.2%"></span></td><td role="cell" class="gain">2.9× faster</td><td role="cell" class="ours">1.07 ms</td><td role="cell" class="theirs">3.13 ms</td></tr>
+<tr role="row"><th scope="row" role="rowheader">write GLSL</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:43.2%"></span></td><td role="cell" class="gain">2.3× faster</td><td role="cell" class="ours">695 µs</td><td role="cell" class="theirs">1.61 ms</td></tr>
+<tr role="row"><th scope="row" role="rowheader">write WGSL</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:41.0%"></span></td><td role="cell" class="gain">2.4× faster</td><td role="cell" class="ours">634 µs</td><td role="cell" class="theirs">1.55 ms</td></tr>
       </tbody>
     </table>
-    <p class="foot"><em>bgpu <a href="https://github.com/Joseluk/bgpu/commit/2cd27525869cf8e494baee2bba883525ffed0edc">2cd2752</a> · wgpu <a href="https://github.com/gfx-rs/wgpu/commit/33b2d00cee3e58fe2b210d24bb84b57aae3c8036">33b2d00</a> · both fully optimized</em> <a class="red" href="#verify">verify ↓</a></p>
+    <p class="foot"><em>bgpu <a href="https://github.com/Joseluk/bgpu/commit/41ad9803783f1de1439f5fbc7ace6c955926b9e5">41ad980</a> · wgpu <a href="https://github.com/gfx-rs/wgpu/commit/33b2d00cee3e58fe2b210d24bb84b57aae3c8036">33b2d00</a> · both fully optimized</em> <a class="red" href="#verify">verify ↓</a></p>
   </div>
 </section>
 
@@ -89,17 +89,17 @@
       <colgroup><col class="c-work"><col class="c-bar"><col class="c-gain"><col class="c-time"><col class="c-time"></colgroup>
       <thead><tr role="row"><th scope="col">work</th><th scope="col" class="bar"><span class="red">bgpu</span> <span>wgpu (100%)</span></th><th scope="col">difference</th><th scope="col">bgpu</th><th scope="col">wgpu</th></tr></thead>
       <tbody>
-<tr role="row"><th scope="row" role="rowheader">buffer lifecycle</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:63.6%"></span></td><td role="cell" class="gain">1.5× faster</td><td role="cell" class="ours">133 ns</td><td role="cell" class="theirs">209 ns</td></tr>
-<tr role="row"><th scope="row" role="rowheader">texture lifecycle</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:59.2%"></span></td><td role="cell" class="gain">1.6× faster</td><td role="cell" class="ours">161 ns</td><td role="cell" class="theirs">272 ns</td></tr>
-<tr role="row"><th scope="row" role="rowheader">bind group lifecycle</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:40.9%"></span></td><td role="cell" class="gain">2.4× faster</td><td role="cell" class="ours">201 ns</td><td role="cell" class="theirs">491 ns</td></tr>
-<tr role="row"><th scope="row" role="rowheader">write, copy, submit</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:51.1%"></span></td><td role="cell" class="gain">1.9× faster</td><td role="cell" class="ours">1.08 µs</td><td role="cell" class="theirs">2.12 µs</td></tr>
-<tr role="row"><th scope="row" role="rowheader">100k dispatches</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:20.0%"></span></td><td role="cell" class="gain">5.0× faster</td><td role="cell" class="ours">6.57 ms</td><td role="cell" class="theirs">32.9 ms</td></tr>
-<tr role="row"><th scope="row" role="rowheader">100k draws</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:45.0%"></span></td><td role="cell" class="gain">2.2× faster</td><td role="cell" class="ours">8.88 ms</td><td role="cell" class="theirs">19.7 ms</td></tr>
-<tr role="row"><th scope="row" role="rowheader">100k draws, bundled</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:47.3%"></span></td><td role="cell" class="gain">2.1× faster</td><td role="cell" class="ours">11.1 ms</td><td role="cell" class="theirs">23.5 ms</td></tr>
-<tr role="row"><th scope="row" role="rowheader">run that bundle</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:61.5%"></span></td><td role="cell" class="gain">1.6× faster</td><td role="cell" class="ours">1.80 ms</td><td role="cell" class="theirs">2.93 ms</td></tr>
+<tr role="row"><th scope="row" role="rowheader">buffer lifecycle</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:70.6%"></span></td><td role="cell" class="gain">1.4× faster</td><td role="cell" class="ours">151 ns</td><td role="cell" class="theirs">214 ns</td></tr>
+<tr role="row"><th scope="row" role="rowheader">texture lifecycle</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:62.7%"></span></td><td role="cell" class="gain">1.5× faster</td><td role="cell" class="ours">183 ns</td><td role="cell" class="theirs">292 ns</td></tr>
+<tr role="row"><th scope="row" role="rowheader">bind group lifecycle</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:39.7%"></span></td><td role="cell" class="gain">2.5× faster</td><td role="cell" class="ours">201 ns</td><td role="cell" class="theirs">506 ns</td></tr>
+<tr role="row"><th scope="row" role="rowheader">write, copy, submit</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:63.9%"></span></td><td role="cell" class="gain">1.5× faster</td><td role="cell" class="ours">1.25 µs</td><td role="cell" class="theirs">1.96 µs</td></tr>
+<tr role="row"><th scope="row" role="rowheader">100k dispatches</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:20.8%"></span></td><td role="cell" class="gain">4.8× faster</td><td role="cell" class="ours">7.03 ms</td><td role="cell" class="theirs">33.9 ms</td></tr>
+<tr role="row"><th scope="row" role="rowheader">100k draws</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:41.3%"></span></td><td role="cell" class="gain">2.4× faster</td><td role="cell" class="ours">8.15 ms</td><td role="cell" class="theirs">19.7 ms</td></tr>
+<tr role="row"><th scope="row" role="rowheader">100k draws, bundled</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:49.2%"></span></td><td role="cell" class="gain">2.0× faster</td><td role="cell" class="ours">11.9 ms</td><td role="cell" class="theirs">24.1 ms</td></tr>
+<tr role="row"><th scope="row" role="rowheader">run that bundle</th><td class="bar" aria-hidden="true"><span class="track" style="width:100.0%"></span><span class="fill" style="width:57.0%"></span></td><td role="cell" class="gain">1.7× faster</td><td role="cell" class="ours">1.69 ms</td><td role="cell" class="theirs">2.96 ms</td></tr>
       </tbody>
     </table>
-    <p class="foot"><em>Ryzen 7 9800X3D · fastest of at least 15 runs by turns</em> <a class="red" href="#verify">verify ↓</a></p>
+    <p class="foot"><em>Ryzen 7 9800X3D · fastest of 20 runs by turns</em> <a class="red" href="#verify">verify ↓</a></p>
   </div>
 </section>
 
