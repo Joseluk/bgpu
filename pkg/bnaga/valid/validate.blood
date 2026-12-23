@@ -26,6 +26,22 @@ priv fn known_exprs(e: Exprs) -> Vec<Known> {
     out
 }
 
+/// The error for the first type before `end` whose width has no layout. naga finds those before anything else, but only
+/// a module that is wrong anyway has one, so it is enough to look then.
+@cold
+priv fn odd_width(m: Module, end: TypeId) -> Option<ValidationError> {
+    for i in 0..end.ix.to_u64() {
+        let width = match m.types.items[i].inner {
+            .Scalar(x) | .Atomic(x) => x.width
+            .Vector { scalar, .. } | .Matrix { scalar, .. } | .CooperativeMatrix { scalar, .. } => scalar.width
+            _ => continue
+        }
+        if width != 0 && width & (width - 1) == 0 { continue }
+        return .Some(invalid_type(m, TypeId { ix: i.to_u32() }, "Error laying out type [$i]: Type width must be a power of two"))
+    }
+    .None
+}
+
 /// Checks `m` and answers what back ends need to know about it.
 pub fn validate(m: Module, move o: ValidationOptions) -> ModuleInfo fails { ValidationError } {
     let caps = o.capabilities
@@ -33,12 +49,12 @@ pub fn validate(m: Module, move o: ValidationOptions) -> ModuleInfo fails { Vali
     let stages: u16 = (if caps & CAP_SUBGROUP_VERTEX_STAGE != 0 { STAGE_VERTEX } else { 0 }) | (if subgroup { STAGE_FRAGMENT | STAGE_COMPUTE_LIKE } else { 0 })
     let c = Checker { subgroup_stages: o.subgroup_stages ?? stages, subgroup_operations: o.subgroup_operations ?? if subgroup { 0xBF } else { 0 }, o }
     try { update_layouts(mut c.layouts, m)? } catch {
-        TooLarge { ty } => fail invalid_type(m, ty, "Error laying out type [${ty.ix}]: Size exceeds limit of $MAX_TYPE_SIZE bytes")
+        TooLarge { ty } => fail odd_width(m, ty) ?? invalid_type(m, ty, "Error laying out type [${ty.ix}]: Size exceeds limit of $MAX_TYPE_SIZE bytes")
     }
     for i in 0..m.types.items.len() {
         let id = TypeId { ix: i.to_u32() }
         let k = try { check_type(c, m, id)? } catch {
-            e => fail because(invalid_type(m, id, "Type [$i] '${m.types.items[i].name ?? ""}' is invalid"), e)
+            e => fail odd_width(m, TypeId { ix: m.types.items.len().to_u32() }) ?? because(invalid_type(m, id, "Type [$i] '${m.types.items[i].name ?? ""}' is invalid"), e)
         }
         c.info.type_flags.push(k.flags)
         c.types.push(k)
