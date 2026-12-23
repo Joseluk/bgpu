@@ -16,33 +16,23 @@ bgpu is a port of [wgpu](https://github.com/gfx-rs/wgpu) from Rust to
 at every step. Only the packages that call a graphics driver use `unsafe`.
 
 > [!WARNING]
-> bgpu is at an early stage. It compiles WGSL to SPIR-V and can call Vulkan, but there is
-> no graphics API on top yet.
+> bgpu is at an early stage. The shader compiler and two back ends work, but the API that programs would
+> use is not there yet.
 
 ## Status
 
-The shader compiler comes first, because its output can be compared with naga's file by file.
+Every part is compared with the original: given the same input, both have to give the same answer. CI runs
+those comparisons, except the ones that need a GPU.
 
-- **Done:** the WGSL front end and the validator. For each of the 201 shaders in naga's test suite
-  they build the same IR as naga, byte for byte, and find out the same about it. They refuse the
-  invalid shaders in naga's error tests with the same message, labels and notes.
-- **Done:** SPIR-V output. The words are the same as naga's for every one of those shaders that naga can
-  compile to it, with the options of naga's own tests and with five other sets.
-- **Done:** SPIR-V and GLSL as input too. bnaga builds the same IR or gives the same errors as naga for
-  thousands of real, random and broken shaders.
-- **Done:** wgpu's types: features, limits, texture formats and descriptors. Every table and rule gives
-  the same answers as wgpu's.
-- **Done:** bindings for all of Vulkan, whose layouts and constants match those of Rust's ash. An
-  example runs a compute shader on the GPU.
-- **Done:** output for Metal, HLSL, GLSL and WGSL. The text is the same as naga's, byte for byte, with
-  every version of each language and dozens of sets of options.
-- **Done:** the command line, which takes naga's options.
-- **Done:** the rules of wgpu's core: which barriers a command needs, what memory to clear before it is
-  read, and whether shaders fit their pipeline. They agree with wgpu's in millions of random steps.
-- **Done:** the core's devices, resources, pipelines, copies and compute passes. Given the same calls, it
-  gives the same errors as wgpu's and makes the same calls on the back end.
-- **In progress:** render passes, and Vulkan and Direct3D 12 back ends.
-- **After that:** wgpu's API on top, and windows.
+- **Shader compiler, done:** it reads WGSL, SPIR-V and GLSL, and writes SPIR-V, HLSL, Metal, GLSL and WGSL.
+  The output is the same as naga's, byte for byte, for every shader in naga's tests and thousands of
+  others, and so are the errors. So is what the command line does.
+- **Types, done:** features, limits, formats and descriptors.
+- **Core, in progress:** devices, resources, pipelines, copies and compute passes give the same errors as
+  wgpu's and make the same calls on the back end. Render passes are next.
+- **Back ends, in progress:** Vulkan and Direct3D 12 report what wgpu's do and draw the same pixels, with ray
+  tracing and mesh shaders too. OpenGL ES and Metal come later.
+- **API, in progress:** what wgpu's users know, with windows and wgpu's examples.
 
 ## Getting started
 
@@ -73,7 +63,9 @@ triangle.wgsl:3:23: error: expected `;`, found "}"
 - [`bgpu-types`](pkg/bgpu-types/) has the types that every layer shares, the counterpart of wgpu-types.
 - [`bgpu-core`](pkg/bgpu-core/) validates, tracks and keeps resources alive, the counterpart of wgpu-core.
 - [`bgpu-hal`](pkg/bgpu-hal/) is the interface to each graphics API, the counterpart of wgpu-hal.
-- [`bgpu-vk`](pkg/bgpu-vk/) has the Vulkan bindings and loader, the counterpart of ash.
+- [`bgpu-vk`](pkg/bgpu-vk/) has the Vulkan bindings and loader, the counterpart of ash, and
+  [`bgpu-d3d12`](pkg/bgpu-d3d12/) those of Direct3D 12.
+- [`bgpu-hal-examples`](pkg/bgpu-hal-examples/) draws with the back ends directly.
 - [`bnaga-parity`](pkg/bnaga-parity/), [`bgpu-types-parity`](pkg/bgpu-types-parity/) and
   [`bgpu-core-parity`](pkg/bgpu-core-parity/) write what bgpu makes of each input, to compare it with
   the original.
