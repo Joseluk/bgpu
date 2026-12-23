@@ -1,0 +1,20 @@
+# Prints the types of every function and the value of every constant in the crates that wgpu-hal calls GL through, for check.sh.
+[package]
+name = "gl-check"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+glow = "=0.18.0"
+khronos-egl = { version = "=6.0.0", features = ["dynamic", "1_5"] }
+libloading = "0.8"
+
+[target.'cfg(windows)'.dependencies]
+glutin_wgl_sys = "=0.6.1"
+windows-sys = { version = "=0.61.2", features = [
+    "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_OpenGL", "Win32_Security", "Win32_System_LibraryLoader",
+    "Win32_System_Threading", "Win32_UI_WindowsAndMessaging",
+] }
+
+[workspace]

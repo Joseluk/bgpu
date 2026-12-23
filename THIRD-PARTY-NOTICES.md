@@ -67,6 +67,45 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
+## glow, khronos-egl and the OpenGL registry
+
+`pkg/bgpu-gl/gen` is generated from [glow](https://github.com/grovesNL/glow) 0.18.0,
+[khronos-egl](https://github.com/timothee-haudebourg/khronos-egl) 6.0.0, and the XML of
+[khronos_api](https://crates.io/crates/khronos_api) 3.1.0 with the extensions that
+[glutin_wgl_sys](https://github.com/rust-windowing/glutin) 0.6.1 picks from it. glow is available under the MIT License, the
+Apache License 2.0 or the zlib License, and khronos-egl under the MIT License or the Apache License 2.0. bgpu uses both under
+the MIT License, which has the same text in the two:
+
+```text
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+glow and khronos_api have it from the [OpenGL registry](https://github.com/KhronosGroup/OpenGL-Registry), Copyright 2013-2020
+The Khronos Group Inc., under the Apache License 2.0, whose text is in
+[`pkg/bgpu-gl/gen/LICENSE-APACHE`](pkg/bgpu-gl/gen/LICENSE-APACHE). What bgpu has is that, turned into Blood.
+
 ## gpu-allocator and range-alloc
 
 The memory allocators of `pkg/bgpu-hal` follow [gpu-allocator](https://github.com/Traverse-Research/gpu-allocator)
