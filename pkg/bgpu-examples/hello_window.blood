@@ -30,7 +30,10 @@ pub fn hello_window() needs { bgpu.Gpu, bgpu_window.System, std.Log, std.sys.Env
             config.height = std.num.max(height, 1)
             surface.configure(device, config)
         }
-        let frame = try { surface.get_current_texture(device)? } catch { _ => continue }
+        let frame = try { surface.get_current_texture(device)? } catch { why => {
+            if why is .Lost | .Validation { return }
+            continue
+        } }
         let view_ = device.create_view(frame.texture())
         let encoder = device.create_command_encoder()
         let pass = encoder.begin_render_pass(color_attachments: [.Some(.{ view: view_, ops: .{ load: .Clear(.{ g: 1.0, a: 1.0 }) } })])

@@ -15,7 +15,7 @@ pub struct ShaderModuleDescriptor {
 }
 
 /// Reads and validates a shader. If it is wrong the error shows where.
-pub fn Device.create_shader_module(d: Device, desc: ShaderModuleDescriptor) -> ShaderModule needs { Gpu, std.Log } {
+pub fn Device.create_shader_module(d: Device, desc: ShaderModuleDescriptor) -> ShaderModule needs { Gpu } {
     let source: bgpu_core.ShaderSource = match desc.source {
         .Wgsl(text) => .Wgsl(text.to_owned()),
         .SpirV(words) => .SpirV(words, bnaga.spv_in.Options {}),
@@ -24,11 +24,11 @@ pub fn Device.create_shader_module(d: Device, desc: ShaderModuleDescriptor) -> S
 }
 
 /// The same from a module of `bnaga`.
-pub fn Device.create_shader_module_from_naga(d: Device, label: str, move module: bnaga.Module) -> ShaderModule needs { Gpu, std.Log } {
+pub fn Device.create_shader_module_from_naga(d: Device, label: str, move module: bnaga.Module) -> ShaderModule needs { Gpu } {
     d.add_shader(label, bgpu_types.ShaderRuntimeChecks {}, .Naga(move module))
 }
 
-priv fn Device.add_shader(d: Device, label: view str, runtime_checks: bgpu_types.ShaderRuntimeChecks, move source: bgpu_core.ShaderSource) -> ShaderModule needs { Gpu, std.Log } {
+priv fn Device.add_shader(d: Device, label: view str, runtime_checks: bgpu_types.ShaderRuntimeChecks, move source: bgpu_core.ShaderSource) -> ShaderModule needs { Gpu } {
     let id = d.core.create_shader_module(bgpu_core.ShaderModuleDescriptor { label, runtime_checks }, move source)
     d.check()
     ShaderModule { id }

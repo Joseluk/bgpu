@@ -59,7 +59,7 @@ pub linear struct Window {
     priv height: u32
     priv asked_to_close: bool = false
 }
-priv enum Kind { Win32, X11 }
+@derive(Copy) priv enum Kind { Win32, X11 }
 
 pub fn Window.open(options: WindowOptions) -> Window needs { System } fails { Error } {
     if std.os.target() is std.os.Os.Windows { return open_win32(options)? }
