@@ -169,7 +169,7 @@ priv fn map_surface_color_space(c: bgpu_types.SurfaceColorSpace) -> bgpu_d3d12.D
 
 fn Surface.configure(s: Surface, d: Device, config: bgpu_hal.SurfaceConfiguration) needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.SurfaceError } {
     try { d.wait_for_present_queue_idle()? } catch { e => fail bgpu_hal.SurfaceError.Device(e) }
-    std.sync.Mutex.with_try(s.state, |mut state: SurfaceState| { s.configure_locked(mut state, d, config)? })
+    std.sync.Mutex.with(s.state, |mut state: SurfaceState| { s.configure_locked(mut state, d, config)? })
 }
 
 priv fn Surface.configure_locked(s: Surface, mut state: SurfaceState, d: Device, config: bgpu_hal.SurfaceConfiguration) needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.SurfaceError } {
@@ -250,7 +250,7 @@ priv fn Swapchain.wait(c: Swapchain, l: Libraries, timeout: Option<std.time.Dura
 }
 
 fn Surface.acquire_texture(s: Surface, timeout: Option<std.time.Duration>) -> bgpu_hal.AcquiredSurfaceTexture needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.SurfaceError } {
-    std.sync.Mutex.with_try(s.state, |mut state: SurfaceState| -> bgpu_hal.AcquiredSurfaceTexture {
+    std.sync.Mutex.with(s.state, |mut state: SurfaceState| -> bgpu_hal.AcquiredSurfaceTexture {
         let nothing: Option<Swapchain> = .None
         let .Some(taken) = std.mem.replace(mut state.swapchain, move nothing) else {
             // The surface must be configured.
@@ -302,7 +302,7 @@ priv fn present_flags(m: bgpu_types.PresentMode) -> (u32, bgpu_d3d12.DXGI_PRESEN
 }
 
 fn Surface.present(s: Surface) needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.SurfaceError } {
-    std.sync.Mutex.with_try(s.state, |mut state: SurfaceState| {
+    std.sync.Mutex.with(s.state, |mut state: SurfaceState| {
         let nothing: Option<Swapchain> = .None
         let .Some(taken) = std.mem.replace(mut state.swapchain, move nothing) else {
             // The surface must be configured.

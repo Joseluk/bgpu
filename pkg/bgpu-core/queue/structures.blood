@@ -30,7 +30,7 @@ fn State.apply_rays(mut s: State, mut w: Work, mut undo: RayUndo) fails { Valida
                 // It may be built with others before this has run.
                 for b in s.tlases.items[tlas.to_u64()].content.blases {
                     s.blases.hold(b)
-                    w.held.slot[0].read_blases.push(b)
+                    w.held[0].read_blases.push(b)
                 }
             }
             .Trace { tlas, pipeline } => {
@@ -114,7 +114,7 @@ fn settle_rays(mut s: State, mut g: Gear, mut undo: RayUndo) needs { bgpu_hal.Gp
 /// `first_undo` on by `w`, and `first_build` is the number of its first build.
 fn State.tell_dependencies(s: State, g: Gear, w: Work, undo: RayUndo, first_undo: u64, first_build: u64) needs { bgpu_hal.Gpu, std.Log } {
     let all: Vec<bgpu_hal.AccelerationStructure> = []
-    for b in w.held.slot[0].read_blases { all.push(s.blases.items[b.to_u64()].raw) }
+    for b in w.held[0].read_blases { all.push(s.blases.items[b.to_u64()].raw) }
     for k in first_undo..undo.tlases.len() {
         // What was built here and then built again was read too.
         if undo.tlases[k].content.built >= first_build { for b in undo.tlases[k].content.blases { all.push(s.blases.items[b.to_u64()].raw) } }

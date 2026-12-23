@@ -17,7 +17,7 @@ struct Run {
     encoder: u32
     list: Vec<bgpu_hal.CommandBuffer>
     temps: Vec<Temp> = []
-    held: Box<Held>
+    held: Vec<Held>
 }
 
 struct Submission {

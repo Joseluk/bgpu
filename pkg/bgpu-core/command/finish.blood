@@ -12,15 +12,15 @@ fn finish_encoder(mut s: State, mut g: Gear, move r: FinishRequest, mut tape: En
     if error is .None && raw is .Some(encoder) {
         idle = .None
         let w = s.new_work(encoder, encoder_label.clone())
-        w.slot[0].is_open = is_native
-        match move try { encode(mut s, mut g, mut w.slot[0], tape)? } {
+        w[0].is_open = is_native
+        match move try { encode(mut s, mut g, mut w[0], tape)? } {
             .Ok(_) => {
-                s.hold_all(mut w.slot[0])
+                s.hold_all(mut w[0])
                 out.work = .Some(move w)
             }
             .Err(e) => {
                 error = .Some(move e)
-                w.slot[0].held.slot[0].clear()
+                w[0].held[0].clear()
                 discard_work(mut s, mut g, move w)
             }
         }
@@ -46,9 +46,9 @@ priv fn CommandEncoderError.is_destroyed_error(e: CommandEncoderError) -> bool {
 
 /// Takes a hold on everything that the trackers have, and on what was put in `held`.
 priv fn State.hold_all(mut s: State, mut w: Work) {
-    w.buffers.add_indices(mut w.held.slot[0].buffers)
-    w.textures.add_indices(mut w.held.slot[0].textures)
-    s.hold_held(w.held.slot[0])
+    w.buffers.add_indices(mut w.held[0].buffers)
+    w.textures.add_indices(mut w.held[0].textures)
+    s.hold_held(w.held[0])
 }
 
 fn State.hold_held(mut s: State, h: Held) {

@@ -63,7 +63,7 @@ fn note_native_build(mut s: State, g: Gear, mut w: Work, m: Tape, t: BuildTape, 
     }
     for i in b.tlases.first..b.tlases.end() {
         let tlas = s.build_here(g, m, .Tlas, t.tlases[i.to_u64()].tlas)?
-        if s.tlases.mark(tlas, s.mark) { w.held.slot[0].tlases.push(tlas) }
+        if s.tlases.mark(tlas, s.mark) { w.held[0].tlases.push(tlas) }
         made.tlases.push(BuiltTlas { tlas, content: TlasContent {} })
     }
     w.rays.push(.Build(w.built.len().to_u32()))
@@ -91,7 +91,7 @@ priv fn plan_and_build(mut s: State, mut g: Gear, mut w: Work, mut to: BuildScra
     for i in b.tlases.first..b.tlases.end() {
         let r = t.tlases[i.to_u64()]
         let tlas = s.build_here(g, m, .Tlas, r.tlas)?
-        if s.tlases.mark(tlas, s.mark) { w.held.slot[0].tlases.push(tlas) }
+        if s.tlases.mark(tlas, s.mark) { w.held[0].tlases.push(tlas) }
         let start = to.instances.len()
         let content = plan_instances(mut s, g, mut w, mut to, m, t, tlas, r.instances)?
         made.tlases.push(BuiltTlas { tlas, content: move content })
@@ -118,7 +118,7 @@ priv fn State.build_here(s: State, g: Gear, m: Tape, kind: ResourceKind, n: Name
     try { s.here(g, m, kind, n)? } catch { e => fail BuildAccelerationStructureError.Device(move e) }
 }
 
-fn State.keep_blas(mut s: State, mut w: Work, i: u32) { if s.blases.mark(i, s.mark) { w.held.slot[0].blases.push(i) } }
+fn State.keep_blas(mut s: State, mut w: Work, i: u32) { if s.blases.mark(i, s.mark) { w.held[0].blases.push(i) } }
 
 /// Has a build read part of a buffer, which must have it.
 priv fn read_for_build(s: State, g: Gear, mut w: Work, mut to: BuildScratch, m: Tape, n: Name) -> u32 fails { BuildAccelerationStructureError } {

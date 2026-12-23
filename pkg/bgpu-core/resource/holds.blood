@@ -131,11 +131,11 @@ fn unpark(mut s: State, mut g: Gear) needs { bgpu_hal.Gpu } {
     }
 }
 
-fn no_held() -> Box<Held> { Box { slot: std.buf.new<Held>() } }
-fn State.new_held(mut s: State) -> Box<Held> { s.spare_helds.try_pop() ?? Box.new(Held {}) }
+fn no_held() -> Vec<Held> { [] }
+fn State.new_held(mut s: State) -> Vec<Held> { s.spare_helds.try_pop() ?? [Held {}] }
 
-fn release_held(mut s: State, mut g: Gear, move h: Box<Held>) needs { bgpu_hal.Gpu } {
-    h.slot[0].let_go(mut s, mut g)
+fn release_held(mut s: State, mut g: Gear, move h: Vec<Held>) needs { bgpu_hal.Gpu } {
+    h[0].let_go(mut s, mut g)
     s.spare_helds.push(move h)
 }
 
@@ -225,7 +225,7 @@ priv fn State.let_user_go(mut s: State, kind: ResourceKind, i: u32, now: u64) ->
 /// choices between them.
 @inline(always)
 fn Device.drop_resource(d: Device, kind: ResourceKind, at: Ref) needs { bgpu_hal.Gpu } {
-    std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| { drop_user(mut l.state.slot[0], mut l.gear[0], kind, at) })
+    std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| { drop_user(mut l.state[0], mut l.gear[0], kind, at) })
 }
 
 @inline(always)
@@ -281,7 +281,7 @@ priv fn foreign(g: Gear, kind: ResourceKind, at: Ref) -> Option<Foreign> {
         let answer = std.sync.Shared.with_mutex(g.instance, |mut i: InstanceState| -> Option<Option<Foreign>> {
             for n in 0..i.devices.len_linear() {
                 if i.devices[n].tag != at.device { continue }
-                return std.sync.Shared.try_with_mutex(i.devices[n].locked, |mut l: Locked| -> Option<Foreign> { l.state.slot[0].describe(kind, at) })
+                return std.sync.Shared.try_with_mutex(i.devices[n].locked, |mut l: Locked| -> Option<Foreign> { l.state[0].describe(kind, at) })
             }
             .Some(.None)
         })

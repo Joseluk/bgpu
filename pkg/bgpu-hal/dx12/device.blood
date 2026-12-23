@@ -240,11 +240,11 @@ priv fn Device.make_descriptors(d: Device, mut x: ViewRecord, v: ViewDescriptor,
     let l = d.c.libraries
     let target = resource(x.texture)
     if desc.usage & bgpu_types.TextureUses.RESOURCE != 0 && v.srv_uav_format is .Some {
-        x.srv = std.sync.Mutex.with_try(d.srv_uavs, |mut p: CpuPool| -> Handle { p.take(l)? })
+        x.srv = std.sync.Mutex.with(d.srv_uavs, |mut p: CpuPool| -> Handle { p.take(l)? })
         if v.to_srv() is .Some(raw) { d.c.raw.create_shader_resource_view(target, bgpu_d3d12.At.d3d12_shader_resource_view_desc(raw), x.srv.raw()) }
     }
     if desc.usage & STORAGE_USES != 0 && v.srv_uav_format is .Some {
-        x.uav = std.sync.Mutex.with_try(d.srv_uavs, |mut p: CpuPool| -> Handle { p.take(l)? })
+        x.uav = std.sync.Mutex.with(d.srv_uavs, |mut p: CpuPool| -> Handle { p.take(l)? })
         if v.to_uav() is .Some(raw) { d.c.raw.create_unordered_access_view(target, resource(0), bgpu_d3d12.At.d3d12_unordered_access_view_desc(raw), x.uav.raw()) }
     }
     // Views of slices of a volume are made when a pass draws on them.
@@ -266,7 +266,7 @@ priv fn Device.make_descriptors(d: Device, mut x: ViewRecord, v: ViewDescriptor,
 
 priv fn Device.make_dsv(d: Device, target: bgpu_d3d12.ID3D12Resource, v: ViewDescriptor, depth_read_only: bool, stencil_read_only: bool) -> Handle needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
     let l = d.c.libraries
-    let h = std.sync.Mutex.with_try(d.dsvs, |mut p: CpuPool| -> Handle { p.take(l)? })
+    let h = std.sync.Mutex.with(d.dsvs, |mut p: CpuPool| -> Handle { p.take(l)? })
     let raw = v.to_dsv(depth_read_only, stencil_read_only)
     d.c.raw.create_depth_stencil_view(target, bgpu_d3d12.At.d3d12_depth_stencil_view_desc(raw), h.raw())
     h
@@ -311,7 +311,7 @@ fn Device.create_sampler(d: Device, desc: bgpu_hal.SamplerDescriptor) -> bgpu_ha
         max_anisotropy: desc.anisotropy_clamp.to_u32(), comparison_func: comparison, border_color: map_border_color(desc.border_color),
         min_lod: desc.lod_min_clamp, max_lod: desc.lod_max_clamp,
     }
-    let entry = std.sync.Mutex.with_try(d.samplers, |mut s: SamplerHeap| -> u32 { s.take(d.c.samplers, d.c.raw, raw)? })
+    let entry = std.sync.Mutex.with(d.samplers, |mut s: SamplerHeap| -> u32 { s.take(d.c.samplers, d.c.raw, raw)? })
     bgpu_hal.Sampler { entry }
 }
 

@@ -68,12 +68,12 @@ fn clear_pending_buffer(mut s: State, mut g: Gear, i: u32, range: bgpu_hal.Memor
 fn take_pending(mut s: State, mut g: Gear) -> Option<Run> needs { bgpu_hal.Gpu, std.Log } fails { DeviceError } {
     // The lists change places with empty ones, so that both keep their memory.
     let held = s.new_held()
-    held.slot[0].buffers = std.mem.replace(mut s.pending.buffers, std.mem.take(mut held.slot[0].buffers))
-    held.slot[0].textures = std.mem.replace(mut s.pending.textures, std.mem.take(mut held.slot[0].textures))
-    held.slot[0].blases = std.mem.replace(mut s.pending.blases, std.mem.take(mut held.slot[0].blases))
-    held.slot[0].ray_pipelines = std.mem.replace(mut s.pending.ray_pipelines, std.mem.take(mut held.slot[0].ray_pipelines))
-    for i in held.slot[0].buffers { s.buffers.items[i.to_u64()].is_pending = false }
-    for i in held.slot[0].textures { s.textures.items[i.to_u64()].is_pending = false }
+    held[0].buffers = std.mem.replace(mut s.pending.buffers, std.mem.take(mut held[0].buffers))
+    held[0].textures = std.mem.replace(mut s.pending.textures, std.mem.take(mut held[0].textures))
+    held[0].blases = std.mem.replace(mut s.pending.blases, std.mem.take(mut held[0].blases))
+    held[0].ray_pipelines = std.mem.replace(mut s.pending.ray_pipelines, std.mem.take(mut held[0].ray_pipelines))
+    for i in held[0].buffers { s.buffers.items[i.to_u64()].is_pending = false }
+    for i in held[0].textures { s.textures.items[i.to_u64()].is_pending = false }
     if !s.pending.is_recording {
         release_held(mut s, mut g, move held)
         return .None

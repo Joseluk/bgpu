@@ -49,7 +49,7 @@ it all.
 
 ## Getting started
 
-You need [Blood 0.0.20](https://github.com/anomalyco/blood#get-started). 0.0.19 works too.
+You need [Blood 0.0.21](https://github.com/anomalyco/blood#get-started) or later.
 
 ```sh
 git clone https://github.com/Joseluk/bgpu && cd bgpu

@@ -4,7 +4,7 @@ Issues and pull requests are welcome. For a large change, please open an issue f
 
 ## Build and test
 
-You need [Blood 0.0.20](https://github.com/anomalyco/blood#get-started).
+You need [Blood 0.0.21](https://github.com/anomalyco/blood#get-started).
 
 ```sh
 blood test --release      # while you work

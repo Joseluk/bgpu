@@ -275,7 +275,7 @@ test "several threads can use a device at once" {
         let failed = std.tasks.par_map(rounds, { (n: u64) -> u64 => work_alone(d, n) })
         let errors = d.take_uncaptured_errors().len()
         let status = d.poll(bgpu_types.PollType.wait_indefinitely()) ?? bgpu_types.PollStatus.Poll
-        let left = std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> u32 { l.state.slot[0].buffers.size() - l.state.slot[0].buffers.free.len().to_u32() })
+        let left = std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> u32 { l.state[0].buffers.size() - l.state[0].buffers.free.len().to_u32() })
         Device.close(move d)
         Instance.close(move i)
         assert failed == [0u64, 0, 0, 0] && errors == 0 && status == bgpu_types.PollStatus.QueueEmpty && left == 0
@@ -285,9 +285,9 @@ test "several threads can use a device at once" {
 /// Whether part of a texture of two levels and two layers was never written, from this level and layer on.
 priv fn is_unwritten(d: Device, t: TextureId, from: u32) -> bool {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> bool {
-        let i = l.state.slot[0].texture_at(t) ?? 0
+        let i = l.state[0].texture_at(t) ?? 0
         let rest = bgpu_hal.IndexRange { start: from, end: 2 }
-        l.state.slot[0].textures.items[i.to_u64()].init.check(TextureInitRange { mips: rest, layers: rest }).is_some()
+        l.state[0].textures.items[i.to_u64()].init.check(TextureInitRange { mips: rest, layers: rest }).is_some()
     })
 }
 

@@ -19,7 +19,7 @@ struct Work {
     query_writes: Vec<QueryWrites> = []
     resolves: Vec<DeferredResolve> = []
     /// What it needs, each once.
-    held: Box<Held>
+    held: Vec<Held>
     /// What it needs until it has run.
     temps: Vec<Temp> = []
     /// The buffers that the indirect draws of its passes take their arguments from, and those of what to check.
@@ -52,28 +52,28 @@ struct DeferredResolve {
 
 struct CommandBuffer {
     label: str = ""
-    work: Option<Box<Work>> = .None
+    work: Option<Vec<Work>> = .None
     /// Why there is nothing to submit.
     error: Option<CommandEncoderError> = .None
     /// What to map once it is submitted.
     maps: Vec<DeferredMap> = []
 }
 
-fn State.new_work(mut s: State, encoder: u32, move label: str) -> Box<Work> {
-    let w = s.spare_works.try_pop() ?? Box.new(Work { buffers: BufferTracker.new(s.facts.ordered_buffer_uses), textures: TextureTracker.new(s.facts.ordered_texture_uses), held: no_held() })
-    w.slot[0].encoder = encoder
-    w.slot[0].label = move label
-    w.slot[0].held = s.new_held()
-    w.slot[0].buffers.reserve(s.buffers.size())
-    w.slot[0].textures.reserve(s.textures.size())
+fn State.new_work(mut s: State, encoder: u32, move label: str) -> Vec<Work> {
+    let w = s.spare_works.try_pop() ?? [Work { buffers: BufferTracker.new(s.facts.ordered_buffer_uses), textures: TextureTracker.new(s.facts.ordered_texture_uses), held: no_held() }]
+    w[0].encoder = encoder
+    w[0].label = move label
+    w[0].held = s.new_held()
+    w[0].buffers.reserve(s.buffers.size())
+    w[0].textures.reserve(s.textures.size())
     // Whatever is held by this one is marked with this number.
     s.mark += 1
     w
 }
 
 /// Puts back what is left once the list and what is held have gone elsewhere.
-fn State.recycle_work(mut s: State, move w: Box<Work>) {
-    w.slot[0].clear()
+fn State.recycle_work(mut s: State, move w: Vec<Work>) {
+    w[0].clear()
     s.spare_works.push(move w)
 }
 
@@ -94,14 +94,14 @@ priv fn Work.clear(mut w: Work) {
 }
 
 /// Gets rid of a command buffer that will not run.
-fn discard_work(mut s: State, mut g: Gear, move w: Box<Work>) needs { bgpu_hal.Gpu } {
-    let e = w.slot[0].encoder.to_u64()
-    if w.slot[0].is_open { g.encoders[e].discard_encoding() }
-    w.slot[0].is_open = false
-    g.encoders[e].reset_all(w.slot[0].list)
-    s.idle_encoders.push(w.slot[0].encoder)
-    let temps = w.slot[0].take_temps()
-    let held = std.mem.replace(mut w.slot[0].held, no_held())
+fn discard_work(mut s: State, mut g: Gear, move w: Vec<Work>) needs { bgpu_hal.Gpu } {
+    let e = w[0].encoder.to_u64()
+    if w[0].is_open { g.encoders[e].discard_encoding() }
+    w[0].is_open = false
+    g.encoders[e].reset_all(w[0].list)
+    s.idle_encoders.push(w[0].encoder)
+    let temps = w[0].take_temps()
+    let held = std.mem.replace(mut w[0].held, no_held())
     s.recycle_work(move w)
     for t in move temps { t.destroy(mut s, mut g) }
     release_held(mut s, mut g, move held)

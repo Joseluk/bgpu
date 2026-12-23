@@ -30,7 +30,7 @@ fn Queue.close(move q: Queue) needs { bgpu_hal.Gpu } {
 }
 
 fn Queue.submit(q: Queue, command_buffers: [bgpu_hal.CommandBuffer], fence: bgpu_hal.Fence, value: u64) needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
-    std.sync.Mutex.with_try(q.order, |mut o: QueueOrder| {
+    std.sync.Mutex.with(q.order, |mut o: QueueOrder| {
         o.lists.clear()
         for i in 0..command_buffers.len() { o.lists.push(bgpu_d3d12.ID3D12CommandList { raw: command_buffers[i].raw }) }
         while o.waits.try_pop() is .Some(x) {
@@ -47,7 +47,7 @@ fn Queue.submit(q: Queue, command_buffers: [bgpu_hal.CommandBuffer], fence: bgpu
 }
 
 fn Queue.wait_for_idle(q: Queue) needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
-    std.sync.Mutex.with_try(q.order, |mut o: QueueOrder| {
+    std.sync.Mutex.with(q.order, |mut o: QueueOrder| {
         o.idle_value += 1
         try { q.raw.signal(q.idle_fence, o.idle_value)? } catch { e => fail q.libraries.failed("Signal idle fence", e) }
         try { q.idle_fence.set_event_on_completion(o.idle_value, q.idle_event)? } catch { e => fail q.libraries.failed("SetEventOnCompletion", e) }

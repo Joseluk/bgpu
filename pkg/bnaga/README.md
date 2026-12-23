@@ -14,7 +14,7 @@ use it alone. It is a part of [bgpu](https://github.com/Joseluk/bgpu), as naga i
 blood pkg add github:Joseluk/bgpu@bnaga-v0.1.0 --name=bnaga --path=pkg/bnaga
 ```
 
-It works with Blood 0.0.19 and 0.0.20.
+It works with Blood 0.0.19 to 0.0.21.
 
 ## Use
 
