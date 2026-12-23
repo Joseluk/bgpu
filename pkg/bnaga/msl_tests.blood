@@ -43,9 +43,14 @@ test "what a version of Metal does not have" {
     assert Version { major: 2, minor: 4 }.before(3, 0)
 }
 
-test "buffers of a binding array that do not end in an array are found without a size" {
-    let src = "enable wgpu_binding_array;\nstruct One { x: u32 }\n@group(0) @binding(0) var<storage> all: binding_array<One>;\n@group(0) @binding(1) var<storage, read_write> out: array<u32>;\n@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) id: vec3u) { out[id.x] = all[id.y].x; }"
-    let o = Options { lang_version: Version { major: 3, minor: 0 }, bounds_checks: bnaga.back.BoundsChecks { buffer: .Restrict } }
-    let text = written(src, o, PipelineOptions {})?.text
-    assert text.contains("all[id.y].inner->x")
+priv fn one_of_many(count: str, array: bnaga.back.BoundsCheck) -> str fails { Error } {
+    let src = "enable wgpu_binding_array;\nstruct One { x: u32 }\n@group(0) @binding(0) var<storage> all: binding_array<One$count>;\n@group(0) @binding(1) var<storage, read_write> out: array<u32>;\n@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) id: vec3u) { out[id.x] = all[id.y].x; }"
+    let o = Options { lang_version: Version { major: 3, minor: 0 }, bounds_checks: bnaga.back.BoundsChecks { buffer: .Restrict, binding_array: array } }
+    written(src, o, PipelineOptions {})?.text
+}
+
+test "which buffer of an array it is goes unchecked only if arrays are trusted and nothing tells how many there are" {
+    assert one_of_many("", .Unchecked)?.contains("all[id.y].inner->x")
+    assert one_of_many(", 4", .Unchecked)?.contains("all[metal::min(unsigned(id.y), 3u)].inner->x")
+    assert try { one_of_many("", .Restrict)? } is .Err(_)
 }

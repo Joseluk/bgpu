@@ -1,7 +1,8 @@
 //! Metal Shading Language. `naga-oracle msl-options SHADERS DIR` writes, to DIR/NAME.json, sets of
 //! options to try on each shader; `bnaga-parity msl` writes what bnaga makes of each to
 //! DIR/NAME.out; and `naga-oracle msl SHADERS DIR` requires it to be what naga does: the same text,
-//! the same names of entry points, and the same errors. Where naga panics, bnaga must fail too.
+//! the same names of entry points, and the same errors. Where naga panics, bnaga must fail too. The one difference that is
+//! meant, `is_ours`, is counted apart.
 //!
 //! `naga-oracle msl-variants SHADERS DIR` does the same with the altered modules, DIR/NAME.K.ir, that
 //! `bnaga-parity msl-variants` made of each shader.
@@ -394,6 +395,14 @@ fn run(module: &Module, info: &ModuleInfo, s: &Set) -> Option<Value> {
     })
 }
 
+/// Whether bnaga may write what naga does not: an array of buffers whose length nothing tells, if arrays are trusted.
+fn is_ours(s: &Set, theirs: Option<&Value>, ours: Option<&Value>) -> bool {
+    let text = |v: Option<&Value>| v.and_then(|v| v["error"].as_str()).map(str::to_owned);
+    s.options.bounds_check_policies.binding_array == Policy::Unchecked
+        && text(theirs).is_some_and(|e| e.contains("Expected array type, got "))
+        && text(ours).is_some_and(|e| e.is_empty())
+}
+
 fn problem(theirs: Option<Value>, ours: &Value) -> Option<String> {
     let Some(theirs) = theirs else {
         let failed = ours["error"].as_str().is_some_and(|e| e.starts_with("internal error: "));
@@ -426,10 +435,16 @@ struct Tally {
     /// Modules compared, and modules that naga does not take.
     modules: usize,
     refused: usize,
+    /// Written on purpose where naga refuses.
+    ours: usize,
 }
 
 impl Tally {
-    fn count(&mut self, label: &str, theirs: Option<Value>, ours: Option<&Value>) {
+    fn count(&mut self, label: &str, s: &Set, theirs: Option<Value>, ours: Option<&Value>) {
+        if is_ours(s, theirs.as_ref(), ours) {
+            self.ours += 1;
+            return;
+        }
         let (is_panic, is_error) = (theirs.is_none(), theirs.as_ref().is_some_and(|t| t["error"] != ""));
         match ours.map_or(Some("bnaga wrote nothing".into()), |o| problem(theirs, o)) {
             None => {
@@ -451,6 +466,7 @@ impl Tally {
         self.panicked += other.panicked;
         self.modules += other.modules;
         self.refused += other.refused;
+        self.ours += other.ours;
     }
 }
 
@@ -475,9 +491,9 @@ fn over(shaders: &Path, what: &str, compare: impl Fn(&str) -> Tally + Sync) -> E
             .collect();
         parts.into_iter().for_each(|p| all.add(p.join().expect("a comparison that ends")));
     });
-    let Tally { same, bad, failed, panicked, modules, refused } = all;
+    let Tally { same, bad, failed, panicked, modules, refused, ours } = all;
     println!(
-        "{same} identical ({failed} of them the same error, {panicked} where naga panics), {bad} different, from {modules} {what}; naga refuses {refused}"
+        "{same} identical ({failed} of them the same error, {panicked} where naga panics), {bad} different, {ours} that only bnaga writes, from {modules} {what}; naga refuses {refused}"
     );
     ExitCode::from(u8::from(bad > 0 || same == 0))
 }
@@ -492,7 +508,7 @@ pub fn compare(shaders: &Path, dir: &Path) -> ExitCode {
         let mut tally = Tally { modules: 1, ..Default::default() };
         let ours = read_out(&dir.join(format!("{name}.out")));
         for (i, s) in sets(&module, name, &parameters).iter().enumerate() {
-            tally.count(&format!("{name}, {}", s.label), run(&module, &info, s), ours.get(i));
+            tally.count(&format!("{name}, {}", s.label), s, run(&module, &info, s), ours.get(i));
         }
         tally
     })
@@ -519,7 +535,7 @@ pub fn compare_variants(shaders: &Path, dir: &Path) -> ExitCode {
             tally.modules += 1;
             let ours = read_out(&dir.join(format!("{name}.{k}.out")));
             for (i, s) in sets.iter().skip(k % VARIANT_STEP).step_by(VARIANT_STEP).enumerate() {
-                tally.count(&format!("{name}, variant {k}, {}", s.label), run(&changed, &info, s), ours.get(i));
+                tally.count(&format!("{name}, variant {k}, {}", s.label), s, run(&changed, &info, s), ours.get(i));
             }
         }
         tally

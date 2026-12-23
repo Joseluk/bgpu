@@ -69,6 +69,8 @@ modules: the same modules, the same output and the same errors.
   writes it.
 - **SPIR-V:** the words are the same, except that the variables of a function come in the order of the source, where
   naga follows a hash map.
+- **Metal:** if `buffer` is `Restrict` and `binding_array` is `Unchecked`, naga refuses a `binding_array` without a size
+  whose buffers do not end in an array. bnaga writes it, without a check of which buffer it is.
 - **Loops:** `while` and `for` stay in the syntax tree. naga turns them into `loop` while parsing.
 
 ## License
