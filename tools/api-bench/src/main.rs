@@ -110,7 +110,7 @@ fn dispatches(device: &wgpu::Device, queue: &wgpu::Queue) {
         queue.submit([commands]);
         parts.see([start, recorded, finished, Instant::now()]);
     }
-    parts.tell("a pass of 100,000 dispatches with a bind group each");
+    parts.tell("through the API, a pass of 100,000 dispatches with a bind group each");
 }
 
 const DRAWN: &str = "@group(0) @binding(0) var<uniform> u: vec4f; @vertex fn vs(@location(0) p: vec2f) -> @builtin(position) vec4f { return p.xyxy + u; } @fragment fn fs() -> @location(0) vec4f { return u; }";
@@ -222,5 +222,5 @@ fn draws(device: &wgpu::Device, queue: &wgpu::Queue) {
         queue.submit([commands]);
         parts.see([start, recorded, finished, Instant::now()]);
     }
-    parts.tell("a pass of 100,000 draws that change everything");
+    parts.tell("through the API, a pass of 100,000 draws that change everything");
 }

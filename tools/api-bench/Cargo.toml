@@ -1,5 +1,5 @@
-# Times recording through wgpu, at the same work as bgpu-bench. Not part of the Blood workspace. Build with
-# RUSTFLAGS="-C target-cpu=x86-64-v3" cargo build --release, and bgpu-bench with --opt 3 --lto full.
+# Times recording through wgpu, at the same work as bgpu-bench. Not part of the Blood workspace. `tools/bench.sh`
+# builds and runs both.
 [package]
 name = "api-bench"
 version = "0.0.0"
@@ -18,6 +18,7 @@ pollster = "0.4"
 [workspace]
 
 # As fast as Cargo can make it.
-[profile.release]
+[profile.fastest]
+inherits = "release"
 lto = "fat"
 codegen-units = 1

@@ -69,7 +69,7 @@ priv fn time_dispatches(d: bgpu.Device) needs { bgpu.Gpu, std.Log, std.sys.Stdio
         let _ = d.submit([commands])
         parts.see(start, recorded, finished, std.perf.now_ns())
     }
-    parts.tell("a pass of 100,000 dispatches with a bind group each")
+    parts.tell("through the API, a pass of 100,000 dispatches with a bind group each")
 }
 
 priv const DRAWN: str = "@group(0) @binding(0) var<uniform> u: vec4f; @vertex fn vs(@location(0) p: vec2f) -> @builtin(position) vec4f { return p.xyxy + u; } @fragment fn fs() -> @location(0) vec4f { return u; }"
@@ -112,5 +112,5 @@ priv fn time_draws(d: bgpu.Device) needs { bgpu.Gpu, std.Log, std.sys.Stdio } {
         let _ = d.submit([commands])
         parts.see(start, recorded, finished, std.perf.now_ns())
     }
-    parts.tell("a pass of 100,000 draws that change everything")
+    parts.tell("through the API, a pass of 100,000 draws that change everything")
 }

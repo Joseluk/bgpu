@@ -39,8 +39,10 @@ build() {
 build core-oracle naga wgpu-core wgpu-hal wgpu-types
 build naga-oracle naga naga-test
 build hal-oracle
+build api-bench naga wgpu-core wgpu-hal wgpu-types wgpu
 "$blood" build bgpu_core_parity.main --opt 3 --lto full -o "$out/core.exe"
 "$blood" build bnaga_bench.main --opt 3 --lto full -o "$out/shaders.exe"
+"$blood" build bgpu_bench.main --opt 3 --lto full -o "$out/api.exe"
 
 "$blood" build bgpu_hal_examples.main --opt 3 --lto full -o "$out/driver.exe"
 
@@ -53,12 +55,14 @@ theirs() {
     "$theirs/naga-oracle" bench 10 "$shaders"/*.wgsl
     "$theirs/naga-oracle" spv-in-bench 10 "$out/spv/tests.cases"
     "$theirs/core-oracle" bench
+    "$theirs/api-bench"
     "$theirs/hal-oracle" record
 }
 ours() {
     { "$out/shaders.exe" 10 "$shaders"/*.wgsl
       "$out/shaders.exe" spv-in 10 "$out/spv/tests.cases"
       "$out/core.exe" bench-calls
+      "$out/api.exe"
       "$out/driver.exe" record; } 2>&1 | grep -v ": left out: "
 }
 n=0
