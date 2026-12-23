@@ -90,8 +90,9 @@ priv fn keyword_statement(mut p: Parser, t: Token, level: u32) -> StmtId fails {
         }
         k if k == KW_WHILE => {
             p.pos += 1
+            let start = last_end(p)
             let condition = expression(mut p)?
-            .While { condition, body: block(mut p, level)? }
+            .While { condition, head: span_from(p, start), body: block(mut p, level)? }
         }
         k if k == KW_FOR => {
             p.pos += 1
@@ -243,10 +244,12 @@ priv fn for_statement(mut p: Parser, level: u32) -> StmtKind fails { Error } {
         let _ = expect(mut p, ';')?
     }
     let condition: Option<ExprId> = .None
+    let start = last_end(p)
     if !accept(mut p, ';') {
         condition = .Some(expression(mut p)?)
         let _ = expect(mut p, ';')?
     }
+    let head = span_from(p, start)
     let update: Option<StmtId> = .None
     if !accept(mut p, ')') {
         update = .Some(update_statement(mut p, FOR_UPDATE)?)
@@ -254,7 +257,7 @@ priv fn for_statement(mut p: Parser, level: u32) -> StmtKind fails { Error } {
     }
     let body = block(mut p, level)?
     close_scope(mut p)
-    .For { init, condition, update, body }
+    .For { init, condition, head, update, body }
 }
 
 /// A local declaration, a call or an update, without the `;` after it.

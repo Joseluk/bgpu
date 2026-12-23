@@ -1,0 +1,174 @@
+/// SPIR-V, with the options of naga's own tests and with others.
+namespace bnaga_parity
+
+@derive(std.Json, Copy)
+priv enum Check { Restrict, ReadZeroSkipWrite, Unchecked }
+
+@derive(std.Json, Copy)
+priv struct Checks { index: Check = .Unchecked, buffer: Check = .Unchecked, image_load: Check = .Unchecked, binding_array: Check = .Unchecked }
+
+@derive(std.Json, Copy)
+priv struct Binding { group: u32, binding: u32 }
+
+@derive(std.Json, Copy)
+priv struct SpvTarget { descriptor_set: u32, binding: u32, binding_array_size: Option<u32> = .None, external_texture: bool = false }
+
+@derive(std.Json, Copy)
+priv struct SpvBinding { resource_binding: Binding, bind_target: SpvTarget }
+
+@derive(std.Json)
+priv struct SpvOptions {
+    version: Vec<u8> = [1, 1]
+    capabilities: Vec<str> = []
+    debug: bool = false
+    adjust_coordinate_space: bool = false
+    force_point_size: bool = false
+    clamp_frag_depth: bool = false
+    copy_matrix_parameters: bool = false
+    separate_entry_points: bool = false
+    binding_map: Vec<SpvBinding> = []
+    use_storage_input_output_16: bool = true
+    emit_int_div_checks: bool = true
+}
+
+/// What the back ends share of the options of a test.
+@derive(std.Json)
+priv struct TestOptions {
+    bounds_check_policies: Checks = Checks {}
+    /// Written as text, since JSON has no NaN.
+    pipeline_constants: Map<str, str> = Map.new()
+    spv: SpvOptions = SpvOptions {}
+}
+
+priv fn check_of(c: Check) -> bnaga.back.BoundsCheck {
+    match c { .Restrict => .Restrict, .ReadZeroSkipWrite => .ReadZeroSkipWrite, .Unchecked => .Unchecked }
+}
+
+priv fn checks_of(c: Checks) -> bnaga.back.BoundsChecks {
+    bnaga.back.BoundsChecks { index: check_of(c.index), buffer: check_of(c.buffer), image_load: check_of(c.image_load), binding_array: check_of(c.binding_array) }
+}
+
+/// naga's tests use these unless they say otherwise.
+priv const TASK_LIMITS: bnaga.back.TaskDispatchLimits = bnaga.back.TaskDispatchLimits { max_mesh_workgroups_per_dim: 256, max_mesh_workgroups_total: 1024 }
+
+priv struct Shader { name: str, src: str }
+
+priv fn bindings_of(s: SpvOptions) -> Vec<bnaga.spv.Remapping> {
+    let out: Vec<bnaga.spv.Remapping> = []
+    for b in s.binding_map {
+        out.push(bnaga.spv.Remapping {
+            from: bnaga.ResourceBinding { group: b.resource_binding.group, binding: b.resource_binding.binding },
+            to: bnaga.spv.BindingTarget {
+                descriptor_set: b.bind_target.descriptor_set, binding: b.bind_target.binding, array_size: b.bind_target.binding_array_size,
+                external_texture: b.bind_target.external_texture,
+            },
+        })
+    }
+    out
+}
+
+priv fn own_options(t: TestOptions, x: Shader) -> bnaga.spv.Options {
+    let s = t.spv
+    let flags = bnaga.spv.LABEL_VARYINGS
+    if s.debug { flags |= bnaga.spv.DEBUG }
+    if s.adjust_coordinate_space { flags |= bnaga.spv.ADJUST_COORDINATE_SPACE }
+    if s.force_point_size { flags |= bnaga.spv.FORCE_POINT_SIZE }
+    if s.clamp_frag_depth { flags |= bnaga.spv.CLAMP_FRAG_DEPTH }
+    if s.copy_matrix_parameters { flags |= bnaga.spv.COPY_MATRIX_PARAMETERS }
+    let capabilities: Vec<u32> = []
+    for wanted in s.capabilities {
+        for c in bnaga.spv.CAPABILITIES { if bnaga.spv.capability_name(c) == wanted { capabilities.push(c) } }
+    }
+    bnaga.spv.Options {
+        minor: s.version[1], flags, bindings: bindings_of(s), capabilities: if s.capabilities.is_empty() { .None } else { .Some(capabilities) },
+        bounds: checks_of(t.bounds_check_policies), storage_input_output_16: s.use_storage_input_output_16, task_dispatch_limits: .Some(TASK_LIMITS),
+        int_div_checks: s.emit_int_div_checks,
+        source: .Some(bnaga.spv.Source { file_name: x.name.clone(), text: x.src.clone(), language: 0 }),
+    }
+}
+
+priv fn all_checks(c: bnaga.back.BoundsCheck) -> bnaga.back.BoundsChecks { bnaga.back.BoundsChecks { index: c, buffer: c, image_load: c, binding_array: c } }
+
+priv const VARIANTS: [str; 5] = ["restrict", "zero", "plain", "debug", "shader-only"]
+
+/// The options of variant `i`, which `tools/naga-oracle/src/spv.rs` repeats.
+priv fn variant(i: u64, t: TestOptions, x: Shader) -> bnaga.spv.Options {
+    let bindings = bindings_of(t.spv)
+    match i {
+        0 => bnaga.spv.Options { minor: 4, bindings, bounds: all_checks(.Restrict) }
+        1 => bnaga.spv.Options { minor: 5, bindings, bounds: all_checks(.ReadZeroSkipWrite), task_dispatch_limits: .Some(TASK_LIMITS) }
+        2 => bnaga.spv.Options {
+            minor: 6, bindings, flags: 0, zero_initialize: .Native, force_loop_bounding: false, ray_query_initialization_tracking: false,
+            trace_ray_argument_validation: false, storage_input_output_16: false, int_div_checks: false,
+        }
+        3 => bnaga.spv.Options {
+            minor: 4, bindings, zero_initialize: .None, source: .Some(bnaga.spv.Source { file_name: x.name.clone(), text: x.src.clone() }),
+            flags: bnaga.spv.DEFAULT_FLAGS | bnaga.spv.DEBUG | bnaga.spv.FORCE_POINT_SIZE | bnaga.spv.PRINT_ON_RAY_QUERY_INITIALIZATION_FAIL
+                | bnaga.spv.PRINT_ON_TRACE_RAYS_FAIL | bnaga.spv.COPY_MATRIX_PARAMETERS,
+        }
+        _ => bnaga.spv.Options { minor: 4, bindings, capabilities: .Some([bnaga.spv.CAP_SHADER]) }
+    }
+}
+
+priv fn write_all_spv(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let failed: u8 = 0
+    for i in 3..args.len() {
+        let name = file_name(args[i])
+        try { write_spv(args[i], std.path.join(args[1], name), std.path.join(args[2], "$name.json"))? } catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("${args[i]}: cannot be read or written")
+                failed = 1
+            }
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("${args[i]}: not UTF-8")
+                failed = 1
+            }
+            std.json.Bad { .. } => {
+                std.sys.Stdio.eprintln("${args[i]}: its options cannot be read")
+                failed = 1
+            }
+        }
+    }
+    failed
+}
+
+/// `$out.own.spv` is made with the options of naga's own test, which `naga-oracle options` wrote to
+/// `options`, and the others with those that [[variant]] lists. `$out.V.N.spv` is entry point N
+/// alone. Overrides without a value get number I + 1. An error goes to `$out.V.err`.
+priv fn write_spv(path: str, out: str, options: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let src = std.sys.Fs.read_text(path)?
+    let test_: TestOptions = std.json.decode(std.sys.Fs.read_text(options)?)?
+    let m = try { bnaga.lower(bnaga.wgsl.parse(src, false)?)? } catch { e => return std.sys.Stdio.eprintln(e.render(src, path)) }
+    let info = try { bnaga.validate(m, bnaga.ValidationOptions { capabilities: bnaga.CAP_ALL })? } catch {
+        e => return std.sys.Stdio.eprintln(e.report().render(src, path))
+    }
+    bnaga.compact(mut m, false)
+    info = try { bnaga.validate(m, bnaga.ValidationOptions { capabilities: bnaga.CAP_ALL })? } catch {
+        e => return std.sys.Stdio.eprintln(e.report().render(src, path))
+    }
+    let given: Vec<bnaga.PipelineConstant> = []
+    for (key, value) in test_.pipeline_constants.entries() {
+        given.push(bnaga.PipelineConstant { key: key.clone(), value: if value == "NaN" { std.f64.NAN } else { std.num.parse_f64(value)? } })
+    }
+    if given.is_empty() { given = constants(m, false) }
+    let made = try { bnaga.specialize(m, .None, given)? } catch { e => return std.sys.write_text("$out.own.err", e.text())? }
+    let x = Shader { name: file_name(path), src }
+    if made is .Some(s) { write_variants(s.module, s.info, test_, x, out)? } else { write_variants(m, info, test_, x, out)? }
+}
+
+priv fn write_variants(m: bnaga.Module, info: bnaga.ModuleInfo, t: TestOptions, x: Shader, out: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_words(m, info, own_options(t, x), .None, "$out.own")?
+    for v in 0..VARIANTS.len() { write_words(m, info, variant(v, t, x), .None, "$out.${VARIANTS[v]}")? }
+    for i in 0..m.entry_points.len() {
+        let e = bnaga.EntryPointName { stage: m.entry_points[i].stage, name: m.entry_points[i].name.clone() }
+        write_words(m, info, own_options(t, x), .Some(e.clone()), "$out.own.$i")?
+        write_words(m, info, variant(0, t, x), .Some(e), "$out.${VARIANTS[0]}.$i")?
+    }
+}
+
+priv fn write_words(m: bnaga.Module, info: bnaga.ModuleInfo, move o: bnaga.spv.Options, move entry: Option<bnaga.EntryPointName>, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let words = try { bnaga.spv.write(m, info, o, entry)? } catch { e => return std.sys.write_text("$to.err", e.text())? }
+    let bytes = Vec.with_capacity<u8>(words.len() * 4)
+    for w in words { bytes.push_u32_le(w) }
+    std.sys.Fs.write("$to.spv", bytes)?
+}

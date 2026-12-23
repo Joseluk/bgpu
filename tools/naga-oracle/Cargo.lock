@@ -234,6 +234,7 @@ dependencies = [
  "naga-test",
  "serde",
  "serde_json",
+ "spirv",
  "toml",
 ]
 

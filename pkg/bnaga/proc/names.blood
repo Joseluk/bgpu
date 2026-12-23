@@ -84,6 +84,17 @@ priv fn pointer_name(base: str, space: AddressSpace) -> str {
     }
 }
 
+/// A type as it is written, without the names of aliases. Only structs have a name of their own.
+pub fn Module.type_spelling(m: Module, id: TypeId) -> str {
+    match m.types.inner(id) {
+        .Struct { .. } => if m.types.items[id.ix.to_u64()].name is .Some(name) { name.clone() } else { "{anonymous type}" }
+        .Array { base, size, .. } => "array<${m.type_spelling(base)}${length_name(m, size)}>"
+        .BindingArray { base, size } => "binding_array<${m.type_spelling(base)}${length_name(m, size)}>"
+        .Pointer { base, space } => pointer_name(m.type_spelling(base), space)
+        i => inner_name(m, i)
+    }
+}
+
 priv fn length_name(m: Module, size: ArraySize) -> str {
     match size {
         .Constant(n) => ", $n"

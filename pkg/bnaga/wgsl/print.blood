@@ -251,8 +251,8 @@ priv fn stmt(a: Ast, mut w: Printer, kind: StmtKind) {
             }
             line(mut w, "}")
         }
-        .While { condition, body } => braced(a, mut w, "while ${expr(a, condition)} ", body, "}")
-        .For { init, condition, update, body } => {
+        .While { condition, body, .. } => braced(a, mut w, "while ${expr(a, condition)} ", body, "}")
+        .For { init, condition, update, body, .. } => {
             let first = if init is .Some(s) { simple(a, a.stmts[s.ix.to_u64()].kind) } else { "" }
             let check = if condition is .Some(e) { expr(a, e) } else { "" }
             let step = if update is .Some(s) { simple(a, a.stmts[s.ix.to_u64()].kind) } else { "" }

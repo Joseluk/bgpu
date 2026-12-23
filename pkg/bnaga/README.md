@@ -7,11 +7,15 @@ It is pure Blood, with no capabilities and no FFI.
 let ast = bnaga.wgsl.parse(source, false)?
 let module = bnaga.lower(ast)?
 let info = bnaga.validate(module, bnaga.ValidationOptions { capabilities: bnaga.CAP_DEFAULT })?
+let words = bnaga.spv.write(module, info, bnaga.spv.Options {}, .None)?
 ```
 
 `parse` builds a syntax tree, and `lower` turns it into a `Module`, which is naga's IR. Both fail with
 a `bnaga.wgsl.Error`, and `Error.render` turns it into text. The second argument of `parse` keeps doc
 comments. `bnaga.wgsl.print` writes a syntax tree back as WGSL.
+
+`bnaga.spv.write` gives SPIR-V, for one entry point or for all. If a module has overrides, replace them
+with their values first, with `bnaga.specialize`.
 
 ## Differences from naga
 
@@ -21,4 +25,7 @@ comments. `bnaga.wgsl.print` writes a syntax tree back as WGSL.
 
 - **Errors about operands:** where naga prints its internal description of a type, bnaga prints the
   type as WGSL writes it.
+- **SPIR-V:** the words are the same, except that the variables of a function come in the order of the
+  source, where naga follows a hash map. Passing a pointer to part of a variable to a function is an
+  error, where naga panics.
 - **Loops:** `while` and `for` stay in the syntax tree. naga turns them into `loop` while parsing.

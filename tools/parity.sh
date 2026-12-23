@@ -25,7 +25,7 @@ echo "Syntax trees: naga builds the same IR from each shader and from bnaga's re
 oracle ir "$shaders" "$out/rebuilt"
 
 echo "IR: bnaga builds what naga does."
-"$out/bnaga-parity" "$out/ir" "$shaders"/*.wgsl
+"$out/bnaga-parity" ir "$out/ir" "$shaders"/*.wgsl
 oracle modules "$shaders" "$out/ir"
 
 echo "Validation: bnaga finds out what naga does."
@@ -33,6 +33,12 @@ oracle info "$shaders" "$out/ir"
 
 echo "Overrides: bnaga makes what naga does of each entry point once its overrides are set."
 oracle specialized "$shaders" "$out/ir"
+
+echo "SPIR-V: bnaga writes what naga does, with the options of naga's tests and with others."
+oracle options "$shaders" "$out/options"
+mkdir -p "$out/spv"
+"$out/bnaga-parity" spv "$out/spv" "$out/options" "$shaders"/*.wgsl
+oracle spv "$shaders" "$out/spv"
 
 echo "Errors: bnaga refuses what naga does, in the same words, with every capability and with none."
 oracle cases "$wgpu/naga/tests/naga/wgsl_errors.rs" "$out/errors"

@@ -16,7 +16,7 @@ bgpu is a port of [wgpu](https://github.com/gfx-rs/wgpu) from Rust to
 against the original at every step.
 
 > [!WARNING]
-> bgpu is at an early stage. It compiles and validates WGSL, but it cannot run a shader or draw
+> bgpu is at an early stage. It compiles WGSL to SPIR-V, but it cannot run a shader or draw
 > anything yet.
 
 ## Status
@@ -26,8 +26,10 @@ The shader compiler comes first, because its output can be compared with naga's 
 - **Done:** the WGSL front end and the validator. For each of the 201 shaders in naga's test suite
   they build the same IR as naga, byte for byte, and find out the same about it. They refuse the
   invalid shaders in naga's error tests with the same message, labels and notes.
-- **Next:** SPIR-V output.
-- **After that:** a Vulkan backend, first for compute and then for rendering, and windows.
+- **Done:** SPIR-V output. The words are the same as naga's for every one of those shaders that naga can
+  compile to it, with the options of naga's own tests and with five other sets.
+- **In progress:** a Vulkan backend, output for Metal and HLSL, and wgpu's types.
+- **After that:** rendering, windows, and the other shader languages.
 
 ## Getting started
 

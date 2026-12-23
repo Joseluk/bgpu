@@ -1,15 +1,31 @@
-/// `bnaga-parity OUT_DIR FILE...` writes, for each shader that is valid:
+/// Writes what bnaga makes of each shader, for `tools/naga-oracle` to compare.
+///
+/// `bnaga-parity ir OUT_DIR FILE...` writes, for each one that is valid:
 ///
 /// - `FILE.ir` and `FILE.info`, its IR and what validation finds out about it;
 /// - `FILE.N.V.ir` and `FILE.N.V.info`, the same for its entry point N alone, with its overrides set.
 ///   V is `missing` when only those without a default are, and `all` otherwise. Override number I is
 ///   set to I + 1. The error, if there is one, goes to `FILE.N.V.err`.
+///
+/// `bnaga-parity spv OUT_DIR OPTIONS_DIR FILE...` writes its SPIR-V: see [[write_spv]].
 namespace bnaga_parity
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let args = std.os.args()
-    for i in 1..args.len() {
-        try { run(args[i], std.path.join(args[0], file_name(args[i])))? } catch {
+    let command = if args.len() > 2 { args[0].clone() } else { "" }
+    match command {
+        "ir" => write_all_ir(args)
+        "spv" => write_all_spv(args)
+        _ => {
+            std.sys.Stdio.eprintln("usage: bnaga-parity ir OUT_DIR FILE...\n       bnaga-parity spv OUT_DIR OPTIONS_DIR FILE...")
+            2
+        }
+    }
+}
+
+priv fn write_all_ir(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    for i in 2..args.len() {
+        try { write_ir(args[i], std.path.join(args[1], file_name(args[i])))? } catch {
             std.sys.IoError { .. } => std.sys.Stdio.eprintln("${args[i]}: cannot be read or written")
             std.Malformed { .. } => std.sys.Stdio.eprintln("${args[i]}: not UTF-8")
         }
@@ -24,7 +40,7 @@ priv fn file_name(path: str) -> str {
     name.to_owned()
 }
 
-priv fn run(path: str, out: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+priv fn write_ir(path: str, out: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     let src = std.sys.Fs.read_text(path)?
     let m = try { bnaga.lower(bnaga.wgsl.parse(src, false)?)? } catch { e => return std.sys.Stdio.eprintln(e.render(src, path)) }
     std.sys.Fs.write("$out.ir", bnaga.pack_module(m))?
