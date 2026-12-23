@@ -1,0 +1,153 @@
+/// A back end that does no graphics. Buffers are real memory, and copies between them happen, so that code above the hal
+/// can be tested without a GPU.
+namespace bgpu_hal.noop
+
+/// What a queue has to know of the buffers and command buffers a device made.
+struct State {
+    /// The size of each buffer.
+    buffers: bgpu_hal.Slab<u64>
+    commands: bgpu_hal.Slab<Vec<Command>>
+    fences: bgpu_hal.Slab<u64>
+}
+
+struct Instance { options: bgpu_types.NoopBackendOptions }
+@derive(Copy) struct Adapter { unused: u8 = 0 }
+linear struct Device { state: std.sync.Shared<std.sync.Mutex<State>> }
+linear struct Queue { state: std.sync.Shared<std.sync.Mutex<State>> }
+
+fn Instance.init(desc: bgpu_hal.InstanceDescriptor) -> Instance fails { bgpu_hal.InstanceError } {
+    let options = desc.backend_options.noop.clone()
+    if !options.enable {
+        fail bgpu_hal.InstanceError { message: "noop backend disabled because NoopBackendOptions::enable is false" }
+    }
+    Instance { options: move options }
+}
+
+fn Instance.enumerate_adapters(i: Instance) -> Vec<bgpu_hal.ExposedAdapter> {
+    let o = i.options
+    let info = adapter_info()
+    info.device_type = o.device_type ?? bgpu_types.DeviceType.Other
+    info.subgroup_min_size = o.subgroup_min_size ?? bgpu_types.MINIMUM_SUBGROUP_MIN_SIZE
+    info.subgroup_max_size = o.subgroup_max_size ?? bgpu_types.MAXIMUM_SUBGROUP_MAX_SIZE
+    let out = capabilities()
+    if o.limits is .Some(limits) { out.limits = limits.clone() }
+    let features = o.features ?? bgpu_types.Features.all()
+    let adapters: Vec<bgpu_hal.ExposedAdapter> = []
+    adapters.push(bgpu_hal.ExposedAdapter { adapter: .Noop(Adapter {}), info: move info, features, capabilities: move out })
+    adapters
+}
+
+/// What the adapter says of itself, before the instance's options change it.
+pub fn adapter_info() -> bgpu_types.AdapterInfo {
+    let info = bgpu_types.AdapterInfo.new(.Cpu, .Noop)
+    info.name = "noop wgpu backend"
+    info.driver = "wgpu"
+    info.queue_families = [bgpu_types.QueueFamilyInfo { capabilities: bgpu_types.QueueFlags.ALL_BITS, num_queues: 1 }]
+    info
+}
+
+/// As much as anything can: tests lower it to what they need.
+pub fn capabilities() -> bgpu_hal.Capabilities {
+    bgpu_hal.Capabilities {
+        limits: bgpu_types.Limits.unlimited(),
+        alignments: bgpu_hal.Alignments {},
+        downlevel: bgpu_types.DownlevelCapabilities { flags: bgpu_types.DownlevelFlags.ALL_BITS, shader_model: .Sm5 },
+        cooperative_matrix_properties: cooperative_matrix_properties(),
+    }
+}
+
+priv fn cooperative_matrix_properties() -> Vec<bgpu_types.CooperativeMatrixProperties> {
+    let out: Vec<bgpu_types.CooperativeMatrixProperties> = []
+    out.push(matrix_property([8, 8, 8], .F32, .F32))
+    let sizes: [[u32; 3]; 6] = [[8, 8, 8], [8, 8, 16], [8, 16, 16], [16, 8, 8], [16, 8, 16], [16, 16, 16]]
+    for i in 0..sizes.len() {
+        out.push(matrix_property(sizes[i], .F16, .F16))
+        out.push(matrix_property(sizes[i], .F16, .F32))
+    }
+    out
+}
+
+priv fn matrix_property(size: [u32; 3], ab_type: bgpu_types.CooperativeScalarType, cr_type: bgpu_types.CooperativeScalarType) -> bgpu_types.CooperativeMatrixProperties {
+    bgpu_types.CooperativeMatrixProperties { m_size: size[0], n_size: size[1], k_size: size[2], ab_type, cr_type, saturating_accumulation: false }
+}
+
+fn Adapter.open(_a: Adapter) -> bgpu_hal.OpenDevice {
+    let state = std.sync.Shared.new_mutex(State {
+        buffers: bgpu_hal.Slab.new<u64>(),
+        commands: bgpu_hal.Slab.new<Vec<Command>>(),
+        fences: bgpu_hal.Slab.new<u64>(),
+    })
+    let queue = Queue { state: state.share() }
+    bgpu_hal.OpenDevice.new(bgpu_hal.Device.from_noop(move Device { state: move state }), bgpu_hal.Queue.from_noop(move queue))
+}
+
+fn Device.close(move d: Device) {
+    let Device { state } = move d
+    std.sync.Shared.release_mutex(move state)
+}
+
+fn Queue.close(move q: Queue) {
+    let Queue { state } = move q
+    std.sync.Shared.release_mutex(move state)
+}
+
+fn Device.create_buffer(d: Device, desc: bgpu_hal.BufferDescriptor) -> (bgpu_hal.Buffer, u64) needs { bgpu_hal.Gpu } fails { bgpu_hal.DeviceError } {
+    let data = bgpu_vk.Ptr.alloc_zeroed(desc.size)
+    if data.is_null() { fail bgpu_hal.DeviceError.OutOfMemory }
+    let size = desc.size
+    let memory = std.sync.Shared.with_mutex(d.state, |mut s: State| -> u32 { s.buffers.insert(size) })
+    (bgpu_hal.Buffer { raw: data.addr, memory }, size)
+}
+
+fn Device.destroy_buffer(d: Device, buffer: bgpu_hal.Buffer) needs { bgpu_hal.Gpu } {
+    std.sync.Shared.with_mutex(d.state, |mut s: State| { let _ = s.buffers.remove(buffer.memory) })
+    bgpu_vk.Ptr { addr: buffer.raw }.free_heap()
+}
+
+fn Device.map_buffer(d: Device, buffer: bgpu_hal.Buffer, range: bgpu_hal.MemoryRange) -> bgpu_hal.BufferMapping {
+    let ptr = std.sync.Shared.with_mutex(d.state, |mut s: State| -> bgpu_vk.Ptr { s.slice(buffer, range) })
+    bgpu_hal.BufferMapping { ptr, is_coherent: true }
+}
+
+/// The address of a stretch of a buffer, which must lie within it.
+fn State.slice(s: State, buffer: bgpu_hal.Buffer, range: bgpu_hal.MemoryRange) -> bgpu_vk.Ptr {
+    let .Some(size) = s.buffers.items[buffer.memory.to_u64() - 1] else {
+        assert false
+        return bgpu_vk.Ptr {}
+    }
+    // Range out of bounds.
+    assert range.start <= range.end && range.end <= size
+    bgpu_vk.Ptr { addr: buffer.raw + range.start }
+}
+
+fn Device.create_command_encoder(d: Device) -> CommandEncoder { CommandEncoder { state: .Some(d.state.share()) } }
+
+fn Device.create_fence(d: Device) -> bgpu_hal.Fence {
+    let entry = std.sync.Shared.with_mutex(d.state, |mut s: State| -> u32 { s.fences.insert(0u64) })
+    bgpu_hal.Fence { entry }
+}
+
+fn Device.destroy_fence(d: Device, fence: bgpu_hal.Fence) {
+    std.sync.Shared.with_mutex(d.state, |mut s: State| { let _ = s.fences.remove(fence.entry) })
+}
+
+fn Device.get_fence_value(d: Device, fence: bgpu_hal.Fence) -> u64 {
+    std.sync.Shared.with_mutex(d.state, |mut s: State| -> u64 { s.fences.items[fence.entry.to_u64() - 1] ?? 0 })
+}
+
+fn Device.wait(d: Device, fence: bgpu_hal.Fence, value: u64) -> bool {
+    // The submission must have already been done.
+    assert d.get_fence_value(fence) >= value
+    true
+}
+
+fn Queue.submit(q: Queue, command_buffers: [bgpu_hal.CommandBuffer], fence: bgpu_hal.Fence, value: u64) needs { bgpu_hal.Gpu } {
+    std.sync.Shared.with_mutex(q.state, |mut s: State| {
+        for i in 0..command_buffers.len() {
+            if s.commands.items[command_buffers[i].entry.to_u64() - 1] is .Some(commands) {
+                for j in 0..commands.len() { commands[j].execute(s) }
+            }
+        }
+        s.fences.items[fence.entry.to_u64() - 1] = .Some(value)
+    })
+}

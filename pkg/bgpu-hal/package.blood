@@ -1,0 +1,14 @@
+/// `bgpu-hal`: one interface over the graphics APIs, ported from wgpu-hal. Vulkan now, and a back end that does nothing.
+Package {
+    name: "bgpu-hal"
+    src: "."
+    deps: [
+        Dep { name: "bgpu-types", caps: [.Env] }
+        Dep { name: "bgpu-vk", allow_ffi: true }
+        Dep { name: "bnaga" }
+    ]
+    // Only for `bgpu-types`, which can read options from the environment.
+    caps: [.Env]
+    // Its functions call C through `bgpu-vk`, and its tests have to wire that.
+    ffi: Ffi {}
+}

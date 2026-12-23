@@ -146,7 +146,19 @@ pub shareable extern service Memory {
     priv fn get_u8(@ptr mut xs: [u8], from_: Ptr, bytes: u64) -> Ptr = "memcpy"
     priv fn get_u32(@ptr mut xs: [u32], from_: Ptr, bytes: u64) -> Ptr = "memcpy"
     priv fn get_f32(@ptr mut xs: [f32], from_: Ptr, bytes: u64) -> Ptr = "memcpy"
+    priv fn move_bytes(to: Ptr, from_: Ptr, bytes: u64) -> Ptr = "memmove"
+    priv fn set_bytes(to: Ptr, value: i32, bytes: u64) -> Ptr = "memset"
+    priv fn calloc(count: u64, size: u64) -> Ptr = "calloc"
+    priv fn free(p: Ptr) = "free"
 }
+
+/// `bytes` zeros that C's heap keeps until `free_heap`, or null if it has no room.
+pub fn Ptr.alloc_zeroed(bytes: u64) -> Ptr needs { Memory } { Memory.calloc(std.num.max(bytes, 1), 1) }
+pub fn Ptr.free_heap(p: Ptr) needs { Memory } { Memory.free(p) }
+
+/// Copies `bytes` bytes between two places, which may overlap.
+pub fn Ptr.copy_from(p: Ptr, source: Ptr, bytes: u64) needs { Memory } { let _ = Memory.move_bytes(p, source, bytes) }
+pub fn Ptr.fill(p: Ptr, value: u8, bytes: u64) needs { Memory } { let _ = Memory.set_bytes(p, value.to_i32(), bytes) }
 
 /// Copies `xs` to mapped memory, which must have room for it.
 pub fn Ptr.upload_u8(p: Ptr, xs: [u8]) needs { Memory } { let _ = Memory.put_u8(p, xs, xs.len()) }

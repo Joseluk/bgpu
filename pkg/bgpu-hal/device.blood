@@ -1,0 +1,342 @@
+/// A device makes resources and destroys them.
+namespace bgpu_hal
+
+/// An open connection to a GPU.
+///
+/// Any thread may use it. What holds for every function:
+///
+/// - A resource passed to a device must be one it made, or one that was imported into it.
+/// - A resource must not be destroyed while the GPU may still use it, or twice.
+///
+/// `Device.close` it when everything it made is destroyed. Its queue and its encoders may be closed before or after.
+pub linear struct Device {
+    priv backend: Backend
+    /// One, or none if the back end is another. The same goes for the rest.
+    priv noop: Vec<bgpu_hal.noop.Device>
+}
+
+fn Device.from_noop(move d: bgpu_hal.noop.Device) -> Device {
+    let one: Vec<bgpu_hal.noop.Device> = Vec.new_linear()
+    one.push_linear(move d)
+    Device { backend: .Noop, noop: move one }
+}
+
+pub fn Device.close(move d: Device) needs { Gpu } {
+    let Device { noop: n, .. } = move d
+    n.drain_with(|move x: bgpu_hal.noop.Device| { bgpu_hal.noop.Device.close(move x) })
+}
+
+pub fn Device.backend(d: Device) -> Backend { d.backend }
+
+/// Makes a buffer, and says how large it really is: a back end may round the size up. The caller initializes all of it
+/// that anything may read. It starts in no state (`BufferUses.empty()`).
+pub fn Device.create_buffer(d: Device, desc: BufferDescriptor) -> (Buffer, u64) needs { Gpu, std.Log } fails { DeviceError } {
+    match d.backend {
+        .Noop => d.noop[0].create_buffer(desc)?,
+    }
+}
+
+/// The buffer must not be mapped.
+pub fn Device.destroy_buffer(d: Device, buffer: Buffer) needs { Gpu } {
+    match d.backend {
+        .Noop => d.noop[0].destroy_buffer(buffer),
+    }
+}
+
+/// Counts a buffer that was made outside the hal and given to a layer above it.
+pub fn Device.add_raw_buffer(_d: Device, _buffer: Buffer) {}
+
+/// Gives the CPU's address of `range` of the buffer. The GPU may use the buffer meanwhile.
+///
+/// - The buffer must have been made with `MAP_READ` or `MAP_WRITE`.
+/// - `range` must lie within the buffer and not be empty.
+/// - An access by the CPU and one by the GPU to the same byte, one of them a write, must be ordered.
+/// - If the mapping is not coherent, call `flush_mapped_ranges` between a write by the CPU and a read by the GPU, and
+///   `invalidate_mapped_ranges` between a write by the GPU and a read by the CPU.
+/// - The mapping must not be used after `unmap_buffer`.
+pub fn Device.map_buffer(d: Device, buffer: Buffer, range: MemoryRange) -> BufferMapping needs { Gpu, std.Log } fails { DeviceError } {
+    match d.backend {
+        .Noop => d.noop[0].map_buffer(buffer, range),
+    }
+}
+
+/// The buffer must be mapped.
+pub fn Device.unmap_buffer(d: Device, buffer: Buffer) needs { Gpu } {
+    match d.backend {
+        .Noop => (),
+    }
+}
+
+/// Lets the GPU see what the CPU wrote. The buffer must be mapped, and the ranges lie within it.
+pub fn Device.flush_mapped_ranges(d: Device, buffer: Buffer, ranges: [MemoryRange]) needs { Gpu } {
+    match d.backend {
+        .Noop => (),
+    }
+}
+
+/// Lets the CPU see what the GPU wrote. The buffer must be mapped, and the ranges lie within it.
+pub fn Device.invalidate_mapped_ranges(d: Device, buffer: Buffer, ranges: [MemoryRange]) needs { Gpu } {
+    match d.backend {
+        .Noop => (),
+    }
+}
+
+/// Makes a texture, all of it in the state `UNINITIALIZED`.
+pub fn Device.create_texture(d: Device, desc: TextureDescriptor) -> Texture needs { Gpu, std.Log } fails { DeviceError } {
+    match d.backend {
+        .Noop => Texture { format: desc.format, copy_size: desc.copy_extent() },
+    }
+}
+
+pub fn Device.destroy_texture(d: Device, texture: Texture) needs { Gpu } {
+    match d.backend {
+        .Noop => (),
+    }
+}
+
+/// Counts a texture that was made outside the hal and given to a layer above it.
+pub fn Device.add_raw_texture(_d: Device, _texture: Texture) {}
+
+pub fn Device.create_texture_view(d: Device, texture: Texture, desc: TextureViewDescriptor) -> TextureView needs { Gpu, std.Log } fails { DeviceError } {
+    match d.backend {
+        .Noop => TextureView { format: desc.format, dimension: desc.dimension },
+    }
+}
+
+pub fn Device.destroy_texture_view(d: Device, view_: TextureView) needs { Gpu } {
+    match d.backend {
+        .Noop => (),
+    }
+}
+
+pub fn Device.create_sampler(d: Device, desc: SamplerDescriptor) -> Sampler needs { Gpu, std.Log } fails { DeviceError } {
+    match d.backend {
+        .Noop => Sampler {},
+    }
+}
+
+pub fn Device.destroy_sampler(d: Device, sampler: Sampler) needs { Gpu } {
+    match d.backend {
+        .Noop => (),
+    }
+}
+
+/// Makes an encoder, closed, for the queue the device was opened with.
+pub fn Device.create_command_encoder(d: Device, label: Option<view str>) -> CommandEncoder needs { Gpu, std.Log } fails { DeviceError } {
+    match d.backend {
+        .Noop => CommandEncoder { backend: .Noop, noop: d.noop[0].create_command_encoder() },
+    }
+}
+
+pub fn Device.create_bind_group_layout(d: Device, desc: BindGroupLayoutDescriptor) -> BindGroupLayout needs { Gpu, std.Log } fails { DeviceError } {
+    match d.backend {
+        .Noop => BindGroupLayout {},
+    }
+}
+
+pub fn Device.destroy_bind_group_layout(d: Device, layout: BindGroupLayout) needs { Gpu } {
+    match d.backend {
+        .Noop => (),
+    }
+}
+
+pub fn Device.create_pipeline_layout(d: Device, desc: PipelineLayoutDescriptor) -> PipelineLayout needs { Gpu, std.Log } fails { DeviceError } {
+    match d.backend {
+        .Noop => PipelineLayout {},
+    }
+}
+
+pub fn Device.destroy_pipeline_layout(d: Device, layout: PipelineLayout) needs { Gpu } {
+    match d.backend {
+        .Noop => (),
+    }
+}
+
+pub fn Device.create_bind_group(d: Device, desc: BindGroupDescriptor) -> BindGroup needs { Gpu, std.Log } fails { DeviceError } {
+    match d.backend {
+        .Noop => BindGroup {},
+    }
+}
+
+pub fn Device.destroy_bind_group(d: Device, group: BindGroup) needs { Gpu } {
+    match d.backend {
+        .Noop => (),
+    }
+}
+
+/// A shader the back end takes as it is must be valid, and must do nothing the device has no feature for.
+pub fn Device.create_shader_module(d: Device, desc: ShaderModuleDescriptor, move shader: ShaderInput) -> ShaderModule needs { Gpu, std.Log } fails { ShaderError } {
+    match d.backend {
+        .Noop => ShaderModule {},
+    }
+}
+
+pub fn Device.destroy_shader_module(d: Device, module: ShaderModule) needs { Gpu } {
+    match d.backend {
+        .Noop => (),
+    }
+}
+
+/// The pipeline does not need the layout, the shaders or the cache once it is made. The same goes for the other kinds.
+pub fn Device.create_render_pipeline(d: Device, desc: RenderPipelineDescriptor) -> RenderPipeline needs { Gpu, std.Log } fails { PipelineError } {
+    match d.backend {
+        .Noop => RenderPipeline {},
+    }
+}
+
+pub fn Device.destroy_render_pipeline(d: Device, pipeline: RenderPipeline) needs { Gpu } {
+    match d.backend {
+        .Noop => (),
+    }
+}
+
+pub fn Device.create_compute_pipeline(d: Device, desc: ComputePipelineDescriptor) -> ComputePipeline needs { Gpu, std.Log } fails { PipelineError } {
+    match d.backend {
+        .Noop => ComputePipeline {},
+    }
+}
+
+pub fn Device.destroy_compute_pipeline(d: Device, pipeline: ComputePipeline) needs { Gpu } {
+    match d.backend {
+        .Noop => (),
+    }
+}
+
+pub fn Device.create_ray_tracing_pipeline(d: Device, desc: RayTracingPipelineDescriptor) -> RayTracingPipeline needs { Gpu, std.Log } fails { PipelineError } {
+    match d.backend {
+        .Noop => RayTracingPipeline {},
+    }
+}
+
+pub fn Device.destroy_ray_tracing_pipeline(d: Device, pipeline: RayTracingPipeline) needs { Gpu } {
+    match d.backend {
+        .Noop => (),
+    }
+}
+
+/// The opaque data of some groups, for the tables `CommandEncoder.trace_rays` reads. Group 0 is the ray generation
+/// shader, 1 the miss shader, and the rest are the intersections in order.
+pub fn Device.get_raytracing_pipeline_group_data(d: Device, pipeline: RayTracingPipeline, groups: IndexRange) -> Vec<u8> needs { Gpu, std.Log } fails { DeviceError } {
+    match d.backend {
+        .Noop => Vec.filled((groups.end - groups.start).to_u64(), 0u8),
+    }
+}
+
+/// `desc.data` must be what a cache of this back end gave, for a device with the same `pipeline_cache_validation_key`.
+pub fn Device.create_pipeline_cache(d: Device, desc: PipelineCacheDescriptor) -> PipelineCache needs { Gpu, std.Log } fails { PipelineCacheError } {
+    match d.backend {
+        .Noop => PipelineCache {},
+    }
+}
+
+/// What tells whether data from a cache is good for this device. `.None` if the back end has no caches.
+pub fn Device.pipeline_cache_validation_key(d: Device) -> Option<[u8; 16]> {
+    match d.backend {
+        .Noop => .None,
+    }
+}
+
+pub fn Device.destroy_pipeline_cache(d: Device, cache: PipelineCache) needs { Gpu } {
+    match d.backend {
+        .Noop => (),
+    }
+}
+
+/// The contents of a cache, to make one again another day.
+pub fn Device.pipeline_cache_get_data(d: Device, cache: PipelineCache) -> Option<Vec<u8>> needs { Gpu } {
+    match d.backend {
+        .Noop => .None,
+    }
+}
+
+pub fn Device.create_query_set(d: Device, desc: bgpu_types.QuerySetDescriptor) -> QuerySet needs { Gpu, std.Log } fails { DeviceError } {
+    match d.backend {
+        .Noop => QuerySet {},
+    }
+}
+
+pub fn Device.destroy_query_set(d: Device, set: QuerySet) needs { Gpu } {
+    match d.backend {
+        .Noop => (),
+    }
+}
+
+/// Makes a fence whose value is zero.
+pub fn Device.create_fence(d: Device) -> Fence needs { Gpu, std.Log } fails { DeviceError } {
+    match d.backend {
+        .Noop => d.noop[0].create_fence(),
+    }
+}
+
+pub fn Device.destroy_fence(d: Device, fence: Fence) needs { Gpu } {
+    match d.backend {
+        .Noop => d.noop[0].destroy_fence(fence),
+    }
+}
+
+/// The value the GPU has reached.
+pub fn Device.get_fence_value(d: Device, fence: Fence) -> u64 needs { Gpu, std.Log } fails { DeviceError } {
+    match d.backend {
+        .Noop => d.noop[0].get_fence_value(fence),
+    }
+}
+
+/// Blocks until the fence reaches `value` or passes it, and says whether it did before `timeout`. `.None` waits for
+/// ever. A submission that will get it there must already have been made.
+pub fn Device.wait(d: Device, fence: Fence, value: u64, timeout: Option<std.time.Duration>) -> bool needs { Gpu, std.Log } fails { DeviceError } {
+    match d.backend {
+        .Noop => d.noop[0].wait(fence, value),
+    }
+}
+
+/// Tells a graphics debugger, if one is attached, to record from here. Whether one was.
+pub fn Device.start_graphics_debugger_capture(_d: Device) -> bool { false }
+pub fn Device.stop_graphics_debugger_capture(_d: Device) {}
+
+pub fn Device.create_acceleration_structure(d: Device, desc: AccelerationStructureDescriptor) -> AccelerationStructure needs { Gpu, std.Log } fails { DeviceError } {
+    match d.backend {
+        .Noop => AccelerationStructure {},
+    }
+}
+
+pub fn Device.get_acceleration_structure_build_sizes(d: Device, desc: GetAccelerationStructureBuildSizesDescriptor) -> AccelerationStructureBuildSizes needs { Gpu } {
+    match d.backend {
+        .Noop => AccelerationStructureBuildSizes {},
+    }
+}
+
+/// What a `TlasInstance` names a bottom-level structure by.
+pub fn Device.get_acceleration_structure_device_address(d: Device, structure: AccelerationStructure) -> u64 needs { Gpu } {
+    match d.backend {
+        .Noop => 0,
+    }
+}
+
+pub fn Device.destroy_acceleration_structure(d: Device, structure: AccelerationStructure) needs { Gpu } {
+    match d.backend {
+        .Noop => (),
+    }
+}
+
+/// Adds an instance to `out` as the back end reads it: `Alignments.raw_tlas_instance_size` bytes.
+pub fn Device.tlas_instance_to_bytes(d: Device, instance: TlasInstance, mut out: Vec<u8>) {
+    match d.backend {
+        .Noop => (),
+    }
+}
+
+pub fn Device.get_internal_counters(_d: Device) -> bgpu_types.HalCounters { bgpu_types.HalCounters {} }
+
+/// What memory is taken and by what. `.None` if the back end does not say.
+pub fn Device.generate_allocator_report(d: Device) -> Option<bgpu_types.AllocatorReport> {
+    match d.backend {
+        .Noop => .None,
+    }
+}
+
+/// Fails with `OutOfMemory` if the GPU is so short of memory that the device should be given up.
+pub fn Device.check_if_oom(d: Device) needs { Gpu, std.Log } fails { DeviceError } {
+    match d.backend {
+        .Noop => (),
+    }
+}

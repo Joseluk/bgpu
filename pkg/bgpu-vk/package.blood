@@ -6,7 +6,7 @@ Package {
     test_caps: [.Stdio]
     ffi: Ffi {
         symbols: [
-            "@indirect", "bgpu_vk_at", "bgpu_vk_test_*", "memcpy",
+            "@indirect", "bgpu_vk_at", "bgpu_vk_test_*", "memcpy", "memmove", "memset", "calloc", "free",
             "LoadLibraryExA", "GetProcAddress", "FreeLibrary",
             "dlopen", "dlsym", "dlclose",
         ]
