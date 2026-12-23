@@ -1,0 +1,152 @@
+/// What is reported, and its JSON, which is that of `wgpu-info`.
+namespace bgpu_info
+
+struct Report { adapters: Vec<AdapterReport> }
+
+struct AdapterReport {
+    info: bgpu_types.AdapterInfo
+    features: bgpu_types.Features
+    limits: bgpu_types.Limits
+    downlevel: bgpu_types.DownlevelCapabilities
+    /// In the order of [[bgpu_types.TextureFormat.all_formats]].
+    formats: Vec<bgpu_types.TextureFormatFeatures>
+}
+
+fn Report.from_this_machine() -> Report needs { bgpu.Gpu, std.Log, std.sys.Env } {
+    let desc = bgpu_types.InstanceDescriptor { flags: bgpu_types.InstanceFlags.debugging() }
+    let i = bgpu.Instance.new(desc.with_env())
+    let out: Vec<AdapterReport> = []
+    i.enumerate_adapters().drain_with(|move a: bgpu.Adapter| {
+        let formats: Vec<bgpu_types.TextureFormatFeatures> = []
+        for f in bgpu_types.TextureFormat.all_formats() { formats.push(a.get_texture_format_features(f)) }
+        out.push(AdapterReport { info: a.get_info().to_owned(), features: a.features(), limits: a.limits().to_owned(), downlevel: a.get_downlevel_capabilities().to_owned(), formats: move formats })
+        a.close()
+    })
+    i.close()
+    Report { adapters: move out }
+}
+
+// ---------------------------------------------------------------- JSON
+
+@derive(std.Json) priv struct ReportJson { devices: Vec<AdapterJson> }
+@derive(std.Json) priv struct AdapterJson { info: InfoJson, features: str, limits: bgpu_types.Limits, downlevel_caps: DownlevelJson, texture_format_features: Map<str, FormatJson> }
+@derive(std.Json) priv struct FormatJson { allowed_usages: str, flags: str }
+@derive(Copy, std.Json) priv struct NoLimits {}
+@derive(std.Json) priv struct DownlevelJson { flags: str, limits: NoLimits, shader_model: str }
+@derive(std.Json) priv struct FamilyJson { capabilities: str, num_queues: u32 }
+@derive(std.Json) priv struct BucketJson { name: str, raw_limits: bgpu_types.Limits, raw_features: str, raw_subgroup_min_size: u32, raw_subgroup_max_size: u32 }
+@derive(std.Json) priv struct InfoJson {
+    name: str
+    vendor: u32
+    device: u32
+    device_type: str
+    device_pci_bus_id: str
+    driver: str
+    driver_info: str
+    backend: str
+    subgroup_min_size: u32
+    subgroup_max_size: u32
+    transient_saves_memory: Option<bool>
+    queue_families: Vec<FamilyJson>
+    limit_bucket: Option<BucketJson>
+}
+
+const DEVICE_TYPES: [bgpu_types.DeviceType; 5] = [.Other, .IntegratedGpu, .DiscreteGpu, .VirtualGpu, .Cpu]
+const SHADER_MODELS: [bgpu_types.ShaderModel; 3] = [.Sm2, .Sm4, .Sm5]
+
+/// The name of a variant, as Rust writes it.
+fn variant(shown: str) -> str { if try { std.text.rsplit_once(shown, ".")? } is .Ok(p) { p.after.clone() } else { shown.clone() } }
+
+fn Report.to_json(r: Report) -> str {
+    let devices: Vec<AdapterJson> = []
+    let formats = bgpu_types.TextureFormat.all_formats()
+    for a in r.adapters {
+        let named: Map<str, FormatJson> = Map.new()
+        for i in 0..formats.len() {
+            let _ = named.insert(formats[i].name(), FormatJson { allowed_usages: bgpu_types.TextureUsages.text(a.formats[i].allowed_usages), flags: bgpu_types.TextureFormatFeatureFlags.text(a.formats[i].flags) })
+        }
+        devices.push(AdapterJson {
+            info: info_json(a.info), features: a.features.text(), limits: a.limits.clone(), texture_format_features: move named,
+            downlevel_caps: DownlevelJson { flags: bgpu_types.DownlevelFlags.text(a.downlevel.flags), limits: NoLimits {}, shader_model: variant("${a.downlevel.shader_model}") },
+        })
+    }
+    std.json.encode_pretty(ReportJson { devices: move devices })
+}
+
+priv fn info_json(i: bgpu_types.AdapterInfo) -> InfoJson {
+    let bucket: Option<BucketJson> = if i.limit_bucket is .Some(b) {
+        .Some(BucketJson {
+            name: b.name.clone(), raw_limits: b.raw_limits.clone(), raw_features: b.raw_features.text(),
+            raw_subgroup_min_size: b.raw_subgroup_min_size, raw_subgroup_max_size: b.raw_subgroup_max_size,
+        })
+    } else { .None }
+    InfoJson {
+        name: i.name.clone(), vendor: i.vendor, device: i.device, device_type: variant("${i.device_type}"), device_pci_bus_id: i.device_pci_bus_id.clone(),
+        driver: i.driver.clone(), driver_info: i.driver_info.clone(), backend: variant("${i.backend}"), subgroup_min_size: i.subgroup_min_size,
+        subgroup_max_size: i.subgroup_max_size, transient_saves_memory: i.transient_saves_memory,
+        queue_families: [FamilyJson { capabilities: bgpu_types.QueueFlags.text(f.capabilities), num_queues: f.num_queues } for f in i.queue_families],
+        limit_bucket: move bucket,
+    }
+}
+
+@cold priv fn unknown(what: str, text: str) -> Failure { Failure { why: "Could not parse JSON: unknown $what `$text`" } }
+
+fn Report.from_json(bytes: [u8]) -> Report fails { Failure } {
+    let read = try { std.json.decode_bytes<ReportJson>(bytes)? } catch { e => fail Failure { why: "Could not parse JSON: ${e.format_in(bytes)}" } }
+    let out: Vec<AdapterReport> = []
+    for d in read.devices {
+        let .Some(features) = features_of(d.features) else { fail unknown("features", d.features) }
+        let .Some(flags) = bgpu_types.DownlevelFlags.parse(d.downlevel_caps.flags) else { fail unknown("downlevel flags", d.downlevel_caps.flags) }
+        let shader_model: Option<bgpu_types.ShaderModel> = .None
+        for m in SHADER_MODELS { if variant("$m") == d.downlevel_caps.shader_model { shader_model = .Some(m) } }
+        let .Some(model) = shader_model else { fail unknown("shader model", d.downlevel_caps.shader_model) }
+        let formats: Vec<bgpu_types.TextureFormatFeatures> = []
+        for f in bgpu_types.TextureFormat.all_formats() {
+            let name = f.name()
+            let .Ok(x) = try { d.texture_format_features.get(name)? } else { fail Failure { why: "Could not parse JSON: nothing is said of the format `$name`" } }
+            let .Some(allowed_usages) = bgpu_types.TextureUsages.parse(x.allowed_usages) else { fail unknown("texture usages", x.allowed_usages) }
+            let .Some(kinds) = bgpu_types.TextureFormatFeatureFlags.parse(x.flags) else { fail unknown("texture format flags", x.flags) }
+            formats.push(bgpu_types.TextureFormatFeatures { allowed_usages, flags: kinds })
+        }
+        out.push(AdapterReport { info: info_of(d.info)?, features, limits: d.limits.clone(), downlevel: bgpu_types.DownlevelCapabilities { flags, shader_model: model }, formats: move formats })
+    }
+    Report { adapters: move out }
+}
+
+/// The features whose names are in `text`, with `|` between them.
+priv fn features_of(text: str) -> Option<bgpu_types.Features> {
+    let out = bgpu_types.Features.empty()
+    for part in std.text.split(text, "|") {
+        let name = part.trim()
+        if name.is_empty() { continue }
+        let .Some(f) = bgpu_types.Features.from_name(name) else { return .None }
+        out.insert(f)
+    }
+    .Some(out)
+}
+
+priv fn info_of(i: InfoJson) -> bgpu_types.AdapterInfo fails { Failure } {
+    let device_type: Option<bgpu_types.DeviceType> = .None
+    for t in DEVICE_TYPES { if variant("$t") == i.device_type { device_type = .Some(t) } }
+    let .Some(ty) = device_type else { fail unknown("device type", i.device_type) }
+    let backend: Option<bgpu_types.Backend> = .None
+    for b in bgpu_types.Backend.ALL { if variant("$b") == i.backend { backend = .Some(b) } }
+    let .Some(api) = backend else { fail unknown("backend", i.backend) }
+    let families: Vec<bgpu_types.QueueFamilyInfo> = []
+    for f in i.queue_families {
+        let .Some(capabilities) = bgpu_types.QueueFlags.parse(f.capabilities) else { fail unknown("queue flags", f.capabilities) }
+        families.push(bgpu_types.QueueFamilyInfo { capabilities, num_queues: f.num_queues })
+    }
+    let bucket: Option<bgpu_types.AdapterLimitBucketInfo> = .None
+    if i.limit_bucket is .Some(b) {
+        let .Some(raw_features) = features_of(b.raw_features) else { fail unknown("features", b.raw_features) }
+        bucket = .Some(bgpu_types.AdapterLimitBucketInfo {
+            name: b.name.clone(), raw_limits: b.raw_limits.clone(), raw_features, raw_subgroup_min_size: b.raw_subgroup_min_size, raw_subgroup_max_size: b.raw_subgroup_max_size,
+        })
+    }
+    bgpu_types.AdapterInfo {
+        name: i.name.clone(), vendor: i.vendor, device: i.device, device_type: ty, device_pci_bus_id: i.device_pci_bus_id.clone(), driver: i.driver.clone(),
+        driver_info: i.driver_info.clone(), backend: api, subgroup_min_size: i.subgroup_min_size, subgroup_max_size: i.subgroup_max_size,
+        transient_saves_memory: i.transient_saves_memory, queue_families: move families, limit_bucket: move bucket,
+    }
+}

@@ -1,0 +1,13 @@
+/// `bgpu-info`: prints what the GPUs of a machine can do, as `wgpu-info` does.
+Package {
+    name: "bgpu-info"
+    src: "."
+    entry: "bgpu_info.main"
+    deps: [
+        Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu_core", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu_types", caps: [.Env] }
+    ]
+    caps: [.Stdio, .Fs, .Env]
+    ffi: Ffi {}
+}

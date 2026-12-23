@@ -1,0 +1,39 @@
+/// The `bgpu-info` command line. What it takes and prints is what `wgpu-info` does.
+namespace bgpu_info
+
+@derive(cli.Command)
+@cli.Command(name: "bgpu-info", about: "Lists the GPUs of this machine and what they can do.")
+priv struct Args {
+    @cli.Command(short: "q", help: "only the names and APIs") priv quiet: bool
+    @cli.Command(short: "v", count: true, help: "also features and limits; twice, also what textures can do") priv verbose: u8
+    @cli.Command(short: "i", value_name: "PATH", help: "show a report that --json wrote, instead of this machine's (- is standard input)") priv input: Option<str>
+    @cli.Command(short: "o", value_name: "PATH", help: "write to a file (- is standard output)") priv output: Option<str>
+    @cli.Command(short: "j", help: "write JSON") priv json: bool
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+    let a = try { cli.try_parse_env_as<Args>("", "")? } catch { u => return cli.report(move u) }
+    let r = try {
+        if a.input is .Some(path) { report_in(path)? } else { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null } { Report.from_this_machine() } } }
+    } catch { Failure { why } => return failed(why) }
+    let text = if a.json { r.to_json() } else { human(r, if a.verbose > 1 { .All } else if a.verbose == 1 { .Limits } else if a.quiet { .Names } else { .Info }) }
+    let path = a.output ?? "-"
+    try {
+        if path == "-" { std.sys.Stdio.write_out(text)? } else { std.sys.Fs.write(path, std.bytes.of_str(text))? }
+        0
+    } catch { std.sys.IoError { .. } => failed("Failed to write to output: $path") }
+}
+
+priv fn failed(why: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(why)
+    1
+}
+
+priv struct Failure { why: str }
+
+priv fn report_in(path: str) -> Report needs { std.sys.Stdio, std.sys.Fs } fails { Failure } {
+    let bytes = try { if path == "-" { std.bytes.Bytes.into_vec(std.sys.Stdio.read_all_bytes(std.u64.MAX)?) } else { std.sys.Fs.read(path)? } } catch {
+        std.sys.IoError { .. } => fail Failure { why: "Could not read from \"$path\"" }
+    }
+    Report.from_json(bytes)?
+}

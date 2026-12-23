@@ -1,0 +1,53 @@
+/// The whole output is compared with that of `wgpu-info` by hand, on machines with GPUs. These need none.
+namespace bgpu_info
+
+priv fn sample() -> Report {
+    let info = bgpu_types.AdapterInfo.new(.DiscreteGpu, .Vulkan)
+    info.name = "A \"card\""
+    info.vendor = 0x10de
+    info.device = 0
+    info.driver = "one"
+    info.queue_families = [bgpu_types.QueueFamilyInfo { capabilities: bgpu_types.QueueFlags.GRAPHICS | bgpu_types.QueueFlags.COMPUTE, num_queues: 16 }]
+    let formats: Vec<bgpu_types.TextureFormatFeatures> = []
+    for f in bgpu_types.TextureFormat.all_formats() {
+        formats.push(if f == .Rgba8Unorm {
+            bgpu_types.TextureFormatFeatures { allowed_usages: bgpu_types.TextureUsages.COPY_SRC | bgpu_types.TextureUsages.TEXTURE_BINDING, flags: bgpu_types.TextureFormatFeatureFlags.FILTERABLE }
+        } else { bgpu_types.TextureFormatFeatures { allowed_usages: 0, flags: 0 } })
+    }
+    let features = bgpu_types.Features.empty()
+    features.insert(bgpu_types.Features.TIMESTAMP_QUERY)
+    features.insert(bgpu_types.Features.IMMEDIATES)
+    let limits = bgpu_types.Limits.defaults()
+    limits.max_buffer_size = 1 << 40
+    Report { adapters: [AdapterReport { info: move info, features, limits: move limits, downlevel: bgpu_types.DownlevelCapabilities { flags: bgpu_types.DownlevelFlags.COMPUTE_SHADERS, shader_model: .Sm5 }, formats: move formats }] }
+}
+
+test "a report reads back from its JSON as it was" {
+    let r = sample()
+    let json = r.to_json()
+    assert json.contains("\"maxTextureDimension1D\": 8192")
+    assert json.contains("\"GRAPHICS | COMPUTE\"")
+    let again = try { Report.from_json(std.bytes.of_str(json))? } catch { Failure { why } => { assert why == ""; return } }
+    assert again.to_json() == json
+    assert human(again, .All) == human(r, .All)
+}
+
+priv fn why(text: str) -> str { try { let _ = Report.from_json(std.bytes.of_str(text))?; "" } catch { Failure { why } => why } }
+
+test "JSON that is of something else says what is wrong" {
+    assert why("{}").starts_with("Could not parse JSON: ")
+    let json = sample().to_json()
+    assert why(std.text.replace(json, "\"Vulkan\"", "\"Glide\"")) == "Could not parse JSON: unknown backend `Glide`"
+}
+
+test "each level of detail has all that the one before has" {
+    let r = sample()
+    assert human(r, .Names) == "Adapter 0: A \"card\" (Vulkan)\n"
+    let info = human(r, .Info)
+    assert info.contains("\t             Vendor ID: 0x10DE\n\t             Device ID: 0x0\n\t     Device PCI Bus ID: <empty>\n")
+    assert info.contains("\t\t[0] QueueFlags(GRAPHICS | COMPUTE) x16\n")
+    let limits = human(r, .Limits)
+    assert limits.starts_with(info) && limits.contains("Max Buffer Size: 1099511627776\n")
+    let all = human(r, .All)
+    assert all.starts_with(limits) && all.contains("Rgba8Unorm: │ COPY_SRC │          │ TEXTURE_BINDING │")
+}
