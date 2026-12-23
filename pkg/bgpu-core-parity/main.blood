@@ -2,6 +2,8 @@
 ///
 /// `bgpu-core-parity track SEED STEPS FILE` and `bgpu-core-parity init SEED STEPS FILE` do the same random things as the
 /// oracle: see [[run_tracking]] and [[run_initialization]].
+///
+/// `bgpu-core-parity validation SHADERS DIR` answers the cases the oracle wrote in DIR: see [[run_validation]].
 namespace bgpu_core_parity
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
@@ -12,7 +14,20 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         let text = if args[0] == "track" { run_tracking(seed, steps) } else { run_initialization(seed, steps) }
         return write(args[3], text)
     }
-    std.sys.Stdio.eprintln("usage: bgpu-core-parity track|init SEED STEPS FILE")
+    if args.len() == 3 && args[0] == "validation" {
+        try { run_validation(args[1], args[2])? } catch {
+            BadCase { why } => {
+                std.sys.Stdio.eprintln(why)
+                return 1
+            }
+            std.sys.IoError { .. } | std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("a file cannot be read or written")
+                return 1
+            }
+        }
+        return 0
+    }
+    std.sys.Stdio.eprintln("usage: bgpu-core-parity track|init SEED STEPS FILE\n       bgpu-core-parity validation SHADERS DIR")
     2
 }
 

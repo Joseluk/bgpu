@@ -1,0 +1,262 @@
+/// Answers the pipelines in the oracle's `cases.txt`, whose format its `pipelines.rs` explains.
+namespace bgpu_core_parity
+
+priv struct Module { ir: bnaga.Module, info: bnaga.ModuleInfo }
+priv struct Point { stage: bnaga.ShaderStage, name: str, interface: bgpu_core.ShaderInterface }
+
+/// What is wrong with the cases, or with a shader that wgpu takes.
+struct BadCase { why: str }
+
+priv struct Reader {
+    points: Vec<Point> = []
+    layouts: Vec<bgpu_core.PipelineLayoutEntries> = []
+    /// The groups of the layout that is being read, and its size of immediates, which is `u32::MAX` when there is none.
+    groups: Vec<Vec<bgpu_types.BindGroupLayoutEntry>> = []
+    immediate_size: u32 = 0xFFFF_FFFF
+    out: std.text.Builder
+}
+
+priv const TOPOLOGIES: [bgpu_types.PrimitiveTopology; 5] = [.PointList, .LineList, .LineStrip, .TriangleList, .TriangleStrip]
+priv const STAGES: [bnaga.ShaderStage; 9] = [.Vertex, .Task, .Mesh, .Fragment, .Compute, .RayGeneration, .Miss, .AnyHit, .ClosestHit]
+priv const VIEWS: [bgpu_types.TextureViewDimension; 6] = [.D1, .D2, .D2Array, .Cube, .CubeArray, .D3]
+priv const SAMPLERS: [bgpu_types.SamplerBindingType; 3] = [.Filtering, .NonFiltering, .Comparison]
+priv const ACCESSES: [bgpu_types.StorageTextureAccess; 4] = [.WriteOnly, .ReadOnly, .ReadWrite, .Atomic]
+priv const FACTORS: [bgpu_types.BlendFactor; 7] = [.One, .Zero, .SrcAlpha, .Src, .OneMinusSrc1Alpha, .DstAlpha, .SrcAlphaSaturated]
+
+/// `shaders` is the directory of the shaders, `dir` that of the cases, which gets `found.txt`.
+pub fn run_validation(shaders: str, dir: str) needs { std.sys.Fs } fails { BadCase, std.sys.IoError, std.Malformed } {
+    let r = Reader { out: std.text.Builder.new() }
+    let module: Option<Module> = .None
+    let loaded = ""
+    let cases = std.sys.Fs.read_text("$dir/cases.txt")?
+    for line in std.text.split(cases, "\n") {
+        if line.is_empty() { continue }
+        let w = std.text.split(line, " ")
+        if w[0] != "e" { r.end_layout()? }
+        match w[0] {
+            "entry" => {
+                if w[1] != loaded {
+                    module = .Some(load("$shaders/${w[1]}")?)
+                    loaded = w[1].clone()
+                }
+                if module is .Some(m) { r.points.push(point(m, w[2], w[3])?) }
+            }
+            "layout" => {
+                r.immediate_size = number(w[1]).to_u32()
+                r.groups = [[] for _ in 0..number(w[2])]
+            }
+            "e" => r.groups[number(w[1])].push(layout_entry(w)?),
+            "case" => r.answer(w)?,
+            "color" => r.answer_color(w)?,
+            _ => fail BadCase { why: "a line starts with ${w[0]}" }
+        }
+    }
+    std.sys.write_text("$dir/found.txt", r.out.finish())?
+}
+
+priv fn load(path: str) -> Module needs { std.sys.Fs } fails { BadCase, std.sys.IoError, std.Malformed } {
+    let src = std.sys.Fs.read_text(path)?
+    let ir = try { bnaga.lower(bnaga.wgsl.parse(src, false)?)? } catch { e => fail BadCase { why: e.render(src, path) } }
+    let capabilities = bgpu_core.shader_capabilities(bgpu_types.Features.all(), bgpu_types.DownlevelFlags.ALL_BITS)
+    let info = try { bnaga.validate(ir, bnaga.ValidationOptions { capabilities })? } catch { e => fail BadCase { why: e.report().render(src, path) } }
+    Module { ir, info }
+}
+
+/// An entry point on its own, with a value for each override that lacks one.
+priv fn point(m: Module, stage_name: str, name: str) -> Point fails { BadCase } {
+    let stage = named(STAGES, stage_name)?
+    let constants: Vec<bnaga.PipelineConstant> = []
+    for i in 0..m.ir.overrides.len() {
+        let o = m.ir.overrides[i]
+        if o.init.is_some() { continue }
+        let key: Option<str> = if o.id is .Some(id) { .Some("$id") } else { o.name.clone() }
+        if key is .Some(k) { constants.push(bnaga.PipelineConstant { key: k.clone(), value: (i + 1).to_f64() }) }
+    }
+    let entry = bnaga.EntryPointName { stage, name: name.clone() }
+    let made = try { bnaga.specialize(m.ir, .Some(entry), constants)? } catch { e => fail BadCase { why: e.text() } }
+    let interface = if made is .Some(s) { bgpu_core.ShaderInterface.new(s.module, s.info) } else { bgpu_core.ShaderInterface.new(m.ir, m.info) }
+    Point { stage, name: name.clone(), interface }
+}
+
+/// The value of `all` that Rust shows as `name`.
+priv fn named<T: std.Show + std.Copy>(all: [T], name: str) -> T fails { BadCase } {
+    for x in all { if bnaga.rust_debug("$x") == name { return x } }
+    fail BadCase { why: "there is no $name" }
+}
+
+priv fn layout_entry(w: Vec<str>) -> bgpu_types.BindGroupLayoutEntry fails { BadCase } {
+    let ty: bgpu_types.BindingType = match w[5] {
+        "buffer" => {
+            let kind: bgpu_types.BufferBindingType = if w[6] == "uniform" { .Uniform } else { .Storage { read_only: w[6] == "read" } }
+            let size = number(w[8])
+            .Buffer { ty: kind, has_dynamic_offset: w[7] == "1", min_binding_size: if size == 0 { .None } else { .Some(size) } }
+        }
+        "sampler" => .Sampler(named(SAMPLERS, w[6])?),
+        "texture" => {
+            let sample_type: bgpu_types.TextureSampleType = match w[6] {
+                "Float" => .Float { filterable: true },
+                "Unfilterable" => .Float { filterable: false },
+                "Depth" => .Depth,
+                "Sint" => .Sint,
+                _ => .Uint,
+            }
+            .Texture { sample_type, view_dimension: named(VIEWS, w[7])?, multisampled: w[8] == "1" }
+        }
+        "storage" => .StorageTexture { access: named(ACCESSES, w[6])?, format: format_named(w[7])?, view_dimension: named(VIEWS, w[8])? },
+        "acceleration" => .AccelerationStructure { vertex_return: w[6] == "1" },
+        _ => .ExternalTexture,
+    }
+    let count = number(w[4]).to_u32()
+    bgpu_types.BindGroupLayoutEntry { binding: number(w[2]).to_u32(), visibility: number(w[3]), ty, count: if count == 0 { .None } else { .Some(count) } }
+}
+
+priv fn format_named(name: str) -> bgpu_types.TextureFormat fails { BadCase } {
+    let .Some(f) = bgpu_types.TextureFormat.from_name(name) else { fail BadCase { why: "there is no format $name" } }
+    f
+}
+
+/// Keeps the layout that was being read, if any.
+fn Reader.end_layout(mut r: Reader) fails { BadCase } {
+    if r.immediate_size == 0xFFFF_FFFF { return }
+    let layout = bgpu_core.PipelineLayoutEntries.new(r.immediate_size)
+    for g in r.groups {
+        layout.push_group(try { bgpu_core.LayoutEntries.from_slice(g)? } catch { e => fail BadCase { why: e.text() } })
+    }
+    r.layouts.push(layout)
+    r.groups.clear()
+    r.immediate_size = 0xFFFF_FFFF
+}
+
+fn base_limits() -> bgpu_types.Limits {
+    bgpu_types.Limits { max_bind_groups: 8, max_color_attachments: 8, max_inter_stage_shader_variables: 28, ..bgpu_types.Limits.unlimited() }
+}
+
+priv fn lower_limit(mut l: bgpu_types.Limits, name: str, value: u32) fails { BadCase } {
+    match name {
+        "max_bind_groups" => l.max_bind_groups = value,
+        "max_inter_stage_shader_variables" => l.max_inter_stage_shader_variables = value,
+        "max_color_attachments" => l.max_color_attachments = value,
+        "max_compute_workgroup_storage_size" => l.max_compute_workgroup_storage_size = value,
+        "max_compute_invocations_per_workgroup" => l.max_compute_invocations_per_workgroup = value,
+        "max_compute_workgroup_size_x" => l.max_compute_workgroup_size_x = value,
+        "max_compute_workgroup_size_y" => l.max_compute_workgroup_size_y = value,
+        "max_compute_workgroup_size_z" => l.max_compute_workgroup_size_z = value,
+        "max_task_invocations_per_workgroup" => l.max_task_invocations_per_workgroup = value,
+        "max_task_invocations_per_dimension" => l.max_task_invocations_per_dimension = value,
+        "max_mesh_invocations_per_workgroup" => l.max_mesh_invocations_per_workgroup = value,
+        "max_mesh_invocations_per_dimension" => l.max_mesh_invocations_per_dimension = value,
+        "max_task_payload_size" => l.max_task_payload_size = value,
+        "max_mesh_output_vertices" => l.max_mesh_output_vertices = value,
+        "max_mesh_output_primitives" => l.max_mesh_output_primitives = value,
+        _ => fail BadCase { why: "there is no limit $name" }
+    }
+}
+
+priv const VERTEX_FORMATS: [bgpu_types.VertexFormat; 17] = [
+    .Float32, .Float32x2, .Float32x3, .Float32x4, .Uint32, .Uint32x2, .Uint32x3, .Uint32x4, .Sint32, .Sint32x2, .Sint32x3, .Sint32x4,
+    .Float64, .Float64x2, .Float64x3, .Float64x4, .Uint8x4,
+]
+
+priv fn vertex_format(name: str) -> bgpu_types.VertexFormat fails { BadCase } {
+    if name == "sint16x2" { return .Sint16x2 }
+    if name == "unorm8x4-bgra" { return .Unorm8x4Bgra }
+    for f in VERTEX_FORMATS { if std.text.ascii_lower_str(bnaga.rust_debug("$f")) == name { return f } }
+    fail BadCase { why: "there is no vertex format $name" }
+}
+
+/// `NAME=VALUE` pairs, or none for `-`.
+priv fn pairs(s: str) -> Vec<(str, str)> {
+    if s == "-" { return [] }
+    let out: Vec<(str, str)> = []
+    for p in std.text.split(s, ",") {
+        let parts = std.text.split(p, "=")
+        out.push((parts[0].clone(), parts[1].clone()))
+    }
+    out
+}
+
+fn Reader.answer(mut r: Reader, w: Vec<str>) fails { BadCase } {
+    let limits = base_limits()
+    for (name, value) in pairs(w[3]) { lower_limit(mut limits, name, number(value).to_u32())? }
+    let io = bgpu_core.StageIo {}
+    for (location, format) in pairs(w[4]) { let _ = io.set(number(location).to_u32(), bgpu_core.InterfaceVar.vertex_attribute(vertex_format(format)?)) }
+    let resources = if w[1] == "-" { bgpu_core.PipelineResources.derive(limits) } else { bgpu_core.PipelineResources.from_layout(r.layouts[number(w[1])].clone()) }
+    let topology = TOPOLOGIES[number(w[2])]
+    let first: Option<bnaga.ShaderStage> = .None
+    for k in 5..w.len() {
+        let digits = w[k].clone()
+        let dual = std.text.contains(digits, "d")
+        let depth = std.text.contains(digits, "z")
+        while digits.ends_with("d") || digits.ends_with("z") {
+            let less: view str = digits[0..digits.len() - 1]
+            digits = less.to_owned()
+        }
+        let p = r.points[number(digits)]
+        if first.is_none() { first = .Some(p.stage) }
+        let kind: bgpu_core.StageKind = match p.stage {
+            .Vertex => .Vertex { topology },
+            .Task => .Task,
+            .Mesh => .Mesh,
+            .Fragment => .Fragment { dual_source_blending: dual, has_depth_attachment: depth },
+            .Compute => .Compute,
+            .RayGeneration => .RayGeneration,
+            .Miss => .Miss,
+            .AnyHit => .AnyHit,
+            .ClosestHit => .ClosestHit,
+        }
+        let draws: Option<bgpu_types.PrimitiveTopology> = if first is .Some(.Vertex | .Task | .Mesh) { .Some(topology) } else { .None }
+        io = try { p.interface.check_stage(mut resources, limits, p.name, kind, io, draws)? } catch { e => {
+            let text = std.text.replace(e.text(), "\n", "\\n")
+            r.out.push_str("stage ${k - 5} ${bnaga.rust_debug("${e.webgpu_error_type()}")}: $text")
+            if e.source() is .Some(s) { r.out.push_str(" | $s") }
+            r.out.push_str("\n")
+            return
+        } }
+    }
+    r.out.push_str("ok")
+    for g in 0..resources.derived.len() { for e in resources.derived[g].entries() { r.out.push_str("; ${entry_text(g, e)}") } }
+    resources.minimum_binding_sizes.sort_by { (a: bgpu_core.MinimumBindingSize, b: bgpu_core.MinimumBindingSize) -> Ordering =>
+        if a.bind.group != b.bind.group { a.bind.group.cmp(b.bind.group) } else { a.bind.binding.cmp(b.bind.binding) }
+    }
+    let sizes: Vec<str> = ["(${m.bind.group}, ${m.bind.binding}, ${m.size})" for m in resources.minimum_binding_sizes]
+    let slots = if resources.immediates.slots is .Some(s) { s.text() } else { "too many" }
+    r.out.push_str("; sizes [${std.text.join(sizes, ", ")}]; immediates ${resources.immediates.size} $slots")
+    for v in io.varyings { r.out.push_str("; ${v.location} ${v.var.text()}") }
+    r.out.push_str("; ${bnaga.rust_debug("${io.task_payload_size}")} ${bnaga.rust_debug("${io.primitive_index}")} ${io.ray_tracing_payload.is_some()}\n")
+}
+
+priv fn entry_text(group: u64, e: bgpu_types.BindGroupLayoutEntry) -> str {
+    let ty = match e.ty {
+        .Buffer { ty, has_dynamic_offset, min_binding_size } => {
+            let kind = match ty { .Uniform => "uniform", .Storage { read_only } => if read_only { "read" } else { "write" } }
+            "buffer $kind ${if has_dynamic_offset { 1u8 } else { 0u8 }} ${min_binding_size ?? 0}"
+        }
+        .Sampler(k) => "sampler ${bnaga.rust_debug("$k")}",
+        .Texture { sample_type, view_dimension, multisampled } => {
+            let kind = match sample_type {
+                .Float { filterable } => if filterable { "Float" } else { "Unfilterable" },
+                .Depth => "Depth",
+                .Sint => "Sint",
+                .Uint => "Uint",
+            }
+            "texture $kind ${bnaga.rust_debug("$view_dimension")} ${if multisampled { 1u8 } else { 0u8 }}"
+        }
+        .StorageTexture { access, format, view_dimension } => "storage ${bnaga.rust_debug("$access")} ${format.name()} ${bnaga.rust_debug("$view_dimension")}",
+        .AccelerationStructure { vertex_return } => "acceleration ${if vertex_return { 1u8 } else { 0u8 }}",
+        .ExternalTexture => "external",
+    }
+    "e $group ${e.binding} ${e.visibility} ${e.count ?? 0} $ty"
+}
+
+fn Reader.answer_color(mut r: Reader, w: Vec<str>) fails { BadCase } {
+    let p = r.points[number(w[1])]
+    let .Some(at) = p.interface.find(p.stage, p.name) else { fail BadCase { why: "there is no entry point" } }
+    let location = number(w[2]).to_u32()
+    let found: Option<bgpu_core.InterfaceVar> = .None
+    for o in p.interface.entry_points[at].outputs { if o is .UserDefined { location: l, var } && l == location { found = .Some(var) } }
+    let .Some(var) = found else { fail BadCase { why: "there is no output" } }
+    let part = bgpu_types.BlendComponent { src_factor: named(FACTORS, w[4])?, dst_factor: named(FACTORS, w[5])? }
+    let target = bgpu_types.ColorTargetState { format: format_named(w[3])?, blend: .Some(bgpu_types.BlendState { color: part, alpha: part }) }
+    let answer = try { bgpu_core.check_color_target(target, var.ty)?; "ok" } catch { e => e.text() }
+    r.out.push_str("$answer\n")
+}

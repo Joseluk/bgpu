@@ -3,14 +3,17 @@
 //!
 //! `core-logic-oracle track FILE SEED STEPS`: see `tracking.rs`.
 //!
+//! `core-logic-oracle cases SHADERS DIR` and `core-logic-oracle validation DIR`: see `pipelines.rs`.
+//!
 //! `core-logic-oracle init FILE SEED STEPS`: see `initialization.rs`.
 
 mod initialization;
+mod pipelines;
 mod random;
 mod tracking;
 mod wgpu_core;
 
-use std::{env, fs, process::ExitCode};
+use std::{env, fs, path::Path, process::ExitCode};
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -25,8 +28,14 @@ fn main() -> ExitCode {
             file,
             &initialization::run(number(seed), number(steps) as u32),
         ),
+        ["cases", shaders, dir] => pipelines::write_cases(Path::new(shaders), Path::new(dir)),
+        ["validation", dir] => pipelines::compare(Path::new(dir)),
         _ => {
-            eprintln!("usage: core-logic-oracle track|init FILE SEED STEPS");
+            eprintln!(
+                "usage: core-logic-oracle track|init FILE SEED STEPS
+       core-logic-oracle cases SHADERS DIR
+       core-logic-oracle validation DIR"
+            );
             ExitCode::from(2)
         }
     }
