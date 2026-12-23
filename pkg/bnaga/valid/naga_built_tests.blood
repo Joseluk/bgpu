@@ -215,3 +215,13 @@ test "f64_literals_need_float64" {
         assert naga_said(m, CAP_FLOAT64) == ""
     }
 }
+
+/// naga's tests of its arenas, in `src/arena/mod.rs`: here only types are unique.
+test "types_are_unique_and_expressions_are_not" {
+    let m = Module {}
+    let a = m.types.insert(.None, .Scalar(U32), Span {})
+    assert m.types.insert(.None, .Scalar(U32), Span {}) == a
+    assert m.types.insert(.None, .Scalar(I32), Span {}) != a
+    let x = m.global_exprs.push(.Literal(.U32(0)), Span {})
+    assert m.global_exprs.push(.Literal(.U32(0)), Span {}) != x
+}

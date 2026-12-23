@@ -282,3 +282,47 @@ priv fn specialize_limits(s: Specializer, mut e: EntryPoint) fails { PipelineCon
     }
     e.mesh_info = .Some(mesh)
 }
+
+priv fn naga_value_of(v: f64, s: Scalar) -> str {
+    try { bnaga.txt.write(naga_one_literal(override_literal(v, s)?), .None) } catch {
+        e => e.text()
+    }
+}
+
+priv fn naga_one_literal(x: Literal) -> Module {
+    let m = Module {}
+    let _ = m.global_exprs.push(.Literal(x), Span {})
+    m
+}
+
+priv fn naga_shows(x: Literal) -> str { bnaga.txt.write(naga_one_literal(x), .None) }
+
+/// naga's test of `map_value_to_literal`, in `src/back/pipeline_constants.rs`.
+test "override_values_become_literals" {
+    let nan = f64.from_bits(0x7FF8_0000_0000_0000)
+    let huge = f64.from_bits(0x7FF0_0000_0000_0000)
+    for v in [0.0f64, -0.0, nan] { assert naga_value_of(v, BOOL) == naga_shows(.Bool(false)) }
+    for v in [1.0f64, huge, -huge] { assert naga_value_of(v, BOOL) == naga_shows(.Bool(true)) }
+    let not_finite = PipelineConstantError.NotFinite.text()
+    for s in [I32, U32, F32, F64] {
+        for v in [nan, huge, -huge] { assert naga_value_of(v, s) == not_finite }
+    }
+    let out = PipelineConstantError.OutOfRange.text()
+    assert naga_value_of(-2147483648.0, I32) == naga_shows(.I32(-2147483648))
+    assert naga_value_of(2147483647.0, I32) == naga_shows(.I32(2147483647))
+    assert naga_value_of(-2147483649.0, I32) == out && naga_value_of(2147483648.0, I32) == out
+    assert naga_value_of(0.0, U32) == naga_shows(.U32(0))
+    assert naga_value_of(4294967295.0, U32) == naga_shows(.U32(4294967295))
+    assert naga_value_of(-1.0, U32) == out && naga_value_of(4294967296.0, U32) == out
+    let most: f64 = f32.MAX.to_f64()
+    assert naga_value_of(-most, F32) == naga_shows(.F32(-f32.MAX))
+    assert naga_value_of(most, F32) == naga_shows(.F32(f32.MAX))
+    // The largest `f64` that rounds to the largest `f32`, and the next one.
+    let rounds = f64.from_bits(0x47EF_FFFF_EFFF_FFFF)
+    let over = f64.from_bits(0x47EF_FFFF_F000_0000)
+    assert naga_value_of(-rounds, F32) == naga_shows(.F32(-f32.MAX))
+    assert naga_value_of(rounds, F32) == naga_shows(.F32(f32.MAX))
+    assert naga_value_of(-over, F32) == out && naga_value_of(over, F32) == out
+    assert naga_value_of(f64.MAX, F64) == naga_shows(.F64(f64.MAX))
+    assert naga_value_of(-f64.MAX, F64) == naga_shows(.F64(-f64.MAX))
+}

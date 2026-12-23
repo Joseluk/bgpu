@@ -57,3 +57,42 @@ test "an inverse calls a polyfill written once, after the module" {
     assert out.contains("a = _naga_inverse_2x2_f32(_e")
     assert out.ends_with("}\n\n\nfn _naga_inverse_2x2_f32(m: mat2x2<f32>) -> mat2x2<f32> {\n    var adj: mat2x2<f32>;\n    adj[0][0] = m[1][1];\n    adj[0][1] = -m[0][1];\n    adj[1][0] = -m[1][0];\n    adj[1][1] = m[0][0];\n\n    let det: f32 = m[0][0] * m[1][1] - m[1][0] * m[0][1];\n    return adj * (1 / det);\n}\n")
 }
+
+/// naga's test in `src/back/wgsl/writer.rs`: attributes of entry points name globals by the names
+/// the writer gives them.
+test "entry_point_attributes_use_generated_global_names" {
+    let source = """
+        enable wgpu_mesh_shader;
+        enable wgpu_ray_tracing_pipeline;
+        struct VertexOutput { @builtin(position) position: vec4<f32> }
+        struct PrimitiveOutput { @builtin(triangle_indices) indices: vec3<u32> }
+        struct MeshOutput {
+            @builtin(vertices) vertices: array<VertexOutput, 3>,
+            @builtin(primitives) primitives: array<PrimitiveOutput, 1>,
+            @builtin(vertex_count) vertex_count: u32,
+            @builtin(primitive_count) primitive_count: u32,
+        }
+        var<workgroup> mesh_output0: MeshOutput;
+        var<task_payload> task_payload0: u32;
+        var<incoming_ray_payload> incoming_payload0: u32;
+        @task @payload(task_payload0) @workgroup_size(1)
+        fn task_main() -> @builtin(mesh_task_size) vec3<u32> { return vec3(1u, 1u, 1u); }
+        @mesh(mesh_output0) @payload(task_payload0) @workgroup_size(1)
+        fn mesh_main() {}
+        @miss @incoming_payload(incoming_payload0)
+        fn miss_main() {}
+        """
+    let capabilities = bnaga.CAP_MESH_SHADER | bnaga.CAP_RAY_TRACING_PIPELINE
+    for named in [true, false] {
+        let m = bnaga.parse_str(source)?
+        if !named { for i in 0..m.globals.len() { m.globals[i].name = .None } }
+        let info = bnaga.validate(m, bnaga.ValidationOptions { capabilities })?
+        let reparsed = bnaga.parse_str(bnaga.wgsl_out.write(m, info, 0)?)?
+        let _ = bnaga.validate(reparsed, bnaga.ValidationOptions { capabilities })?
+        assert reparsed.entry_points.len() == 3
+        assert reparsed.entry_points[1].task_payload == reparsed.entry_points[0].task_payload
+        let incoming = reparsed.entry_points[2].incoming_ray_payload ?? bnaga.GlobalId { ix: 0 }
+        assert reparsed.entry_points[2].incoming_ray_payload.is_some()
+        assert reparsed.globals[incoming.ix.to_u64()].space is .IncomingRayPayload
+    }
+}

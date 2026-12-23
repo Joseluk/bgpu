@@ -189,3 +189,10 @@ test "doc comments count only up to the first ordinary comment or module comment
     let a = parse("/// kept\n// plain\n/// dropped\nconst a = 1;\n/// kept\n//! dropped\n/// dropped\nconst b = 2;", Options { docs: true })?
     assert a.decls[0].docs.len == 1 && a.decls[1].docs.len == 1
 }
+
+/// naga's test in `src/front/wgsl/parse/directive.rs`.
+test "no directive may follow a declaration" {
+    for directive in ["diagnostic(off, derivative_uniformity)", "enable f16", "requires readonly_and_readwrite_storage_textures"] {
+        assert refused("const x = 1; $directive;") == "1:14: expected global declaration, but found a global directive"
+    }
+}
