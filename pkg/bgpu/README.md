@@ -1,6 +1,6 @@
 # bgpu
 
-A safe API for the GPU over Vulkan and Direct3D 12: wgpu, written in Blood. Names, descriptors and what each call means are wgpu's, so [its documentation](https://docs.rs/wgpu) serves too.
+A safe API for the GPU over Vulkan, Direct3D 12 and OpenGL: wgpu, written in Blood. Names, descriptors and what each call means are wgpu's, so [its documentation](https://docs.rs/wgpu) serves too.
 
 This doubles some numbers on the GPU:
 
@@ -45,4 +45,5 @@ The root of the program gives what it needs: `provide { std.Unsafe } { provide {
 - Descriptors are named arguments with defaults.
 - Nothing is asynchronous. Finding an adapter or opening a device is a plain call. To map a buffer, call `map_async`, then `poll`, then ask `map_status`; or `read_buffer`, which does it all. There are no callbacks.
 - An error that no scope catches stops the program with wgpu's message. `device.keep_errors()` keeps them for `take_errors` instead.
+- Shaders can be in WGSL, SPIR-V or GLSL. What needs the native API beside this one is in `interop.blood`.
 - `bgpu_window` opens windows, and `instance.create_surface` takes the handles of any other library too.
