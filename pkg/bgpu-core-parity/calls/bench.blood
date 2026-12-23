@@ -1,0 +1,182 @@
+/// Times bgpu-core over the back end that does nothing, at the same work as `core-oracle bench`.
+namespace bgpu_core_parity.calls
+
+priv const ROUNDS: u32 = 5
+
+priv linear struct Bench { instance: bgpu_core.Instance, device: bgpu_core.Device }
+
+priv fn Bench.close(move b: Bench) needs { bgpu_hal.Gpu, std.Log } {
+    let Bench { instance, device } = move b
+    bgpu_core.Device.close(move device)
+    bgpu_core.Instance.close(move instance)
+}
+
+priv fn open_bench() -> Bench needs { bgpu_hal.Gpu, std.Log } fails { bgpu_types.RequestAdapterError, bgpu_core.RequestDeviceError } {
+    let desc = bgpu_types.InstanceDescriptor { backends: bgpu_types.Backends.NOOP, flags: bgpu_types.InstanceFlags.VALIDATION_INDIRECT_CALL }
+    desc.backend_options.noop.enable = true
+    let instance = bgpu_core.Instance.new("bench", desc)
+    let adapter = try { instance.request_adapter(bgpu_core.AdapterRequest {}, bgpu_types.Backends.ALL_BITS)? } catch { e => {
+        bgpu_core.Instance.close(move instance)
+        fail e
+    } }
+    let opened = try { adapter.request_device(bgpu_types.DeviceDescriptor {})? }
+    bgpu_core.Adapter.close(move adapter)
+    match move opened {
+        .Ok(device) => Bench { instance: move instance, device: move device },
+        .Err(e) => {
+            bgpu_core.Instance.close(move instance)
+            fail e
+        }
+    }
+}
+
+priv fn line(name: str, ns: u64, count: u64) -> str { "$name: ${ns / 1000000} ms, ${ns / count} ns each\n" }
+
+/// The figures, one on each line, each of the fastest of some rounds.
+pub fn run_bench_calls() -> str needs { bgpu_hal.Gpu, std.Log } fails { bgpu_types.RequestAdapterError, bgpu_core.RequestDeviceError } {
+    let b = open_bench()?
+    let out = bench_resources(b.device)
+    out.push(bench_compute(b.device))
+    out.push(bench_submissions(b.device))
+    Bench.close(move b)
+    out
+}
+
+priv fn bench_buffer(d: bgpu_core.Device, size: u64, usage: u64) -> bgpu_core.BufferId needs { bgpu_hal.Gpu, std.Log } {
+    d.create_buffer(bgpu_types.BufferDescriptor { size, usage, mapped_at_creation: false })
+}
+
+priv fn bench_entry(binding: u32, ty: bgpu_types.BufferBindingType) -> bgpu_types.BindGroupLayoutEntry {
+    bgpu_types.BindGroupLayoutEntry { binding, visibility: bgpu_types.ShaderStages.COMPUTE, ty: .Buffer { ty, has_dynamic_offset: false, min_binding_size: .None } }
+}
+
+priv fn bench_group(d: bgpu_core.Device, layout: bgpu_core.BindGroupLayoutId, all: [bgpu_core.BufferId], mut entries: Vec<bgpu_core.BindGroupEntry>) -> bgpu_core.BindGroupId needs { bgpu_hal.Gpu, std.Log } {
+    entries.clear()
+    for i in 0..all.len() { entries.push(bgpu_core.BindGroupEntry { binding: i.to_u32(), resource: .Buffer(bgpu_core.BufferBinding { buffer: all[i] }) }) }
+    d.create_bind_group(bgpu_core.BindGroupDescriptor { label: "", layout, entries })
+}
+
+priv fn bench_resources(d: bgpu_core.Device) -> str needs { bgpu_hal.Gpu, std.Log } {
+    let usage = bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_DST
+    let made: u64 = u64.MAX
+    let both: u64 = u64.MAX
+    let all: Vec<bgpu_core.BufferId> = Vec.with_capacity(1000)
+    for _ in 0..ROUNDS {
+        let ns_made: u64 = 0
+        let begin = std.perf.now_ns()
+        for _ in 0..1000 {
+            let start = std.perf.now_ns()
+            for _ in 0..1000 { all.push(bench_buffer(d, 64, usage)) }
+            ns_made += std.perf.now_ns() - start
+            for x in all { d.drop_buffer(x) }
+            all.clear()
+        }
+        made = std.num.min(made, ns_made)
+        both = std.num.min(both, std.perf.now_ns() - begin)
+    }
+    let out = line("1,000,000 buffers, 1,000 at a time, made", made, 1000000)
+    out.push(line("the same, made and dropped", both, 1000000))
+
+    let size = bgpu_types.Extent3d { width: 4, height: 4 }
+    let desc = bgpu_types.TextureDescriptor { size, mip_level_count: 1, sample_count: 1, dimension: .D2, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.TEXTURE_BINDING | bgpu_types.TextureUsages.COPY_DST }
+    let view_desc = bgpu_types.TextureViewDescriptor {}
+    let textures: Vec<(bgpu_core.TextureId, bgpu_core.TextureViewId)> = Vec.with_capacity(1000)
+    let best: u64 = u64.MAX
+    for _ in 0..ROUNDS {
+        let begin = std.perf.now_ns()
+        for _ in 0..200 {
+            for _ in 0..1000 {
+                let t = d.create_texture(desc)
+                textures.push((t, d.create_view(t, view_desc)))
+            }
+            for (t, v) in textures {
+                d.drop_view(v)
+                d.drop_texture(t)
+            }
+            textures.clear()
+        }
+        best = std.num.min(best, std.perf.now_ns() - begin)
+    }
+    out.push(line("200,000 textures with a view, made and dropped", best, 200000))
+
+    let layout = d.create_bind_group_layout(bgpu_core.BindGroupLayoutDescriptor { label: "", entries: [bench_entry(0, .Storage { read_only: false }), bench_entry(1, .Storage { read_only: true }), bench_entry(2, .Uniform)] })
+    let three: Vec<bgpu_core.BufferId> = [bench_buffer(d, 64, usage), bench_buffer(d, 64, usage), bench_buffer(d, 64, bgpu_types.BufferUsages.UNIFORM)]
+    let groups: Vec<bgpu_core.BindGroupId> = Vec.with_capacity(1000)
+    let entries: Vec<bgpu_core.BindGroupEntry> = []
+    best = u64.MAX
+    for _ in 0..ROUNDS {
+        let begin = std.perf.now_ns()
+        for _ in 0..200 {
+            for _ in 0..1000 { groups.push(bench_group(d, layout, three, mut entries)) }
+            for g in groups { d.drop_bind_group(g) }
+            groups.clear()
+        }
+        best = std.num.min(best, std.perf.now_ns() - begin)
+    }
+    out.push(line("200,000 bind groups of three buffers, made and dropped", best, 200000))
+    out
+}
+
+priv const DISPATCHES: u64 = 100000
+
+priv fn bench_compute(d: bgpu_core.Device) -> str needs { bgpu_hal.Gpu, std.Log } {
+    let source = "@group(0) @binding(0) var<storage, read_write> a: array<u32>; @group(0) @binding(1) var<storage, read> b: array<u32>; @compute @workgroup_size(1) fn main() { a[0] = b[0]; }"
+    let module = d.create_shader_module(bgpu_core.ShaderModuleDescriptor { label: "" }, .Wgsl(source))
+    let layout = d.create_bind_group_layout(bgpu_core.BindGroupLayoutDescriptor { label: "", entries: [bench_entry(0, .Storage { read_only: false }), bench_entry(1, .Storage { read_only: true })] })
+    let pipeline_layout = d.create_pipeline_layout(bgpu_core.PipelineLayoutDescriptor { label: "", bind_group_layouts: [.Some(layout)] })
+    let pipeline = d.create_compute_pipeline(bgpu_core.ComputePipelineDescriptor { label: "", layout: .Some(pipeline_layout), stage: bgpu_core.ProgrammableStage { module, constants: [] } })
+    let buffers: Vec<bgpu_core.BufferId> = []
+    for _ in 0..1000 { buffers.push(bench_buffer(d, 64, bgpu_types.BufferUsages.STORAGE)) }
+    let groups: Vec<bgpu_core.BindGroupId> = []
+    let entries: Vec<bgpu_core.BindGroupEntry> = []
+    for i in 0u64..1000 { groups.push(bench_group(d, layout, [buffers[i], buffers[(i + 1) % 1000]], mut entries)) }
+    let parts: [u64; 3] = [u64.MAX, u64.MAX, u64.MAX]
+    for _ in 0..ROUNDS {
+        let e = d.create_command_encoder("")
+        let t0 = std.perf.now_ns()
+        let p = e.begin_compute_pass(bgpu_core.ComputePassDescriptor { label: "" })
+        p.set_pipeline(pipeline)
+        for i in 0..DISPATCHES {
+            p.set_bind_group(0, .Some(groups[i % 1000]), [])
+            p.dispatch_workgroups(1, 1, 1)
+        }
+        p.end(mut e)
+        let t1 = std.perf.now_ns()
+        let c = e.finish("")
+        let t2 = std.perf.now_ns()
+        let submitted = d.submit([c])
+        let t3 = std.perf.now_ns()
+        bgpu_core.ComputePass.close(move p)
+        bgpu_core.CommandEncoder.close(move e)
+        d.drop_command_buffer(c)
+        assert submitted.is_some()
+        parts = [std.num.min(parts[0], t1 - t0), std.num.min(parts[1], t2 - t1), std.num.min(parts[2], t3 - t2)]
+    }
+    let names = ["recorded", "finished", "submitted"]
+    let out = ""
+    for i in 0..3 { out.push("a pass of 100,000 dispatches with a bind group each, ${names[i]}: ${parts[i] / 1000} us, ${parts[i] / DISPATCHES} ns each\n") }
+    out
+}
+
+priv fn bench_submissions(d: bgpu_core.Device) -> str needs { bgpu_hal.Gpu, std.Log } {
+    let usage = bgpu_types.BufferUsages.COPY_SRC | bgpu_types.BufferUsages.COPY_DST
+    let a = bench_buffer(d, 256, usage)
+    let b = bench_buffer(d, 256, usage)
+    let data: Vec<u8> = Vec.filled(64, 7u8)
+    let best: u64 = u64.MAX
+    for _ in 0..ROUNDS {
+        let begin = std.perf.now_ns()
+        for i in 0..10000 {
+            d.write_buffer(a, 0, data)
+            let e = d.create_command_encoder("")
+            e.copy_buffer_to_buffer(a, 0, b, 0, .Some(256))
+            let c = e.finish("")
+            bgpu_core.CommandEncoder.close(move e)
+            let _ = d.submit([c])
+            d.drop_command_buffer(c)
+            if i % 100 == 99 { let _ = d.poll(.Poll) ?? bgpu_types.PollStatus.Poll }
+        }
+        best = std.num.min(best, std.perf.now_ns() - begin)
+    }
+    line("10,000 submissions with a write and a copy each", best, 10000)
+}

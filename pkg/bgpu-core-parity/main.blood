@@ -11,6 +11,8 @@
 ///
 /// `bgpu-core-parity calls IN_DIR OUT_DIR` makes the calls that files list, for `tools/core-oracle`: see [[calls.run_all]].
 ///
+/// `bgpu-core-parity bench-calls` times the same as `core-oracle bench`: see [[calls.run_bench_calls]].
+///
 /// `bgpu-core-parity validation SHADERS DIR` answers the cases the oracle wrote in DIR: see [[run_validation]].
 namespace bgpu_core_parity
 
@@ -60,7 +62,12 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdi
             }
         }
     }
-    std.sys.Stdio.eprintln("usage: bgpu-core-parity track|init|rest SEED STEPS FILE\n       bgpu-core-parity validation SHADERS DIR\n       bgpu-core-parity calls IN_DIR OUT_DIR\n       bgpu-core-parity internal DIR\n       bgpu-core-parity bench ROUNDS")
+    if args.len() == 1 && args[0] == "bench-calls" {
+        let figures: Option<str> = try { provide { std.Unsafe } { provide { bgpu_hal.Gpu, std.Log.Null } { calls.run_bench_calls()? } } }
+        std.sys.Stdio.eprintln(figures ?? "no device")
+        return if figures.is_some() { 0 } else { 1 }
+    }
+    std.sys.Stdio.eprintln("usage: bgpu-core-parity track|init|rest SEED STEPS FILE\n       bgpu-core-parity validation SHADERS DIR\n       bgpu-core-parity calls IN_DIR OUT_DIR\n       bgpu-core-parity bench-calls\n       bgpu-core-parity internal DIR\n       bgpu-core-parity bench ROUNDS")
     2
 }
 
