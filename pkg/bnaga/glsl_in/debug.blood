@@ -247,7 +247,22 @@ priv fn handles_debug(p: Front, run: bnaga.Run) -> str {
     "[$out]"
 }
 
-priv fn literal_debug(l: bnaga.Literal) -> str { variant_name("$l") }
+priv fn literal_debug(l: bnaga.Literal) -> str {
+    match l {
+        .F64(v) => "F64($v)"
+        .F32(v) => "F32($v)"
+        .F16(bits) => "F16(${std.f16.from_bits(bits).to_f32()})"
+        .U16(v) => "U16($v)"
+        .I16(v) => "I16($v)"
+        .U32(v) => "U32($v)"
+        .I32(v) => "I32($v)"
+        .U64(v) => "U64($v)"
+        .I64(v) => "I64($v)"
+        .Bool(v) => "Bool($v)"
+        .AbstractInt(v) => "AbstractInt($v)"
+        .AbstractFloat(v) => "AbstractFloat($v)"
+    }
+}
 
 priv fn var_debug(v: VarRef) -> str {
     let constant = if v.constant is .Some((c, t)) { "Some((${handle_debug(c.ix)}, ${handle_debug(t.ix)}))" } else { "None" }

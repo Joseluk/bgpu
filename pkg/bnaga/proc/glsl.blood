@@ -56,6 +56,9 @@ pub fn Shaper.add_global_const(mut s: Shaper, x: Expr, span: Span) -> ExprId {
     s.b.m.global_exprs.push(x, span)
 }
 
+/// Whether the value of a function expression is known while compiling.
+pub fn Shaper.is_const(s: Shaper, id: ExprId) -> bool { s.b.local.known[id.ix.to_u64()] is .Const }
+
 pub fn Shaper.stmt(mut s: Shaper, stmt: Stmt, span: Span) { push_stmt(mut s.b, stmt, span) }
 
 /// Takes the statements past `base` off the ones under construction.

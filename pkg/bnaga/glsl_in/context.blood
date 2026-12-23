@@ -27,6 +27,8 @@ priv fn open_context(mut p: Front, is_const: bool) -> Outer fails { Error } {
 /// Ends the context and gives the function it built.
 priv fn close_context(mut p: Front, move outer: Outer) -> bnaga.Function {
     let Outer { frame, function } = outer
+    // Statements left unclosed belong to nothing, and must not reach the enclosing context.
+    let _ = p.s.drain(p.frame.body_base)
     p.hir.truncate(p.frame.hir_base)
     p.frame = frame
     let built = p.s.leave(function)
@@ -117,41 +119,6 @@ priv fn expr_in_context(p: Front, id: bnaga.ExprId) -> Option<bnaga.Expr> {
 priv fn local_expr(p: Front, id: bnaga.ExprId) -> Option<bnaga.Expr> {
     let i = id.ix.to_u64()
     if i < p.s.b.f.exprs.items.len() { .Some(p.s.b.f.exprs.items[i]) } else { .None }
-}
-
-/// Whether a function expression's value is known while compiling.
-priv fn is_const_expr(p: Front, id: bnaga.ExprId) -> bool {
-    match local_expr(p, id) {
-        .Some(x) => match x {
-            .Literal(_) | .ZeroValue(_) | .Constant(_) => true
-            .Compose { components, .. } => {
-                let all = true
-                for i in 0..components.len {
-                    if !is_const_expr(p, p.s.b.f.exprs.item(components, i)) { all = false }
-                }
-                all
-            }
-            .Splat { value, .. } => is_const_expr(p, value)
-            .AccessIndex { base, .. } => is_const_expr(p, base)
-            .Access { base, index } => is_const_expr(p, base) && is_const_expr(p, index)
-            .Swizzle { vector, .. } => is_const_expr(p, vector)
-            .Unary { expr, .. } => is_const_expr(p, expr)
-            .Binary { left, right, .. } => is_const_expr(p, left) && is_const_expr(p, right)
-            .Math { arg, arg1, arg2, arg3, .. } => is_const_expr(p, arg) && is_const_option(p, arg1)
-                && is_const_option(p, arg2) && is_const_option(p, arg3)
-            .As { expr, .. } => is_const_expr(p, expr)
-            .Select { condition, accept, reject } => is_const_expr(p, condition) && is_const_expr(p, accept)
-                && is_const_expr(p, reject)
-            .Relational { argument, .. } => is_const_expr(p, argument)
-            .ArrayLength(e) => is_const_expr(p, e)
-            _ => false
-        }
-        .None => false
-    }
-}
-
-priv fn is_const_option(p: Front, id: Option<bnaga.ExprId>) -> bool {
-    if id is .Some(e) { is_const_expr(p, e) } else { true }
 }
 
 // ---------------------------------------------------------------- types

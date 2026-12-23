@@ -283,11 +283,21 @@ priv fn parse_expression(mut p: Front) -> u32 fails { Error } {
 
 /// A constant expression, lowered in a context of its own into module scope.
 priv fn parse_constant_expression(mut p: Front) -> (bnaga.ExprId, bnaga.Span) fails { Error } {
+    let level = p.nesting
     let outer = open_context(mut p, true)?
-    let expr = parse_conditional(mut p, .None)?
-    let result = lower_expect(mut p, expr, .Rhs)?
+    let result = (bnaga.ExprId { ix: 0 }, bnaga.Span {})
+    let failure: Option<Error> = .None
+    try { result = constant_in_context(mut p)? } catch { e => failure = .Some(e) }
+    // The caller may go on after an error, so the context is closed either way.
     let _ = close_context(mut p, outer)
-    result
+    let .Some(e) = failure else { return result }
+    p.nesting = level
+    fail e
+}
+
+priv fn constant_in_context(mut p: Front) -> (bnaga.ExprId, bnaga.Span) fails { Error } {
+    let expr = parse_conditional(mut p, .None)?
+    lower_expect(mut p, expr, .Rhs)?
 }
 
 /// The same 32 bits as a signed number, and back.

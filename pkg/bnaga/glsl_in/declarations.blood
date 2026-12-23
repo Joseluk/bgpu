@@ -129,7 +129,7 @@ priv fn parse_init_declarator_list(mut p: Front, mut q: Qualifiers, start: bnaga
                 try { decl_init = .Some(lift_up_const_expression(mut p, e, 0)?) } catch { e => decl_init = not_constant(move e) }
             }
         } else if init is .Some(e) {
-            if list.is_inside_loop || !is_const_expr(p, e) { late = init } else { decl_init = init }
+            if list.is_inside_loop || !p.s.is_const(e) { late = init } else { decl_init = init }
         }
         let decl = VarDeclaration { ty, name: .Some(name), init: decl_init, meta }
         let pointer: bnaga.ExprId = bnaga.ExprId { ix: 0 }
