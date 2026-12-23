@@ -45,8 +45,26 @@ fn zero_init_copies(mut t: Tests) needs { Test } {
     }
     if t.picks("zero_init::copy_buffer_to_texture_3d_dest_origin_z_partial", plain_params()) { fill_one_slice(t.c(), true) }
     if t.picks("zero_init::copy_texture_to_texture_3d_dest_origin_z_partial", plain_params()) { fill_one_slice(t.c(), false) }
+    if t.picks("zero_init::mark_uninitialized_zeroes_texture", Params {}) { forget_texture(t.c()) }
     if t.picks("zero_init::copy_texture_to_buffer_unaligned_offset_row_padding_init", plain_params()) { look_at_padding(t.c(), .Rgba8Unorm, .{ width: 1, height: 512 }, 512) }
     if t.picks("zero_init::copy_texture_to_buffer_unaligned_offset_image_padding_init", plain_params()) { look_at_padding(t.c(), .R8Unorm, .{ width: 3, height: 8, depth_or_array_layers: 3 }, 12) }
+}
+
+/// Fills a texture and marks it as never written.
+priv fn forget_texture(c: Context) needs { Test } {
+    let texture = c.device.create_texture(size: .{ width: 16, height: 16, depth_or_array_layers: 2 }, mip_level_count: 2, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.COPY_SRC | bgpu_types.TextureUsages.COPY_DST)
+    for mip in 0u32..2 {
+        let side = 16u32 >> mip
+        c.device.write_texture(.{ texture: texture, mip_level: mip }, Vec.filled((side * side * 8).to_u64(), 0xABu8), .{ bytes_per_row: .Some(side * 4), rows_per_image: .Some(side) }, .{ width: side, height: side, depth_or_array_layers: 2 })
+    }
+    let readback = Readback.new(c, texture)
+    let e = c.device.create_command_encoder()
+    readback.copy_from(c, mut e, texture)
+    submit(c, move e)
+    let before = readback.read(c)
+    check_list(before, Vec.filled(before.len(), 0xABu8), "the texture before")
+    c.device.as_core().mark_texture_uninitialized(texture.as_core())
+    expect_zeros(c, texture)
 }
 
 priv fn expect_zeros(c: Context, texture: bgpu.Texture) needs { Test } {
