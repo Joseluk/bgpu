@@ -21,6 +21,40 @@ pub fn texture_from_raw(d: bgpu_hal.Device, raw: bgpu_metal.MTLTexture, format: 
     bgpu_hal.Texture { raw: d.metal[0].c.objc.retain(raw.raw), format, copy_size: bgpu_hal.CopyExtent.of_texture(size, dimension) }
 }
 
+/// The same for one of the two planes, `FormatAspects.PLANE_0` or `PLANE_1`, of a texture of `NV12` or `P010`.
+pub fn raw_texture_plane(t: bgpu_hal.Texture, aspect: u8) -> bgpu_metal.MTLTexture { plane_of(t, aspect) }
+
+/// Makes a texture of `NV12` or `P010` of the two that have its planes.
+pub fn texture_from_raw_planes(d: bgpu_hal.Device, planes: [bgpu_metal.MTLTexture; 2], format: bgpu_types.TextureFormat, dimension: bgpu_types.TextureDimension, size: bgpu_types.Extent3d) -> bgpu_hal.Texture needs { bgpu_hal.Gpu } {
+    let t = texture_from_raw(d, planes[0], format, dimension, size)
+    t.id = d.metal[0].c.objc.retain(planes[1].raw)
+    t
+}
+
+/// The adapter for a device the program made, which must outlive all that comes of it. `.None` if it cannot be used.
+pub fn expose_adapter(i: bgpu_hal.Instance, device: bgpu_metal.MTLDevice) -> Option<bgpu_hal.ExposedAdapter> needs { bgpu_hal.Gpu } {
+    match i {
+        .Metal(m) => {
+            let pool = m.objc.open_pool()
+            let found = m.expose_device(device)
+            m.objc.close_pool(move pool)
+            found
+        }
+        _ => .None,
+    }
+}
+
+/// A device that submits to a queue the program made, of the device of the adapter. Any error of the device's is the program's.
+pub fn device_from_raw(a: bgpu_hal.Adapter, queue: bgpu_metal.MTLCommandQueue, features: bgpu_types.Features, limits: bgpu_types.Limits) -> bgpu_hal.OpenDevice needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
+    match a {
+        .Metal(m) => {
+            let _ = m.c.objc.retain(queue.raw)
+            m.open_with(queue, features, limits)
+        }
+        _ => fail bgpu_hal.DeviceError.Unexpected,
+    }
+}
+
 /// A surface that shows in a layer the program made.
 pub fn create_surface_from_layer(i: bgpu_hal.Instance, layer_: bgpu_metal.CAMetalLayer) -> bgpu_hal.Surface needs { bgpu_hal.Gpu } fails { bgpu_hal.InstanceError } {
     match i {
@@ -28,6 +62,11 @@ pub fn create_surface_from_layer(i: bgpu_hal.Instance, layer_: bgpu_metal.CAMeta
         _ => fail bgpu_hal.InstanceError { message: "the instance is not of Metal" },
     }
 }
+
+/// Makes every command buffer wait for what [[add_wait_event]] asks for before the submission it is in. Otherwise Metal may
+/// run some of it before that. It costs each submission a command buffer more, and cannot be taken back. Command buffers that
+/// were begun before do not wait.
+pub fn enable_strict_event_sync(q: bgpu_hal.Queue) needs { bgpu_hal.Gpu } fails { bgpu_hal.DeviceError } { if q.backend is .Metal { q.metal[0].enable_relay()? } }
 
 /// Makes the next submission wait for a shared event, or signal it.
 pub fn add_wait_event(q: bgpu_hal.Queue, event: bgpu_metal.MTLSharedEvent, value: u64) needs { bgpu_hal.Gpu } { if q.backend is .Metal { q.metal[0].add_wait(event.raw, value) } }

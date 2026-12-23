@@ -22,6 +22,10 @@ struct Line {
     /// What the next submission waits for and signals besides its own fence.
     waits: Vec<EventValue> = []
     signals: Vec<EventValue> = []
+    /// An event that every command buffer waits for at its start, or 0: see [[enable_strict_event_sync]]. The next submission
+    /// sets it to `relay_value`.
+    relay: u64 = 0
+    relay_value: u64 = 1
     icb: Icb = Icb {}
     /// Indirect command buffers to use again.
     icbs: Vec<IcbAllocation> = []
@@ -46,6 +50,7 @@ fn release_line(move line: std.sync.Shared<std.sync.Mutex<Line>>, o: bgpu_metal.
     std.sync.Shared.release_mutex_with(move line, |move l: Line| {
         for x in l.waits { o.release(x.event) }
         for x in l.signals { o.release(x.event) }
+        o.release(l.relay)
         l.icb.release(o)
         for a in l.icbs { a.release(o) }
         for f in l.fences.items { if f is .Some(state) { state.release(o) } }
@@ -89,12 +94,16 @@ fn Queue.submit(q: Queue, command_buffers: [bgpu_hal.CommandBuffer], fence: bgpu
     defer o.close_pool(move pool)
     std.sync.Shared.with_mutex(q.line, |mut l: Line| {
         l.drop_idle_icbs(q.c)
-        if !l.waits.is_empty() {
+        if !l.waits.is_empty() || l.relay != 0 {
             let first = q.raw.command_buffer_with_unretained_references(o)
             if first.is_null() { fail bgpu_hal.DeviceError.Lost }
             while l.waits.try_pop() is .Some(x) {
                 first.encode_wait_for_event_value(o, bgpu_metal.MTLEvent { raw: x.event }, x.value)
                 o.release(x.event)
+            }
+            if l.relay != 0 {
+                first.encode_signal_event_value(o, bgpu_metal.MTLEvent { raw: l.relay }, l.relay_value)
+                l.relay_value += 1
             }
             first.commit(o)
         }
@@ -145,6 +154,15 @@ fn Queue.wait_for_idle(q: Queue) needs { bgpu_hal.Gpu } {
 
 /// Apple's GPUs count nanoseconds, and Intel's ticks of 12 MHz.
 fn Queue.timestamp_period(q: Queue) -> f32 { if q.c.caps.is_intel { 83.333 } else { 1.0 } }
+
+fn Queue.enable_relay(q: Queue) needs { bgpu_hal.Gpu } fails { bgpu_hal.DeviceError } {
+    std.sync.Shared.with_mutex(q.line, |mut l: Line| {
+        if l.relay != 0 { return }
+        let event = q.c.device.new_shared_event(q.c.objc)
+        if event.is_null() { fail bgpu_hal.DeviceError.OutOfMemory }
+        l.relay = event.raw
+    })
+}
 
 /// The next submission waits until `event`, an `MTLSharedEvent`, reaches `value`.
 fn Queue.add_wait(q: Queue, event: u64, value: u64) needs { bgpu_hal.Gpu } {

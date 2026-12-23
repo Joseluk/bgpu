@@ -31,15 +31,21 @@ fn Instance.enumerate_adapters(i: Instance) -> Vec<bgpu_hal.ExposedAdapter> need
             let device = bgpu_metal.MTLDevice { raw: i.devices.object_at_index(i.objc, k) }
             let order: u32 = (if device.is_low_power(i.objc) { 2 } else { 0 }) + (if device.is_headless(i.objc) { 1 } else { 0 })
             if order != rank { continue }
-            let c = Context { objc: i.objc.clone(), device, flags: i.flags, clock: i.clock }
-            match Query.ask(c, i.options) {
-                .Some(q) => out.push(expose(move c, q)),
+            match i.expose_device(device) {
+                .Some(x) => out.push(move x),
                 .None => std.Log.warn("Skipping Metal adapter ${device.name(i.objc).to_str(i.objc)}: it does not take the version of the shading language that was asked for"),
             }
         }
     }
     i.objc.close_pool(move pool)
     out
+}
+
+/// The adapter of a device, or `.None` if it does not take the version of the shading language that was asked for.
+fn Instance.expose_device(i: Instance, device: bgpu_metal.MTLDevice) -> Option<bgpu_hal.ExposedAdapter> needs { bgpu_hal.Gpu } {
+    let c = Context { objc: i.objc.clone(), device, flags: i.flags, clock: i.clock }
+    let .Some(q) = Query.ask(c, i.options) else { return .None }
+    .Some(expose(move c, q))
 }
 
 priv fn expose(move c: Context, q: Query) -> bgpu_hal.ExposedAdapter needs { bgpu_hal.Gpu } {

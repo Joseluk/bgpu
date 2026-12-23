@@ -84,9 +84,9 @@ priv fn CommandEncoder.give_back_all(mut e: CommandEncoder) needs { bgpu_hal.Gpu
 }
 
 fn CommandEncoder.begin_encoding(mut e: CommandEncoder, label: Option<view str>) needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
-    let waiting = std.sync.Shared.with_mutex(e.line, |mut l: Line| -> u64 {
+    let (waiting, relay, relay_value) = std.sync.Shared.with_mutex(e.line, |mut l: Line| -> (u64, u64, u64) {
         if l.waiting < MAX_COMMAND_BUFFERS { l.waiting += 1 }
-        l.waiting
+        (l.waiting, l.relay, l.relay_value)
     })
     if waiting == MAX_COMMAND_BUFFERS {
         std.Log.warn("metal: refusing to create new command buffer; $MAX_COMMAND_BUFFERS outstanding command buffers is the limit. Treating this as device lost. Ensure command encoders are submitted or dropped rather than kept alive.")
@@ -98,6 +98,7 @@ fn CommandEncoder.begin_encoding(mut e: CommandEncoder, label: Option<view str>)
     if !raw.is_null() {
         let _ = o.retain(raw.raw)
         e.c.with_label(label, |s: bgpu_metal.NSString| { raw.set_label(o, s) })
+        if relay != 0 { raw.encode_wait_for_event_value(o, bgpu_metal.MTLEvent { raw: relay }, relay_value) }
     }
     o.close_pool(move pool)
     if raw.is_null() { fail bgpu_hal.DeviceError.Lost }

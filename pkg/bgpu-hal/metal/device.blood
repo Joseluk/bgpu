@@ -17,8 +17,7 @@ linear struct Device {
 }
 
 fn Adapter.open(a: Adapter, features: bgpu_types.Features, limits: bgpu_types.Limits) -> bgpu_hal.OpenDevice needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
-    let c = a.c.clone()
-    c.features = features
+    let c = a.c
     let o = c.objc.clone()
     let pool = o.open_pool()
     let how = bgpu_metal.MTLCommandQueueDescriptor.new(o)
@@ -30,6 +29,16 @@ fn Adapter.open(a: Adapter, features: bgpu_types.Features, limits: bgpu_types.Li
     o.release(how.raw)
     defer o.close_pool(move pool)
     if queue.is_null() { fail bgpu_hal.DeviceError.OutOfMemory }
+    a.open_with(queue, features, limits)
+}
+
+/// With a queue that comes with a reference, which goes with the device.
+fn Adapter.open_with(a: Adapter, queue: bgpu_metal.MTLCommandQueue, features: bgpu_types.Features, limits: bgpu_types.Limits) -> bgpu_hal.OpenDevice needs { bgpu_hal.Gpu, std.Log } {
+    let c = a.c.clone()
+    c.features = features
+    let o = c.objc.clone()
+    let pool = o.open_pool()
+    defer o.close_pool(move pool)
     let icb = c.create_icb()
     let line = std.sync.Shared.new_mutex(Line { icb })
     let q = Queue { c: c.share(), raw: bgpu_metal.MTLCommandQueue { raw: o.retain(queue.raw) }, line: line.share() }
