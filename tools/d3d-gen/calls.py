@@ -34,11 +34,12 @@ class Ops:
 
     def services(self):
         head = "/// Every method and function as a C call through `fp`. The wrappers call these; so may you, with an address of your own.\n"
-        yield """/// The three methods every object has.
+        yield """/// The three methods every object has, and the one of `ISwapChainPanelNative`.
 pub shareable extern service Unknown {
     @indirect fn query_interface(fp: u64, object: u64, iid: GUID, mut out: u64) -> HRESULT
     @indirect fn add_ref(fp: u64, object: u64) -> u32
     @indirect fn release(fp: u64, object: u64) -> u32
+    @indirect fn set_swap_chain(fp: u64, panel: u64, swap_chain: IDXGISwapChain1) -> HRESULT
 }"""
         yield head + "pub shareable extern service D3d {\n" + "\n".join(self.lines) + "\n}"
 

@@ -71,7 +71,7 @@ namespace bgpu_d3d12
 @derive(Copy) @repr(C) pub struct D3D12_TEXCUBE_ARRAY_SRV {
     pub most_detailed_mip: u32 = 0
     pub mip_levels: u32 = 0
-    pub first2_d_array_face: u32 = 0
+    pub first2d_array_face: u32 = 0
     pub num_cubes: u32 = 0
     pub resource_min_lod_clamp: f32 = 0.0
 }
@@ -131,13 +131,13 @@ pub fn D3D12_TEXTURE_COPY_LOCATION_0.zero() -> D3D12_TEXTURE_COPY_LOCATION_0 { D
 /// `D3D12_UNORDERED_ACCESS_VIEW_DESC_0`: every member starts at the same byte.
 @derive(Copy) @repr(C, union) pub struct D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
     pub buffer: D3D12_BUFFER_UAV
-    pub texture1_d: D3D12_TEX1D_UAV
-    pub texture1_d_array: D3D12_TEX1D_ARRAY_UAV
-    pub texture2_d: D3D12_TEX2D_UAV
-    pub texture2_d_array: D3D12_TEX2D_ARRAY_UAV
-    pub texture2_dms: D3D12_TEX2DMS_UAV
-    pub texture2_dms_array: D3D12_TEX2DMS_ARRAY_UAV
-    pub texture3_d: D3D12_TEX3D_UAV
+    pub texture1d: D3D12_TEX1D_UAV
+    pub texture1d_array: D3D12_TEX1D_ARRAY_UAV
+    pub texture2d: D3D12_TEX2D_UAV
+    pub texture2d_array: D3D12_TEX2D_ARRAY_UAV
+    pub texture2d_ms: D3D12_TEX2DMS_UAV
+    pub texture2d_ms_array: D3D12_TEX2DMS_ARRAY_UAV
+    pub texture3d: D3D12_TEX3D_UAV
 }
 pub fn D3D12_UNORDERED_ACCESS_VIEW_DESC_0.zero() -> D3D12_UNORDERED_ACCESS_VIEW_DESC_0 { D3D12_UNORDERED_ACCESS_VIEW_DESC_0 { buffer: D3D12_BUFFER_UAV {} } }
 

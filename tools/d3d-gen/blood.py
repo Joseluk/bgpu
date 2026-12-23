@@ -25,6 +25,7 @@ POINTERS = {"PCSTR": "CStrPtr", "PSTR": "CStrPtr", "PCWSTR": "WStrPtr", "PWSTR":
 def snake(name):
     for upper in ("D3D12", "D3D", "DXGI"):
         name = name.replace(upper, upper.capitalize())
+    name = re.sub(r"(\d)D(?![a-z])", r"\1d", name)
     name = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
     return re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", name).lower()
 

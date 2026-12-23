@@ -179,13 +179,13 @@ pub fn D3D12_RENDER_PASS_ENDING_ACCESS_0.zero() -> D3D12_RENDER_PASS_ENDING_ACCE
 /// `D3D12_RENDER_TARGET_VIEW_DESC_0`: every member starts at the same byte.
 @derive(Copy) @repr(C, union) pub struct D3D12_RENDER_TARGET_VIEW_DESC_0 {
     pub buffer: D3D12_BUFFER_RTV
-    pub texture1_d: D3D12_TEX1D_RTV
-    pub texture1_d_array: D3D12_TEX1D_ARRAY_RTV
-    pub texture2_d: D3D12_TEX2D_RTV
-    pub texture2_d_array: D3D12_TEX2D_ARRAY_RTV
-    pub texture2_dms: D3D12_TEX2DMS_RTV
-    pub texture2_dms_array: D3D12_TEX2DMS_ARRAY_RTV
-    pub texture3_d: D3D12_TEX3D_RTV
+    pub texture1d: D3D12_TEX1D_RTV
+    pub texture1d_array: D3D12_TEX1D_ARRAY_RTV
+    pub texture2d: D3D12_TEX2D_RTV
+    pub texture2d_array: D3D12_TEX2D_ARRAY_RTV
+    pub texture2d_ms: D3D12_TEX2DMS_RTV
+    pub texture2d_ms_array: D3D12_TEX2DMS_ARRAY_RTV
+    pub texture3d: D3D12_TEX3D_RTV
 }
 pub fn D3D12_RENDER_TARGET_VIEW_DESC_0.zero() -> D3D12_RENDER_TARGET_VIEW_DESC_0 { D3D12_RENDER_TARGET_VIEW_DESC_0 { buffer: D3D12_BUFFER_RTV {} } }
 
@@ -394,13 +394,13 @@ pub fn D3D12_SAMPLER_DESC2_0.zero() -> D3D12_SAMPLER_DESC2_0 { D3D12_SAMPLER_DES
 /// `D3D12_SHADER_RESOURCE_VIEW_DESC_0`: every member starts at the same byte.
 @derive(Copy) @repr(C, union) pub struct D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
     pub buffer: D3D12_BUFFER_SRV
-    pub texture1_d: D3D12_TEX1D_SRV
-    pub texture1_d_array: D3D12_TEX1D_ARRAY_SRV
-    pub texture2_d: D3D12_TEX2D_SRV
-    pub texture2_d_array: D3D12_TEX2D_ARRAY_SRV
-    pub texture2_dms: D3D12_TEX2DMS_SRV
-    pub texture2_dms_array: D3D12_TEX2DMS_ARRAY_SRV
-    pub texture3_d: D3D12_TEX3D_SRV
+    pub texture1d: D3D12_TEX1D_SRV
+    pub texture1d_array: D3D12_TEX1D_ARRAY_SRV
+    pub texture2d: D3D12_TEX2D_SRV
+    pub texture2d_array: D3D12_TEX2D_ARRAY_SRV
+    pub texture2d_ms: D3D12_TEX2DMS_SRV
+    pub texture2d_ms_array: D3D12_TEX2DMS_ARRAY_SRV
+    pub texture3d: D3D12_TEX3D_SRV
     pub texture_cube: D3D12_TEXCUBE_SRV
     pub texture_cube_array: D3D12_TEXCUBE_ARRAY_SRV
     pub raytracing_acceleration_structure: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_SRV

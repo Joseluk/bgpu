@@ -169,14 +169,14 @@ pub fn D3D12_CLEAR_VALUE_0.zero() -> D3D12_CLEAR_VALUE_0 { D3D12_CLEAR_VALUE_0 {
 
 /// `D3D12_DEPTH_STENCIL_VIEW_DESC_0`: every member starts at the same byte.
 @derive(Copy) @repr(C, union) pub struct D3D12_DEPTH_STENCIL_VIEW_DESC_0 {
-    pub texture1_d: D3D12_TEX1D_DSV
-    pub texture1_d_array: D3D12_TEX1D_ARRAY_DSV
-    pub texture2_d: D3D12_TEX2D_DSV
-    pub texture2_d_array: D3D12_TEX2D_ARRAY_DSV
-    pub texture2_dms: D3D12_TEX2DMS_DSV
-    pub texture2_dms_array: D3D12_TEX2DMS_ARRAY_DSV
+    pub texture1d: D3D12_TEX1D_DSV
+    pub texture1d_array: D3D12_TEX1D_ARRAY_DSV
+    pub texture2d: D3D12_TEX2D_DSV
+    pub texture2d_array: D3D12_TEX2D_ARRAY_DSV
+    pub texture2d_ms: D3D12_TEX2DMS_DSV
+    pub texture2d_ms_array: D3D12_TEX2DMS_ARRAY_DSV
 }
-pub fn D3D12_DEPTH_STENCIL_VIEW_DESC_0.zero() -> D3D12_DEPTH_STENCIL_VIEW_DESC_0 { D3D12_DEPTH_STENCIL_VIEW_DESC_0 { texture1_d_array: D3D12_TEX1D_ARRAY_DSV {} } }
+pub fn D3D12_DEPTH_STENCIL_VIEW_DESC_0.zero() -> D3D12_DEPTH_STENCIL_VIEW_DESC_0 { D3D12_DEPTH_STENCIL_VIEW_DESC_0 { texture1d_array: D3D12_TEX1D_ARRAY_DSV {} } }
 
 /// `D3D12_DESCRIPTOR_HEAP_DESC`.
 @derive(Copy) @repr(C) pub struct D3D12_DESCRIPTOR_HEAP_DESC {

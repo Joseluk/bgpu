@@ -101,33 +101,33 @@ impl Interface for IDCompositionDevice { fn iid() -> GUID { IDCompositionDevice.
     IDCompositionTransform { raw: out }
 }
 /// `IDCompositionDevice::CreateTranslateTransform3D`.
-@inline pub fn IDCompositionDevice.create_translate_transform3_d(self_: IDCompositionDevice) -> IDCompositionTranslateTransform3D needs { D3d, Table } fails { Error } {
+@inline pub fn IDCompositionDevice.create_translate_transform3d(self_: IDCompositionDevice) -> IDCompositionTranslateTransform3D needs { D3d, Table } fails { Error } {
     let out: u64 = 0
-    Error.check(D3d.idcompositiondevice_create_translate_transform3_d(Table.slot(self_.raw, 18), self_.raw, mut out))?
+    Error.check(D3d.idcompositiondevice_create_translate_transform3d(Table.slot(self_.raw, 18), self_.raw, mut out))?
     IDCompositionTranslateTransform3D { raw: out }
 }
 /// `IDCompositionDevice::CreateScaleTransform3D`.
-@inline pub fn IDCompositionDevice.create_scale_transform3_d(self_: IDCompositionDevice) -> IDCompositionScaleTransform3D needs { D3d, Table } fails { Error } {
+@inline pub fn IDCompositionDevice.create_scale_transform3d(self_: IDCompositionDevice) -> IDCompositionScaleTransform3D needs { D3d, Table } fails { Error } {
     let out: u64 = 0
-    Error.check(D3d.idcompositiondevice_create_scale_transform3_d(Table.slot(self_.raw, 19), self_.raw, mut out))?
+    Error.check(D3d.idcompositiondevice_create_scale_transform3d(Table.slot(self_.raw, 19), self_.raw, mut out))?
     IDCompositionScaleTransform3D { raw: out }
 }
 /// `IDCompositionDevice::CreateRotateTransform3D`.
-@inline pub fn IDCompositionDevice.create_rotate_transform3_d(self_: IDCompositionDevice) -> IDCompositionRotateTransform3D needs { D3d, Table } fails { Error } {
+@inline pub fn IDCompositionDevice.create_rotate_transform3d(self_: IDCompositionDevice) -> IDCompositionRotateTransform3D needs { D3d, Table } fails { Error } {
     let out: u64 = 0
-    Error.check(D3d.idcompositiondevice_create_rotate_transform3_d(Table.slot(self_.raw, 20), self_.raw, mut out))?
+    Error.check(D3d.idcompositiondevice_create_rotate_transform3d(Table.slot(self_.raw, 20), self_.raw, mut out))?
     IDCompositionRotateTransform3D { raw: out }
 }
 /// `IDCompositionDevice::CreateMatrixTransform3D`.
-@inline pub fn IDCompositionDevice.create_matrix_transform3_d(self_: IDCompositionDevice) -> IDCompositionMatrixTransform3D needs { D3d, Table } fails { Error } {
+@inline pub fn IDCompositionDevice.create_matrix_transform3d(self_: IDCompositionDevice) -> IDCompositionMatrixTransform3D needs { D3d, Table } fails { Error } {
     let out: u64 = 0
-    Error.check(D3d.idcompositiondevice_create_matrix_transform3_d(Table.slot(self_.raw, 21), self_.raw, mut out))?
+    Error.check(D3d.idcompositiondevice_create_matrix_transform3d(Table.slot(self_.raw, 21), self_.raw, mut out))?
     IDCompositionMatrixTransform3D { raw: out }
 }
 /// `IDCompositionDevice::CreateTransform3DGroup`.
-@inline pub fn IDCompositionDevice.create_transform3_d_group(self_: IDCompositionDevice, transforms3d: [IDCompositionTransform3D]) -> IDCompositionTransform3D needs { D3d, Table } fails { Error } {
+@inline pub fn IDCompositionDevice.create_transform3d_group(self_: IDCompositionDevice, transforms3d: [IDCompositionTransform3D]) -> IDCompositionTransform3D needs { D3d, Table } fails { Error } {
     let out: u64 = 0
-    Error.check(D3d.idcompositiondevice_create_transform3_d_group(Table.slot(self_.raw, 22), self_.raw, transforms3d, transforms3d.len().to_u32(), mut out))?
+    Error.check(D3d.idcompositiondevice_create_transform3d_group(Table.slot(self_.raw, 22), self_.raw, transforms3d, transforms3d.len().to_u32(), mut out))?
     IDCompositionTransform3D { raw: out }
 }
 /// `IDCompositionDevice::CreateEffectGroup`.
@@ -193,8 +193,8 @@ impl Interface for IDCompositionEffectGroup { fn iid() -> GUID { IDCompositionEf
     Error.check(D3d.idcompositioneffectgroup_set_opacity2(Table.slot(self_.raw, 4), self_.raw, opacity))?
 }
 /// `IDCompositionEffectGroup::SetTransform3D`.
-@inline pub fn IDCompositionEffectGroup.set_transform3_d(self_: IDCompositionEffectGroup, transform3d: IDCompositionTransform3D) needs { D3d, Table } fails { Error } {
-    Error.check(D3d.idcompositioneffectgroup_set_transform3_d(Table.slot(self_.raw, 5), self_.raw, transform3d))?
+@inline pub fn IDCompositionEffectGroup.set_transform3d(self_: IDCompositionEffectGroup, transform3d: IDCompositionTransform3D) needs { D3d, Table } fails { Error } {
+    Error.check(D3d.idcompositioneffectgroup_set_transform3d(Table.slot(self_.raw, 5), self_.raw, transform3d))?
 }
 
 /// `IDCompositionMatrixTransform`.
@@ -213,7 +213,7 @@ impl Interface for IDCompositionMatrixTransform { fn iid() -> GUID { IDCompositi
 /// The same reference as an `IDCompositionEffect`.
 @inline pub fn IDCompositionMatrixTransform.as_effect(x: IDCompositionMatrixTransform) -> IDCompositionEffect { IDCompositionEffect { raw: x.raw } }
 /// The same reference as an `IDCompositionTransform3D`.
-@inline pub fn IDCompositionMatrixTransform.as_transform3_d(x: IDCompositionMatrixTransform) -> IDCompositionTransform3D { IDCompositionTransform3D { raw: x.raw } }
+@inline pub fn IDCompositionMatrixTransform.as_transform3d(x: IDCompositionMatrixTransform) -> IDCompositionTransform3D { IDCompositionTransform3D { raw: x.raw } }
 /// The same reference as an `IDCompositionTransform`.
 @inline pub fn IDCompositionMatrixTransform.as_transform(x: IDCompositionMatrixTransform) -> IDCompositionTransform { IDCompositionTransform { raw: x.raw } }
 /// `IDCompositionMatrixTransform::SetMatrix`.
@@ -245,7 +245,7 @@ impl Interface for IDCompositionMatrixTransform3D { fn iid() -> GUID { IDComposi
 /// The same reference as an `IDCompositionEffect`.
 @inline pub fn IDCompositionMatrixTransform3D.as_effect(x: IDCompositionMatrixTransform3D) -> IDCompositionEffect { IDCompositionEffect { raw: x.raw } }
 /// The same reference as an `IDCompositionTransform3D`.
-@inline pub fn IDCompositionMatrixTransform3D.as_transform3_d(x: IDCompositionMatrixTransform3D) -> IDCompositionTransform3D { IDCompositionTransform3D { raw: x.raw } }
+@inline pub fn IDCompositionMatrixTransform3D.as_transform3d(x: IDCompositionMatrixTransform3D) -> IDCompositionTransform3D { IDCompositionTransform3D { raw: x.raw } }
 /// `IDCompositionMatrixTransform3D::SetMatrix`.
 @inline pub fn IDCompositionMatrixTransform3D.set_matrix(self_: IDCompositionMatrixTransform3D, matrix: Matrix4x4) needs { D3d, Table } fails { Error } {
     Error.check(D3d.idcompositionmatrixtransform3d_set_matrix(Table.slot(self_.raw, 3), self_.raw, matrix))?
@@ -387,7 +387,7 @@ impl Interface for IDCompositionRotateTransform { fn iid() -> GUID { IDCompositi
 /// The same reference as an `IDCompositionEffect`.
 @inline pub fn IDCompositionRotateTransform.as_effect(x: IDCompositionRotateTransform) -> IDCompositionEffect { IDCompositionEffect { raw: x.raw } }
 /// The same reference as an `IDCompositionTransform3D`.
-@inline pub fn IDCompositionRotateTransform.as_transform3_d(x: IDCompositionRotateTransform) -> IDCompositionTransform3D { IDCompositionTransform3D { raw: x.raw } }
+@inline pub fn IDCompositionRotateTransform.as_transform3d(x: IDCompositionRotateTransform) -> IDCompositionTransform3D { IDCompositionTransform3D { raw: x.raw } }
 /// The same reference as an `IDCompositionTransform`.
 @inline pub fn IDCompositionRotateTransform.as_transform(x: IDCompositionRotateTransform) -> IDCompositionTransform { IDCompositionTransform { raw: x.raw } }
 /// `IDCompositionRotateTransform::SetAngle`.
@@ -431,7 +431,7 @@ impl Interface for IDCompositionRotateTransform3D { fn iid() -> GUID { IDComposi
 /// The same reference as an `IDCompositionEffect`.
 @inline pub fn IDCompositionRotateTransform3D.as_effect(x: IDCompositionRotateTransform3D) -> IDCompositionEffect { IDCompositionEffect { raw: x.raw } }
 /// The same reference as an `IDCompositionTransform3D`.
-@inline pub fn IDCompositionRotateTransform3D.as_transform3_d(x: IDCompositionRotateTransform3D) -> IDCompositionTransform3D { IDCompositionTransform3D { raw: x.raw } }
+@inline pub fn IDCompositionRotateTransform3D.as_transform3d(x: IDCompositionRotateTransform3D) -> IDCompositionTransform3D { IDCompositionTransform3D { raw: x.raw } }
 /// `IDCompositionRotateTransform3D::SetAngle`.
 @inline pub fn IDCompositionRotateTransform3D.set_angle(self_: IDCompositionRotateTransform3D, animation: IDCompositionAnimation) needs { D3d, Table } fails { Error } {
     Error.check(D3d.idcompositionrotatetransform3d_set_angle(Table.slot(self_.raw, 3), self_.raw, animation))?
@@ -505,7 +505,7 @@ impl Interface for IDCompositionScaleTransform { fn iid() -> GUID { IDCompositio
 /// The same reference as an `IDCompositionEffect`.
 @inline pub fn IDCompositionScaleTransform.as_effect(x: IDCompositionScaleTransform) -> IDCompositionEffect { IDCompositionEffect { raw: x.raw } }
 /// The same reference as an `IDCompositionTransform3D`.
-@inline pub fn IDCompositionScaleTransform.as_transform3_d(x: IDCompositionScaleTransform) -> IDCompositionTransform3D { IDCompositionTransform3D { raw: x.raw } }
+@inline pub fn IDCompositionScaleTransform.as_transform3d(x: IDCompositionScaleTransform) -> IDCompositionTransform3D { IDCompositionTransform3D { raw: x.raw } }
 /// The same reference as an `IDCompositionTransform`.
 @inline pub fn IDCompositionScaleTransform.as_transform(x: IDCompositionScaleTransform) -> IDCompositionTransform { IDCompositionTransform { raw: x.raw } }
 /// `IDCompositionScaleTransform::SetScaleX`.

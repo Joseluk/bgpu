@@ -270,18 +270,18 @@ pub shareable extern service D3d {
     @indirect fn idcompositiondevice_create_skew_transform(fp: u64, this: u64, mut out: u64) -> HRESULT
     @indirect fn idcompositiondevice_create_matrix_transform(fp: u64, this: u64, mut out: u64) -> HRESULT
     @indirect fn idcompositiondevice_create_transform_group(fp: u64, this: u64, @ptr transforms: [IDCompositionTransform], transforms_len: u32, mut out: u64) -> HRESULT
-    @indirect fn idcompositiondevice_create_translate_transform3_d(fp: u64, this: u64, mut out: u64) -> HRESULT
-    @indirect fn idcompositiondevice_create_scale_transform3_d(fp: u64, this: u64, mut out: u64) -> HRESULT
-    @indirect fn idcompositiondevice_create_rotate_transform3_d(fp: u64, this: u64, mut out: u64) -> HRESULT
-    @indirect fn idcompositiondevice_create_matrix_transform3_d(fp: u64, this: u64, mut out: u64) -> HRESULT
-    @indirect fn idcompositiondevice_create_transform3_d_group(fp: u64, this: u64, @ptr transforms3d: [IDCompositionTransform3D], transforms3d_len: u32, mut out: u64) -> HRESULT
+    @indirect fn idcompositiondevice_create_translate_transform3d(fp: u64, this: u64, mut out: u64) -> HRESULT
+    @indirect fn idcompositiondevice_create_scale_transform3d(fp: u64, this: u64, mut out: u64) -> HRESULT
+    @indirect fn idcompositiondevice_create_rotate_transform3d(fp: u64, this: u64, mut out: u64) -> HRESULT
+    @indirect fn idcompositiondevice_create_matrix_transform3d(fp: u64, this: u64, mut out: u64) -> HRESULT
+    @indirect fn idcompositiondevice_create_transform3d_group(fp: u64, this: u64, @ptr transforms3d: [IDCompositionTransform3D], transforms3d_len: u32, mut out: u64) -> HRESULT
     @indirect fn idcompositiondevice_create_effect_group(fp: u64, this: u64, mut out: u64) -> HRESULT
     @indirect fn idcompositiondevice_create_rectangle_clip(fp: u64, this: u64, mut out: u64) -> HRESULT
     @indirect fn idcompositiondevice_create_animation(fp: u64, this: u64, mut out: u64) -> HRESULT
     @indirect fn idcompositiondevice_check_device_state(fp: u64, this: u64, mut out: i32) -> HRESULT
     @indirect fn idcompositioneffectgroup_set_opacity(fp: u64, this: u64, animation: IDCompositionAnimation) -> HRESULT
     @indirect fn idcompositioneffectgroup_set_opacity2(fp: u64, this: u64, opacity: f32) -> HRESULT
-    @indirect fn idcompositioneffectgroup_set_transform3_d(fp: u64, this: u64, transform3d: IDCompositionTransform3D) -> HRESULT
+    @indirect fn idcompositioneffectgroup_set_transform3d(fp: u64, this: u64, transform3d: IDCompositionTransform3D) -> HRESULT
     @indirect fn idcompositionmatrixtransform_set_matrix(fp: u64, this: u64, matrix: Matrix3x2) -> HRESULT
     @indirect fn idcompositionmatrixtransform_set_matrix_element(fp: u64, this: u64, row: i32, column: i32, animation: IDCompositionAnimation) -> HRESULT
     @indirect fn idcompositionmatrixtransform_set_matrix_element2(fp: u64, this: u64, row: i32, column: i32, value: f32) -> HRESULT
@@ -621,6 +621,7 @@ pub shareable extern service D3d {
     @indirect fn function_close_handle(fp: u64, hobject: HANDLE) -> i32
     @indirect fn function_create_event_a(fp: u64, lpeventattributes: Ptr, bmanualreset: i32, binitialstate: i32, lpname: CStrPtr) -> HANDLE
     @indirect fn function_create_event_w(fp: u64, lpeventattributes: Ptr, bmanualreset: i32, binitialstate: i32, lpname: WStrPtr) -> HANDLE
+    @indirect fn function_format_message_w(fp: u64, dwflags: FORMAT_MESSAGE_OPTIONS, lpsource: Ptr, dwmessageid: u32, dwlanguageid: u32, lpbuffer: WStrPtr, nsize: u32, arguments: Ptr) -> u32
     @indirect fn function_get_current_process_id(fp: u64) -> u32
     @indirect fn function_get_last_error(fp: u64) -> WIN32_ERROR
     @indirect fn function_get_module_handle_w(fp: u64, lpmodulename: WStrPtr) -> HMODULE

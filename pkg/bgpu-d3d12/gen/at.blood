@@ -1043,6 +1043,8 @@ pub shareable extern service At {
     fn dxgi_swap_effect_mut(mut x: DXGI_SWAP_EFFECT) -> Ptr = "bgpu_d3d12_at"
     fn dxgi_usage_slice(@ptr xs: [DXGI_USAGE]) -> Ptr = "bgpu_d3d12_at"
     fn dxgi_usage_mut(mut x: DXGI_USAGE) -> Ptr = "bgpu_d3d12_at"
+    fn format_message_options_slice(@ptr xs: [FORMAT_MESSAGE_OPTIONS]) -> Ptr = "bgpu_d3d12_at"
+    fn format_message_options_mut(mut x: FORMAT_MESSAGE_OPTIONS) -> Ptr = "bgpu_d3d12_at"
     fn generic_access_rights_slice(@ptr xs: [GENERIC_ACCESS_RIGHTS]) -> Ptr = "bgpu_d3d12_at"
     fn generic_access_rights_mut(mut x: GENERIC_ACCESS_RIGHTS) -> Ptr = "bgpu_d3d12_at"
     fn handle_slice(@ptr xs: [HANDLE]) -> Ptr = "bgpu_d3d12_at"

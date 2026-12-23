@@ -10,6 +10,7 @@ namespace bgpu_d3d12
     pub close_handle_fp: u64 = 0
     pub create_event_a_fp: u64 = 0
     pub create_event_w_fp: u64 = 0
+    pub format_message_w_fp: u64 = 0
     pub get_current_process_id_fp: u64 = 0
     pub get_last_error_fp: u64 = 0
     pub get_module_handle_w_fp: u64 = 0
@@ -31,6 +32,7 @@ pub fn Kernel32Dll.load_from(path: str) -> Kernel32Dll needs { Library, Table, A
         close_handle_fp: function(library, c"CloseHandle"),
         create_event_a_fp: function(library, c"CreateEventA"),
         create_event_w_fp: function(library, c"CreateEventW"),
+        format_message_w_fp: function(library, c"FormatMessageW"),
         get_current_process_id_fp: function(library, c"GetCurrentProcessId"),
         get_last_error_fp: function(library, c"GetLastError"),
         get_module_handle_w_fp: function(library, c"GetModuleHandleW"),
@@ -57,6 +59,10 @@ pub fn Kernel32Dll.create_event_a(self_: Kernel32Dll, lpeventattributes: Ptr, bm
 /// `CreateEventW`. The library must have it.
 pub fn Kernel32Dll.create_event_w(self_: Kernel32Dll, lpeventattributes: Ptr, bmanualreset: i32, binitialstate: i32, lpname: WStrPtr) -> HANDLE needs { D3d } {
     D3d.function_create_event_w(self_.create_event_w_fp, lpeventattributes, bmanualreset, binitialstate, lpname)
+}
+/// `FormatMessageW`. The library must have it.
+pub fn Kernel32Dll.format_message_w(self_: Kernel32Dll, dwflags: FORMAT_MESSAGE_OPTIONS, lpsource: Ptr, dwmessageid: u32, dwlanguageid: u32, lpbuffer: WStrPtr, nsize: u32, arguments: Ptr) -> u32 needs { D3d } {
+    D3d.function_format_message_w(self_.format_message_w_fp, dwflags, lpsource, dwmessageid, dwlanguageid, lpbuffer, nsize, arguments)
 }
 /// `GetCurrentProcessId`. The library must have it.
 pub fn Kernel32Dll.get_current_process_id(self_: Kernel32Dll) -> u32 needs { D3d } { D3d.function_get_current_process_id(self_.get_current_process_id_fp) }

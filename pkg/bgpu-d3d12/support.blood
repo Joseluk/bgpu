@@ -76,6 +76,8 @@ pub fn WideStr.set(mut w: WideStr, s: str) {
     std.utf16.utf8_to_utf16_into(s, mut w.units)
     w.units.push(0)
 }
+/// How many units it has, with the zero.
+pub fn WideStr.len(w: WideStr) -> u64 { w.units.len() }
 @inline pub fn WideStr.ptr(w: WideStr) -> WStrPtr needs { At } { WStrPtr { addr: At.u16_slice(w.units).addr } }
 
 /// The text of a fixed array such as `DXGI_ADAPTER_DESC1.description`: up to its first zero.
@@ -95,6 +97,7 @@ pub shareable extern service Memory {
     priv fn put_u8(to: Ptr, @ptr xs: [u8], bytes: u64) -> Ptr = "memcpy"
     priv fn put_u32(to: Ptr, @ptr xs: [u32], bytes: u64) -> Ptr = "memcpy"
     priv fn get_u8(@ptr mut xs: [u8], from_: Ptr, bytes: u64) -> Ptr = "memcpy"
+    priv fn get_u16(@ptr mut xs: [u16], from_: Ptr, bytes: u64) -> Ptr = "memcpy"
     priv fn get_u32(@ptr mut xs: [u32], from_: Ptr, bytes: u64) -> Ptr = "memcpy"
     priv fn get_u64(@ptr mut xs: [u64], from_: Ptr, bytes: u64) -> Ptr = "memcpy"
     priv fn move_bytes(to: Ptr, from_: Ptr, bytes: u64) -> Ptr = "memmove"
@@ -120,6 +123,7 @@ pub fn Ptr.upload_u32(p: Ptr, xs: [u32]) needs { Memory } { let _ = Memory.put_u
 
 /// Fills `xs` from memory that holds as much.
 pub fn Ptr.download_u8(p: Ptr, mut xs: [u8]) needs { Memory } { let n = xs.len(); let _ = Memory.get_u8(mut xs, p, n) }
+pub fn Ptr.download_u16(p: Ptr, mut xs: [u16]) needs { Memory } { let n = xs.len() * 2; let _ = Memory.get_u16(mut xs, p, n) }
 pub fn Ptr.download_u32(p: Ptr, mut xs: [u32]) needs { Memory } { let n = xs.len() * 4; let _ = Memory.get_u32(mut xs, p, n) }
 pub fn Ptr.download_u64(p: Ptr, mut xs: [u64]) needs { Memory } { let n = xs.len() * 8; let _ = Memory.get_u64(mut xs, p, n) }
 

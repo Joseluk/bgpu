@@ -42,6 +42,15 @@ pub fn query_interface<T: Interface>(object: u64) -> T needs { Unknown, Table } 
     T.from_raw(out)
 }
 
+/// `ISwapChainPanelNative`, which the `windows` crate does not have and wgpu-hal declares: what XAML shows a swapchain in.
+@derive(Copy, Eq) @repr(transparent) pub struct ISwapChainPanelNative { pub raw: u64 = 0 }
+pub const ISwapChainPanelNative.IID: GUID = GUID { data1: 0x63aad0b8, data2: 0x7c24, data3: 0x40ff, data4: [0x85, 0xa8, 0x64, 0x0d, 0x94, 0x4c, 0xc3, 0x25] }
+impl Interface for ISwapChainPanelNative { fn iid() -> GUID { ISwapChainPanelNative.IID } fn from_raw(raw: u64) -> ISwapChainPanelNative { ISwapChainPanelNative { raw } } }
+/// `ISwapChainPanelNative::SetSwapChain`.
+pub fn ISwapChainPanelNative.set_swap_chain(self_: ISwapChainPanelNative, swap_chain: IDXGISwapChain1) needs { Unknown, Table } fails { Error } {
+    Error.check(Unknown.set_swap_chain(Table.slot(self_.raw, 3), self_.raw, swap_chain))?
+}
+
 /// Reads the tables of COM objects.
 pub shareable extern service Table {
     /// The function at `index` of the object's table.
