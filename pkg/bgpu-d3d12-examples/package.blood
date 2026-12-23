@@ -1,0 +1,9 @@
+/// `bgpu-d3d12-examples`: programs that use Direct3D 12 through `bgpu-d3d12`, and prove it on a real GPU.
+Package {
+    name: "bgpu-d3d12-examples"
+    src: "."
+    entry: "bgpu_d3d12_examples.main"
+    deps: [Dep { name: "bgpu-d3d12", allow_ffi: true }]
+    caps: [.Stdio]
+    ffi: Ffi {}
+}

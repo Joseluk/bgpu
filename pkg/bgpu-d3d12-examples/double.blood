@@ -1,0 +1,242 @@
+/// Doubles 64 numbers on the first GPU, with nothing between this program and Direct3D 12 but `bgpu-d3d12`.
+///
+///     blood build bgpu_d3d12_examples.main -o double.exe
+///
+/// Prints every adapter. Exits with 1 if a number comes back wrong, or Direct3D refuses something or complains.
+namespace bgpu_d3d12_examples
+
+priv const COUNT: u64 = 64
+priv const BYTES: u64 = 256
+priv const SHADER: str = "RWStructuredBuffer<uint> numbers : register(u0);\n[numthreads(64, 1, 1)] void main(uint3 id : SV_DispatchThreadID) { numbers[id.x] *= 2; }\n"
+
+/// This machine has no adapter that can run Direct3D 12.
+@derive(Copy) pub struct NoAdapter {}
+
+@derive(Copy) priv struct Libraries { d3d12: bgpu_d3d12.D3d12Dll, dxgi: bgpu_d3d12.DxgiDll, compiler: bgpu_d3d12.D3dcompilerDll, kernel: bgpu_d3d12.Kernel32Dll }
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { std.Unsafe } {
+        provide { bgpu_d3d12.Driver } {
+            try {
+                if run()? { 0u8 } else { 1u8 }
+            } catch {
+                bgpu_d3d12.LoadError { library } => failed("this machine has no $library"),
+                bgpu_d3d12.Error { result } => failed("Direct3D answered ${result.text()}"),
+                NoAdapter {} => failed("no adapter can run Direct3D 12"),
+            }
+        }
+    }
+}
+
+priv fn failed(why: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("double: $why")
+    1u8
+}
+
+priv fn run() -> bool needs { bgpu_d3d12.Driver, std.sys.Stdio } fails { bgpu_d3d12.LoadError, bgpu_d3d12.Error, NoAdapter } {
+    let l = Libraries {
+        d3d12: bgpu_d3d12.D3d12Dll.load()?,
+        dxgi: bgpu_d3d12.DxgiDll.load()?,
+        compiler: bgpu_d3d12.D3dcompilerDll.load()?,
+        kernel: bgpu_d3d12.Kernel32Dll.load()?,
+    }
+    enable_debug_layer(l)
+    let device = open_first(l)?
+    defer { let _ = device.release() }
+    errdefer { let _ = complaints(device) }
+    let right = compute(l, device)?
+    complaints(device) == 0 && right
+}
+
+/// Asks for the debug layer, which only machines with the Graphics Tools have.
+priv fn enable_debug_layer(l: Libraries) needs { bgpu_d3d12.Driver, std.sys.Stdio } {
+    let debug: bgpu_d3d12.ID3D12Debug = l.d3d12.d3d12_get_debug_interface() ?? bgpu_d3d12.ID3D12Debug {}
+    say("debug layer ${if debug.is_null() { "not installed" } else { "on" }}")
+    if debug.is_null() { return }
+    debug.enable_debug_layer()
+    let _ = debug.release()
+}
+
+/// Lists the adapters and opens the first, a real GPU before a software one.
+priv fn open_first(l: Libraries) -> bgpu_d3d12.ID3D12Device needs { bgpu_d3d12.Driver, std.sys.Stdio } fails { bgpu_d3d12.Error, NoAdapter } {
+    let factory: bgpu_d3d12.IDXGIFactory4 = l.dxgi.create_dxgi_factory2(bgpu_d3d12.DXGI_CREATE_FACTORY_FLAGS {})?
+    defer { let _ = factory.release() }
+    let device = bgpu_d3d12.ID3D12Device {}
+    let is_cpu = true
+    for i in 0..64u32 {
+        let adapter = factory.as_factory1().enum_adapters1(i) ?? bgpu_d3d12.IDXGIAdapter1 {}
+        if adapter.is_null() { break }
+        defer { let _ = adapter.release() }
+        let desc = adapter.get_desc1()?
+        let software = bgpu_d3d12.DXGI_ADAPTER_FLAG { raw: desc.flags.to_i32() }.contains(bgpu_d3d12.DXGI_ADAPTER_FLAG_SOFTWARE)
+        say("adapter: ${bgpu_d3d12.wide_text(desc.description)}${if software { " (software)" } else { "" }}, ${desc.dedicated_video_memory >> 20} MiB")
+        if !device.is_null() && (software || !is_cpu) { continue }
+        let opened: bgpu_d3d12.ID3D12Device = l.d3d12.d3d12_create_device(bgpu_d3d12.Ptr { addr: adapter.raw }, bgpu_d3d12.D3D_FEATURE_LEVEL_11_0) ?? bgpu_d3d12.ID3D12Device {}
+        if opened.is_null() { continue }
+        if !device.is_null() { let _ = device.release() }
+        device = opened
+        is_cpu = software
+    }
+    if device.is_null() { fail NoAdapter {} }
+    device
+}
+
+/// Runs the shader once and checks every number.
+priv fn compute(l: Libraries, device: bgpu_d3d12.ID3D12Device) -> bool needs { bgpu_d3d12.Driver, std.sys.Stdio } fails { bgpu_d3d12.Error } {
+    let queue: bgpu_d3d12.ID3D12CommandQueue = device.create_command_queue(bgpu_d3d12.D3D12_COMMAND_QUEUE_DESC {})?
+    defer { let _ = queue.release() }
+    let upload = create_buffer(device, bgpu_d3d12.D3D12_HEAP_TYPE_UPLOAD, bgpu_d3d12.D3D12_RESOURCE_STATE_GENERIC_READ)?
+    defer { let _ = upload.release() }
+    let numbers = create_buffer(device, bgpu_d3d12.D3D12_HEAP_TYPE_DEFAULT, bgpu_d3d12.D3D12_RESOURCE_STATE_COMMON)?
+    defer { let _ = numbers.release() }
+    let readback = create_buffer(device, bgpu_d3d12.D3D12_HEAP_TYPE_READBACK, bgpu_d3d12.D3D12_RESOURCE_STATE_COPY_DEST)?
+    defer { let _ = readback.release() }
+    let input = [i.to_u32() * 3 + 1 for i in 0..COUNT]
+    let mapped = bgpu_d3d12.Ptr {}
+    upload.map(0, bgpu_d3d12.Ptr {}, mut mapped)?
+    mapped.upload_u32(input)
+    upload.unmap(0, bgpu_d3d12.Ptr {})
+
+    let root = create_root_signature(l, device)?
+    defer { let _ = root.release() }
+    let pipeline = create_pipeline(l, device, root)?
+    defer { let _ = pipeline.release() }
+
+    let allocator: bgpu_d3d12.ID3D12CommandAllocator = device.create_command_allocator(bgpu_d3d12.D3D12_COMMAND_LIST_TYPE_DIRECT)?
+    defer { let _ = allocator.release() }
+    let list: bgpu_d3d12.ID3D12GraphicsCommandList = device.create_command_list(0, bgpu_d3d12.D3D12_COMMAND_LIST_TYPE_DIRECT, allocator, pipeline)?
+    defer { let _ = list.release() }
+    // A buffer in no state may be copied to at once, and decays from that to none only between submissions.
+    list.copy_buffer_region(numbers, 0, upload, 0, BYTES)
+    list.resource_barrier([transition(numbers, bgpu_d3d12.D3D12_RESOURCE_STATE_COPY_DEST, bgpu_d3d12.D3D12_RESOURCE_STATE_UNORDERED_ACCESS)])
+    list.set_compute_root_signature(root)
+    list.set_compute_root_unordered_access_view(0, numbers.get_gpu_virtual_address())
+    list.dispatch(1, 1, 1)
+    list.resource_barrier([transition(numbers, bgpu_d3d12.D3D12_RESOURCE_STATE_UNORDERED_ACCESS, bgpu_d3d12.D3D12_RESOURCE_STATE_COPY_SOURCE)])
+    list.copy_buffer_region(readback, 0, numbers, 0, BYTES)
+    list.close()?
+    queue.execute_command_lists([list.as_command_list()])
+    if !finish(l, device, queue)? { return false }
+
+    let results = Vec.filled(COUNT, 0u32)
+    readback.map(0, bgpu_d3d12.Ptr {}, mut mapped)?
+    mapped.download_u32(mut results)
+    let nothing = bgpu_d3d12.D3D12_RANGE {}
+    readback.unmap(0, bgpu_d3d12.At.d3d12_range(nothing))
+    let wrong: u64 = 0
+    for i in 0..COUNT {
+        if results[i] != input[i] * 2 {
+            wrong += 1
+            std.sys.Stdio.eprintln("double: number $i is ${results[i]}, not ${input[i] * 2}")
+        }
+    }
+    say("${COUNT - wrong} of $COUNT numbers doubled")
+    wrong == 0
+}
+
+priv fn create_buffer(device: bgpu_d3d12.ID3D12Device, heap: bgpu_d3d12.D3D12_HEAP_TYPE, state: bgpu_d3d12.D3D12_RESOURCE_STATES) -> bgpu_d3d12.ID3D12Resource needs { bgpu_d3d12.Driver } fails { bgpu_d3d12.Error } {
+    let desc = bgpu_d3d12.D3D12_RESOURCE_DESC {
+        dimension: bgpu_d3d12.D3D12_RESOURCE_DIMENSION_BUFFER,
+        width: BYTES,
+        height: 1,
+        depth_or_array_size: 1,
+        mip_levels: 1,
+        sample_desc: bgpu_d3d12.DXGI_SAMPLE_DESC { count: 1 },
+        layout: bgpu_d3d12.D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+        flags: if heap == bgpu_d3d12.D3D12_HEAP_TYPE_DEFAULT { bgpu_d3d12.D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS } else { bgpu_d3d12.D3D12_RESOURCE_FLAG_NONE },
+    }
+    let properties = bgpu_d3d12.D3D12_HEAP_PROPERTIES { r#type: heap }
+    device.create_committed_resource(properties, bgpu_d3d12.D3D12_HEAP_FLAG_NONE, desc, state, bgpu_d3d12.Ptr {})?
+}
+
+priv fn transition(resource: bgpu_d3d12.ID3D12Resource, before: bgpu_d3d12.D3D12_RESOURCE_STATES, after: bgpu_d3d12.D3D12_RESOURCE_STATES) -> bgpu_d3d12.D3D12_RESOURCE_BARRIER {
+    bgpu_d3d12.D3D12_RESOURCE_BARRIER {
+        r#type: bgpu_d3d12.D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+        anonymous: bgpu_d3d12.D3D12_RESOURCE_BARRIER_0 {
+            transition: bgpu_d3d12.D3D12_RESOURCE_TRANSITION_BARRIER {
+                p_resource: resource,
+                subresource: bgpu_d3d12.D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                state_before: before,
+                state_after: after,
+            },
+        },
+    }
+}
+
+/// One buffer, by its address.
+priv fn create_root_signature(l: Libraries, device: bgpu_d3d12.ID3D12Device) -> bgpu_d3d12.ID3D12RootSignature needs { bgpu_d3d12.Driver, std.sys.Stdio } fails { bgpu_d3d12.Error } {
+    let parameters = [bgpu_d3d12.D3D12_ROOT_PARAMETER {
+        parameter_type: bgpu_d3d12.D3D12_ROOT_PARAMETER_TYPE_UAV,
+        anonymous: bgpu_d3d12.D3D12_ROOT_PARAMETER_0 { descriptor: bgpu_d3d12.D3D12_ROOT_DESCRIPTOR {} },
+    }]
+    let desc = bgpu_d3d12.D3D12_ROOT_SIGNATURE_DESC { num_parameters: 1, p_parameters: bgpu_d3d12.At.d3d12_root_parameter_slice(parameters) }
+    let (blob, why) = (bgpu_d3d12.ID3DBlob {}, bgpu_d3d12.ID3DBlob {})
+    let answer = try { l.d3d12.d3d12_serialize_root_signature(desc, bgpu_d3d12.D3D_ROOT_SIGNATURE_VERSION_1_0, mut blob, mut why)?; bgpu_d3d12.S_OK } catch { bgpu_d3d12.Error { result } => result }
+    explain(why)
+    bgpu_d3d12.Error.check(answer)?
+    defer { let _ = blob.release() }
+    device.create_root_signature(0, blob.bytes())?
+}
+
+priv fn create_pipeline(l: Libraries, device: bgpu_d3d12.ID3D12Device, root: bgpu_d3d12.ID3D12RootSignature) -> bgpu_d3d12.ID3D12PipelineState needs { bgpu_d3d12.Driver, std.sys.Stdio } fails { bgpu_d3d12.Error } {
+    let source: [u8] = SHADER
+    let (code, why) = (bgpu_d3d12.ID3DBlob {}, bgpu_d3d12.ID3DBlob {})
+    let nothing = bgpu_d3d12.Ptr {}
+    let answer = try {
+        l.compiler.d3d_compile(bgpu_d3d12.At.u8_slice(source), source.len(), bgpu_d3d12.CStrPtr {}, nothing, nothing, bgpu_d3d12.CStrPtr.of(c"main"), bgpu_d3d12.CStrPtr.of(c"cs_5_1"), 0, 0, mut code, mut why)?
+        bgpu_d3d12.S_OK
+    } catch { bgpu_d3d12.Error { result } => result }
+    explain(why)
+    bgpu_d3d12.Error.check(answer)?
+    defer { let _ = code.release() }
+    device.create_compute_pipeline_state(bgpu_d3d12.D3D12_COMPUTE_PIPELINE_STATE_DESC {
+        p_root_signature: root,
+        cs: bgpu_d3d12.D3D12_SHADER_BYTECODE { p_shader_bytecode: code.get_buffer_pointer(), bytecode_length: code.get_buffer_size() },
+    })?
+}
+
+/// Prints what a compiler said, if it said something.
+priv fn explain(why: bgpu_d3d12.ID3DBlob) needs { bgpu_d3d12.Driver, std.sys.Stdio } {
+    if why.is_null() { return }
+    std.sys.Stdio.eprintln(std.text.from_utf8_lossy(why.bytes()))
+    let _ = why.release()
+}
+
+/// Waits five seconds at most for the queue to finish.
+priv fn finish(l: Libraries, device: bgpu_d3d12.ID3D12Device, queue: bgpu_d3d12.ID3D12CommandQueue) -> bool needs { bgpu_d3d12.Driver, std.sys.Stdio } fails { bgpu_d3d12.Error } {
+    let fence: bgpu_d3d12.ID3D12Fence = device.create_fence(0, bgpu_d3d12.D3D12_FENCE_FLAG_NONE)?
+    defer { let _ = fence.release() }
+    let event = l.kernel.create_event_w(bgpu_d3d12.Ptr {}, 0, 0, bgpu_d3d12.WStrPtr {})
+    defer { let _ = l.kernel.close_handle(event) }
+    queue.signal(fence, 1)?
+    fence.set_event_on_completion(1, event)?
+    if l.kernel.wait_for_single_object(event, 5000) == bgpu_d3d12.WAIT_OBJECT_0 { return true }
+    std.sys.Stdio.eprintln("double: the GPU did not finish in five seconds")
+    false
+}
+
+/// Prints what the debug layer has to say, and how many things it was.
+priv fn complaints(device: bgpu_d3d12.ID3D12Device) -> u64 needs { bgpu_d3d12.Driver, std.sys.Stdio } {
+    let queue: bgpu_d3d12.ID3D12InfoQueue = device.cast() ?? bgpu_d3d12.ID3D12InfoQueue {}
+    if queue.is_null() { return 0 }
+    defer { let _ = queue.release() }
+    let count = queue.get_num_stored_messages()
+    for i in 0..count {
+        let size: u64 = 0
+        queue.get_message(i, bgpu_d3d12.Ptr {}, mut size) ?? ()
+        let memory = Vec.filled(size / 8 + 1, 0u64)
+        let at = bgpu_d3d12.At.u64_slice(memory)
+        queue.get_message(i, at, mut size) ?? ()
+        let text = bgpu_d3d12.CStrPtr { addr: bgpu_d3d12.D3D12_MESSAGE.read(at).p_description.addr }.to_str()
+        std.sys.Stdio.eprintln("debug layer: ${text}")
+        bgpu_d3d12.keep(memory)
+    }
+    count
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } {
+    let out = std.bytes.Bytes.new()
+    out.push_str(line)
+    out.push_byte('\n')
+    std.sys.Stdio.write_out(out) ?? ()
+}
