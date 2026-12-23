@@ -462,7 +462,8 @@ priv fn is_const(l: Lower, id: ExprId) -> bool { known(l.b, id) is .Const }
 priv fn bitcast_operand(mut l: Lower, span: Span, ty: TypeId, move id: ExprId) -> ExprId fails { bnaga.wgsl.Error } {
     let to = sized(l.b.m.types.inner(ty))
     let from = sized(inner(mut l, id)?)
-    if to is .Some(t) && from is .Some(f) {
+    if to is .Some(t) && from is .Some(given) {
+        let f = given
         let same = f.size == t.size
         if f.scalar.is_abstract() {
             let goal = if f.scalar.kind is .AbstractInt {

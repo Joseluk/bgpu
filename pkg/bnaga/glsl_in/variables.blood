@@ -275,7 +275,9 @@ priv fn add_space_var(mut p: Front, mut q: Qualifiers, decl: VarDeclaration, giv
     } else if space is .Uniform {
         match type_inner(p, ty) {
             .Image { dim, arrayed, class } => {
-                if class is .Storage { format, access } {
+                if class is .Storage { format: guess, access: usual } {
+                    let format = guess
+                    let access = usual
                     if q.storage_access is .Some((allowed, _)) {
                         access = allowed
                         q.storage_access = .None
