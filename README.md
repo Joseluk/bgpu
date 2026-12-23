@@ -34,7 +34,7 @@ those comparisons, and wgpu's GPU tests with every back end, on virtual or softw
   tracing and mesh shaders too. So do OpenGL, on Windows and Linux, and Metal, on macOS 11 and later. With NVIDIA's
   driver on Linux, OpenGL lacks compute shaders and windows, as in wgpu. Metal has only run on GitHub's virtual Macs,
   which have no ray tracing or mesh shaders, so those are not tested there.
-- **API, working:** what wgpu's users know, and windows on Windows, X11 and Wayland. wgpu's
+- **API, working:** what wgpu's users know, and windows on Windows, macOS, X11 and Wayland. wgpu's
   examples are here, those with ray tracing too, and draw the same pixels as in Rust.
 - **Missing:** `wgpu::custom`, which puts a program's own implementation behind the API, DXC linked into the program,
   and a log of every call. We looked up each of the 10,519 public items of wgpu, wgpu-core, wgpu-hal, wgpu-types and
