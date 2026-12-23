@@ -42,8 +42,8 @@ def groups(results):
     """The rows of both charts, the shader compiler and the core: a label, wgpu's nanoseconds and bgpu's."""
     by_name = {}
     for name, theirs, ours in results:
-        # Only `the same, submitted` is there twice, and it is not used.
-        by_name["modules" if " modules, " in name else name] = (theirs, ours)
+        # `the same, finished` is there for draws and then for rays: the first is meant.
+        by_name.setdefault("modules" if " modules, " in name else name, (theirs, ours))
 
     def row(label, *names):
         return label, sum(by_name[n][0] for n in names), sum(by_name[n][1] for n in names)

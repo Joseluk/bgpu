@@ -32,8 +32,8 @@ those comparisons, except the ones that need a GPU.
   the first 108 give the same results.
 - **Back ends, in progress:** Vulkan and Direct3D 12 report what wgpu's do and draw the same pixels, with ray
   tracing and mesh shaders too. OpenGL ES is being written, and Metal comes later.
-- **API, in progress:** what wgpu's users know, and windows on Windows, X11 and Wayland. Most of wgpu's
-  examples are here and draw the same pixels as in Rust. Those with ray tracing are next.
+- **API, in progress:** what wgpu's users know, and windows on Windows, X11 and Wayland. wgpu's
+  examples are here, those with ray tracing too, and draw the same pixels as in Rust.
 
 ## Performance
 
