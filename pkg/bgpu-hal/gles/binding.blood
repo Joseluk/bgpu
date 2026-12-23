@@ -21,14 +21,15 @@ fn Device.destroy_bind_group_layout(d: Device, layout: bgpu_hal.BindGroupLayout)
 const NO_SLOT: u32 = 0xFFFF_FFFF
 
 /// What a pipeline layout says of its shaders. For recording there is also a block, with the slots: first where those of each of
-/// the 8 groups start, and then the slot of each binding of a group, by its number.
-struct LayoutOptions { shaders: bnaga.glsl_out.Options, slots: Vec<u32> }
+/// the 8 groups start, and then the slot of each binding of a group, in the order of its layout. The numbers of bindings may be
+/// as high as they can be, so there is no place for each number.
+struct LayoutOptions { shaders: bnaga.glsl_out.Options }
 
 fn LayoutOptions.slot(l: LayoutOptions, b: bnaga.ResourceBinding) -> u32 {
-    let start = l.slots[b.group.to_u64()]
+    for r in l.shaders.binding_map { if r.from == b { return r.to.to_u32() } }
     // The layout must have all the shaders use.
-    assert start != NO_SLOT
-    l.slots[(start + b.binding).to_u64()]
+    assert false
+    NO_SLOT
 }
 
 @derive(Copy) priv enum Kind { Sampler, Texture, Image, UniformBuffer, StorageBuffer }
@@ -52,35 +53,39 @@ priv fn number_of(k: Kind) -> u32 {
     match k { .Sampler => 0, .Texture => 1, .Image => 2, .UniformBuffer => 3, .StorageBuffer => 4 }
 }
 
+/// The block of a pipeline layout, and the same for the shaders.
+struct SlotPlan {
+    words: Vec<u32> = Vec.filled(bgpu_hal.MAX_BIND_GROUPS, NO_SLOT)
+    map: Vec<bnaga.glsl_out.Remapping> = []
+    next: [u32; 5] = [0; 5]
+}
+
+fn SlotPlan.add_group(mut p: SlotPlan, group: u32, entries: Vec<bgpu_types.BindGroupLayoutEntry>) {
+    p.words[group.to_u64()] = p.words.len().to_u32()
+    for e in entries {
+        let k = number_of(kind_of(e.ty)).to_u64()
+        p.words.push(p.next[k])
+        p.map.push(bnaga.glsl_out.Remapping { from: bnaga.ResourceBinding { group, binding: e.binding }, to: p.next[k].to_u8() })
+        p.next[k] += e.count ?? 1
+    }
+}
+
 fn Device.create_pipeline_layout(d: Device, desc: bgpu_hal.PipelineLayoutDescriptor) -> bgpu_hal.PipelineLayout needs { bgpu_hal.Gpu } fails { bgpu_hal.DeviceError } {
     let c = d.base()
     // The size of points is ignored for all else, so it is always written.
     let flags = bnaga.glsl_out.ADJUST_COORDINATE_SPACE | bnaga.glsl_out.FORCE_POINT_SIZE
     if c.can(PrivateCapabilities.SHADER_TEXTURE_SHADOW_LOD) { flags |= bnaga.glsl_out.TEXTURE_SHADOW_LOD }
     if c.can(PrivateCapabilities.FULLY_FEATURED_INSTANCING) { flags |= bnaga.glsl_out.DRAW_PARAMETERS }
-    let next: [u32; 5] = [0; 5]
-    let slots: Vec<u32> = Vec.filled(bgpu_hal.MAX_BIND_GROUPS, NO_SLOT)
-    let map: Vec<bnaga.glsl_out.Remapping> = []
+    let plan = SlotPlan {}
     for group in 0..desc.bind_group_layouts.len() {
         let .Some(layout) = desc.bind_group_layouts[group] else { continue }
         let shared = layout_entries(d, layout.entry)
-        std.sync.Shared.with(shared, |entries: Vec<bgpu_types.BindGroupLayoutEntry>| {
-            let count = 0u32
-            for e in entries { count = std.num.max(count, e.binding + 1) }
-            let start = slots.len().to_u32()
-            slots[group] = start
-            for _ in 0..count { slots.push(NO_SLOT) }
-            for e in entries {
-                let k = number_of(kind_of(e.ty)).to_u64()
-                slots[(start + e.binding).to_u64()] = next[k]
-                map.push(bnaga.glsl_out.Remapping { from: bnaga.ResourceBinding { group: group.to_u32(), binding: e.binding }, to: next[k].to_u8() })
-                next[k] += e.count ?? 1
-            }
-        })
+        std.sync.Shared.with(shared, |entries: Vec<bgpu_types.BindGroupLayoutEntry>| { plan.add_group(group.to_u32(), entries) })
         std.sync.Shared.release(move shared)
     }
-    let raw = keep_words(slots)?
-    let o = LayoutOptions { shaders: bnaga.glsl_out.Options { version: c.glsl, writer_flags: flags, binding_map: move map, zero_initialize_workgroup_memory: true }, slots: move slots }
+    let SlotPlan { words, map, .. } = move plan
+    let raw = keep_words(words)?
+    let o = LayoutOptions { shaders: bnaga.glsl_out.Options { version: c.glsl, writer_flags: flags, binding_map: move map, zero_initialize_workgroup_memory: true } }
     bgpu_hal.PipelineLayout { raw, entry: std.sync.Mutex.with(d.pipeline_layouts, |mut t: bgpu_hal.dx12.SharedTable<LayoutOptions>| -> u32 { t.insert(move o) }) }
 }
 

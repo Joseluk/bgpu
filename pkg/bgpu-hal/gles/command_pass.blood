@@ -234,7 +234,8 @@ priv fn CommandEncoder.rebind_samplers(mut e: CommandEncoder, dirty_textures: u3
     let at = 0u64
     while at < e.group.len() {
         let what = e.group[at]
-        let slot = word_at(layout.raw, (start + e.group[at + 1]).to_u64())
+        // Both are in the order of the layout.
+        let slot = word_at(layout.raw, start.to_u64() + at / ITEM_WORDS)
         let name = e.group[at + 2]
         let (x, y, z, w) = (e.group[at + 3], e.group[at + 4], e.group[at + 5], e.group[at + 6])
         at += ITEM_WORDS

@@ -123,7 +123,11 @@ priv fn Device.program_key(d: Device, stages: [Stage], layout: LayoutOptions, mu
         }
     }
     push_u32(mut key, multiview ?? 0)
-    for slot in layout.slots { push_u32(mut key, slot) }
+    for r in layout.shaders.binding_map {
+        push_u32(mut key, r.from.group)
+        push_u32(mut key, r.from.binding)
+        push_u32(mut key, r.to.to_u32())
+    }
     std.bytes.Bytes.into_vec(move key)
 }
 

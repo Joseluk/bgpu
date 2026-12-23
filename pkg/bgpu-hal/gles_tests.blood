@@ -80,6 +80,20 @@ test "the types of uniforms are told apart" {
     assert uniform_type(0, 4, 4) == 0x440 && uniform_type(2, 1, 1) == 0x112 && uniform_type(1, 3, 1) == 0x131
 }
 
+test "slots are given by kind and in order, however high the numbers of the bindings are" {
+    let last = u32.MAX - 1
+    let uniform = bgpu_types.BindingType.Buffer { ty: .Uniform, has_dynamic_offset: false, min_binding_size: .None }
+    let storage = bgpu_types.BindingType.Buffer { ty: .Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: .None }
+    let entry = bgpu_types.BindGroupLayoutEntry { binding: last - 1, visibility: bgpu_types.ShaderStages.COMPUTE, ty: uniform }
+    let p = SlotPlan {}
+    p.add_group(2, [entry, bgpu_types.BindGroupLayoutEntry { binding: last, ty: storage, ..entry }, bgpu_types.BindGroupLayoutEntry { binding: u32.MAX, ..entry }])
+    p.add_group(0, [entry])
+    assert p.words.len() == 12 && p.words[2] == 8 && p.words[0] == 11 && p.words[1] == NO_SLOT
+    assert p.words[8] == 0 && p.words[9] == 0 && p.words[10] == 1 && p.words[11] == 2
+    let l = LayoutOptions { shaders: bnaga.glsl_out.Options { version: .Desktop(450), binding_map: p.map.clone() } }
+    assert l.slot(bnaga.ResourceBinding { group: 2, binding: u32.MAX }) == 1 && l.slot(bnaga.ResourceBinding { group: 0, binding: last - 1 }) == 2
+}
+
 // ---------------------------------------------------------------- recording
 
 /// An encoder as a device makes it, for a context with `caps`.
