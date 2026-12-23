@@ -127,7 +127,7 @@ priv fn msl_statement(k: u64, i: u64, s: bnaga.Stmt) -> bnaga.Stmt {
         .SubgroupCollective { collective_op, argument, result, .. } if k == 7 => .SubgroupCollective { op: .Mul, collective_op, argument, result }
         .SubgroupCollective { op, argument, result, .. } if k == 6 => .SubgroupCollective { op, collective_op: .InclusiveScan, argument, result }
         .Return { .. } if k == 19 => .Return { value: .None }
-        .If { condition, accept, .. } if k == 19 => .If { condition, accept, reject: accept }
+        .If { condition, accept, reject } if k == 19 => .If { condition, accept: reject, reject: accept }
         _ => s
     }
 }
