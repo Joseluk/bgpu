@@ -28,51 +28,14 @@ priv fn camera_bytes(t: Target, angle_y: f32, angle_xz: f32) -> Vec<u8> {
     out
 }
 
-/// Reads a number such as `-0.115370`.
-priv fn decimal(text: str) -> Option<f32> {
-    let (value, scale, is_after_point) = (0.0f64, 1.0f64, false)
-    let is_negative = text.starts_with("-")
-    let start: u64 = if is_negative { 1 } else { 0 }
-    for i in start..text.len() {
-        let c = text.byte(i)
-        if c == 46 {
-            is_after_point = true
-            continue
-        }
-        if c < 48 || c > 57 { return .None }
-        value = value * 10.0 + (c - 48).to_f64()
-        if is_after_point { scale *= 10.0 }
-    }
-    let out = (value / scale).to_f32()
-    .Some(if is_negative { -out } else { out })
-}
-
-/// The position and the normal of each corner of the triangles of an OBJ file.
-priv fn read_obj(text: str) -> Vec<f32> fails { bgpu.Error } {
-    let bad = bgpu.Error { kind: .Unavailable, message: "not an OBJ file of the kind that the examples have" }
-    let positions: Vec<Vec3> = []
-    let normals: Vec<Vec3> = []
+/// The position and the normal of each corner of the triangles of a model.
+priv fn corners_of(m: Obj) -> Vec<f32> {
     let out: Vec<f32> = []
-    for line in text.lines() {
-        let words = line.trim().split(" ")
-        if words.is_empty() { continue }
-        if words[0] == "v" || words[0] == "vn" {
-            if words.len() < 4 { fail bad }
-            let v: [f32; 3] = [0.0; 3]
-            for i in 0..3 { v[i] = decimal(words[i + 1]) ?? { fail bad } }
-            if words[0] == "v" { positions.push(vec3(v[0], v[1], v[2])) } else { normals.push(vec3(v[0], v[1], v[2])) }
-        } else if words[0] == "f" {
-            for last in 2..words.len() - 1 {
-                for i in [0u64, last - 1, last] {
-                    let parts = words[i + 1].split("/")
-                    if parts.len() != 3 { fail bad }
-                    let (p, n) = try { (std.text.parse_u64(parts[0])?, std.text.parse_u64(parts[2])?) } catch { _ => fail bad }
-                    if p == 0 || p > positions.len() || n == 0 || n > normals.len() { fail bad }
-                    let (at, normal) = (positions[p - 1], normals[n - 1])
-                    // The model faces down.
-                    for x in [at.y, at.z, at.x, normal.x, normal.y, normal.z] { out.push(x) }
-                }
-            }
+    for g in m.groups {
+        for c in g.corners {
+            let (at, normal) = (m.positions[c.position], m.normals[c.normal])
+            // The model faces down.
+            for x in [at.y, at.z, at.x, normal.x, normal.y, normal.z] { out.push(x) }
         }
     }
     out
@@ -84,7 +47,7 @@ priv fn sky_depth(d: bgpu.Device, t: Target) -> bgpu.TextureView needs { Draw } 
 
 fn Skybox.new(t: Target, d: bgpu.Device) -> Skybox needs { Draw } fails { bgpu.Error } {
     let folder = "examples/features/src/skybox"
-    let corners = read_obj(std.text.from_utf8_lossy(wgpu_file("$folder/models/rustacean-3d.obj")?))?
+    let corners = corners_of(read_obj(std.text.from_utf8_lossy(wgpu_file("$folder/models/rustacean-3d.obj")?))?)
     let vertices = d.create_buffer_init(label: "Vertex", contents: bgpu.bytes_of(corners), usage: bgpu_types.BufferUsages.VERTEX)
     let layout = d.create_bind_group_layout(entries: [
         .{ binding: 0, visibility: bgpu_types.ShaderStages.VERTEX | bgpu_types.ShaderStages.FRAGMENT, ty: .Buffer { ty: .Uniform, has_dynamic_offset: false, min_binding_size: .None } },

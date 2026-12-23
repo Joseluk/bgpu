@@ -1,0 +1,127 @@
+/// What the examples of ray tracing share: a cube, the camera, and a texture that a compute shader draws on.
+namespace bgpu_examples
+
+fn ray_limits() -> bgpu_types.Limits { bgpu_types.Limits.defaults().using_minimum_supported_acceleration_structure_values() }
+
+/// Seconds since the first time it was asked, so that the first picture is always the same.
+@derive(Copy) struct Timer { priv start: Option<u64> = .None }
+fn Timer.seconds(mut t: Timer) -> f32 needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if t.start is .Some(s) { return ((now - s).to_f64() / 1_000_000_000.0).to_f32() }
+    t.start = .Some(now)
+    0.0
+}
+
+/// The field of view of the cameras: 59 degrees.
+const RAY_FOV: f32 = 59.0 * (PI / 180.0)
+
+/// From the camera to the world, and from the screen to the camera.
+fn ray_camera(eye: Vec3, aspect: f32) -> Vec<u8> {
+    bgpu.bytes_of([look_at(eye, ORIGIN, AXIS_Y).inverse(), perspective(RAY_FOV, aspect, 0.001, 1000.0).inverse()])
+}
+
+/// Where most of the cameras are.
+const RAY_EYE: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 2.5 }
+
+/// How many cubes the examples have on each side.
+const CUBES_PER_SIDE: u32 = 8
+
+/// The cube of [[CUBE_CORNERS]]. Each vertex is a position of four numbers and texture coordinates.
+@derive(Copy) struct CubeModel { blas: bgpu.Blas, vertices: bgpu.Buffer, indices: bgpu.Buffer }
+
+priv const CUBE_SIZE: bgpu_types.BlasTriangleGeometrySizeDescriptor = bgpu_types.BlasTriangleGeometrySizeDescriptor {
+    vertex_format: .Float32x3, vertex_count: 24, index_format: .Some(.Uint16), index_count: .Some(36), flags: bgpu_types.AccelerationStructureGeometryFlags.OPAQUE,
+}
+
+/// Makes the cube. [[CubeModel.build]] builds it.
+fn CubeModel.new(d: bgpu.Device, flags: u8) -> CubeModel needs { Draw } {
+    let numbers: Vec<f32> = []
+    for c in CUBE_CORNERS { for x in [c[0], c[1], c[2], 1.0, c[3], c[4]] { numbers.push(x) } }
+    CubeModel {
+        blas: d.create_blas(flags: flags, sizes: .Triangles { descriptors: [CUBE_SIZE] }),
+        vertices: d.create_buffer_init(label: "Vertex Buffer", contents: bgpu.bytes_of(numbers), usage: bgpu_types.BufferUsages.VERTEX | bgpu_types.BufferUsages.BLAS_INPUT),
+        indices: d.create_buffer_init(label: "Index Buffer", contents: bgpu.bytes_of(quad_indices(6)), usage: bgpu_types.BufferUsages.INDEX | bgpu_types.BufferUsages.BLAS_INPUT),
+    }
+}
+
+/// Builds the cube and what has instances of it.
+fn CubeModel.build(m: CubeModel, d: bgpu.Device, tlas: bgpu.TlasPackage) needs { Draw } {
+    let geometry = bgpu.BlasTriangleGeometry { size: CUBE_SIZE, vertex_buffer: m.vertices, vertex_stride: 24, index_buffer: .Some(m.indices), first_index: .Some(0) }
+    let encoder = d.create_command_encoder()
+    encoder.build_acceleration_structures([.{ blas: m.blas, geometry: .Triangles([geometry]) }], [tlas])
+    let _ = d.submit([encoder.finish()])
+}
+
+/// A texture that a compute shader traces rays to, and how to copy it to the target.
+@derive(Copy) struct RayCanvas { width: u32, height: u32, view_: bgpu.TextureView, pipeline: bgpu.RenderPipeline, group: bgpu.BindGroup }
+
+/// `copy` is the pipeline that copies.
+fn RayCanvas.new(t: Target, d: bgpu.Device, copy: bgpu.RenderPipeline, layout: bgpu.BindGroupLayout, sampler: bgpu.Sampler) -> RayCanvas needs { Draw } {
+    let view_ = target_view(d, t, .Rgba8Unorm, bgpu_types.TextureUsages.TEXTURE_BINDING | bgpu_types.TextureUsages.STORAGE_BINDING)
+    let group = d.create_bind_group(layout: layout, entries: [.{ binding: 0, resource: .TextureView(view_) }, .{ binding: 1, resource: .Sampler(sampler) }])
+    RayCanvas { width: t.width, height: t.height, view_, pipeline: copy, group }
+}
+
+/// With a sampler between texels and the layout that the shader needs.
+fn RayCanvas.smooth(t: Target, d: bgpu.Device) -> RayCanvas needs { Draw } {
+    let module = d.create_shader_module(label: "blit", source: .Wgsl(RAY_COPY_SHADER))
+    let pipeline = d.create_render_pipeline(label: "blit", vertex: .{ module: module, entry_point: "vs_main" }, fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: t.format })] }))
+    RayCanvas.new(t, d, pipeline, d.get_bind_group_layout(pipeline, 0), d.create_sampler(label: "rt_sampler", mag_filter: .Linear, min_filter: .Linear))
+}
+
+/// Builds `tlas` again, traces the rays, and copies what they saw to the target.
+fn RayCanvas.trace(c: RayCanvas, d: bgpu.Device, tlas: bgpu.TlasPackage, pipeline: bgpu.ComputePipeline, group: bgpu.BindGroup, target: bgpu.TextureView) needs { Draw } {
+    let encoder = d.create_command_encoder()
+    encoder.build_acceleration_structures([], [tlas])
+    let tracing = encoder.begin_compute_pass()
+    tracing.set_pipeline(pipeline)
+    tracing.set_bind_group(0, group)
+    tracing.dispatch_workgroups(c.width / 8, c.height / 8)
+    tracing.end(mut encoder)
+    let pass = encoder.begin_render_pass(color_attachments: [.Some(.{ view: target, ops: .{ load: GREEN } })])
+    pass.set_pipeline(c.pipeline)
+    pass.set_bind_group(0, c.group)
+    pass.draw(0..3)
+    pass.end(mut encoder)
+    let _ = d.submit([encoder.finish()])
+}
+
+const GREEN: bgpu_types.LoadOp<bgpu_types.Color> = .Clear(bgpu_types.Color { r: 0.0, g: 1.0, b: 0.0, a: 1.0 })
+
+/// Draws a triangle that covers the target.
+const RAY_COPY_SHADER: str = "
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) tex_coords: vec2<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
+    var result: VertexOutput;
+    let x = i32(vertex_index) / 2;
+    let y = i32(vertex_index) & 1;
+    let tc = vec2<f32>(
+        f32(x) * 2.0,
+        f32(y) * 2.0
+    );
+    result.position = vec4<f32>(
+        tc.x * 2.0 - 1.0,
+        1.0 - tc.y * 2.0,
+        0.0, 1.0
+    );
+    result.tex_coords = tc;
+    return result;
+}
+
+@group(0)
+@binding(0)
+var r_color: texture_2d<f32>;
+@group(0)
+@binding(1)
+var r_sampler: sampler;
+
+@fragment
+fn fs_main(vertex: VertexOutput) -> @location(0) vec4<f32> {
+    return textureSample(r_color, r_sampler, vertex.tex_coords);
+}
+"

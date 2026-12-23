@@ -1,0 +1,233 @@
+/// Two models with materials, each of which is found by the number of the instance and of the geometry that a ray hits.
+namespace bgpu_examples
+
+struct RayScene { models: [bgpu.Blas; 2], tlas: bgpu.Tlas, uniforms: bgpu.Buffer, pipeline: bgpu.RenderPipeline, group: bgpu.BindGroup, timer: Timer }
+
+/// What the shader reads: vertices of 12 numbers, places in them, where the triangles of each geometry start with its
+/// material, and where the vertices and geometries of each model start.
+priv struct SceneData { vertices: Vec<f32> = [], indices: Vec<u32> = [], geometries: Vec<u8> = [], models: Vec<u32> = [], starts: Vec<u32> = [] }
+
+/// Adds a model. Corners that are the same share a vertex.
+priv fn SceneData.add(mut s: SceneData, folder: str, name: str) needs { Draw } fails { bgpu.Error } {
+    let model = read_obj(std.text.from_utf8_lossy(wgpu_file("$folder/$name.obj")?))?
+    let materials = std.text.from_utf8_lossy(wgpu_file("$folder/$name.mtl")?)
+    let first_geometry = s.starts.len().to_u32()
+    s.models.push((s.vertices.len() / 12).to_u32())
+    let known: Map<ObjCorner, u32> = Map.new()
+    for g in model.groups {
+        let start = s.indices.len().to_u32()
+        for c in g.corners {
+            let count = known.len().to_u32()
+            let index = known.get(c) ?? count
+            if index == count {
+                known.insert(c, index)
+                let (at, normal) = (model.positions[c.position], model.normals[c.normal])
+                let uv: [f32; 2] = if c.uv is .Some(i) { model.uvs[i] } else { [0.0, 0.0] }
+                for x in [at.x, at.y, at.z, 0.0, normal.x, normal.y, normal.z, 0.0, uv[0], uv[1], 0.0, 0.0] { s.vertices.push(x) }
+            }
+            s.indices.push(index)
+        }
+        let m = read_material(materials, g.material)?
+        for x in [start, 0, 0, 0] { x.push_to(mut s.geometries) }
+        for x in [m.exponent, m.ambient, m.specular, 0.0, m.diffuse.x, m.diffuse.y, m.diffuse.z, 0.0] { x.push_to(mut s.geometries) }
+        s.starts.push(start)
+    }
+    for x in [first_geometry, s.starts.len().to_u32(), 1] { s.models.push(x) }
+}
+
+/// Builds the structure of a model, whose four numbers are in `models`.
+priv fn SceneData.build(s: SceneData, d: bgpu.Device, model: u64, vertices: bgpu.Buffer, indices: bgpu.Buffer) -> bgpu.Blas needs { Draw } {
+    let first = s.models[model * 4]
+    let end = if (model + 1) * 4 < s.models.len() { s.models[(model + 1) * 4] } else { (s.vertices.len() / 12).to_u32() }
+    let sizes: Vec<bgpu_types.BlasTriangleGeometrySizeDescriptor> = []
+    let all: Vec<bgpu.BlasTriangleGeometry> = []
+    for g in s.models[model * 4 + 1].to_u64()..s.models[model * 4 + 2].to_u64() {
+        let start = s.starts[g]
+        let index_end = if g + 1 < s.starts.len() { s.starts[g + 1] } else { s.indices.len().to_u32() }
+        let size = bgpu_types.BlasTriangleGeometrySizeDescriptor {
+            vertex_format: .Float32x3, vertex_count: end - first, index_format: .Some(.Uint32), index_count: .Some(index_end - start), flags: bgpu_types.AccelerationStructureGeometryFlags.OPAQUE,
+        }
+        sizes.push(size)
+        all.push(bgpu.BlasTriangleGeometry { size, vertex_buffer: vertices, first_vertex: first, vertex_stride: 48, index_buffer: .Some(indices), first_index: .Some(start) })
+    }
+    let blas = d.create_blas(flags: bgpu_types.AccelerationStructureFlags.PREFER_FAST_TRACE, sizes: .Triangles { descriptors: move sizes })
+    let encoder = d.create_command_encoder()
+    encoder.build_acceleration_structures([.{ blas: blas, geometry: .Triangles(all) }], [])
+    let _ = d.submit([encoder.finish()])
+    blas
+}
+
+fn RayScene.new(t: Target, d: bgpu.Device) -> RayScene needs { Draw } fails { bgpu.Error } {
+    let s = SceneData {}
+    s.add("examples/features/src/skybox/models", "rustacean-3d")?
+    s.add("examples/features/src/ray_scene", "cube")?
+    let shared = bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.BLAS_INPUT
+    let vertices = d.create_buffer_init(label: "Vertices", contents: bgpu.bytes_of(s.vertices), usage: shared | bgpu_types.BufferUsages.VERTEX)
+    let indices = d.create_buffer_init(label: "Indices", contents: bgpu.bytes_of(s.indices), usage: shared | bgpu_types.BufferUsages.INDEX)
+    let geometries = d.create_buffer_init(label: "Geometries", contents: s.geometries, usage: bgpu_types.BufferUsages.STORAGE)
+    let of_models = d.create_buffer_init(label: "Instances", contents: bgpu.bytes_of(s.models), usage: bgpu_types.BufferUsages.STORAGE)
+    let models = [s.build(d, 0, vertices, indices), s.build(d, 1, vertices, indices)]
+
+    let uniforms = d.create_buffer_init(label: "Uniform Buffer", contents: ray_camera(RAY_EYE, t.aspect()), usage: bgpu_types.BufferUsages.UNIFORM | bgpu_types.BufferUsages.COPY_DST)
+    let tlas = d.create_tlas(max_instances: 64, flags: bgpu_types.AccelerationStructureFlags.PREFER_FAST_TRACE)
+    let module = d.create_shader_module(source: .Wgsl(SCENE_SHADER))
+    let pipeline = d.create_render_pipeline(vertex: .{ module: module, entry_point: "vs_main" }, fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: t.format })] }))
+    let group = d.create_bind_group(layout: d.get_bind_group_layout(pipeline, 0), entries: [
+        .{ binding: 0, resource: uniforms.as_entire_binding() },
+        .{ binding: 5, resource: tlas.as_binding() },
+        .{ binding: 1, resource: vertices.as_entire_binding() },
+        .{ binding: 2, resource: indices.as_entire_binding() },
+        .{ binding: 3, resource: geometries.as_entire_binding() },
+        .{ binding: 4, resource: of_models.as_entire_binding() },
+    ])
+    RayScene { models, tlas, uniforms, pipeline, group, timer: Timer {} }
+}
+
+fn RayScene.resize(e: RayScene, t: Target, d: bgpu.Device) needs { Draw } { d.write_buffer(e.uniforms, 0, ray_camera(RAY_EYE, t.aspect())) }
+
+fn RayScene.render(mut e: RayScene, view_: bgpu.TextureView, d: bgpu.Device) needs { Draw } {
+    let time = e.timer.seconds() * 0.5
+    let turn = turn_xyz(time * 0.342, time * 0.254, time * 0.832 + PI)
+    let instances: Vec<Option<bgpu.TlasInstance>> = []
+    for y in 0u32..2 {
+        for x in 0u32..2 {
+            let model = (x + y) % 2
+            let at = vec3((x.to_f32() * 2.0 - 1.0) * 3.5, (y.to_f32() * 2.0 - 1.0) * 3.5, -14.0)
+            instances.push(.Some(.{ blas: e.models[model.to_u64()], transform: turn.placing(1.0, at).rows(), custom_data: model }))
+        }
+    }
+    let encoder = d.create_command_encoder()
+    encoder.build_acceleration_structures([], [.{ tlas: e.tlas, instances: instances }])
+    let pass = encoder.begin_render_pass(color_attachments: [.Some(.{ view: view_, ops: .{ load: GREEN } })])
+    pass.set_pipeline(e.pipeline)
+    pass.set_bind_group(0, e.group)
+    pass.draw(0..3)
+    pass.end(mut encoder)
+    let _ = d.submit([encoder.finish()])
+}
+
+priv const SCENE_SHADER: str = "
+enable wgpu_ray_query;
+
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) tex_coords: vec2<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
+    var result: VertexOutput;
+    let x = i32(vertex_index) / 2;
+    let y = i32(vertex_index) & 1;
+    let tc = vec2<f32>(
+        f32(x) * 2.0,
+        f32(y) * 2.0
+    );
+    result.position = vec4<f32>(
+        tc.x * 2.0 - 1.0,
+        1.0 - tc.y * 2.0,
+        0.0, 1.0
+    );
+    result.tex_coords = tc;
+    return result;
+}
+
+struct Uniforms {
+    view_inv: mat4x4<f32>,
+    proj_inv: mat4x4<f32>,
+};
+
+struct Vertex {
+    pos: vec3<f32>,
+    normal: vec3<f32>,
+    uv: vec2<f32>,
+};
+
+
+struct Instance {
+    first_vertex: u32,
+    first_geometry: u32,
+    last_geometry: u32,
+    _pad: u32
+};
+
+struct Material{
+    roughness_exponent: f32,
+    metalness: f32,
+    specularity: f32,
+    albedo: vec3<f32>
+}
+
+struct Geometry {
+    first_index: u32,
+    material: Material,
+};
+
+
+@group(0) @binding(0)
+var<uniform> uniforms: Uniforms;
+
+@group(0) @binding(1)
+var<storage, read> vertices: array<Vertex>;
+
+@group(0) @binding(2)
+var<storage, read> indices: array<u32>;
+
+@group(0) @binding(3)
+var<storage, read> geometries: array<Geometry>;
+
+@group(0) @binding(4)
+var<storage, read> instances: array<Instance>;
+
+@group(0) @binding(5)
+var acc_struct: acceleration_structure;
+
+@fragment
+fn fs_main(vertex: VertexOutput) -> @location(0) vec4<f32> {
+
+    var color =  vec4<f32>(vertex.tex_coords, 0.0, 1.0);
+
+    let d = vertex.tex_coords * 2.0 - 1.0;
+
+    let origin = (uniforms.view_inv * vec4<f32>(0.0,0.0,0.0,1.0)).xyz;
+    let temp = uniforms.proj_inv * vec4<f32>(d.x, d.y, 1.0, 1.0);
+    let direction = (uniforms.view_inv * vec4<f32>(normalize(temp.xyz), 0.0)).xyz;
+
+    var rq: ray_query;
+    rayQueryInitialize(&rq, acc_struct, RayDesc(0u, 0xFFu, 0.1, 200.0, origin, direction));
+    rayQueryProceed(&rq);
+
+    let intersection = rayQueryGetCommittedIntersection(&rq);
+    if (intersection.kind != RAY_QUERY_INTERSECTION_NONE) {
+        let instance = instances[intersection.instance_custom_data];
+        let geometry = geometries[intersection.geometry_index + instance.first_geometry];
+
+        let index_offset = geometry.first_index;
+        let vertex_offset = instance.first_vertex;
+
+        let first_index_index = intersection.primitive_index * 3u + index_offset;
+
+        let v_0 = vertices[vertex_offset+indices[first_index_index+0u]];
+        let v_1 = vertices[vertex_offset+indices[first_index_index+1u]];
+        let v_2 = vertices[vertex_offset+indices[first_index_index+2u]];
+
+        let bary = vec3<f32>(1.0 - intersection.barycentrics.x - intersection.barycentrics.y, intersection.barycentrics);
+
+        let pos = v_0.pos * bary.x + v_1.pos * bary.y + v_2.pos * bary.z;
+        let normal_raw = v_0.normal * bary.x + v_1.normal * bary.y + v_2.normal * bary.z;
+        let uv = v_0.uv * bary.x + v_1.uv * bary.y + v_2.uv * bary.z;
+
+        let normal = normalize(normal_raw);
+
+        let material = geometry.material;
+
+        color = vec4<f32>(material.albedo, 1.0);
+
+        if(intersection.instance_custom_data == 1u){
+            color = vec4<f32>(normal, 1.0);
+        }
+    }
+
+    return color;
+}
+"

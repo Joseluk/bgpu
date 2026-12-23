@@ -1,0 +1,147 @@
+/// A wall on a floor, drawn as usual. The fragment shader traces a ray to the light, which goes around, to see if there is
+/// something in between.
+namespace bgpu_examples
+
+struct RayShadows { uniforms: bgpu.Buffer, vertices: bgpu.Buffer, indices: bgpu.Buffer, pipeline: bgpu.RenderPipeline, group: bgpu.BindGroup, timer: Timer }
+
+priv const THIRD: f32 = 1.0 / 3.0
+/// A position and a normal each.
+priv const CORNERS: [[f32; 6]; 8] = [
+    [-1.0, 0.0, -1.0, 0.0, 1.0, 0.0], [-1.0, 0.0, 1.0, 0.0, 1.0, 0.0], [1.0, 0.0, -1.0, 0.0, 1.0, 0.0], [1.0, 0.0, 1.0, 0.0, 1.0, 0.0],
+    [-THIRD, 0.0, 1.0, 0.0, 0.0, 1.0], [-THIRD, 2.0 / 3.0, 1.0, 0.0, 0.0, 1.0], [THIRD, 0.0, 1.0, 0.0, 0.0, 1.0], [THIRD, 2.0 / 3.0, 1.0, 0.0, 0.0, 1.0],
+]
+priv const INDICES: [u16; 12] = [0, 1, 2, 2, 3, 1, 4, 5, 6, 6, 7, 5]
+
+priv fn shadow_camera(t: Target) -> Vec<u8> {
+    let at = look_at(vec3(0.0, 1.0, -1.5), ORIGIN, AXIS_Y)
+    let projection = perspective(RAY_FOV, t.aspect(), 0.1, 1000.0)
+    bgpu.bytes_of([at.inverse(), projection.inverse(), projection.mul(at)])
+}
+
+fn RayShadows.new(t: Target, d: bgpu.Device) -> RayShadows needs { Draw } {
+    let flags = bgpu_types.AccelerationStructureFlags.PREFER_FAST_TRACE
+    let uniforms = d.create_buffer_init(label: "Uniform Buffer", contents: shadow_camera(t), usage: bgpu_types.BufferUsages.UNIFORM | bgpu_types.BufferUsages.COPY_DST)
+    let numbers: Vec<f32> = []
+    for c in CORNERS { for x in c { numbers.push(x) } }
+    let vertices = d.create_buffer_init(label: "Vertex Buffer", contents: bgpu.bytes_of(numbers), usage: bgpu_types.BufferUsages.VERTEX | bgpu_types.BufferUsages.BLAS_INPUT)
+    let indices = d.create_buffer_init(label: "Index Buffer", contents: bgpu.bytes_of(INDICES), usage: bgpu_types.BufferUsages.INDEX | bgpu_types.BufferUsages.BLAS_INPUT)
+    let size = bgpu_types.BlasTriangleGeometrySizeDescriptor {
+        vertex_format: .Float32x3, vertex_count: 8, index_format: .Some(.Uint16), index_count: .Some(12), flags: bgpu_types.AccelerationStructureGeometryFlags.OPAQUE,
+    }
+    let blas = d.create_blas(flags: flags, sizes: .Triangles { descriptors: [size] })
+    let tlas = d.create_tlas(max_instances: 1, flags: flags)
+
+    let module = d.create_shader_module(source: .Wgsl(RAY_SHADOWS_SHADER))
+    let layout = d.create_bind_group_layout(entries: [
+        .{ binding: 0, visibility: bgpu_types.ShaderStages.VERTEX | bgpu_types.ShaderStages.FRAGMENT, ty: .Buffer { ty: .Uniform, has_dynamic_offset: false, min_binding_size: .None } },
+        .{ binding: 1, visibility: bgpu_types.ShaderStages.FRAGMENT, ty: .AccelerationStructure { vertex_return: false } },
+    ])
+    let attributes = bgpu.vertex_attributes([(0, .Float32x3), (1, .Float32x3)])
+    let pipeline = d.create_render_pipeline(
+        layout: .Some(d.create_pipeline_layout(bind_group_layouts: [.Some(layout)], immediate_size: 16)),
+        vertex: .{ module: module, entry_point: "vs_main", buffers: [.Some(.{ array_stride: 24, attributes: attributes })] },
+        fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: t.format })] }),
+    )
+
+    let encoder = d.create_command_encoder()
+    let geometry = bgpu.BlasTriangleGeometry { size, vertex_buffer: vertices, vertex_stride: 24, index_buffer: .Some(indices), first_index: .Some(0) }
+    encoder.build_acceleration_structures([.{ blas: blas, geometry: .Triangles([geometry]) }], [.{ tlas: tlas, instances: [Option.Some(.{ blas: blas })] }])
+    let _ = d.submit([encoder.finish()])
+    let group = d.create_bind_group(layout: layout, entries: [.{ binding: 0, resource: uniforms.as_entire_binding() }, .{ binding: 1, resource: tlas.as_binding() }])
+    RayShadows { uniforms, vertices, indices, pipeline, group, timer: Timer {} }
+}
+
+fn RayShadows.resize(e: RayShadows, t: Target, d: bgpu.Device) needs { Draw } { d.write_buffer(e.uniforms, 0, shadow_camera(t)) }
+
+fn RayShadows.render(mut e: RayShadows, view_: bgpu.TextureView, d: bgpu.Device) needs { Draw } {
+    let (sine, cosine) = (e.timer.seconds() * -0.2 + 1.0).to_f64().sin_cos()
+    let light: [f32; 3] = [0.0, cosine.to_f32() * 5.0, sine.to_f32() * 5.0]
+    let encoder = d.create_command_encoder()
+    let pass = encoder.begin_render_pass(color_attachments: [.Some(.{ view: view_, ops: .{ load: .Clear(.{ r: 0.1, g: 0.1, b: 0.1, a: 1.0 }) } })])
+    pass.set_pipeline(e.pipeline)
+    pass.set_bind_group(0, e.group)
+    pass.set_immediates(0, bgpu.bytes_of(light))
+    pass.set_vertex_buffer(0, e.vertices)
+    pass.set_index_buffer(e.indices, .Uint16)
+    pass.draw_indexed(0..12)
+    pass.end(mut encoder)
+    let _ = d.submit([encoder.finish()])
+}
+
+priv const RAY_SHADOWS_SHADER: str = "
+enable wgpu_ray_query;
+
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) tex_coords: vec2<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) world_position: vec3<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertex_index: u32, @location(0) position: vec3<f32>, @location(1) normal: vec3<f32>,) -> VertexOutput {
+    var result: VertexOutput;
+    let x = i32(vertex_index) / 2;
+    let y = i32(vertex_index) & 1;
+    let tc = vec2<f32>(
+        f32(x) * 2.0,
+        f32(y) * 2.0
+    );
+    result.tex_coords = tc;
+    result.position = uniforms.vertex * vec4<f32>(position, 1.0);
+    result.normal = normal;
+    result.world_position = position;
+    return result;
+}
+
+struct Uniforms {
+    view_inv: mat4x4<f32>,
+    proj_inv: mat4x4<f32>,
+    vertex: mat4x4<f32>,
+};
+
+@group(0) @binding(0)
+var<uniform> uniforms: Uniforms;
+
+@group(0) @binding(1)
+var acc_struct: acceleration_structure;
+
+struct ImmediateData {
+    light: vec3<f32>,
+}
+var<immediate> pc: ImmediateData;
+
+const SURFACE_BRIGHTNESS = 0.5;
+
+@fragment
+fn fs_main(vertex: VertexOutput) -> @location(0) vec4<f32> {
+    let camera = (uniforms.view_inv * vec4<f32>(0.0,0.0,0.0,1.0)).xyz;
+    var color = vec4<f32>(vertex.tex_coords, 0.0, 1.0);
+
+    let d = vertex.tex_coords * 2.0 - 1.0;
+
+    let origin = vertex.world_position;
+    let direction = normalize(pc.light - vertex.world_position);
+
+    var normal: vec3<f32>;
+    let dir_cam = normalize(camera - vertex.world_position);
+    if (dot(dir_cam, vertex.normal) < 0.0) {
+        normal = -vertex.normal;
+    } else {
+        normal = vertex.normal;
+    }
+
+    var rq: ray_query;
+    rayQueryInitialize(&rq, acc_struct, RayDesc(0u, 0xFFu, 0.0001, 200.0, origin, direction));
+    rayQueryProceed(&rq);
+
+    let intersection = rayQueryGetCommittedIntersection(&rq);
+    if (intersection.kind != RAY_QUERY_INTERSECTION_NONE) {
+        color = vec4<f32>(vec3<f32>(0.1) * SURFACE_BRIGHTNESS, 1.0);
+    } else {
+        color = vec4<f32>(vec3<f32>(max(dot(direction, normal), 0.1)) * SURFACE_BRIGHTNESS, 1.0);
+    }
+
+    return color;
+}
+"

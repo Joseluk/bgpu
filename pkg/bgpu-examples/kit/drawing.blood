@@ -32,6 +32,12 @@ enum Drawing {
     MsaaLine(MsaaLine),
     MultipleRenderTargets(MultipleRenderTargets),
     Multiview(Multiview),
+    RayAabbCompute(RayAabbCompute),
+    RayCubeCompute(RayCubeCompute),
+    RayCubeFragment(RayCubeFragment),
+    RayScene(RayScene),
+    RayShadows(RayShadows),
+    RayTracedTriangle(RayTracedTriangle),
     RenderWithCompute(RenderWithCompute),
     Shadow(Shadow),
     Skybox(Skybox),
@@ -50,6 +56,10 @@ fn pictures() -> Vec<Picture> {
     let compressed = astc.union(etc2).union(bc)
     let arrays = bgpu_types.Features.TEXTURE_BINDING_ARRAY
     let non_uniform = bgpu_types.Features.SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING
+    let rays = bgpu_types.Features.EXPERIMENTAL_RAY_QUERY
+    let in_compute = rays.union(arrays).union(bgpu_types.Features.VERTEX_WRITABLE_STORAGE)
+    let shadow_limits = ray_limits()
+    shadow_limits.max_immediate_size = 16
     let array_limits = bgpu_types.Limits.downlevel_defaults()
     array_limits.max_binding_array_elements_per_shader_stage = 6
     array_limits.max_binding_array_sampler_elements_per_shader_stage = 2
@@ -65,6 +75,13 @@ fn pictures() -> Vec<Picture> {
         Picture { name: "msaa-line", optional_features: any_samples, test_features: any_samples },
         Picture { name: "multiple_render_targets" },
         Picture { name: "multiview", required_features: bgpu_types.Features.MULTIVIEW, limits: bgpu_types.Limits { max_multiview_view_count: 2 } },
+        Picture { name: "ray_aabb_compute", required_features: in_compute, limits: ray_limits() },
+        Picture { name: "ray_cube_compute", required_features: in_compute, limits: ray_limits() },
+        Picture { name: "ray_cube_fragment", required_features: rays, limits: ray_limits() },
+        Picture { name: "ray_cube_normals", is_srgb: false, required_features: rays.union(bgpu_types.Features.EXPERIMENTAL_RAY_HIT_VERTEX_RETURN), limits: ray_limits() },
+        Picture { name: "ray_scene", required_features: rays, limits: ray_limits() },
+        Picture { name: "ray_shadows", required_features: rays.union(bgpu_types.Features.IMMEDIATES), limits: shadow_limits },
+        Picture { name: "ray_traced_triangle", required_features: rays, limits: ray_limits() },
         Picture { name: "render-with-compute", limits: bgpu_types.Limits { max_storage_textures_per_shader_stage: 1 } },
         Picture { name: "shadow", optional_features: bgpu_types.Features.DEPTH_CLIP_CONTROL },
         Picture { name: "skybox", optional_features: compressed },
@@ -93,6 +110,12 @@ fn Drawing.new(name: str, t: Target, a: bgpu.Adapter, d: bgpu.Device) -> Drawing
         "msaa-line" => .MsaaLine(MsaaLine.new(t, a, d)),
         "multiple_render_targets" => .MultipleRenderTargets(MultipleRenderTargets.new(t, d)),
         "multiview" => .Multiview(Multiview.new(t, d)),
+        "ray_aabb_compute" => .RayAabbCompute(RayAabbCompute.new(t, d)),
+        "ray_cube_compute" | "ray_cube_normals" => .RayCubeCompute(RayCubeCompute.new(t, d, name == "ray_cube_normals")),
+        "ray_cube_fragment" => .RayCubeFragment(RayCubeFragment.new(t, d)),
+        "ray_scene" => .RayScene(RayScene.new(t, d)?),
+        "ray_shadows" => .RayShadows(RayShadows.new(t, d)),
+        "ray_traced_triangle" => .RayTracedTriangle(RayTracedTriangle.new(t, d)),
         "render-with-compute" => .RenderWithCompute(RenderWithCompute.new(t, d)),
         "shadow" => .Shadow(Shadow.new(t, a, d)),
         "skybox" | "skybox-bc7" | "skybox-etc2" | "skybox-astc" => .Skybox(Skybox.new(t, d)?),
@@ -141,6 +164,30 @@ fn Drawing.render(mut x: Drawing, view_: bgpu.TextureView, d: bgpu.Device) needs
         .Multiview(e) => {
             e.render(view_, d)
             .Multiview(move e)
+        }
+        .RayAabbCompute(e) => {
+            e.render(view_, d)
+            .RayAabbCompute(move e)
+        }
+        .RayCubeCompute(e) => {
+            e.render(view_, d)
+            .RayCubeCompute(move e)
+        }
+        .RayCubeFragment(e) => {
+            e.render(view_, d)
+            .RayCubeFragment(move e)
+        }
+        .RayScene(e) => {
+            e.render(view_, d)
+            .RayScene(move e)
+        }
+        .RayShadows(e) => {
+            e.render(view_, d)
+            .RayShadows(move e)
+        }
+        .RayTracedTriangle(e) => {
+            e.render(view_, d)
+            .RayTracedTriangle(move e)
         }
         .RenderWithCompute(e) => {
             e.render(view_, d)
@@ -202,6 +249,18 @@ fn Drawing.resize(mut x: Drawing, t: Target, d: bgpu.Device) needs { Draw } {
         .MultipleRenderTargets(e) => {
             e.resize(t, d)
             .MultipleRenderTargets(move e)
+        }
+        .RayCubeFragment(e) => {
+            e.resize(t, d)
+            .RayCubeFragment(move e)
+        }
+        .RayScene(e) => {
+            e.resize(t, d)
+            .RayScene(move e)
+        }
+        .RayShadows(e) => {
+            e.resize(t, d)
+            .RayShadows(move e)
         }
         .RenderWithCompute(e) => {
             e.resize(t, d)
