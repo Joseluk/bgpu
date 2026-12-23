@@ -1,0 +1,14 @@
+/// `bgpu-core`: what makes bgpu safe to use, ported from wgpu-core. It validates, tracks and keeps resources alive.
+Package {
+    name: "bgpu-core"
+    src: "."
+    deps: [
+        Dep { name: "bgpu-types", caps: [.Env] }
+        Dep { name: "bgpu-hal", caps: [.Env], allow_ffi: true }
+        Dep { name: "bnaga" }
+    ]
+    // Only for `bgpu-types`, which can read options from the environment.
+    caps: [.Env]
+    // Its functions call C through `bgpu-hal`, and its tests have to wire that.
+    ffi: Ffi {}
+}
