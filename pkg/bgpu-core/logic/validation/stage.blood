@@ -131,7 +131,8 @@ pub fn ShaderInterface.check_stage(
         }
         if topology != Option<bgpu_types.PrimitiveTopology>.Some(mesh.topology) { fail .MeshTopologyMismatch }
     }
-    if e.task_payload_size is .Some(value) && value > limits.max_task_payload_size { fail .TaskPayloadTooLarge { limit: limits.max_task_payload_size, value } }
+    let payload = e.task_payload_size ?? 0
+    if payload > limits.max_task_payload_size { fail .TaskPayloadTooLarge { limit: limits.max_task_payload_size, value: payload } }
     if stage is .Mesh && e.task_payload_size != inputs.task_payload_size {
         fail .TaskPayloadMustMatch { input: inputs.task_payload_size, shader: e.task_payload_size }
     }
@@ -146,8 +147,8 @@ pub fn ShaderInterface.check_stage(
     if stage is .Mesh { out.primitive_index = .Some(writes_primitive_index) }
 
     let immediates = e.immediate_usage.merge(resources.immediates)
-    if resources.provided is .Some(layout) && layout.immediate_size < immediates.size {
-        fail .LayoutImmediateSize { layout: layout.immediate_size, required: immediates.size }
+    if resources.provided is .Some(layout) {
+        if layout.immediate_size < immediates.size { fail .LayoutImmediateSize { layout: layout.immediate_size, required: immediates.size } }
     }
     resources.immediates = immediates
 
