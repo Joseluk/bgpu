@@ -1,0 +1,101 @@
+/// Acceleration structures and ray tracing passes: 10,000 bottom level structures, a top level one with 100,000
+/// instances of them, and 100,000 traces in one with 100, each with another bind group.
+namespace bgpu_core_parity.calls
+
+priv const BLASES: u64 = 10000
+priv const INSTANCES: u64 = 100000
+priv const TRACES: u64 = 100000
+priv const TRACED: str = "enable wgpu_ray_tracing_pipeline; enable wgpu_ray_query; var<ray_payload> p: u32; var<incoming_ray_payload> q: u32; @group(0) @binding(0) var s: acceleration_structure; @ray_generation fn gen() { traceRay(s, RayDesc(0u, 0xFFu, 0.1, 100.0, vec3f(0.0), vec3f(0.0, 0.0, 1.0)), &p); } @miss @incoming_payload(q) fn miss() {} @closest_hit @incoming_payload(q) fn hit() { q = 1u; }"
+
+priv fn open_bench_rays() -> Bench needs { bgpu_hal.Gpu, std.Log } fails { bgpu_types.RequestAdapterError, bgpu_core.RequestDeviceError } {
+    let limits = bgpu_types.Limits.defaults()
+    limits.max_blas_primitive_count = 1000
+    limits.max_blas_geometry_count = 4
+    limits.max_tlas_instance_count = 100000
+    limits.max_acceleration_structures_per_shader_stage = 1
+    limits.max_ray_dispatch_count = 1000
+    limits.max_ray_recursion_depth = 1
+    let features = bgpu_types.Features.EXPERIMENTAL_RAY_QUERY.union(bgpu_types.Features.EXPERIMENTAL_RAY_TRACING_PIPELINES)
+    open_bench_with(bgpu_types.DeviceDescriptor { required_features: features, required_limits: limits, experimental_features: bgpu_types.ExperimentalFeatures.enabled() })?
+}
+
+fn bench_rays() -> str needs { bgpu_hal.Gpu, std.Log } fails { bgpu_types.RequestAdapterError, bgpu_core.RequestDeviceError } {
+    let b = open_bench_rays()?
+    let out = time_rays(b.device)
+    Bench.close(move b)
+    out
+}
+
+priv fn time_rays(d: bgpu_core.Device) -> str needs { bgpu_hal.Gpu, std.Log } {
+    let size = bgpu_types.BlasTriangleGeometrySizeDescriptor { vertex_format: .Float32x3, vertex_count: 3, index_format: .None, index_count: .None, flags: 0 }
+    let sizes = bgpu_types.BlasGeometrySizeDescriptors.Triangles { descriptors: [size] }
+    let vertices = bench_buffer(d, 64, bgpu_types.BufferUsages.BLAS_INPUT | bgpu_types.BufferUsages.COPY_DST)
+    let large = d.create_tlas(bgpu_types.CreateTlasDescriptor { max_instances: INSTANCES.to_u32(), flags: 0, update_mode: .Build })
+    let small = d.create_tlas(bgpu_types.CreateTlasDescriptor { max_instances: 100, flags: 0, update_mode: .Build })
+    let module = d.create_shader_module(bgpu_core.ShaderModuleDescriptor { label: "" }, .Wgsl(TRACED))
+    let stage = bgpu_core.ProgrammableStage { module, constants: [] }
+    let hits = [bgpu_core.RayTracingIntersection.Triangle { closest_hit: stage, any_hit: .None }]
+    let pipeline = d.create_ray_tracing_pipeline(bgpu_core.RayTracingPipelineDescriptor { label: "", ray_generation: stage, miss: stage, intersections: hits, max_recursion_depth: 1 })
+    let layout = d.ray_tracing_pipeline_bind_group_layout(pipeline, 0)
+    let groups: Vec<bgpu_core.BindGroupId> = []
+    for _ in 0..1000 { groups.push(d.create_bind_group(bgpu_core.BindGroupDescriptor { label: "", layout, entries: [bgpu_core.BindGroupEntry { binding: 0, resource: .AccelerationStructure(small) }] })) }
+    let geometry = [bgpu_core.BlasTriangleGeometry { size, vertex_buffer: vertices, vertex_stride: 12 }]
+    let parts: Vec<u64> = Vec.filled(9, u64.MAX)
+    for _ in 0..ROUNDS {
+        let now: Vec<u64> = []
+        let blases: Vec<bgpu_core.BlasId> = Vec.with_capacity(BLASES)
+        let t0 = std.perf.now_ns()
+        for _ in 0..BLASES { blases.push(d.create_blas(bgpu_types.CreateBlasDescriptor { flags: 0, update_mode: .Build }, sizes)) }
+        now.push(std.perf.now_ns() - t0)
+        let builds: Vec<bgpu_core.BlasBuildEntry> = []
+        for b in blases { builds.push(bgpu_core.BlasBuildEntry { blas: b, geometries: .Triangles(geometry) }) }
+        let instances: Vec<Option<bgpu_core.TlasInstance>> = []
+        for i in 0..INSTANCES { instances.push(.Some(bgpu_core.TlasInstance { blas: blases[i % BLASES] })) }
+        time_build(d, builds, [], mut now)
+        time_build(d, [], [bgpu_core.TlasBuildEntry { tlas: large, instances }], mut now)
+        let unused: Vec<u64> = []
+        time_build(d, [], [bgpu_core.TlasBuildEntry { tlas: small, instances: instances[0..100] }], mut unused)
+        let e = d.create_command_encoder("")
+        let t1 = std.perf.now_ns()
+        let p = e.begin_ray_tracing_pass("")
+        p.set_pipeline(pipeline)
+        for i in 0..TRACES {
+            p.set_bind_group(0, .Some(groups[i % 1000]), [])
+            p.trace_rays(1, 1, 1)
+        }
+        p.end(mut e)
+        let t2 = std.perf.now_ns()
+        let c = e.finish("")
+        let t3 = std.perf.now_ns()
+        let done = d.submit([c])
+        now.push(t2 - t1)
+        now.push(t3 - t2)
+        now.push(std.perf.now_ns() - t3)
+        bgpu_core.RayTracingPass.close(move p)
+        bgpu_core.CommandEncoder.close(move e)
+        d.drop_command_buffer(c)
+        assert done.is_some()
+        for b in blases { d.drop_blas(b) }
+        for i in 0..now.len() { parts[i] = std.num.min(parts[i], now[i]) }
+    }
+    let names = ["10,000 bottom level structures, made", "their build, recorded and finished", "the same, submitted", "a build of 100,000 instances of them, recorded and finished", "the same, submitted", "a pass of 100,000 traces with a bind group each, recorded", "the same, finished", "the same, submitted"]
+    let counts = [BLASES, BLASES, BLASES, INSTANCES, INSTANCES, TRACES, TRACES, TRACES]
+    let out = ""
+    for i in 0..names.len() { out.push("${names[i]}: ${parts[i] / 1000} us, ${parts[i] / counts[i]} ns each\n") }
+    assert d.take_uncaptured_errors().is_empty()
+    out
+}
+
+priv fn time_build(d: bgpu_core.Device, blases: [bgpu_core.BlasBuildEntry], tlases: [bgpu_core.TlasBuildEntry], mut now: Vec<u64>) needs { bgpu_hal.Gpu, std.Log } {
+    let e = d.create_command_encoder("")
+    let t0 = std.perf.now_ns()
+    e.build_acceleration_structures(blases, tlases)
+    let c = e.finish("")
+    let t1 = std.perf.now_ns()
+    let done = d.submit([c])
+    now.push(t1 - t0)
+    now.push(std.perf.now_ns() - t1)
+    bgpu_core.CommandEncoder.close(move e)
+    d.drop_command_buffer(c)
+    assert done.is_some()
+}

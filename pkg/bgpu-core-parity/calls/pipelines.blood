@@ -4,7 +4,7 @@ namespace bgpu_core_parity.calls
 /// A stage as a line has it, which owns what a descriptor only borrows.
 struct Stage { module: bgpu_core.ShaderModuleId, entry: Option<str>, constants: Vec<bnaga.PipelineConstant>, zero: bool }
 
-priv fn Stage.desc(s: Stage) -> bgpu_core.ProgrammableStage from { s } {
+fn Stage.desc(s: Stage) -> bgpu_core.ProgrammableStage from { s } {
     let out = bgpu_core.ProgrammableStage { module: s.module, constants: s.constants, zero_initialize_workgroup_memory: s.zero }
     if s.entry is .Some(_) { out.entry_point = s.entry_name() }
     out
@@ -14,7 +14,7 @@ priv fn Stage.entry_name(s: Stage) -> Option<view str> from { s } { match s.entr
 /// A name that a line uses and nothing has.
 struct Missing { name: str }
 
-priv fn Run.stage(r: Run, l: Line, prefix: str) -> Stage fails { Missing } {
+fn Run.stage(r: Run, l: Line, prefix: str) -> Stage fails { Missing } {
     let n = l.key("${prefix}module") ?? ""
     let .Some(module) = r.names.shaders.lookup(n) else { fail Missing { name: n } }
     let constants: Vec<bnaga.PipelineConstant> = []
@@ -33,13 +33,13 @@ priv fn constant(s: str) -> f64 {
     }
 }
 
-priv fn Run.layout_of(r: Run, l: Line) -> Option<bgpu_core.PipelineLayoutId> fails { Missing } {
+fn Run.layout_of(r: Run, l: Line) -> Option<bgpu_core.PipelineLayoutId> fails { Missing } {
     let .Some(n) = l.key("layout") else { return .None }
     let .Some(id) = r.names.pipeline_layouts.lookup(n) else { fail Missing { name: n } }
     .Some(id)
 }
 
-priv fn Run.cache_of(r: Run, l: Line) -> Option<bgpu_core.PipelineCacheId> fails { Missing } {
+fn Run.cache_of(r: Run, l: Line) -> Option<bgpu_core.PipelineCacheId> fails { Missing } {
     let .Some(n) = l.key("cache") else { return .None }
     let .Some(id) = r.names.caches.lookup(n) else { fail Missing { name: n } }
     .Some(id)
@@ -63,6 +63,7 @@ priv fn Run.try_pipeline(mut r: Run, l: Line, body: str) -> Option<str> needs { 
             let i = number(l.word(2)).to_u32()
             let id = if r.names.compute.lookup(l.word(1)) is .Some(p) { r.device().compute_pipeline_bind_group_layout(p, i) }
                 else if r.names.render.lookup(l.word(1)) is .Some(p) { r.device().render_pipeline_bind_group_layout(p, i) }
+                else if r.names.ray_pipelines.lookup(l.word(1)) is .Some(p) { r.device().ray_tracing_pipeline_bind_group_layout(p, i) }
                 else { return missing(l.word(1)) }
             let _ = r.names.layouts.insert(name, id)
         }

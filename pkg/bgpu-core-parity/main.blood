@@ -68,7 +68,7 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdi
         std.sys.Stdio.eprintln(figures ?? "no device")
         return if figures.is_some() { 0 } else { 1 }
     }
-    std.sys.Stdio.eprintln("usage: bgpu-core-parity track|init|rest SEED STEPS FILE\n       bgpu-core-parity validation SHADERS DIR\n       bgpu-core-parity calls IN_DIR OUT_DIR\n       bgpu-core-parity bench-calls [render]\n       bgpu-core-parity internal DIR\n       bgpu-core-parity bench ROUNDS")
+    std.sys.Stdio.eprintln("usage: bgpu-core-parity track|init|rest SEED STEPS FILE\n       bgpu-core-parity validation SHADERS DIR\n       bgpu-core-parity calls IN_DIR OUT_DIR\n       bgpu-core-parity bench-calls [render|rays]\n       bgpu-core-parity internal DIR\n       bgpu-core-parity bench ROUNDS")
     2
 }
 

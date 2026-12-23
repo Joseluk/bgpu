@@ -4,8 +4,8 @@
 //!     core-oracle run-made IN_DIR OUT_DIR the same for files that `make` made: it leaves out those that wgpu cannot take
 //!     core-oracle compare IN_DIR OUT_DIR  compares it with OUT_DIR/x.bgpu, which bgpu-core-parity writes
 //!     core-oracle make pipelines OUT_DIR SEED FILES   writes files of random calls
-//!     core-oracle make core|resources|pipelines|render DIR SEED N    makes N files
-//!     core-oracle bench [render]                   times it
+//!     core-oracle make core|resources|pipelines|render|rays DIR SEED N    makes N files
+//!     core-oracle bench [render|rays]                   times it
 //!
 //! `run.rs` says what a file can hold.
 mod args;
@@ -30,8 +30,9 @@ fn main() {
         ["make", what, to, seed, files] => make::all(what, to.as_ref(), args::number(seed), args::number(files)),
         ["bench"] => bench::all(),
         ["bench", "render"] => bench::render::render(),
+        ["bench", "rays"] => bench::rays::rays(),
         _ => {
-            eprintln!("usage: core-oracle run|run-made|compare IN_DIR OUT_DIR\n       core-oracle make core|resources|pipelines|render DIR SEED N\n       core-oracle bench [render]");
+            eprintln!("usage: core-oracle run|run-made|compare IN_DIR OUT_DIR\n       core-oracle make core|resources|pipelines|render|rays DIR SEED N\n       core-oracle bench [render|rays]");
             std::process::exit(2);
         }
     }

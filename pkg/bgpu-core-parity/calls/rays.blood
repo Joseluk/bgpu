@@ -1,0 +1,196 @@
+/// Calls about acceleration structures and ray tracing. `run/rays.rs` of `core-oracle` says how they are written.
+namespace bgpu_core_parity.calls
+
+priv fn index_format(s: str) -> Option<bgpu_types.IndexFormat> { match s { "-" => .None, "Uint16" => .Some(.Uint16), _ => .Some(.Uint32) } }
+priv fn small_or(s: str) -> Option<u32> { if s == "-" { .None } else { .Some(number(s).to_u32()) } }
+
+/// The five parts from `at` on.
+priv fn triangle_size(p: Vec<str>, at: u64) -> bgpu_types.BlasTriangleGeometrySizeDescriptor {
+    bgpu_types.BlasTriangleGeometrySizeDescriptor {
+        vertex_format: vertex_format(p[at]), vertex_count: number(p[at + 1]).to_u32(), index_format: index_format(p[at + 2]), index_count: small_or(p[at + 3]), flags: geometry_flags(p[at + 4]),
+    }
+}
+priv fn box_size(p: Vec<str>, at: u64) -> bgpu_types.BlasAABBGeometrySizeDescriptor { bgpu_types.BlasAABBGeometrySizeDescriptor { primitive_count: number(p[at]).to_u32(), flags: geometry_flags(p[at + 1]) } }
+
+fn Run.call_rays(mut r: Run, l: Line) -> Option<str> needs { bgpu_hal.Gpu, std.Log } {
+    let name = l.word(0)
+    match l.op {
+        "blas" => {
+            let desc = bgpu_types.CreateBlasDescriptor { label: l.label(), flags: structure_flags(l.key("flags") ?? ""), update_mode: .Build }
+            let sizes = if l.key("boxes") is .Some(_) {
+                bgpu_types.BlasGeometrySizeDescriptors.AABBs { descriptors: [box_size(g.split("/"), 0) for g in l.list("boxes")] }
+            } else {
+                bgpu_types.BlasGeometrySizeDescriptors.Triangles { descriptors: [triangle_size(g.split("/"), 0) for g in l.list("triangles")] }
+            }
+            let _ = r.names.blases.insert(name, r.device().create_blas(desc, sizes))
+        }
+        "tlas" => {
+            let desc = bgpu_types.CreateTlasDescriptor { label: l.label(), max_instances: l.n32("max", 1), flags: structure_flags(l.key("flags") ?? ""), update_mode: .Build }
+            let _ = r.names.tlases.insert(name, r.device().create_tlas(desc))
+        }
+        "prepare" => {
+            let .Some(b) = r.names.blases.lookup(name) else { return missing(name) }
+            return .Some(index_text(r.device().prepare_compact_blas(b)))
+        }
+        "ready" => {
+            let .Some(b) = r.names.blases.lookup(name) else { return missing(name) }
+            return .Some("${r.device().compaction_status(b) is .Ready}")
+        }
+        "compact" => {
+            let .Some(b) = r.names.blases.lookup(l.word(1)) else { return missing(l.word(1)) }
+            let _ = r.names.blases.insert(name, r.device().compact_blas(b))
+        }
+        "raypipeline" => try { r.make_ray_pipeline(l)? } catch { e => return missing(e.name) },
+        _ => {
+            let dot = l.op.find(".") ?? return .None
+            let who = text_of(l.op[0..dot])
+            let op = text_of(l.op[dot + 1..l.op.len()])
+            if r.names.encoder(who) is .Some(i) {
+                match op {
+                    "build" => try { r.build(i, l)? } catch { e => return missing(e.name) },
+                    "rays" => {
+                        let label = l.label()
+                        let p = r.encoders[i].begin_ray_tracing_pass(label)
+                        r.ray_passes.push_linear(move p)
+                        r.names.ray_passes.push((name, i))
+                    }
+                    _ => return .None,
+                }
+                return .Some(DONE)
+            }
+            let i = r.names.ray_passes.len()
+            while i > 0 {
+                i -= 1
+                if r.names.ray_passes[i].0 == who { return r.in_rays(i, op, l) }
+            }
+            return .None
+        }
+    }
+    .Some(DONE)
+}
+
+priv fn Run.make_ray_pipeline(mut r: Run, l: Line) needs { bgpu_hal.Gpu, std.Log } fails { Missing } {
+    let stages: Vec<Stage> = [r.stage(l, "g")?, r.stage(l, "m")?]
+    // Where each hit has its shaders in the list above.
+    let hits: Vec<(u64, Option<u64>)> = []
+    for h in l.list("hits") {
+        let p = h.split("/")
+        let first = stages.len()
+        for s in p {
+            let x = s.split(":")
+            let .Some(module) = r.names.shaders.lookup(x[0]) else { fail Missing { name: x[0].clone() } }
+            stages.push(Stage { module, entry: .Some(x[1].clone()), constants: [], zero: !l.has("nozero") })
+        }
+        hits.push((first, if p.len() > 1 { .Some(first + 1) } else { .None }))
+    }
+    let intersections: Vec<bgpu_core.RayTracingIntersection> = []
+    for k in 0..hits.len() {
+        let (closest, any) = hits[k]
+        intersections.push(.Triangle { closest_hit: stages[closest].desc(), any_hit: if any is .Some(a) { .Some(stages[a].desc()) } else { .None } })
+    }
+    let label = l.label()
+    let desc = bgpu_core.RayTracingPipelineDescriptor {
+        label, layout: r.layout_of(l)?, ray_generation: stages[0].desc(), miss: stages[1].desc(), intersections, max_recursion_depth: l.n32("depth", 1), cache: r.cache_of(l)?,
+    }
+    let _ = r.names.ray_pipelines.insert(l.word(0), r.device().create_ray_tracing_pipeline(desc))
+}
+
+priv fn Names.buffer_named(n: Names, s: str) -> bgpu_core.BufferId fails { Missing } {
+    let .Some(b) = n.buffers.lookup(s) else { fail Missing { name: s.clone() } }
+    b
+}
+priv fn Names.blas_named(n: Names, s: str) -> bgpu_core.BlasId fails { Missing } {
+    let .Some(b) = n.blases.lookup(s) else { fail Missing { name: s.clone() } }
+    b
+}
+
+/// What a build has, in lists of which the descriptors only borrow parts.
+priv struct Built { triangles: Vec<bgpu_core.BlasTriangleGeometry> = [], boxes: Vec<bgpu_core.BlasAabbGeometry> = [], instances: Vec<Option<bgpu_core.TlasInstance>> = [] }
+
+priv fn Built.geometries(b: Built, has_triangles: bool) -> bgpu_core.BlasGeometries from { b } { if has_triangles { .Triangles(b.triangles) } else { .Aabbs(b.boxes) } }
+
+priv fn Run.build(mut r: Run, i: u64, l: Line) needs { bgpu_hal.Gpu } fails { Missing } {
+    let all: Vec<Built> = []
+    for w in l.words {
+        let p = w.split(":")
+        let b = Built {}
+        for part in p[2].split(";") {
+            if part.is_empty() { continue }
+            let g = part.split("/")
+            match p[1] {
+                "t" => {
+                    let vertex_buffer = r.names.buffer_named(g[0])?
+                    let index_buffer: Option<bgpu_core.BufferId> = .None
+                    if g[8] != "-" { index_buffer = .Some(r.names.buffer_named(g[8])?) }
+                    let transform_buffer: Option<bgpu_core.BufferId> = .None
+                    if g[10] != "-" { transform_buffer = .Some(r.names.buffer_named(g[10])?) }
+                    b.triangles.push(bgpu_core.BlasTriangleGeometry {
+                        size: triangle_size(g, 3), vertex_buffer, first_vertex: number(g[1]).to_u32(), vertex_stride: number(g[2]), index_buffer, first_index: small_or(g[9]),
+                        transform_buffer, transform_buffer_offset: if g[11] == "-" { .None } else { .Some(number(g[11])) },
+                    })
+                }
+                "x" => b.boxes.push(bgpu_core.BlasAabbGeometry { size: box_size(g, 3), stride: number(g[2]), aabb_buffer: r.names.buffer_named(g[0])?, primitive_offset: number(g[1]).to_u32() }),
+                _ => {
+                    if g[0] == "-" {
+                        b.instances.push(.None)
+                        continue
+                    }
+                    let x = bgpu_core.TlasInstance { blas: r.names.blas_named(g[0])?, custom_data: number(g[1]).to_u32(), mask: number(g[2]).to_u8(), intersection_index: number(g[3]).to_u32(), flags: tlas_instance_flags(g[4]) }
+                    x.transform[3] = number(g[5]).to_f32()
+                    b.instances.push(.Some(x))
+                }
+            }
+        }
+        // What is missing is told in the order of the line.
+        if p[1] == "i" { if r.names.tlases.lookup(p[0]).is_none() { fail Missing { name: p[0].clone() } } } else { let _ = r.names.blas_named(p[0])? }
+        all.push(move b)
+    }
+    let blases: Vec<bgpu_core.BlasBuildEntry> = []
+    let tlases: Vec<bgpu_core.TlasBuildEntry> = []
+    for k in 0..l.words.len() {
+        let p = l.words[k].split(":")
+        if p[1] == "i" {
+            let .Some(tlas) = r.names.tlases.lookup(p[0]) else { fail Missing { name: p[0].clone() } }
+            tlases.push(bgpu_core.TlasBuildEntry { tlas, instances: all[k].instances })
+        } else {
+            let blas = r.names.blas_named(p[0])?
+            blases.push(bgpu_core.BlasBuildEntry { blas, geometries: all[k].geometries(p[1] == "t") })
+        }
+    }
+    r.encoders[i].build_acceleration_structures(blases, tlases)
+}
+
+priv fn Run.in_rays(mut r: Run, i: u64, op: str, l: Line) -> Option<str> needs { bgpu_hal.Gpu } {
+    match op {
+        "pipeline" => {
+            let .Some(p) = r.names.ray_pipelines.lookup(l.word(0)) else { return missing(l.word(0)) }
+            r.ray_passes[i].set_pipeline(p)
+        }
+        "group" => {
+            let group: Option<bgpu_core.BindGroupId> = .None
+            if l.word(1) != "-" {
+                group = r.names.groups.lookup(l.word(1))
+                if group.is_none() { return missing(l.word(1)) }
+            }
+            let offsets: Vec<u32> = []
+            for k in 2..l.words.len() { offsets.push(l.num(k).to_u32()) }
+            r.ray_passes[i].set_bind_group(l.num(0).to_u32(), group, offsets)
+        }
+        "immediates" => {
+            let data: Vec<u8> = []
+            for k in 0..l.num(1) { data.push(((k + 1) % 256).to_u8()) }
+            r.ray_passes[i].set_immediates(l.num(0).to_u32(), data)
+        }
+        "trace" => r.ray_passes[i].trace_rays(l.num(0).to_u32(), l.num(1).to_u32(), l.num(2).to_u32()),
+        "indirect" => {
+            let .Some(b) = r.names.buffers.lookup(l.word(0)) else { return missing(l.word(0)) }
+            r.ray_passes[i].trace_rays_indirect(b, l.num(1))
+        }
+        "push" => r.ray_passes[i].push_debug_group(l.word(0)),
+        "pop" => r.ray_passes[i].pop_debug_group(),
+        "marker" => r.ray_passes[i].insert_debug_marker(l.word(0)),
+        "end" => r.ray_passes[i].end(mut r.encoders[r.names.ray_passes[i].1]),
+        _ => { let _ = unreadable("a call", op) }
+    }
+    .Some(DONE)
+}

@@ -12,6 +12,7 @@ linear struct Run {
     passes: Vec<bgpu_core.ComputePass>
     render_passes: Vec<bgpu_core.RenderPass>
     bundle_encoders: Vec<bgpu_core.RenderBundleEncoder>
+    ray_passes: Vec<bgpu_core.RayTracingPass>
     names: Names
 }
 
@@ -39,6 +40,10 @@ struct Names {
     /// As `passes`.
     render_passes: Vec<(str, u64)> = []
     bundle_encoders: Vec<str> = []
+    ray_passes: Vec<(str, u64)> = []
+    ray_pipelines: Map<str, bgpu_core.RayTracingPipelineId> = Map.new()
+    blases: Map<str, bgpu_core.BlasId> = Map.new()
+    tlases: Map<str, bgpu_core.TlasId> = Map.new()
     bundles: Map<str, bgpu_core.RenderBundleId> = Map.new()
     render: Map<str, bgpu_core.RenderPipelineId> = Map.new()
     caches: Map<str, bgpu_core.PipelineCacheId> = Map.new()
@@ -47,7 +52,7 @@ struct Names {
 fn escape(s: str) -> str { s.replace("\\", "\\\\").replace("\n", "\\n") }
 
 fn run_file(text: str) -> str needs { bgpu_hal.Gpu, std.Log, std.Unsafe } {
-    let r = Run { out: std.text.Builder.new(), instance: Vec.new_linear(), adapter: Vec.new_linear(), devices: Vec.new_linear(), encoders: Vec.new_linear(), passes: Vec.new_linear(), render_passes: Vec.new_linear(), bundle_encoders: Vec.new_linear(), names: Names {} }
+    let r = Run { out: std.text.Builder.new(), instance: Vec.new_linear(), adapter: Vec.new_linear(), devices: Vec.new_linear(), encoders: Vec.new_linear(), passes: Vec.new_linear(), render_passes: Vec.new_linear(), bundle_encoders: Vec.new_linear(), ray_passes: Vec.new_linear(), names: Names {} }
     let lines = text.lines()
     let i: u64 = 0
     while i < lines.len() {
@@ -70,9 +75,10 @@ fn run_file(text: str) -> str needs { bgpu_hal.Gpu, std.Log, std.Unsafe } {
 }
 
 fn Run.close(move r: Run) -> str needs { bgpu_hal.Gpu, std.Log } {
-    let Run { out, instance, adapter, devices, encoders, passes, render_passes, bundle_encoders, .. } = move r
+    let Run { out, instance, adapter, devices, encoders, passes, render_passes, bundle_encoders, ray_passes, .. } = move r
     render_passes.drain_with(|move p: bgpu_core.RenderPass| { bgpu_core.RenderPass.close(move p) })
     bundle_encoders.drain_with(|move b: bgpu_core.RenderBundleEncoder| { bgpu_core.RenderBundleEncoder.close(move b) })
+    ray_passes.drain_with(|move p: bgpu_core.RayTracingPass| { bgpu_core.RayTracingPass.close(move p) })
     passes.drain_with(|move p: bgpu_core.ComputePass| { bgpu_core.ComputePass.close(move p) })
     encoders.drain_with(|move e: bgpu_core.CommandEncoder| { bgpu_core.CommandEncoder.close(move e) })
     devices.drain_with(|move d: bgpu_core.Device| { bgpu_core.Device.close(move d) })
@@ -111,6 +117,8 @@ priv fn Run.call(mut r: Run, l: Line, body: str) -> Option<str> needs { bgpu_hal
     if bound is .Some(a) { return if a == DONE { .None } else { .Some(a.clone()) } }
     let drawn = r.call_render(l)
     if drawn is .Some(a) { return if a == DONE { .None } else { .Some(a.clone()) } }
+    let traced = r.call_rays(l)
+    if traced is .Some(a) { return if a == DONE { .None } else { .Some(a.clone()) } }
     let encoded = r.call_encoder(l)
     if encoded is .Some(a) { return if a == DONE { .None } else { .Some(a.clone()) } }
     let piped = r.call_pipeline(l, body)

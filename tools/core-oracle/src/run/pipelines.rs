@@ -106,7 +106,12 @@ impl Run {
             "getlayout" => {
                 let i = narrow(l.word(2));
                 let of = l.word(1);
-                let g = if let Some(p) = self.compute.get(of) { p.get_bind_group_layout(i) } else { self.render.get(of).ok_or(of)?.get_bind_group_layout(i) };
+                let g = if let Some(p) = self.compute.get(of) { p.get_bind_group_layout(i) } else if let Some(p) = self.render.get(of) { p.get_bind_group_layout(i) } else {
+                    // As `wgpu` does it.
+                    let (g, e) = self.ray_pipelines.get(of).ok_or(of)?.get_bind_group_layout(i);
+                    if let Some(e) = e { self.dev().raw.handle_error_nolabel(e, "RayTracingPipeline::get_bind_group_layout"); }
+                    g
+                };
                 self.layouts.insert(name, g);
             }
             "subgroup" => return Ok(Some(format!("{:?}", self.compute.get(&name).ok_or(name)?.get_subgroup_size()))),
@@ -139,14 +144,14 @@ impl Run {
         Ok(None)
     }
 
-    fn layout_of(&self, l: &Line) -> Result<Option<Arc<wgc::binding_model::PipelineLayout>>, String> {
+    pub(super) fn layout_of(&self, l: &Line) -> Result<Option<Arc<wgc::binding_model::PipelineLayout>>, String> {
         l.key("layout").map(|n| self.pipeline_layouts.get(n).cloned().ok_or(n.into())).transpose()
     }
-    fn cache_of(&self, l: &Line) -> Result<Option<Arc<pipe::PipelineCache>>, String> {
+    pub(super) fn cache_of(&self, l: &Line) -> Result<Option<Arc<pipe::PipelineCache>>, String> {
         l.key("cache").map(|n| self.caches.get(n).cloned().ok_or(n.into())).transpose()
     }
 
-    fn stage(&self, l: &Line, prefix: &str) -> Result<pipe::ProgrammableStageDescriptor<'static>, String> {
+    pub(super) fn stage(&self, l: &Line, prefix: &str) -> Result<pipe::ProgrammableStageDescriptor<'static>, String> {
         let n = l.key(&format!("{prefix}module")).unwrap();
         let mut constants: naga::back::PipelineConstants = Default::default();
         for c in l.list(&format!("{prefix}constants")) { let (k, v) = c.split_once(':').unwrap(); constants.insert(k.into(), v.parse().unwrap()); }

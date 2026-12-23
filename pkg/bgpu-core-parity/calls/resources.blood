@@ -116,6 +116,9 @@ fn Run.call_resource(mut r: Run, l: Line) -> Option<str> needs { bgpu_hal.Gpu, s
             else if r.names.render.remove(name) is .Some(x) { r.device().drop_render_pipeline(x) }
             else if r.names.bundles.remove(name) is .Some(x) { r.device().drop_render_bundle(x) }
             else if r.names.caches.remove(name) is .Some(x) { r.device().drop_pipeline_cache(x) }
+            else if r.names.ray_pipelines.remove(name) is .Some(x) { r.device().drop_ray_tracing_pipeline(x) }
+            else if r.names.blases.remove(name) is .Some(x) { r.device().drop_blas(x) }
+            else if r.names.tlases.remove(name) is .Some(x) { r.device().drop_tlas(x) }
             else { return missing(name) }
             .Some(DONE)
         }

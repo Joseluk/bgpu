@@ -21,6 +21,7 @@ use wgpu_types as wgt;
 use wgt::error::{ErrorFilter, WebGpuError};
 
 mod pipelines;
+mod rays;
 mod render;
 
 type Status = Arc<Mutex<String>>;
@@ -55,6 +56,10 @@ struct Run {
     render_passes: HashMap<String, wgc::command::RenderPass>,
     bundle_encoders: HashMap<String, wgc::command::RenderBundleEncoder>,
     bundles: HashMap<String, Arc<wgc::command::RenderBundle>>,
+    ray_pipelines: HashMap<String, Arc<wgc::ray_tracing_pipeline::RayTracingPipeline>>,
+    blases: HashMap<String, Arc<wgc::resource::Blas>>,
+    tlases: HashMap<String, Arc<wgc::resource::Tlas>>,
+    ray_passes: HashMap<String, wgc::command::RayTracingPass>,
     commands: HashMap<String, Arc<wgc::command::CommandBuffer>>,
 }
 
@@ -320,7 +325,8 @@ impl Run {
                 let had = self.buffers.remove(&name).is_some() | self.textures.remove(&name).is_some() | self.views.remove(&name).is_some() | self.externals.remove(&name).is_some()
                     | self.samplers.remove(&name).is_some() | self.query_sets.remove(&name).is_some() | self.shaders.remove(&name).is_some() | self.layouts.remove(&name).is_some()
                     | self.pipeline_layouts.remove(&name).is_some() | self.groups.remove(&name).is_some() | self.compute.remove(&name).is_some() | self.render.remove(&name).is_some()
-                    | self.caches.remove(&name).is_some() | self.encoders.remove(&name).is_some() | self.commands.remove(&name).is_some() | self.bundles.remove(&name).is_some();
+                    | self.caches.remove(&name).is_some() | self.encoders.remove(&name).is_some() | self.commands.remove(&name).is_some() | self.bundles.remove(&name).is_some()
+                    | self.ray_pipelines.remove(&name).is_some() | self.blases.remove(&name).is_some() | self.tlases.remove(&name).is_some();
                 if had { None } else { Some(format!("no {name}")) }
             }
             "texture" => {
@@ -479,6 +485,10 @@ impl Run {
             return Ok(if is_array { Br::SamplerArray(Cow::Owned(all)) } else { Br::Sampler(all.remove(0)) });
         }
         if let Some(e) = self.externals.get(first) { return Ok(Br::ExternalTexture(e.clone())); }
+        if self.tlases.contains_key(first) {
+            let mut all: Vec<Arc<_>> = parts.iter().map(|p| self.tlases.get(*p).cloned().ok_or(p.to_string())).collect::<Result<_, _>>()?;
+            return Ok(if is_array { Br::AccelerationStructureArray(Cow::Owned(all)) } else { Br::AccelerationStructure(all.remove(0)) });
+        }
         let mut all: Vec<Arc<_>> = parts.iter().map(|p| self.views.get(*p).cloned().ok_or(p.split('@').next().unwrap().to_string())).collect::<Result<_, _>>()?;
         Ok(if is_array { Br::TextureViewArray(Cow::Owned(all)) } else { Br::TextureView(all.remove(0)) })
     }
@@ -496,7 +506,7 @@ impl Run {
 
     /// `E.op`, what an encoder or a pass is told.
     fn encode(&mut self, l: &Line) -> Option<String> {
-        if let Some(answer) = self.call_render(l) { return answer; }
+        if let Some(answer) = self.call_render(l).or_else(|| self.call_rays(l)) { return answer; }
         let (who, op) = l.op.split_once('.').unwrap_or_else(|| panic!("no call {}", l.op));
         macro_rules! ok { ($e:expr) => { match $e { Ok(x) => x, Err(n) => return Some(format!("no {n}")) } }; }
         if let Some(e) = self.encoders.get(who).cloned() {

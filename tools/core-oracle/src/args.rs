@@ -83,6 +83,9 @@ flags!(downlevel_flags, wgt::DownlevelFlags, u32);
 flags!(instance_flags, wgt::InstanceFlags, u32);
 flags!(statistics, wgt::PipelineStatisticsTypes, u8);
 flags!(color_writes, wgt::ColorWrites, u32);
+flags!(structure_flags, wgt::AccelerationStructureFlags, u8);
+flags!(geometry_flags, wgt::AccelerationStructureGeometryFlags, u8);
+flags!(tlas_instance_flags, wgt::AccelerationStructureInstanceFlags, u8);
 
 /// The 32 bits that WebGPU has a say in, and wgpu's own.
 fn halves(s: &str) -> [u32; 2] {

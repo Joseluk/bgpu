@@ -73,6 +73,9 @@ fn texture_uses(s: str) -> u32 { flags(s, { p => wide(bgpu_types.TextureUses.fro
 fn buffer_uses(s: str) -> u16 { flags(s, { p => if bgpu_types.BufferUses.from_name(p) is .Some(n) { .Some(n.to_u64()) } else { .None } }).to_u16() }
 fn shader_stages(s: str) -> u64 { flags(s, { p => bgpu_types.ShaderStages.from_name(p) }) }
 fn color_writes(s: str) -> u32 { flags(s, { p => wide(bgpu_types.ColorWrites.from_name(p)) }).to_u32() }
+fn structure_flags(s: str) -> u8 { flags(s, { p => if bgpu_types.AccelerationStructureFlags.from_name(p) is .Some(n) { .Some(n.to_u64()) } else { .None } }).to_u8() }
+fn geometry_flags(s: str) -> u8 { flags(s, { p => if bgpu_types.AccelerationStructureGeometryFlags.from_name(p) is .Some(n) { .Some(n.to_u64()) } else { .None } }).to_u8() }
+fn tlas_instance_flags(s: str) -> u8 { flags(s, { p => if bgpu_types.AccelerationStructureInstanceFlags.from_name(p) is .Some(n) { .Some(n.to_u64()) } else { .None } }).to_u8() }
 fn statistics(s: str) -> u8 { flags(s, { p => if bgpu_types.PipelineStatisticsTypes.from_name(p) is .Some(n) { .Some(n.to_u64()) } else { .None } }).to_u8() }
 
 fn features(s: str) -> bgpu_types.Features {

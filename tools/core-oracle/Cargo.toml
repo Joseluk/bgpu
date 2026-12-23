@@ -1,8 +1,8 @@
 # Makes the calls a file lists on the wgpu-core that bgpu-core is ported from. Not part of the Blood workspace.
 #
 # It needs wgpu's back end that does nothing to write down its calls: a checkout at the revision below with noop.patch
-# applied. The patch also corrects two things that wgpu-core does wrong and bgpu-core does not: it says "For core-oracle"
-# there. Point Cargo at each of wgpu-core, wgpu-hal, wgpu-types and naga of it:
+# applied. The patch also changes two places in wgpu-core, marked "For core-oracle", so that the calls can be compared.
+# Point Cargo at each of wgpu-core, wgpu-hal, wgpu-types and naga of it:
 # cargo build --release --config 'patch."https://github.com/gfx-rs/wgpu".wgpu-hal.path="CHECKOUT/wgpu-hal"' ...
 [package]
 name = "core-oracle"

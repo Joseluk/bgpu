@@ -1,0 +1,834 @@
+# Ray tracing pipelines and passes: wgpu's ray_tracing_pipeline.rs and trace_rays_indirect.rs of the validation tests, and pipelines.rs of the others.
+instance
+adapter
+device d label=dev queue=q features=EXPERIMENTAL_RAY_QUERY|EXPERIMENTAL_RAY_TRACING_PIPELINES|EXPERIMENTAL_RAY_TRACING_PIPELINES_INDIRECT|IMMEDIATES|TEXTURE_FORMAT_16BIT_NORM experimental limits=max_blas_primitive_count:1000,max_blas_geometry_count:4,max_tlas_instance_count:16,max_acceleration_structures_per_shader_stage:4,max_ray_dispatch_count:1000,max_ray_recursion_depth:2,max_immediate_size:64
+shader sh label=sh <<
+enable wgpu_ray_tracing_pipeline;
+var<ray_payload> payload: u32;
+var<incoming_ray_payload> incoming: u32;
+@group(0) @binding(0) var<storage, read_write> count: atomic<u32>;
+@group(0) @binding(1) var s: acceleration_structure;
+@ray_generation fn count_rays() { atomicAdd(&count, 1u); }
+@ray_generation fn trace() { atomicAdd(&count, 1u); traceRay(s, RayDesc(0u, 0xFFu, 0.1, 100.0, vec3f(0.0), vec3f(0.0, 0.0, 1.0)), &payload); }
+@miss @incoming_payload(incoming) fn miss() {}
+@closest_hit @incoming_payload(incoming) fn hit() { incoming = 1u; }
+@any_hit @incoming_payload(incoming) fn any() { incoming = 2u; }
+.
+shader im label=im <<
+enable wgpu_ray_tracing_pipeline;
+var<ray_payload> payload: u32;
+var<incoming_ray_payload> other: vec2f;
+struct I { a: u32, b: u32 }
+var<immediate> i: I;
+@group(0) @binding(0) var<storage, read_write> count: u32;
+@group(1) @binding(0) var<uniform> u: vec4u;
+@ray_generation fn gen() { count = i.a + i.b + u.x; }
+@miss @incoming_payload(other) fn wrong() {}
+@compute @workgroup_size(1) fn comp() {}
+.
+buffer c usage=STORAGE|INDIRECT|COPY_DST size=16 label=c
+buffer a usage=INDIRECT|COPY_DST size=16 label=a
+buffer noind usage=STORAGE size=16 label=noind
+buffer v usage=BLAS_INPUT|COPY_DST size=256 label=v
+buffer uni usage=UNIFORM|COPY_DST size=512 label=uni
+# pipelines
+raypipeline bad gmodule=sh gentry=count_rays mmodule=sh mentry=miss label=bad
+raypipeline bad gmodule=sh gentry=trace mmodule=sh mentry=miss hits=sh:hit label=bad
+raypipeline bad gmodule=sh gentry=trace mmodule=sh mentry=miss hits=sh:hit/sh:any,sh:hit depth=2 label=bad
+raypipeline bad gmodule=sh gentry=trace mmodule=sh mentry=miss depth=3 label=bad
+raypipeline bad gmodule=sh gentry=trace mmodule=im mentry=wrong label=bad
+raypipeline bad gmodule=sh gentry=miss mmodule=sh mentry=miss label=bad
+raypipeline bad gmodule=sh mmodule=sh label=bad
+raypipeline bad gmodule=sh gentry=trace mmodule=sh hits=sh:any label=bad
+raypipeline bad gmodule=sh gentry=trace mmodule=sh hits=sh:hit/sh:hit label=bad
+raypipeline bad gmodule=im mmodule=sh label=bad
+raypipeline bad gmodule=im gentry=comp mmodule=sh label=bad
+raypipeline bad gmodule=sh gentry=trace mmodule=sh depth=0 label=bad
+raypipeline pc gmodule=sh gentry=count_rays mmodule=sh label=pc
+raypipeline pt gmodule=sh gentry=trace mmodule=sh hits=sh:hit label=pt
+raypipeline p0 gmodule=sh gentry=trace mmodule=sh label=p0
+raypipeline pi gmodule=im mmodule=sh label=pi
+getlayout lc pc 0
+getlayout lt pt 0
+getlayout l0 p0 0
+getlayout li pi 0
+getlayout lj pi 1
+getlayout lk pc 1
+getlayout lk pc 9
+getlayout lk bad 0
+layout lx 0:RAY_GENERATION:storage 1:RAY_GENERATION:tlas label=lx
+pipelinelayout yx lx
+raypipeline px gmodule=sh gentry=trace mmodule=sh hits=sh:hit layout=yx label=px
+layout lm 0:MISS:storage
+pipelinelayout ym lm
+raypipeline bad gmodule=sh gentry=count_rays mmodule=sh layout=ym label=bad
+pipelinelayout own lt label=own
+cache kc
+raypipeline pk gmodule=sh gentry=count_rays mmodule=sh cache=kc label=pk
+blas b triangles=Float32x3/3/-/-/1 label=b
+blas x boxes=1/0 label=x
+buffer bx usage=BLAS_INPUT size=64
+tlas t max=4 label=t
+group gc lc 0:c label=gc
+group gt lt 0:c 1:t label=gt
+group g0 l0 0:c 1:t label=g0
+group gx lx 0:c 1:t label=gx
+group gi li 0:c label=gi
+group gj lj 0:uni@0+16 label=gj
+group gn lc 0:noind label=gn
+# pipeline_create_use, empty_pipeline_use
+encoder e label=e
+e.rays r label=pass
+r.pipeline pc
+r.group 0 gc
+r.trace 1 1 1
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pipeline pt
+r.group 0 gt
+r.trace 1 1 1
+r.end
+finish e k
+submit k
+encoder e label=e
+e.build b:t:v/0/12/Float32x3/3/-/-/1/-/-/-/- t:i:b/0/255/0/0/0
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pipeline pt
+r.group 0 gt
+r.trace 4 5 1
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pipeline p0
+r.group 0 g0
+r.trace 1 1 1
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pipeline px
+r.group 0 gx
+r.trace 1 1 1
+r.trace 2 2 2
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r 
+r.end
+finish e k
+submit k
+# pipeline_swap
+encoder e label=e
+e.rays r label=pass
+r.pipeline pt
+r.group 0 gt
+r.trace 1 1 1
+r.pipeline pc
+r.group 0 gc
+r.trace 1 1 1
+r.pipeline pt
+r.trace 1 1 1
+r.group 0 gt
+r.trace 1 1 1
+r.end
+finish e k
+submit k
+# mismatched_intersection_types, intersection_index_bounds
+encoder e label=e
+e.build x:x:bx/0/24/1/0 t:i:x/0/255/0/0/0
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pipeline pt
+r.group 0 gt
+r.trace 1 1 1
+r.end
+finish e k
+submit k
+encoder e label=e
+e.build b:t:v/0/12/Float32x3/3/-/-/1/-/-/-/- t:i:b/0/255/0/0/0;b/0/255/1/0/0
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pipeline pt
+r.group 0 gt
+r.trace 1 1 1
+r.end
+finish e k
+submit k
+raypipeline p2 gmodule=sh gentry=trace mmodule=sh hits=sh:hit,sh:hit/sh:any label=p2 layout=yx
+encoder e label=e
+e.rays r label=pass
+r.pipeline p2
+r.group 0 gx
+r.trace 1 1 1
+r.end
+finish e k
+submit k
+encoder e label=e
+e.build b:t:v/0/12/Float32x3/3/-/-/1/-/-/-/- x:x:bx/0/24/1/0 t:i:b/0/255/0/0/0;x/0/255/1/0/0
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pipeline p2
+r.group 0 gx
+r.trace 1 1 1
+r.end
+finish e k
+submit k
+encoder e label=e
+e.build t:i:
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pipeline p0
+r.group 0 g0
+r.trace 1 1 1
+r.end
+finish e k
+submit k
+encoder e label=e
+e.build b:t:v/0/12/Float32x3/3/-/-/1/-/-/-/- t:i:b/0/255/0/0/0
+finish e k
+submit k
+# mistakes in a pass
+encoder e label=e
+e.rays r label=pass
+r.trace 1 1 1
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pipeline pc
+r.trace 1 1 1
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pipeline pc
+r.group 0 gt
+r.trace 1 1 1
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pipeline pc
+r.group 0 gc
+r.group 0 -
+r.trace 1 1 1
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pipeline pc
+r.group 0 gc
+r.trace 1001 1 1
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pipeline pc
+r.group 0 gc
+r.trace 0 1 1
+r.trace 1 0 1
+r.trace 1 1 0
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pipeline pc
+r.group 0 gc
+r.trace 100 100 1
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pipeline pc
+r.group 0 gc
+r.trace 16776960 16776960 1
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pipeline pc
+r.group 0 gc
+r.trace 16776961 1 1
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pipeline pc
+r.group 0 gc
+r.trace 16776960 16776960 0
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pipeline pc
+r.group 0 gc
+r.trace 1 1 4194241
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.group 4 gc
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.group 0 gc 0
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.group 0 - 0
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pipeline bad
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pop
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.push a
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.push a
+r.marker m
+r.pop
+r.pipeline pc
+r.group 0 gc
+r.trace 1 1 1
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.immediates 0 5
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.immediates 2 4
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.immediates 64 4
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.immediates 0 8
+r.pipeline pi
+r.group 0 gi
+r.group 1 gj
+r.trace 1 1 1
+r.immediates 4 4
+r.trace 1 1 1
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.immediates 0 4
+r.pipeline pi
+r.group 0 gi
+r.group 1 gj
+r.trace 1 1 1
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pipeline pi
+r.group 0 gi
+r.trace 1 1 1
+r.end
+finish e k
+submit k
+# trace_rays_indirect.rs of the validation tests
+encoder e label=e
+e.rays r label=pass
+r.pipeline pc
+r.group 0 gc
+r.indirect a 4
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pipeline pc
+r.group 0 gc
+r.indirect a 2
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pipeline pc
+r.group 0 gc
+r.indirect a 8
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pipeline pc
+r.group 0 gc
+r.indirect a 18446744073709551612
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pipeline pc
+r.group 0 gc
+r.indirect noind 4
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pipeline pc
+r.group 0 gc
+r.indirect c 4
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pipeline pc
+r.group 0 gn
+r.indirect c 4
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.indirect a 0
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pipeline pc
+r.indirect a 0
+r.end
+finish e k
+submit k
+buffer dead usage=INDIRECT size=16 label=dead
+destroy dead
+encoder e label=e
+e.rays r label=pass
+r.pipeline pc
+r.group 0 gc
+r.indirect dead 0
+r.end
+finish e k
+submit k
+# trace_rays_indirect.rs of the others: the state is as before the check
+encoder e label=e
+e.rays r label=pass
+r.push p
+r.immediates 0 8
+r.pipeline pi
+r.group 0 gi
+r.group 1 gj
+r.indirect a 0
+r.trace 1 1 1
+r.indirect a 4
+r.pipeline pt
+r.group 0 gt
+r.indirect a 0
+r.pop
+r.end
+finish e k
+submit k
+buffer fresh usage=INDIRECT size=32
+encoder e label=e
+e.rays r label=pass
+r.pipeline pc
+r.group 0 gc
+r.indirect fresh 16
+r.end
+finish e k
+submit k
+# names and things that are gone
+buffer gb usage=STORAGE size=16 label=gb
+group gd lc 0:gb label=gd
+encoder e
+e.rays r
+r.pipeline pc
+r.group 0 gd
+r.trace 1 1 1
+r.end
+finish e k
+destroy gb
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pipeline pc
+r.group 0 gd
+r.trace 1 1 1
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.group 0 gd
+r.end
+finish e k
+submit k
+encoder e
+e.rays r
+r.pipeline pc
+drop pc
+r.group 0 gc
+r.trace 1 1 1
+r.end
+finish e k
+submit k
+poll wait
+# states
+encoder e
+e.rays r
+e.rays r2
+r2.end
+r.end
+finish e k
+encoder e
+e.rays r
+e.push a
+r.end
+finish e k
+encoder e
+e.rays r
+finish e k
+r.trace 1 1 1
+r.end
+encoder e
+finish e k
+e.rays r
+r.end
+r.trace 1 1 1
+encoder e
+e.rays r label=x
+r.end
+r.end
+r.pipeline pk
+r.group 0 gc
+r.immediates 0 4
+r.trace 1 1 1
+r.indirect a 0
+r.push a
+r.pop
+r.marker a
+finish e k
+encoder e
+e.pop
+e.rays r
+r.trace 1 1 1
+r.end
+finish e k
+# no checks of what is indirect
+instance flags=0x0
+adapter
+device dn features=EXPERIMENTAL_RAY_QUERY|EXPERIMENTAL_RAY_TRACING_PIPELINES|EXPERIMENTAL_RAY_TRACING_PIPELINES_INDIRECT|IMMEDIATES|TEXTURE_FORMAT_16BIT_NORM experimental limits=max_blas_primitive_count:1000,max_blas_geometry_count:4,max_tlas_instance_count:16,max_acceleration_structures_per_shader_stage:4,max_ray_dispatch_count:1000,max_ray_recursion_depth:2,max_immediate_size:64
+shader sh label=sh <<
+enable wgpu_ray_tracing_pipeline;
+var<ray_payload> payload: u32;
+var<incoming_ray_payload> incoming: u32;
+@group(0) @binding(0) var<storage, read_write> count: atomic<u32>;
+@group(0) @binding(1) var s: acceleration_structure;
+@ray_generation fn count_rays() { atomicAdd(&count, 1u); }
+@ray_generation fn trace() { atomicAdd(&count, 1u); traceRay(s, RayDesc(0u, 0xFFu, 0.1, 100.0, vec3f(0.0), vec3f(0.0, 0.0, 1.0)), &payload); }
+@miss @incoming_payload(incoming) fn miss() {}
+@closest_hit @incoming_payload(incoming) fn hit() { incoming = 1u; }
+@any_hit @incoming_payload(incoming) fn any() { incoming = 2u; }
+.
+shader im label=im <<
+enable wgpu_ray_tracing_pipeline;
+var<ray_payload> payload: u32;
+var<incoming_ray_payload> other: vec2f;
+struct I { a: u32, b: u32 }
+var<immediate> i: I;
+@group(0) @binding(0) var<storage, read_write> count: u32;
+@group(1) @binding(0) var<uniform> u: vec4u;
+@ray_generation fn gen() { count = i.a + i.b + u.x; }
+@miss @incoming_payload(other) fn wrong() {}
+@compute @workgroup_size(1) fn comp() {}
+.
+raypipeline pc gmodule=sh gentry=count_rays mmodule=sh label=pc
+getlayout lc pc 0
+buffer c usage=STORAGE|INDIRECT size=16 label=c
+buffer a usage=INDIRECT size=16 label=a
+group gc lc 0:c
+encoder e label=e
+e.rays r label=pass
+r.pipeline pc
+r.group 0 gc
+r.indirect a 4
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.pipeline pc
+r.group 0 gc
+r.indirect c 4
+r.end
+finish e k
+submit k
+# no labels
+instance flags=DISCARD_HAL_LABELS
+adapter
+device dl features=EXPERIMENTAL_RAY_QUERY|EXPERIMENTAL_RAY_TRACING_PIPELINES|EXPERIMENTAL_RAY_TRACING_PIPELINES_INDIRECT|IMMEDIATES|TEXTURE_FORMAT_16BIT_NORM experimental limits=max_blas_primitive_count:1000,max_blas_geometry_count:4,max_tlas_instance_count:16,max_acceleration_structures_per_shader_stage:4,max_ray_dispatch_count:1000,max_ray_recursion_depth:2,max_immediate_size:64
+encoder e label=e
+e.rays r label=pass
+r.push a
+r.marker b
+r.pop
+r.end
+finish e k
+submit k
+# no indirect execution
+instance
+adapter without=INDIRECT_EXECUTION
+device di features=EXPERIMENTAL_RAY_QUERY|EXPERIMENTAL_RAY_TRACING_PIPELINES|EXPERIMENTAL_RAY_TRACING_PIPELINES_INDIRECT|IMMEDIATES|TEXTURE_FORMAT_16BIT_NORM experimental limits=max_blas_primitive_count:1000,max_blas_geometry_count:4,max_tlas_instance_count:16,max_acceleration_structures_per_shader_stage:4,max_ray_dispatch_count:1000,max_ray_recursion_depth:2,max_immediate_size:64
+shader sh label=sh <<
+enable wgpu_ray_tracing_pipeline;
+var<ray_payload> payload: u32;
+var<incoming_ray_payload> incoming: u32;
+@group(0) @binding(0) var<storage, read_write> count: atomic<u32>;
+@group(0) @binding(1) var s: acceleration_structure;
+@ray_generation fn count_rays() { atomicAdd(&count, 1u); }
+@ray_generation fn trace() { atomicAdd(&count, 1u); traceRay(s, RayDesc(0u, 0xFFu, 0.1, 100.0, vec3f(0.0), vec3f(0.0, 0.0, 1.0)), &payload); }
+@miss @incoming_payload(incoming) fn miss() {}
+@closest_hit @incoming_payload(incoming) fn hit() { incoming = 1u; }
+@any_hit @incoming_payload(incoming) fn any() { incoming = 2u; }
+.
+shader im label=im <<
+enable wgpu_ray_tracing_pipeline;
+var<ray_payload> payload: u32;
+var<incoming_ray_payload> other: vec2f;
+struct I { a: u32, b: u32 }
+var<immediate> i: I;
+@group(0) @binding(0) var<storage, read_write> count: u32;
+@group(1) @binding(0) var<uniform> u: vec4u;
+@ray_generation fn gen() { count = i.a + i.b + u.x; }
+@miss @incoming_payload(other) fn wrong() {}
+@compute @workgroup_size(1) fn comp() {}
+.
+raypipeline pc gmodule=sh gentry=count_rays mmodule=sh
+getlayout lc pc 0
+buffer c usage=STORAGE size=16
+group gc lc 0:c
+encoder e label=e
+e.rays r label=pass
+r.pipeline pc
+r.group 0 gc
+r.indirect c 4
+r.end
+finish e k
+submit k
+# requires_feature, ray_tracing_pass_no_feature, visibilities and intersection_index_no_feature
+instance
+adapter
+device df features=EXPERIMENTAL_RAY_TRACING_PIPELINES|IMMEDIATES experimental limits=max_blas_primitive_count:1000,max_blas_geometry_count:4,max_tlas_instance_count:16,max_acceleration_structures_per_shader_stage:4,max_ray_dispatch_count:1000,max_ray_recursion_depth:2,max_immediate_size:64
+shader sh label=sh <<
+enable wgpu_ray_tracing_pipeline;
+var<ray_payload> payload: u32;
+var<incoming_ray_payload> incoming: u32;
+@group(0) @binding(0) var<storage, read_write> count: atomic<u32>;
+@group(0) @binding(1) var s: acceleration_structure;
+@ray_generation fn count_rays() { atomicAdd(&count, 1u); }
+@ray_generation fn trace() { atomicAdd(&count, 1u); traceRay(s, RayDesc(0u, 0xFFu, 0.1, 100.0, vec3f(0.0), vec3f(0.0, 0.0, 1.0)), &payload); }
+@miss @incoming_payload(incoming) fn miss() {}
+@closest_hit @incoming_payload(incoming) fn hit() { incoming = 1u; }
+@any_hit @incoming_payload(incoming) fn any() { incoming = 2u; }
+.
+shader im label=im <<
+enable wgpu_ray_tracing_pipeline;
+var<ray_payload> payload: u32;
+var<incoming_ray_payload> other: vec2f;
+struct I { a: u32, b: u32 }
+var<immediate> i: I;
+@group(0) @binding(0) var<storage, read_write> count: u32;
+@group(1) @binding(0) var<uniform> u: vec4u;
+@ray_generation fn gen() { count = i.a + i.b + u.x; }
+@miss @incoming_payload(other) fn wrong() {}
+@compute @workgroup_size(1) fn comp() {}
+.
+raypipeline pc gmodule=sh gentry=count_rays mmodule=sh
+getlayout lc pc 0
+buffer c usage=STORAGE size=16
+buffer a usage=INDIRECT size=16
+group gc lc 0:c
+encoder e label=e
+e.rays r label=pass
+r.pipeline pc
+r.group 0 gc
+r.indirect a 4
+r.end
+finish e k
+submit k
+device dz label=dz
+encoder e label=e
+e.rays r label=pass
+r.end
+finish e k
+submit k
+encoder e label=e
+e.rays r label=pass
+r.trace 1 1 1
+r.pop
+r.end
+finish e k
+submit k
+raypipeline z gmodule=sh mmodule=sh label=z
+layout z 0:RAY_GENERATION:readonly label=vis
+layout z 0:ANY_HIT:readonly label=vis
+layout z 0:CLOSEST_HIT:readonly label=vis
+layout z 0:MISS:readonly label=vis
+layout z 0:COMPUTE|MISS:readonly label=vis
+# ray_tracing_invocation_reorder.rs
+device dr features=EXPERIMENTAL_RAY_TRACING_PIPELINES experimental
+shader ho label=hit <<
+enable wgpu_ray_tracing_pipeline;
+enable wgpu_ray_tracing_invocation_reorder;
+struct Payload { color: vec3<f32>, }
+var<ray_payload> payload: Payload;
+@group(0) @binding(0) var acc_struct: acceleration_structure;
+@ray_generation fn ray_gen_main() {
+    var ho: hit_object;
+    let desc = RayDesc(RAY_FLAG_NONE, 0xffu, 0.01, 100.0, vec3(0.0), vec3(0.0, 1.0, 0.0));
+    hitObjectTraceRay(&ho, acc_struct, desc, &payload);
+    reorderThread(&ho);
+    hitObjectExecuteShader(&ho, &payload);
+}
+.
+device dr features=EXPERIMENTAL_RAY_TRACING_PIPELINES|EXPERIMENTAL_RAY_TRACING_INVOCATION_REORDER experimental
+shader ho label=hit <<
+enable wgpu_ray_tracing_pipeline;
+enable wgpu_ray_tracing_invocation_reorder;
+struct Payload { color: vec3<f32>, }
+var<ray_payload> payload: Payload;
+@group(0) @binding(0) var acc_struct: acceleration_structure;
+@ray_generation fn ray_gen_main() {
+    var ho: hit_object;
+    let desc = RayDesc(RAY_FLAG_NONE, 0xffu, 0.01, 100.0, vec3(0.0), vec3(0.0, 1.0, 0.0));
+    hitObjectTraceRay(&ho, acc_struct, desc, &payload);
+    reorderThread(&ho);
+    hitObjectExecuteShader(&ho, &payload);
+}
+.
+# structures that a render pass and a bundle read
+instance
+adapter
+device d label=dev queue=q features=EXPERIMENTAL_RAY_QUERY|EXPERIMENTAL_RAY_TRACING_PIPELINES|EXPERIMENTAL_RAY_TRACING_PIPELINES_INDIRECT|IMMEDIATES|TEXTURE_FORMAT_16BIT_NORM experimental limits=max_blas_primitive_count:1000,max_blas_geometry_count:4,max_tlas_instance_count:16,max_acceleration_structures_per_shader_stage:4,max_ray_dispatch_count:1000,max_ray_recursion_depth:2,max_immediate_size:64
+shader dr label=draw <<
+enable wgpu_ray_query;
+@group(0) @binding(0) var s: acceleration_structure;
+@vertex fn vs() -> @builtin(position) vec4f { return vec4f(); }
+@fragment fn fs() -> @location(0) vec4f {
+    var r: ray_query;
+    rayQueryInitialize(&r, s, RayDesc(0u, 0xFFu, 0.1, 100.0, vec3f(0.0), vec3f(0.0, 0.0, 1.0)));
+    rayQueryProceed(&r);
+    return vec4f();
+}
+.
+layout dl 0:FRAGMENT:tlas
+pipelinelayout dy dl
+render rp vmodule=dr fmodule=dr layout=dy targets=rgba8unorm
+tlas dt max=1 label=dt
+blas db triangles=Float32x3/3/-/-/1 label=db
+buffer v usage=BLAS_INPUT size=64
+group dg dl 0:dt
+texture tx usage=RENDER_ATTACHMENT size=4x4
+view tv tx
+bundle bn colors=rgba8unorm
+bn.pipeline rp
+bn.group 0 dg
+bn.draw 3 1 0 0
+bn.finish bd
+encoder e
+e.render rr colors=tv/clear/store
+rr.pipeline rp
+rr.group 0 dg
+rr.draw 3 1 0 0
+rr.end
+finish e k
+submit k
+encoder e label=e
+e.build db:t:v/0/12/Float32x3/3/-/-/1/-/-/-/- dt:i:db/0/255/0/0/0
+finish e k
+submit k
+encoder e
+e.render rr colors=tv/clear/store
+rr.pipeline rp
+rr.group 0 dg
+rr.draw 3 1 0 0
+rr.end
+finish e k
+submit k
+encoder e
+e.render rr colors=tv/clear/store
+rr.bundles bd
+rr.end
+finish e k
+submit k
+encoder e label=e
+e.build db:t:v/0/12/Float32x3/3/-/-/1/-/-/-/-
+finish e k
+submit k
+encoder e
+e.render rr colors=tv/clear/store
+rr.pipeline rp
+rr.group 0 dg
+rr.draw 3 1 0 0
+rr.end
+finish e k
+submit k

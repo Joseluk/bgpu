@@ -105,7 +105,7 @@ fn layout_entry(s: str) -> bgpu_types.BindGroupLayoutEntry {
 }
 
 /// What a group has at one binding, before it is known where the lists end up.
-struct Bound { binding: u32, is_array: bool, buffers: Vec<bgpu_core.BufferBinding> = [], samplers: Vec<bgpu_core.SamplerId> = [], views: Vec<bgpu_core.TextureViewId> = [], external: Option<bgpu_core.ExternalTextureId> = .None }
+struct Bound { binding: u32, is_array: bool, buffers: Vec<bgpu_core.BufferBinding> = [], samplers: Vec<bgpu_core.SamplerId> = [], views: Vec<bgpu_core.TextureViewId> = [], tlases: Vec<bgpu_core.TlasId> = [], external: Option<bgpu_core.ExternalTextureId> = .None }
 
 /// binding:name, binding:name@offset or binding:name@offset+size; [a;b] for an array
 priv fn Run.make_group(mut r: Run, l: Line) -> Option<str> needs { bgpu_hal.Gpu, std.Log } {
@@ -123,6 +123,7 @@ priv fn Run.make_group(mut r: Run, l: Line) -> Option<str> needs { bgpu_hal.Gpu,
                 b.buffers.push(bgpu_core.BufferBinding { buffer, offset, size })
             } else if r.names.samplers.lookup(p[0]) is .Some(x) { b.samplers.push(x) }
             else if r.names.externals.lookup(p[0]) is .Some(x) { b.external = .Some(x) }
+            else if r.names.tlases.lookup(p[0]) is .Some(x) { b.tlases.push(x) }
             else if r.names.views.lookup(p[0]) is .Some(x) { b.views.push(x) }
             else { return missing(p[0]) }
         }
@@ -139,6 +140,7 @@ priv fn Run.make_group(mut r: Run, l: Line) -> Option<str> needs { bgpu_hal.Gpu,
 priv fn Bound.resource(b: Bound) -> bgpu_core.BindingResource from { b } {
     if b.external is .Some(x) { return .ExternalTexture(x) }
     if b.buffers.len() > 0 { return if b.is_array { .BufferArray(b.buffers) } else { .Buffer(b.buffers[0]) } }
+    if b.tlases.len() > 0 { return if b.is_array { .AccelerationStructureArray(b.tlases) } else { .AccelerationStructure(b.tlases[0]) } }
     if b.samplers.len() > 0 { return if b.is_array { .SamplerArray(b.samplers) } else { .Sampler(b.samplers[0]) } }
     if b.is_array { .TextureViewArray(b.views) } else { .TextureView(b.views[0]) }
 }

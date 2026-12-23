@@ -6,6 +6,7 @@ use std::time::Instant;
 use wgpu_core as wgc;
 use wgpu_types as wgt;
 
+pub mod rays;
 pub mod render;
 
 const ROUNDS: u32 = 5;
@@ -21,11 +22,13 @@ fn time(f: impl FnOnce()) -> u64 {
     start.elapsed().as_nanos() as u64
 }
 
-fn open() -> (Arc<wgc::device::Device>, Arc<wgc::device::queue::Queue>) {
+fn open() -> (Arc<wgc::device::Device>, Arc<wgc::device::queue::Queue>) { open_with(&Default::default()) }
+
+fn open_with(device: &wgc::device::DeviceDescriptor) -> (Arc<wgc::device::Device>, Arc<wgc::device::queue::Queue>) {
     let backend_options = wgt::BackendOptions { noop: wgt::NoopBackendOptions { enable: true, ..Default::default() }, ..Default::default() };
     let desc = wgt::InstanceDescriptor { backends: wgt::Backends::NOOP, flags: wgt::InstanceFlags::VALIDATION_INDIRECT_CALL, memory_budget_thresholds: Default::default(), backend_options, display: None };
     let adapter = wgc::instance::Instance::new("bench", desc, None).request_adapter(&Default::default(), wgt::Backends::all()).unwrap();
-    adapter.request_device(&Default::default()).unwrap()
+    adapter.request_device(device).unwrap()
 }
 
 type Buffer = Arc<wgc::resource::Buffer>;
@@ -48,6 +51,7 @@ pub fn all() {
     compute();
     submissions();
     render::render();
+    rays::rays();
 }
 
 fn resources() {
