@@ -126,3 +126,19 @@ test "cooperative_matrix_configurations_come_from_the_caller" {
     let same = naga_multiply_add("coop_mat8x8<f16, A>", "coop_mat8x8<f16, B>", "coop_mat8x8<f16, C>")
     assert naga_with_matrices(same, naga_matrices(square, F16, F16))? == ""
 }
+
+test "inlined_size" {
+    // Each `levelN` calls `levelN-1` twice, so the inlined size of `level63` is more than 2^64.
+    let source = "fn level0(p: ptr<function, f32>) { *p += 1.0; }\n"
+    for i in 1..64 {
+        let prev = i - 1
+        source = "${source}fn level$i(p: ptr<function, f32>) { level$prev(p); level$prev(p); }\n"
+    }
+    source = "${source}@compute @workgroup_size(1) fn small() { var x = 0.0; level4(&x); }\n"
+    source = "${source}@compute @workgroup_size(1) fn big() { var x = 0.0; level63(&x); }\n"
+    let m = parse_str(source)?
+    let info = validate(m, ValidationOptions {})?
+    assert m.entry_points[0].name == "small"
+    assert info.entry_points[0].inlined_size <= MAX_INLINED_FUNCTION_SIZE
+    assert info.entry_points[1].inlined_size > MAX_INLINED_FUNCTION_SIZE
+}
