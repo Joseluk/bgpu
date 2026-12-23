@@ -1,0 +1,515 @@
+diff --git a/wgpu-hal/src/noop/buffer.rs b/wgpu-hal/src/noop/buffer.rs
+index bad0440..83411f2 100644
+--- a/wgpu-hal/src/noop/buffer.rs
++++ b/wgpu-hal/src/noop/buffer.rs
+@@ -5,6 +5,7 @@ use wgpu_sync::Arc;
+ 
+ #[derive(Clone, Debug)]
+ pub struct Buffer {
++    pub(super) id: u32,
+     /// This data is potentially accessed mutably in arbitrary non-overlapping slices,
+     /// so we must store it in `UnsafeCell` to avoid making any too-strong no-aliasing claims.
+     storage: Arc<UnsafeCell<[u8]>>,
+@@ -44,7 +45,7 @@ impl Buffer {
+         let storage: Arc<UnsafeCell<[u8]>> =
+             unsafe { Arc::from_raw(Arc::into_raw(storage) as *mut UnsafeCell<[u8]>) };
+ 
+-        Ok((Buffer { storage }, desc.size))
++        Ok((Buffer { id: super::name('b'), storage }, desc.size))
+     }
+ 
+     /// Returns a pointer to the memory owned by this buffer within the given `range`.
+diff --git a/wgpu-hal/src/noop/command.rs b/wgpu-hal/src/noop/command.rs
+index 380d3b1..f0efc26 100644
+--- a/wgpu-hal/src/noop/command.rs
++++ b/wgpu-hal/src/noop/command.rs
+@@ -2,11 +2,14 @@ use alloc::vec::Vec;
+ use core::mem;
+ use core::ops::Range;
+ 
+-use super::{Api, Buffer, DeviceResult, Resource};
++use alloc::{format, string::String};
++use super::{name, note, Api, Buffer, DeviceResult, Resource};
+ 
+ /// Command buffer type, which performs double duty as the command encoder type too.
+ #[derive(Debug)]
+ pub struct CommandBuffer {
++    /// Of the encoder, or of the command buffer.
++    pub(super) id: u32,
+     commands: Vec<Command>,
+ }
+ 
+@@ -36,23 +39,39 @@ impl CommandBuffer {
+ 
+     pub(crate) fn new() -> Self {
+         Self {
++            id: name('e'),
+             commands: Vec::new(),
+         }
+     }
+ }
+ 
++fn base(b: &crate::TextureCopyBase) -> String {
++    format!("{}/{}/{},{},{}/{}", b.mip_level, b.array_layer, b.origin.x, b.origin.y, b.origin.z, b.aspect.bits())
++}
++fn size(e: &crate::CopyExtent) -> String {
++    format!("{}x{}x{}", e.width, e.height, e.depth)
++}
++fn region(r: crate::BufferTextureCopy) -> String {
++    format!("{}/{:?}/{:?}@{}*{}", r.buffer_layout.offset, r.buffer_layout.bytes_per_row, r.buffer_layout.rows_per_image, base(&r.texture_base), size(&r.size))
++}
++
+ impl crate::CommandEncoder for CommandBuffer {
+     type A = Api;
+ 
+     unsafe fn begin_encoding(&mut self, label: crate::Label) -> DeviceResult<()> {
+         assert!(self.commands.is_empty());
++        note(|| format!("e{} begin", self.id));
+         Ok(())
+     }
+     unsafe fn discard_encoding(&mut self) {
+         self.commands.clear();
++        note(|| format!("e{} discard", self.id));
+     }
+     unsafe fn end_encoding(&mut self) -> DeviceResult<CommandBuffer> {
++        let id = name('c');
++        note(|| format!("e{} end c{id}", self.id));
+         Ok(CommandBuffer {
++            id,
+             commands: mem::take(&mut self.commands),
+         })
+     }
+@@ -62,15 +81,20 @@ impl crate::CommandEncoder for CommandBuffer {
+     where
+         T: Iterator<Item = crate::BufferBarrier<'a, Buffer>>,
+     {
++        let list: Vec<String> = barriers.map(|b| format!("b{}:{}>{}", b.buffer.id, b.usage.from.bits(), b.usage.to.bits())).collect();
++        if !list.is_empty() { note(|| format!("e{} buffers {}", self.id, list.join(" "))); }
+     }
+ 
+     unsafe fn transition_textures<'a, T>(&mut self, barriers: T)
+     where
+         T: Iterator<Item = crate::TextureBarrier<'a, Resource>>,
+     {
++        let list: Vec<String> = barriers.map(|b| format!("t{}[{}+{:?},{}+{:?}]:{}>{}", b.texture.0, b.range.base_mip_level, b.range.mip_level_count, b.range.base_array_layer, b.range.array_layer_count, b.usage.from.bits(), b.usage.to.bits())).collect();
++        if !list.is_empty() { note(|| format!("e{} textures {}", self.id, list.join(" "))); }
+     }
+ 
+     unsafe fn clear_buffer(&mut self, buffer: &Buffer, range: crate::MemoryRange) {
++        note(|| format!("e{} clear b{} {}..{}", self.id, buffer.id, range.start, range.end));
+         self.commands.push(Command::ClearBuffer {
+             buffer: buffer.clone(),
+             range,
+@@ -81,10 +105,12 @@ impl crate::CommandEncoder for CommandBuffer {
+     where
+         T: Iterator<Item = crate::BufferCopy>,
+     {
++        let regions: Vec<crate::BufferCopy> = regions.collect();
++        note(|| format!("e{} copy b{}>b{} {}", self.id, src.id, dst.id, regions.iter().map(|r| format!("{}>{}*{}", r.src_offset, r.dst_offset, r.size)).collect::<Vec<_>>().join(" ")));
+         self.commands.push(Command::CopyBufferToBuffer {
+             src: src.clone(),
+             dst: dst.clone(),
+-            regions: regions.collect(),
++            regions,
+         });
+     }
+ 
+@@ -106,12 +132,20 @@ impl crate::CommandEncoder for CommandBuffer {
+         src_usage: wgt::TextureUses,
+         dst: &Resource,
+         regions: T,
+-    ) {
+-        // TODO: consider implementing this and other texture manipulation
++    )
++    where
++        T: Iterator<Item = crate::TextureCopy>,
++    {
++        let list: Vec<String> = regions.map(|r| format!("{}>{}*{}", base(&r.src_base), base(&r.dst_base), size(&r.size))).collect();
++        note(|| format!("e{} copy t{}:{}>t{} {}", self.id, src.0, src_usage.bits(), dst.0, list.join(" ")));
+     }
+ 
+-    unsafe fn copy_buffer_to_texture<T>(&mut self, src: &Buffer, dst: &Resource, regions: T) {
+-        // TODO: consider implementing this and other texture manipulation
++    unsafe fn copy_buffer_to_texture<T>(&mut self, src: &Buffer, dst: &Resource, regions: T)
++    where
++        T: Iterator<Item = crate::BufferTextureCopy>,
++    {
++        let list: Vec<String> = regions.map(region).collect();
++        note(|| format!("e{} copy b{}>t{} {}", self.id, src.id, dst.0, list.join(" ")));
+     }
+ 
+     unsafe fn copy_texture_to_buffer<T>(
+@@ -120,20 +154,32 @@ impl crate::CommandEncoder for CommandBuffer {
+         src_usage: wgt::TextureUses,
+         dst: &Buffer,
+         regions: T,
+-    ) {
+-        // TODO: consider implementing this and other texture manipulation
++    )
++    where
++        T: Iterator<Item = crate::BufferTextureCopy>,
++    {
++        let list: Vec<String> = regions.map(region).collect();
++        note(|| format!("e{} copy t{}:{}>b{} {}", self.id, src.0, src_usage.bits(), dst.id, list.join(" ")));
+     }
+ 
+-    unsafe fn begin_query(&mut self, set: &Resource, index: u32) {}
+-    unsafe fn end_query(&mut self, set: &Resource, index: u32) {}
+-    unsafe fn write_timestamp(&mut self, set: &Resource, index: u32) {}
++    unsafe fn begin_query(&mut self, set: &Resource, index: u32) {
++        note(|| format!("e{} begin_query q{} {}", self.id, set.0, index));
++    }
++    unsafe fn end_query(&mut self, set: &Resource, index: u32) {
++        note(|| format!("e{} end_query q{} {}", self.id, set.0, index));
++    }
++    unsafe fn write_timestamp(&mut self, set: &Resource, index: u32) {
++        note(|| format!("e{} timestamp q{} {}", self.id, set.0, index));
++    }
+     unsafe fn read_acceleration_structure_compact_size(
+         &mut self,
+         acceleration_structure: &Resource,
+         buf: &Buffer,
+     ) {
+     }
+-    unsafe fn reset_queries(&mut self, set: &Resource, range: Range<u32>) {}
++    unsafe fn reset_queries(&mut self, set: &Resource, range: Range<u32>) {
++        note(|| format!("e{} reset q{} {}..{}", self.id, set.0, range.start, range.end));
++    }
+     unsafe fn copy_query_results(
+         &mut self,
+         set: &Resource,
+@@ -142,6 +188,7 @@ impl crate::CommandEncoder for CommandBuffer {
+         offset: wgt::BufferAddress,
+         stride: wgt::BufferSize,
+     ) {
++        note(|| format!("e{} results q{} {}..{}>b{}+{} stride={}", self.id, set.0, range.start, range.end, buffer.id, offset, stride));
+     }
+ 
+     // render
+@@ -150,9 +197,17 @@ impl crate::CommandEncoder for CommandBuffer {
+         &mut self,
+         desc: &crate::RenderPassDescriptor<Resource, Resource>,
+     ) -> DeviceResult<()> {
++        note(|| {
++            let mut to = Vec::new();
++            for c in desc.color_attachments.iter().flatten() { to.push(format!("v{}:{}:{}", c.target.view.0, c.target.usage.bits(), c.ops.bits())); }
++            if let Some(d) = &desc.depth_stencil_attachment { to.push(format!("v{}:{}:{}:{}", d.target.view.0, d.target.usage.bits(), d.depth_ops.bits(), d.stencil_ops.bits())); }
++            format!("e{} render {}x{}*{} {}", self.id, desc.extent.width, desc.extent.height, desc.sample_count, to.join(" "))
++        });
+         Ok(())
+     }
+-    unsafe fn end_render_pass(&mut self) {}
++    unsafe fn end_render_pass(&mut self) {
++        note(|| format!("e{} end_render", self.id));
++    }
+ 
+     unsafe fn set_bind_group(
+         &mut self,
+@@ -161,12 +216,21 @@ impl crate::CommandEncoder for CommandBuffer {
+         group: &Resource,
+         dynamic_offsets: &[wgt::DynamicOffset],
+     ) {
++        note(|| format!("e{} group {index} y{} g{} {dynamic_offsets:?}", self.id, layout.0, group.0));
++    }
++    unsafe fn set_immediates(&mut self, layout: &Resource, offset_bytes: u32, data: &[u32]) {
++        note(|| format!("e{} immediates y{} {offset_bytes} {data:?}", self.id, layout.0));
+     }
+-    unsafe fn set_immediates(&mut self, layout: &Resource, offset_bytes: u32, data: &[u32]) {}
+ 
+-    unsafe fn insert_debug_marker(&mut self, label: &str) {}
+-    unsafe fn begin_debug_marker(&mut self, group_label: &str) {}
+-    unsafe fn end_debug_marker(&mut self) {}
++    unsafe fn insert_debug_marker(&mut self, label: &str) {
++        note(|| format!("e{} marker {label}", self.id));
++    }
++    unsafe fn begin_debug_marker(&mut self, group_label: &str) {
++        note(|| format!("e{} push {group_label}", self.id));
++    }
++    unsafe fn end_debug_marker(&mut self) {
++        note(|| format!("e{} pop", self.id));
++    }
+ 
+     unsafe fn set_render_pipeline(&mut self, pipeline: &Resource) {}
+ 
+@@ -262,13 +326,22 @@ impl crate::CommandEncoder for CommandBuffer {
+ 
+     // compute
+ 
+-    unsafe fn begin_compute_pass(&mut self, desc: &crate::ComputePassDescriptor<Resource>) {}
+-    unsafe fn end_compute_pass(&mut self) {}
++    unsafe fn begin_compute_pass(&mut self, desc: &crate::ComputePassDescriptor<Resource>) {
++        note(|| format!("e{} compute {}", self.id, desc.timestamp_writes.as_ref().map_or(String::from("-"), |t| format!("q{} {:?} {:?}", t.query_set.0, t.beginning_of_pass_write_index, t.end_of_pass_write_index))));
++    }
++    unsafe fn end_compute_pass(&mut self) {
++        note(|| format!("e{} end_compute", self.id));
++    }
+ 
+-    unsafe fn set_compute_pipeline(&mut self, pipeline: &Resource) {}
++    unsafe fn set_compute_pipeline(&mut self, pipeline: &Resource) {
++        note(|| format!("e{} pipeline p{}", self.id, pipeline.0));
++    }
+ 
+-    unsafe fn dispatch_workgroups(&mut self, count: [u32; 3]) {}
++    unsafe fn dispatch_workgroups(&mut self, count: [u32; 3]) {
++        note(|| format!("e{} dispatch {count:?}", self.id));
++    }
+     unsafe fn dispatch_workgroups_indirect(&mut self, buffer: &Buffer, offset: wgt::BufferAddress) {
++        note(|| format!("e{} dispatch b{} {offset}", self.id, buffer.id));
+     }
+ 
+     unsafe fn build_acceleration_structures<'a, T>(
+diff --git a/wgpu-hal/src/noop/mod.rs b/wgpu-hal/src/noop/mod.rs
+index 6a0e5ff..cf26f8c 100644
+--- a/wgpu-hal/src/noop/mod.rs
++++ b/wgpu-hal/src/noop/mod.rs
+@@ -7,6 +7,58 @@ use wgpu_sync::atomic::AtomicU64;
+ 
+ use crate::TlasInstance;
+ 
++/// Writes down the calls that are made, for `core-oracle` of bgpu to compare.
++pub mod journal {
++    use alloc::{collections::BTreeMap, string::String, vec::Vec};
++    use std::sync::Mutex;
++
++    #[derive(Default)]
++    struct Journal {
++        on: bool,
++        lines: Vec<String>,
++        gone: Vec<String>,
++        next: BTreeMap<char, u32>,
++    }
++    static JOURNAL: Mutex<Journal> = Mutex::new(Journal {
++        on: false,
++        lines: Vec::new(),
++        gone: Vec::new(),
++        next: BTreeMap::new(),
++    });
++
++    /// Starts afresh.
++    pub fn start() {
++        *JOURNAL.lock().unwrap() = Journal { on: true, ..Default::default() };
++    }
++    /// What was written since the last time.
++    pub fn take() -> Vec<String> {
++        core::mem::take(&mut JOURNAL.lock().unwrap().lines)
++    }
++    /// What was destroyed so far, in order of name.
++    pub fn take_gone() -> Vec<String> {
++        let mut gone = core::mem::take(&mut JOURNAL.lock().unwrap().gone);
++        gone.sort();
++        gone
++    }
++    pub(super) fn name(kind: char) -> u32 {
++        let mut j = JOURNAL.lock().unwrap();
++        if !j.on { return 0; }
++        let n = j.next.entry(kind).or_insert(0);
++        *n += 1;
++        *n
++    }
++    pub(super) fn note(line: impl FnOnce() -> String) {
++        let mut j = JOURNAL.lock().unwrap();
++        if j.on { let l = line(); j.lines.push(l); }
++    }
++    pub(super) fn gone(name: impl FnOnce() -> String) {
++        let mut j = JOURNAL.lock().unwrap();
++        if j.on { let l = name(); j.gone.push(l); }
++    }
++}
++use alloc::format;
++use journal::{gone, name, note};
++
+ mod buffer;
+ pub use buffer::Buffer;
+ mod command;
+@@ -22,7 +74,7 @@ pub struct Context {
+ #[derive(Debug)]
+ pub struct Encoder;
+ #[derive(Debug)]
+-pub struct Resource;
++pub struct Resource(pub u32);
+ 
+ #[derive(Debug)]
+ pub struct Fence {
+@@ -317,6 +369,7 @@ impl crate::Queue for Context {
+         surface_textures: &[&Resource],
+         (fence, fence_value): (&Fence, crate::FenceValue),
+     ) -> DeviceResult<()> {
++        note(|| format!("submit {} as {}", command_buffers.iter().map(|c| format!("c{}", c.id)).collect::<Vec<_>>().join(","), fence_value));
+         // All commands are executed synchronously.
+         for cb in command_buffers {
+             // SAFETY: Caller is responsible for ensuring synchronization between commands and
+@@ -353,10 +406,12 @@ impl crate::Device for Context {
+         &self,
+         desc: &crate::BufferDescriptor,
+     ) -> DeviceResult<(Buffer, wgt::BufferAddress)> {
+-        Buffer::new(desc)
++        let made = Buffer::new(desc)?;
++        note(|| format!("buffer b{} size={} uses={} memory={}", made.0.id, desc.size, desc.usage.bits(), desc.memory_flags.bits()));
++        Ok(made)
+     }
+ 
+-    unsafe fn destroy_buffer(&self, buffer: Buffer) {}
++    unsafe fn destroy_buffer(&self, buffer: Buffer) { gone(|| format!("b{}", buffer.id)) }
+     unsafe fn add_raw_buffer(&self, _buffer: &Buffer) {}
+ 
+     unsafe fn map_buffer(
+@@ -367,6 +422,7 @@ impl crate::Device for Context {
+         // Safety: the `wgpu-core` validation layer will prevent any user-accessible aliasing
+         // mappings from being created, so we don’t need to perform any checks here, except for
+         // bounds checks on the range which are built into `get_slice_ptr()`.
++        note(|| format!("map b{} {}..{}", buffer.id, range.start, range.end));
+         Ok(crate::BufferMapping {
+             ptr: ptr::NonNull::new(buffer.get_slice_ptr(range).cast::<u8>()).unwrap(),
+             is_coherent: true,
+@@ -377,9 +433,11 @@ impl crate::Device for Context {
+     unsafe fn invalidate_mapped_ranges<I>(&self, buffer: &Buffer, ranges: I) {}
+ 
+     unsafe fn create_texture(&self, desc: &crate::TextureDescriptor) -> DeviceResult<Resource> {
+-        Ok(Resource)
++        let n = name('t');
++        note(|| format!("texture t{n} {}", format!("{}x{}x{} mips={} samples={} dim={:?} uses={} views={}", desc.size.width, desc.size.height, desc.size.depth_or_array_layers, desc.mip_level_count, desc.sample_count, desc.dimension, desc.usage.bits(), desc.view_formats.len())));
++        Ok(Resource(n))
+     }
+-    unsafe fn destroy_texture(&self, texture: Resource) {}
++    unsafe fn destroy_texture(&self, texture: Resource) { gone(|| format!("t{}", texture.0)) }
+     unsafe fn add_raw_texture(&self, _texture: &Resource) {}
+ 
+     unsafe fn create_texture_view(
+@@ -387,13 +445,17 @@ impl crate::Device for Context {
+         texture: &Resource,
+         desc: &crate::TextureViewDescriptor,
+     ) -> DeviceResult<Resource> {
+-        Ok(Resource)
++        let n = name('v');
++        note(|| format!("texture_view v{n} {}", format!("of t{} dim={:?} uses={} mips={}+{:?} layers={}+{:?} aspect={:?}", texture.0, desc.dimension, desc.usage.bits(), desc.range.base_mip_level, desc.range.mip_level_count.unwrap(), desc.range.base_array_layer, desc.range.array_layer_count.unwrap(), desc.range.aspect)));
++        Ok(Resource(n))
+     }
+-    unsafe fn destroy_texture_view(&self, view: Resource) {}
++    unsafe fn destroy_texture_view(&self, view: Resource) { gone(|| format!("v{}", view.0)) }
+     unsafe fn create_sampler(&self, desc: &crate::SamplerDescriptor) -> DeviceResult<Resource> {
+-        Ok(Resource)
++        let n = name('s');
++        note(|| format!("sampler s{n} {}", format!("aniso={}", desc.anisotropy_clamp)));
++        Ok(Resource(n))
+     }
+-    unsafe fn destroy_sampler(&self, sampler: Resource) {}
++    unsafe fn destroy_sampler(&self, sampler: Resource) { gone(|| format!("s{}", sampler.0)) }
+ 
+     unsafe fn create_command_encoder(
+         &self,
+@@ -406,51 +468,65 @@ impl crate::Device for Context {
+         &self,
+         desc: &crate::BindGroupLayoutDescriptor,
+     ) -> DeviceResult<Resource> {
+-        Ok(Resource)
++        let n = name('l');
++        note(|| format!("bind_group_layout l{n} {}", format!("flags={} entries={}", desc.flags.bits(), desc.entries.iter().map(|e| format!("{}", e.binding)).collect::<Vec<_>>().join(","))));
++        Ok(Resource(n))
+     }
+-    unsafe fn destroy_bind_group_layout(&self, bg_layout: Resource) {}
++    unsafe fn destroy_bind_group_layout(&self, bg_layout: Resource) { gone(|| format!("l{}", bg_layout.0)) }
+     unsafe fn create_pipeline_layout(
+         &self,
+         desc: &crate::PipelineLayoutDescriptor<Resource>,
+     ) -> DeviceResult<Resource> {
+-        Ok(Resource)
++        let n = name('y');
++        note(|| format!("pipeline_layout y{n} {}", format!("flags={} immediates={} groups={}", desc.flags.bits(), desc.immediate_size, desc.bind_group_layouts.iter().map(|l| l.map_or(String::from("-"), |l| format!("l{}", l.0))).collect::<Vec<_>>().join(","))));
++        Ok(Resource(n))
+     }
+-    unsafe fn destroy_pipeline_layout(&self, pipeline_layout: Resource) {}
++    unsafe fn destroy_pipeline_layout(&self, pipeline_layout: Resource) { gone(|| format!("y{}", pipeline_layout.0)) }
+     unsafe fn create_bind_group(
+         &self,
+         desc: &crate::BindGroupDescriptor<Resource, Buffer, Resource, Resource, Resource>,
+     ) -> DeviceResult<Resource> {
+-        Ok(Resource)
++        let n = name('g');
++        note(|| format!("bind_group g{n} {}", format!("of l{} buffers={} textures={} samplers={} external={} entries={}", desc.layout.0, desc.buffers.iter().map(|b| format!("b{}+{}+{}", b.buffer.id, b.offset, b.size)).collect::<Vec<_>>().join(","), desc.textures.iter().map(|t| format!("v{}:{}", t.view.0, t.usage.bits())).collect::<Vec<_>>().join(","), desc.samplers.iter().map(|x| format!("s{}", x.0)).collect::<Vec<_>>().join(","), desc.external_textures.iter().map(|x| format!("v{}v{}v{}b{}+{}+{}", x.planes[0].view.0, x.planes[1].view.0, x.planes[2].view.0, x.params.buffer.id, x.params.offset, x.params.size)).collect::<Vec<_>>().join(","), desc.entries.iter().map(|e| format!("{}@{}*{}", e.binding, e.resource_index, e.count)).collect::<Vec<_>>().join(","))));
++        Ok(Resource(n))
+     }
+-    unsafe fn destroy_bind_group(&self, group: Resource) {}
++    unsafe fn destroy_bind_group(&self, group: Resource) { gone(|| format!("g{}", group.0)) }
+ 
+     unsafe fn create_shader_module(
+         &self,
+         desc: &crate::ShaderModuleDescriptor,
+         shader: crate::ShaderInput,
+     ) -> Result<Resource, crate::ShaderError> {
+-        Ok(Resource)
++        let n = name('m');
++        note(|| format!("shader_module m{n} {}", ""));
++        Ok(Resource(n))
+     }
+-    unsafe fn destroy_shader_module(&self, module: Resource) {}
++    unsafe fn destroy_shader_module(&self, module: Resource) { gone(|| format!("m{}", module.0)) }
+     unsafe fn create_render_pipeline(
+         &self,
+         desc: &crate::RenderPipelineDescriptor<Resource, Resource, Resource>,
+     ) -> Result<Resource, crate::PipelineError> {
+-        Ok(Resource)
++        let n = name('r');
++        note(|| format!("render_pipeline r{n} {}", format!("of y{}", desc.layout.0)));
++        Ok(Resource(n))
+     }
+-    unsafe fn destroy_render_pipeline(&self, pipeline: Resource) {}
++    unsafe fn destroy_render_pipeline(&self, pipeline: Resource) { gone(|| format!("r{}", pipeline.0)) }
+     unsafe fn create_compute_pipeline(
+         &self,
+         desc: &crate::ComputePipelineDescriptor<Resource, Resource, Resource>,
+     ) -> Result<Resource, crate::PipelineError> {
+-        Ok(Resource)
++        let n = name('p');
++        note(|| format!("compute_pipeline p{n} {}", format!("of y{} m{} {} zero={}", desc.layout.0, desc.stage.module.0, desc.stage.entry_point, desc.stage.zero_initialize_workgroup_memory)));
++        Ok(Resource(n))
+     }
+-    unsafe fn destroy_compute_pipeline(&self, pipeline: Resource) {}
++    unsafe fn destroy_compute_pipeline(&self, pipeline: Resource) { gone(|| format!("p{}", pipeline.0)) }
+     unsafe fn create_ray_tracing_pipeline(
+         &self,
+         desc: &crate::RayTracingPipelineDescriptor<Resource, Resource, Resource>,
+     ) -> Result<Resource, crate::PipelineError> {
+-        Ok(Resource)
++        let n = name('a');
++        note(|| format!("ray_tracing_pipeline a{n} {}", ""));
++        Ok(Resource(n))
+     }
+     unsafe fn destroy_ray_tracing_pipeline(&self, pipeline: Resource) {}
+     unsafe fn get_raytracing_pipeline_group_data(
+@@ -464,17 +540,21 @@ impl crate::Device for Context {
+         &self,
+         desc: &crate::PipelineCacheDescriptor<'_>,
+     ) -> Result<Resource, crate::PipelineCacheError> {
+-        Ok(Resource)
++        let n = name('k');
++        note(|| format!("pipeline_cache k{n} {}", ""));
++        Ok(Resource(n))
+     }
+-    unsafe fn destroy_pipeline_cache(&self, cache: Resource) {}
++    unsafe fn destroy_pipeline_cache(&self, cache: Resource) { gone(|| format!("k{}", cache.0)) }
+ 
+     unsafe fn create_query_set(
+         &self,
+         desc: &wgt::QuerySetDescriptor<crate::Label>,
+     ) -> DeviceResult<Resource> {
+-        Ok(Resource)
++        let n = name('q');
++        note(|| format!("query_set q{n} {}", format!("count={}", desc.count)));
++        Ok(Resource(n))
+     }
+-    unsafe fn destroy_query_set(&self, set: Resource) {}
++    unsafe fn destroy_query_set(&self, set: Resource) { gone(|| format!("q{}", set.0)) }
+     unsafe fn create_fence(&self) -> DeviceResult<Fence> {
+         Ok(Fence {
+             value: AtomicU64::new(0),
+@@ -508,7 +588,9 @@ impl crate::Device for Context {
+         &self,
+         desc: &crate::AccelerationStructureDescriptor,
+     ) -> DeviceResult<Resource> {
+-        Ok(Resource)
++        let n = name('x');
++        note(|| format!("acceleration_structure x{n} {}", ""));
++        Ok(Resource(n))
+     }
+     unsafe fn get_acceleration_structure_build_sizes<'a>(
+         &self,

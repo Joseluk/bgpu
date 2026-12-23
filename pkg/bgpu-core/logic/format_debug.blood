@@ -88,7 +88,16 @@ pub fn format_debug(f: bgpu_types.TextureFormat) -> str {
 /// `ShaderStages` bits as Rust's `Debug` shows them: the stages of WebGPU and those of wgpu apart.
 @cold
 pub fn stages_debug(bits: u64) -> str {
-    let web = flags_debug("ShaderStagesWebGPU", bgpu_types.ShaderStages.text(bits & 0xFFFF_FFFF))
-    let own = flags_debug("ShaderStagesWGPU", bgpu_types.ShaderStages.text(bits & ~0xFFFF_FFFF))
+    let unknown = bits & ~bgpu_types.ShaderStages.ALL_BITS
+    let web = flags_debug("ShaderStagesWebGPU", with_unknown(bgpu_types.ShaderStages.text(bits & 0xFFFF_FFFF), unknown & 0xFFFF_FFFF))
+    let own = flags_debug("ShaderStagesWGPU", with_unknown(bgpu_types.ShaderStages.text(bits & ~0xFFFF_FFFF), unknown >> 32))
     "ShaderStages { features_webgpu: $web, features_wgpu: $own }"
+}
+
+/// Adds the bits that have no name to those that do.
+@cold
+fn with_unknown(names: str, bits: u64) -> str {
+    if bits == 0 { return names.clone() }
+    let rest = "0x${std.text.fmt_hex_u64(bits, 1)}"
+    if names.is_empty() { rest } else { "$names | $rest" }
 }

@@ -1,0 +1,164 @@
+/// Calls about shaders, layouts, bind groups and pipelines.
+namespace bgpu_core_parity.calls
+
+fn Run.call_binding(mut r: Run, l: Line, body: str) -> Option<str> needs { bgpu_hal.Gpu, std.Log } {
+    let name = l.word(0)
+    match l.op {
+        "external" => {
+            let planes: Vec<bgpu_core.TextureViewId> = []
+            for v in l.list("planes") {
+                let .Some(x) = r.names.views.lookup(v) else { return missing(v) }
+                planes.push(x)
+            }
+            let same = bgpu_types.ExternalTextureTransferFunction {}
+            let format = external_format(l.key("format") ?? "Rgba")
+            let zeros: [f32; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+            let desc = bgpu_types.ExternalTextureDescriptor {
+                label: l.label(), width: 4, height: 4, format,
+                yuv_conversion_matrix: [0.0; 16], gamut_conversion_matrix: [0.0; 9],
+                src_transfer_function: same, dst_transfer_function: same, sample_transform: zeros, load_transform: zeros,
+            }
+            let _ = r.names.externals.insert(name, r.device().create_external_texture(desc, planes))
+            .Some(DONE)
+        }
+        "shader" => {
+            let checks = if l.has("unchecked") { bgpu_types.ShaderRuntimeChecks.unchecked() } else { bgpu_types.ShaderRuntimeChecks.checked() }
+            let words: Vec<u32> = []
+            let source = bgpu_core.ShaderSource.Wgsl(body.clone())
+            if l.has("spirv") {
+                for line in body.lines() { for w in line.split(" ") { if !w.is_empty() { words.push(number(w).to_u32()) } } }
+                source = bgpu_core.ShaderSource.SpirV(words, bnaga.spv_in.Options { strict_capabilities: true })
+            }
+            let label = l.label()
+            let id = r.device().create_shader_module(bgpu_core.ShaderModuleDescriptor { label, runtime_checks: checks }, move source)
+            let _ = r.names.shaders.insert(name, id)
+            let out: Vec<str> = []
+            for m in r.device().compilation_info(id).messages { out.push(message_text(m)) }
+            .Some(std.text.join(out, "\n"))
+        }
+        "layout" => {
+            let entries: Vec<bgpu_types.BindGroupLayoutEntry> = []
+            for i in 1..l.words.len() { entries.push(layout_entry(l.words[i])) }
+            let label = l.label()
+            let _ = r.names.layouts.insert(name, r.device().create_bind_group_layout(bgpu_core.BindGroupLayoutDescriptor { label, entries }))
+            .Some(DONE)
+        }
+        "pipelinelayout" => {
+            let layouts: Vec<Option<bgpu_core.BindGroupLayoutId>> = []
+            for i in 1..l.words.len() {
+                if l.words[i] == "-" {
+                    layouts.push(.None)
+                    continue
+                }
+                let .Some(x) = r.names.layouts.lookup(l.words[i]) else { return missing(l.words[i]) }
+                layouts.push(.Some(x))
+            }
+            let label = l.label()
+            let desc = bgpu_core.PipelineLayoutDescriptor { label, bind_group_layouts: layouts, immediate_size: l.n32("immediates", 0) }
+            let _ = r.names.pipeline_layouts.insert(name, r.device().create_pipeline_layout(desc))
+            .Some(DONE)
+        }
+        "group" => r.make_group(l),
+        "compute" => {
+            let layout: Option<bgpu_core.PipelineLayoutId> = .None
+            if l.key("layout") is .Some(n) {
+                layout = r.names.pipeline_layouts.lookup(n)
+                if layout.is_none() { return missing(n) }
+            }
+            let n = l.key("module") ?? ""
+            let .Some(module) = r.names.shaders.lookup(n) else { return missing(n) }
+            let constants: Vec<bnaga.PipelineConstant> = []
+            for c in l.list("constants") {
+                let v = c.split(":")
+                constants.push(bnaga.PipelineConstant { key: v[0].clone(), value: std.num.parse_f64(v[1]) ?? 0.0 })
+            }
+            let entry = l.key("entry") ?? ""
+            let stage = bgpu_core.ProgrammableStage { module, constants, zero_initialize_workgroup_memory: !l.has("nozero") }
+            if !entry.is_empty() { stage.entry_point = .Some(entry) }
+            let label = l.label()
+            let _ = r.names.compute.insert(name, r.device().create_compute_pipeline(bgpu_core.ComputePipelineDescriptor { label, layout, stage }))
+            .Some(DONE)
+        }
+        _ => .None,
+    }
+}
+
+/// The kind, the place, and the first line that says something.
+priv fn message_text(m: bgpu_types.CompilationMessage) -> str {
+    let place = if m.location is .Some(p) {
+        "Some(SourceLocation { line_number: ${p.line_number}, line_position: ${p.line_position}, offset: ${p.offset}, length: ${p.length} })"
+    } else { "None" }
+    let line = ""
+    for x in m.message.lines() { if line.is_empty() { line = x.clone() } }
+    "${bnaga.rust_debug("${m.message_type}")} $place $line"
+}
+
+/// binding:STAGES:type[:more][*count]
+fn layout_entry(s: str) -> bgpu_types.BindGroupLayoutEntry {
+    let halves = s.split("*")
+    let p = halves[0].split(":")
+    let min: Option<u64> = .None
+    let dimension = bgpu_types.TextureViewDimension.D2
+    for i in 3..p.len() {
+        if p[i].starts_with("min") { min = .Some(number(text_of(p[i][3..p[i].len()]))) }
+        if p[i].starts_with("D") || p[i].starts_with("C") { dimension = view_dimension(p[i]) }
+    }
+    if min == .Some(0) { min = .None }
+    let more = if p.len() > 3 { p[3].clone() } else { "" }
+    let ty = match p[2] {
+        "uniform" => bgpu_types.BindingType.Buffer { ty: .Uniform, has_dynamic_offset: p.contains("dynamic"), min_binding_size: min },
+        "storage" => bgpu_types.BindingType.Buffer { ty: .Storage { read_only: false }, has_dynamic_offset: p.contains("dynamic"), min_binding_size: min },
+        "readonly" => bgpu_types.BindingType.Buffer { ty: .Storage { read_only: true }, has_dynamic_offset: p.contains("dynamic"), min_binding_size: min },
+        "sampler" => bgpu_types.BindingType.Sampler(match more { "nonfiltering" => .NonFiltering, "comparison" => .Comparison, _ => .Filtering }),
+        "texture" => bgpu_types.BindingType.Texture {
+            sample_type: match more { "unfilterable" => .Float { filterable: false }, "depth" => .Depth, "sint" => .Sint, "uint" => .Uint, _ => .Float { filterable: true } },
+            view_dimension: dimension, multisampled: p.contains("ms"),
+        },
+        "image" => bgpu_types.BindingType.StorageTexture {
+            access: match more { "read" => .ReadOnly, "readwrite" => .ReadWrite, "atomic" => .Atomic, _ => .WriteOnly }, format: format(p[4]), view_dimension: dimension,
+        },
+        "tlas" => bgpu_types.BindingType.AccelerationStructure { vertex_return: p.contains("vertex") },
+        _ => bgpu_types.BindingType.ExternalTexture,
+    }
+    let count: Option<u32> = if halves.len() > 1 && halves[1] != "0" { .Some(number(halves[1]).to_u32()) } else { .None }
+    bgpu_types.BindGroupLayoutEntry { binding: number(p[0]).to_u32(), visibility: shader_stages(p[1]), ty, count }
+}
+
+/// What a group has at one binding, before it is known where the lists end up.
+struct Bound { binding: u32, is_array: bool, buffers: Vec<bgpu_core.BufferBinding> = [], samplers: Vec<bgpu_core.SamplerId> = [], views: Vec<bgpu_core.TextureViewId> = [], external: Option<bgpu_core.ExternalTextureId> = .None }
+
+/// binding:name, binding:name@offset or binding:name@offset+size; [a;b] for an array
+priv fn Run.make_group(mut r: Run, l: Line) -> Option<str> needs { bgpu_hal.Gpu, std.Log } {
+    let .Some(layout) = r.names.layouts.lookup(l.word(1)) else { return missing(l.word(1)) }
+    let all: Vec<Bound> = []
+    for i in 2..l.words.len() {
+        let at = l.words[i].find(":") ?? 0
+        let what = text_of(l.words[i][at + 1..l.words[i].len()])
+        let b = Bound { binding: number(text_of(l.words[i][0..at])).to_u32(), is_array: what.starts_with("[") }
+        for part in what.replace("[", "").replace("]", "").split(";") {
+            if part.is_empty() { continue }
+            let p = part.split("@")
+            if r.names.buffers.lookup(p[0]) is .Some(buffer) {
+                let (offset, size) = span(if p.len() > 1 { p[1].clone() } else { "0" })
+                b.buffers.push(bgpu_core.BufferBinding { buffer, offset, size })
+            } else if r.names.samplers.lookup(p[0]) is .Some(x) { b.samplers.push(x) }
+            else if r.names.externals.lookup(p[0]) is .Some(x) { b.external = .Some(x) }
+            else if r.names.views.lookup(p[0]) is .Some(x) { b.views.push(x) }
+            else { return missing(p[0]) }
+        }
+        all.push(move b)
+    }
+    let entries: Vec<bgpu_core.BindGroupEntry> = []
+    for i in 0..all.len() { entries.push(bgpu_core.BindGroupEntry { binding: all[i].binding, resource: all[i].resource() }) }
+    let label = l.label()
+    let id = r.device().create_bind_group(bgpu_core.BindGroupDescriptor { label, layout, entries })
+    let _ = r.names.groups.insert(l.word(0), id)
+    .Some(DONE)
+}
+
+priv fn Bound.resource(b: Bound) -> bgpu_core.BindingResource from { b } {
+    if b.external is .Some(x) { return .ExternalTexture(x) }
+    if b.buffers.len() > 0 { return if b.is_array { .BufferArray(b.buffers) } else { .Buffer(b.buffers[0]) } }
+    if b.samplers.len() > 0 { return if b.is_array { .SamplerArray(b.samplers) } else { .Sampler(b.samplers[0]) } }
+    if b.is_array { .TextureViewArray(b.views) } else { .TextureView(b.views[0]) }
+}

@@ -1,0 +1,159 @@
+# Bind group layouts, pipeline layouts, bind groups.
+instance
+adapter
+device d label=dev features=TEXTURE_BINDING_ARRAY|BUFFER_BINDING_ARRAY|STORAGE_RESOURCE_BINDING_ARRAY limits=max_binding_array_elements_per_shader_stage:4
+# binding_arrays.rs
+layout Test1 0:FRAGMENT:texture:unfilterable*4 1:FRAGMENT:readonly:dynamic label=Test1
+layout Test2 0:FRAGMENT:texture:unfilterable*4 1:FRAGMENT:uniform label=Test2
+layout a 0:FRAGMENT:texture:unfilterable*5
+layout a 0:FRAGMENT:texture:unfilterable*4
+layout b 0:FRAGMENT:texture:unfilterable*4 label=other
+drop a
+pipelinelayout p b
+drop b
+layout c 0:FRAGMENT:texture:unfilterable*4 label=third
+drop p
+drop c
+layout d 0:FRAGMENT:texture:unfilterable*4 label=new
+layout e
+layout e2 label=x
+layout e3 0:COMPUTE:uniform 0:COMPUTE:uniform
+layout e4 1000:COMPUTE:uniform
+layout e5 0:COMPUTE:texture:float:ms
+layout e6 0:COMPUTE:texture:depth:ms:D2Array
+layout e7 0:COMPUTE:image:write:rgba8unorm:Cube
+layout e8 0:COMPUTE:image:atomic:r32uint
+layout e9 0:COMPUTE:image:readwrite:rgba8unorm
+layout e10 0:COMPUTE:image:write:rgba16unorm
+layout e11 0:COMPUTE:tlas
+layout e12 0:COMPUTE:external
+layout e13 0:COMPUTE:external*2
+layout e14 0:0x1000:uniform
+layout e15 0:0x100000000000:uniform
+layout e16 0:TASK:uniform
+layout e17 0:MISS:uniform
+layout e18 0:VERTEX:storage
+layout e19 0:COMPUTE:sampler*2 1:COMPUTE:sampler*3
+layout e20 0:COMPUTE:sampler*2 1:COMPUTE:uniform*2
+layout e21 0:NONE:uniform
+layout u 0:COMPUTE:uniform 1:COMPUTE:uniform 2:COMPUTE:uniform 3:COMPUTE:uniform 4:COMPUTE:uniform 5:COMPUTE:uniform 6:COMPUTE:uniform 7:COMPUTE:uniform 8:COMPUTE:uniform 9:COMPUTE:uniform 10:COMPUTE:uniform 11:COMPUTE:uniform 12:COMPUTE:uniform
+layout u13 0:COMPUTE|VERTEX:uniform 1:COMPUTE|VERTEX:uniform 2:COMPUTE:uniform 3:COMPUTE:uniform 4:COMPUTE:uniform 5:COMPUTE:uniform 6:COMPUTE:uniform 7:COMPUTE:uniform 8:COMPUTE:uniform 9:COMPUTE:uniform 10:COMPUTE:uniform 11:COMPUTE:uniform 12:COMPUTE:uniform 13:VERTEX:uniform 14:VERTEX:uniform
+layout s 0:COMPUTE|FRAGMENT:storage 1:COMPUTE|FRAGMENT:storage 2:COMPUTE|FRAGMENT:storage 3:COMPUTE|FRAGMENT:storage 4:COMPUTE|FRAGMENT:storage 5:COMPUTE|FRAGMENT:storage
+layout dy 0:COMPUTE:uniform:dynamic 1:VERTEX:uniform:dynamic 2:COMPUTE:uniform:dynamic 3:COMPUTE:uniform:dynamic 4:COMPUTE:uniform:dynamic
+pipelinelayout pdy dy dy
+pipelinelayout pdy2 dy - dy
+pipelinelayout pdy3 dy e2 d - label=four
+pipelinelayout pdy4 e2 e2 e2 e2 e2
+pipelinelayout pdy5 e3
+pipelinelayout pdy6 immediates=4
+layout ds 0:COMPUTE:storage:dynamic 1:VERTEX:readonly:dynamic 2:COMPUTE:storage:dynamic
+pipelinelayout pds ds ds
+layout ds4 0:COMPUTE:storage:dynamic 1:VERTEX:readonly:dynamic 2:COMPUTE:storage:dynamic 3:COMPUTE:storage:dynamic 4:COMPUTE:storage:dynamic
+pipelinelayout ps s s
+layout tx 0:COMPUTE:texture 1:COMPUTE:sampler 2:COMPUTE:sampler:nonfiltering 3:COMPUTE:sampler:comparison 4:COMPUTE:texture:depth 5:COMPUTE:texture:uint:D2Array 6:COMPUTE:image:write:rgba8unorm 7:COMPUTE:texture:unfilterable:ms
+# Buffers in groups.
+buffer u usage=UNIFORM size=1024 label=uni
+buffer st usage=STORAGE size=1026 label=sto
+buffer v usage=VERTEX size=64 label=ver
+buffer big usage=UNIFORM|STORAGE size=200000 label=big
+buffer bad usage=MAP_READ|MAP_WRITE size=4 label=bad
+buffer gone usage=UNIFORM size=64 label=gone
+destroy gone
+buffer empty usage=UNIFORM size=0 label=empty
+layout lu 0:COMPUTE:uniform label=lu
+layout lm 0:COMPUTE:uniform:min64
+layout ld 0:COMPUTE:uniform:dynamic
+layout ls 0:COMPUTE:storage 1:COMPUTE:readonly:dynamic
+group g lu 0:u label=g
+group g1 lu 0:u@256+16
+group g2 lu 0:u@255+16
+group g3 lu 0:u@1024
+group g4 lu 0:u@1280
+group g5 lu 0:u@256+0
+group g6 lu 0:u@768+257
+group g7 lu 1:u
+group g8 lu
+group g9 lu 0:u 0:u
+group g10 lu 0:v label=wrong
+group g11 lu 0:bad
+group g12 lu 0:gone
+group g13 lu 0:empty
+group g14 lu 0:big
+group g15 lm 0:u@0+60
+group g16 lm 0:u@0+64
+group g17 ld 0:u@256+256
+group g18 ls 0:st 1:st
+group g19 ls 0:st@0+6 1:st
+group g20 ls 1:st@256+512 0:st@0+1024
+group g21 ls 1:st@256+512 1:st@0+1024
+group g22 ls 0:st@128+512 1:st@0+1024
+group g23 e3 0:u
+group g24 lu 0:[u;u]
+group g25 lu 0:u@256+18446744073709551615
+# Textures and samplers in groups.
+sampler near
+sampler lin min=Linear
+sampler cmp compare=Less
+sampler badsam aniso=0 label=badsam
+texture t usage=TEXTURE_BINDING label=t
+view tv t label=tv
+texture ti usage=TEXTURE_BINDING|STORAGE_BINDING size=4x4x3 mips=2 label=ti
+view tiv ti
+view ti1 ti mips=0+1 dim=D2
+texture dep usage=TEXTURE_BINDING format=depth24plus-stencil8 label=dep
+view depv dep
+view depd dep aspect=DepthOnly
+view depst dep aspect=StencilOnly
+texture ui usage=TEXTURE_BINDING format=rgba8uint size=4x4x2 label=ui
+view uiv ui
+texture ms usage=TEXTURE_BINDING|RENDER_ATTACHMENT samples=4 label=ms
+view msv ms
+view badv t dim=D3 label=badv
+group t1 tx 0:tv 1:lin 2:near 3:cmp 4:depd 5:uiv 6:ti1 7:msv
+group t2 tx 0:tv 1:near 2:lin 3:cmp 4:depd 5:uiv 6:ti1 7:msv
+group t3 tx 0:tv 1:cmp 2:near 3:cmp 4:depd 5:uiv 6:ti1 7:msv
+group t4 tx 0:tv 1:near 2:near 3:near 4:depd 5:uiv 6:ti1 7:msv
+group t5 tx 0:depv 1:near 2:near 3:cmp 4:depd 5:uiv 6:ti1 7:msv
+group t6 tx 0:depd 1:near 2:near 3:cmp 4:depd 5:uiv 6:ti1 7:msv
+group t7 tx 0:tv 1:near 2:near 3:cmp 4:depst 5:uiv 6:ti1 7:msv
+group t8 tx 0:tiv 1:near 2:near 3:cmp 4:depd 5:uiv 6:ti1 7:msv
+group t9 tx 0:tv 1:near 2:near 3:cmp 4:depd 5:uiv 6:tiv 7:msv
+group t10 tx 0:tv 1:near 2:near 3:cmp 4:depd 5:uiv 6:tv 7:msv
+group t11 tx 0:tv 1:near 2:near 3:cmp 4:depd 5:uiv 6:uiv 7:msv
+group t12 tx 0:tv 1:near 2:near 3:cmp 4:depd 5:uiv 6:ti1 7:tv
+group t13 tx 0:msv 1:near 2:near 3:cmp 4:depd 5:uiv 6:ti1 7:tv
+group t14 tx 0:badv 1:near 2:near 3:cmp 4:depd 5:uiv 6:ti1 7:msv
+group t15 tx 0:tv 1:badsam 2:near 3:cmp 4:depd 5:uiv 6:ti1 7:msv
+group t16 tx 0:u 1:near 2:near 3:cmp 4:depd 5:uiv 6:ti1 7:msv
+group t17 tx 0:near 1:near 2:near 3:cmp 4:depd 5:uiv 6:ti1 7:msv
+group t18 tx 0:tv 1:tv 2:near 3:cmp 4:depd 5:uiv 6:ti1 7:msv
+group t19 lu 0:tv
+group t20 lu 0:near
+layout ar 0:COMPUTE:texture:float*3
+group a1 ar 0:tv
+group a2 ar 0:[tv;tv;tv]
+group a3 ar 0:[tv;tv]
+group a4 ar 0:[tv;tv;tv;tv]
+group a5 ar 0:[]
+destroy t
+group t21 tx 0:tv 1:near 2:near 3:cmp 4:depd 5:uiv 6:ti1 7:msv
+poll now
+drop u
+drop g
+drop g1
+drop lu
+drop t1
+drop tv
+drop t
+device d2 label=second
+group o ls 0:st 1:st
+layout ls2 0:COMPUTE:uniform
+buffer u2 usage=UNIFORM size=64 label=u2
+use d
+group o2 ls2 0:big
+group o3 lm 0:u2
+pipelinelayout o4 ls2 label=o4
+lose
+group o5 lm 0:big@0+256
+layout o6 0:COMPUTE:uniform
+pipelinelayout o7

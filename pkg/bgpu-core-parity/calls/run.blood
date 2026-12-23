@@ -1,0 +1,218 @@
+/// Runs a file. `run.rs` of `core-oracle` says what one can hold, and is this one's twin.
+namespace bgpu_core_parity.calls
+
+linear struct Run {
+    out: std.text.Builder
+    /// One, or none. The same goes for the adapter.
+    instance: Vec<bgpu_core.Instance>
+    adapter: Vec<bgpu_core.Adapter>
+    devices: Vec<bgpu_core.Device>
+    names: Names
+}
+
+struct Names {
+    hal: HalNames = HalNames {}
+    /// A device that was closed has no name.
+    devices: Vec<str> = []
+    current: u64 = 0
+    buffers: Map<str, bgpu_core.BufferId> = Map.new()
+    textures: Map<str, bgpu_core.TextureId> = Map.new()
+    views: Map<str, bgpu_core.TextureViewId> = Map.new()
+    samplers: Map<str, bgpu_core.SamplerId> = Map.new()
+    query_sets: Map<str, bgpu_core.QuerySetId> = Map.new()
+    externals: Map<str, bgpu_core.ExternalTextureId> = Map.new()
+    shaders: Map<str, bgpu_core.ShaderModuleId> = Map.new()
+    layouts: Map<str, bgpu_core.BindGroupLayoutId> = Map.new()
+    pipeline_layouts: Map<str, bgpu_core.PipelineLayoutId> = Map.new()
+    groups: Map<str, bgpu_core.BindGroupId> = Map.new()
+    compute: Map<str, bgpu_core.ComputePipelineId> = Map.new()
+}
+
+fn escape(s: str) -> str { s.replace("\\", "\\\\").replace("\n", "\\n") }
+
+fn run_file(text: str) -> str needs { bgpu_hal.Gpu, std.Log } {
+    let r = Run { out: std.text.Builder.new(), instance: Vec.new_linear(), adapter: Vec.new_linear(), devices: Vec.new_linear(), names: Names {} }
+    let lines = text.lines()
+    let i: u64 = 0
+    while i < lines.len() {
+        let line = lines[i].clone()
+        i += 1
+        if line.is_empty() || line.starts_with("#") { continue }
+        // Text that goes with a call follows it, up to a line with a dot.
+        let body = ""
+        if line.ends_with(" <<") {
+            while i < lines.len() && lines[i] != "." {
+                body.push(lines[i])
+                body.push("\n")
+                i += 1
+            }
+            i += 1
+        }
+        r.step(line, body)
+    }
+    Run.close(move r)
+}
+
+fn Run.close(move r: Run) -> str needs { bgpu_hal.Gpu, std.Log } {
+    let Run { out, instance, adapter, devices, .. } = move r
+    devices.drain_with(|move d: bgpu_core.Device| { bgpu_core.Device.close(move d) })
+    adapter.drain_with(|move a: bgpu_core.Adapter| { bgpu_core.Adapter.close(move a) })
+    instance.drain_with(|move i: bgpu_core.Instance| { bgpu_core.Instance.close(move i) })
+    out.finish()
+}
+
+priv fn Run.step(mut r: Run, line: str, body: str) needs { bgpu_hal.Gpu, std.Log } {
+    r.out.push_str("$line\n")
+    let l = Line.new(if line.ends_with(" <<") { text_of(line[0..line.len() - 3]) } else { line.clone() })
+    let kinds: [bgpu_types.ErrorFilter; 3] = [.Validation, .OutOfMemory, .Internal]
+    let n = r.names.current
+    let had_device = n < r.names.devices.len() && !r.names.devices[n].is_empty()
+    if had_device { for k in 0..3 { let _ = r.devices[n].push_error_scope(kinds[k]) } }
+    if r.call(l, body) is .Some(a) { r.out.push_str("  = ${escape(a)}\n") }
+    if r.names.devices.len() > n && had_device {
+        for _ in 0..3 {
+            match try { r.devices[n].pop_error_scope()? } {
+                .Ok(.Some(e)) => r.out.push_str("  ! ${bnaga.rust_debug("${e.error_type()}")}: ${escape(e.text())}\n"),
+                _ => (),
+            }
+        }
+    }
+    for i in 0..r.devices.len_linear() { for h in r.devices[i].take_hal_calls() { r.out.push_str("  > ${r.names.hal.across(i, h)}\n") } }
+}
+
+fn Run.device(r: Run) -> view bgpu_core.Device from { r } { r.devices[r.names.current] }
+
+priv fn Run.call(mut r: Run, l: Line, body: str) -> Option<str> needs { bgpu_hal.Gpu, std.Log } {
+    let answer = r.call_device(l)
+    if answer is .Some(a) { return if a == DONE { .None } else { .Some(a.clone()) } }
+    let made = r.call_resource(l)
+    if made is .Some(a) { return if a == DONE { .None } else { .Some(a.clone()) } }
+    let bound = r.call_binding(l, body)
+    if bound is .Some(a) { return if a == DONE { .None } else { .Some(a.clone()) } }
+    let _ = unreadable("a call", l.op)
+    .None
+}
+
+/// The answer of a call that has none, to tell it from one that is not known.
+const DONE: str = "\0"
+
+fn missing(name: str) -> Option<str> { .Some("no $name") }
+
+/// Instances, adapters and devices.
+priv fn Run.call_device(mut r: Run, l: Line) -> Option<str> needs { bgpu_hal.Gpu, std.Log } {
+    let name = l.word(0)
+    match l.op {
+        "instance" => {
+            let desc = bgpu_types.InstanceDescriptor { backends: if l.has("none") { 0 } else { bgpu_types.Backends.NOOP } }
+            if l.key("flags") is .Some(f) { desc.flags = instance_flags(f) }
+            desc.backend_options.noop.enable = !l.has("disabled")
+            desc.backend_options.noop.record_calls = true
+            if l.key("features") is .Some(f) { desc.backend_options.noop.features = .Some(features(f)) }
+            if l.key("limits") is .Some(s) {
+                let limits = bgpu_types.Limits.unlimited()
+                set_limits(mut limits, s)
+                desc.backend_options.noop.limits = .Some(move limits)
+            }
+            if l.key("type") is .Some(t) { desc.backend_options.noop.device_type = .Some(device_type(t)) }
+            desc.backend_options.noop.subgroup_min_size = l.opt32("min")
+            desc.backend_options.noop.subgroup_max_size = l.opt32("max")
+            r.forget_adapter()
+            if try { r.instance.pop_linear()? } is .Ok(i) { bgpu_core.Instance.close(move i) }
+            r.instance.push_linear(move bgpu_core.Instance.new("parity", desc))
+            .Some(DONE)
+        }
+        "adapter" => {
+            let request = bgpu_core.AdapterRequest { force_fallback_adapter: l.has("fallback"), apply_limit_buckets: l.has("buckets") }
+            if l.key("prefer") is .Some(p) { request.power_preference = pick([bgpu_types.PowerPreference.None, .LowPower, .HighPerformance], p) }
+            r.forget_adapter()
+            match move try { r.instance[0].request_adapter(request, bgpu_types.Backends.ALL_BITS)? } {
+                .Ok(a) => {
+                    let i = a.info()
+                    let bucket = if i.limit_bucket is .Some(b) { b.name.clone() } else { "-" }
+                    let text = "${i.name} ${bnaga.rust_debug("${i.device_type}")} ${i.subgroup_min_size}..${i.subgroup_max_size} bucket=$bucket ${a.features().text()} ${limits_text(a.limits())}"
+                    r.adapter.push_linear(move a)
+                    .Some(text)
+                }
+                .Err(e) => .Some(e.text()),
+            }
+        }
+        "device" => {
+            if r.adapter.len_linear() == 0 { return .Some(DONE) }
+            let limits = bgpu_types.Limits.defaults()
+            let base = l.key("base") ?? ""
+            if base == "webgl2" { limits = bgpu_types.Limits.downlevel_webgl2_defaults() }
+            if base == "downlevel" { limits = bgpu_types.Limits.downlevel_defaults() }
+            if base == "adapter" { limits = r.adapter[0].limits().to_owned() }
+            set_limits(mut limits, l.key("limits") ?? "")
+            let desc = bgpu_types.DeviceDescriptor {
+                label: l.label(), required_features: features(l.key("features") ?? ""), required_limits: move limits,
+                default_queue: bgpu_types.QueueDescriptor { label: l.key("queue") ?? "" },
+                experimental_features: if l.has("experimental") { bgpu_types.ExperimentalFeatures.enabled() } else { bgpu_types.ExperimentalFeatures.disabled() },
+            }
+            match move try { r.adapter[0].request_device(desc)? } {
+                .Ok(d) => {
+                    let text = "${d.features().text()} ${limits_text(d.limits())}"
+                    r.devices.push_linear(move d)
+                    r.names.devices.push(name)
+                    r.names.current = r.names.devices.len() - 1
+                    .Some(text)
+                }
+                .Err(e) => .Some(e.text()),
+            }
+        }
+        "use" => {
+            for i in 0..r.names.devices.len() { if r.names.devices[i] == name { r.names.current = i; return .Some(DONE) } }
+            missing(name)
+        }
+        "lost" => .Some(if r.device().lost() is .Some(x) { "${bnaga.rust_debug("${x.reason}")} ${x.message}" } else { "" }),
+        "lose" => { r.device().destroy(); .Some(DONE) }
+        "poll" => {
+            let how: bgpu_types.PollType<u64> = if name == "now" { .Poll } else { .Wait { submission_index: if l.key("index") is .Some(i) { .Some(number(i)) } else { .None }, timeout: .None } }
+            .Some(match try { r.device().poll(how)? } { .Ok(s) => bnaga.rust_debug("$s"), .Err(e) => e.text() })
+        }
+        "submitted" => .Some(index_text(r.device().on_submitted_work_done())),
+        _ => .None,
+    }
+}
+
+priv fn Run.forget_adapter(mut r: Run) needs { bgpu_hal.Gpu, std.Log } { if try { r.adapter.pop_linear()? } is .Ok(a) { bgpu_core.Adapter.close(move a) } }
+
+fn index_text(i: Option<u64>) -> str { if i is .Some(n) { "Some($n)" } else { "None" } }
+
+/// Each device numbers what it makes on its own, but the oracle numbers what all of them make.
+struct HalNames { known: Map<str, str> = Map.new(), counts: Vec<u32> = Vec.filled(26, 0) }
+
+/// Turns the names in a line that device `i` wrote into those of the oracle: a letter and a number.
+fn HalNames.across(mut n: HalNames, i: u64, line: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    // Names may follow one another without anything between.
+    let after_name: u64 = 0
+    while at < line.len() {
+        let from_ = at
+        at += 1
+        let letter = line.byte(from_)
+        let is_name = letter >= 'a' && letter <= 'z' && (from_ == after_name || !is_word(line.byte(from_ - 1))) && at < line.len() && is_digit(line.byte(at))
+        while is_name && at < line.len() && is_digit(line.byte(at)) { at += 1 }
+        let word = text_of(line[from_..at])
+        if !is_name {
+            out.push(word)
+            continue
+        }
+        after_name = at
+        let key = "$i $word"
+        if n.known.lookup(key) is .Some(name) {
+            out.push(name)
+            continue
+        }
+        let k = (letter - 'a').to_u64()
+        n.counts[k] += 1
+        let name = "${text_of(line[from_..from_ + 1])}${n.counts[k]}"
+        out.push(name)
+        let _ = n.known.insert(key, name)
+    }
+    out
+}
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+priv fn is_word(b: u8) -> bool { is_digit(b) || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }

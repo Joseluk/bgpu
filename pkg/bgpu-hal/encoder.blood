@@ -55,14 +55,14 @@ pub fn CommandEncoder.reset_all(mut e: CommandEncoder, command_buffers: [Command
 /// Orders the uses of buffers before this against those after it. A buffer's `from` must be the state it is in.
 pub fn CommandEncoder.transition_buffers(mut e: CommandEncoder, barriers: [BufferBarrier]) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.transition_buffers(barriers),
     }
 }
 
 /// The same for textures, or parts of them.
 pub fn CommandEncoder.transition_textures(mut e: CommandEncoder, barriers: [TextureBarrier]) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.transition_textures(barriers),
     }
 }
 
@@ -83,21 +83,21 @@ pub fn CommandEncoder.copy_buffer_to_buffer(mut e: CommandEncoder, src: Buffer, 
 /// `src_usage` is the `TextureUses` state `src` is in; `dst` must be in `COPY_DST`. Each region copies one layer.
 pub fn CommandEncoder.copy_texture_to_texture(mut e: CommandEncoder, src: Texture, src_usage: u32, dst: Texture, regions: [TextureCopy]) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.copy_texture_to_texture(src, src_usage, dst, regions),
     }
 }
 
 /// `dst` must be in `COPY_DST`. Each region copies one layer.
 pub fn CommandEncoder.copy_buffer_to_texture(mut e: CommandEncoder, src: Buffer, dst: Texture, regions: [BufferTextureCopy]) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.copy_buffer_to_texture(src, dst, regions),
     }
 }
 
 /// `src_usage` is the `TextureUses` state `src` is in. Each region copies one layer.
 pub fn CommandEncoder.copy_texture_to_buffer(mut e: CommandEncoder, src: Texture, src_usage: u32, dst: Buffer, regions: [BufferTextureCopy]) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.copy_texture_to_buffer(src, src_usage, dst, regions),
     }
 }
 
@@ -118,7 +118,7 @@ pub fn CommandEncoder.copy_acceleration_structure_to_acceleration_structure(mut 
 @inline
 pub fn CommandEncoder.set_bind_group(mut e: CommandEncoder, layout: PipelineLayout, index: u32, group: BindGroup, dynamic_offsets: [u32]) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.set_bind_group(layout, index, group, dynamic_offsets),
     }
 }
 
@@ -126,51 +126,51 @@ pub fn CommandEncoder.set_bind_group(mut e: CommandEncoder, layout: PipelineLayo
 @inline
 pub fn CommandEncoder.set_immediates(mut e: CommandEncoder, layout: PipelineLayout, offset_bytes: u32, data: [u32]) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.set_immediates(layout, offset_bytes, data),
     }
 }
 
 pub fn CommandEncoder.insert_debug_marker(mut e: CommandEncoder, label: str) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.note(|mut _j: bgpu_hal.noop.Journal| -> str { "marker $label" }),
     }
 }
 
 pub fn CommandEncoder.begin_debug_marker(mut e: CommandEncoder, group_label: str) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.note(|mut _j: bgpu_hal.noop.Journal| -> str { "push $group_label" }),
     }
 }
 
 pub fn CommandEncoder.end_debug_marker(mut e: CommandEncoder) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.note(|mut _j: bgpu_hal.noop.Journal| -> str { "pop" }),
     }
 }
 
 /// An occlusion query must be of the set the render pass names.
 pub fn CommandEncoder.begin_query(mut e: CommandEncoder, set: QuerySet, index: u32) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.query("begin_query", set, index),
     }
 }
 
 pub fn CommandEncoder.end_query(mut e: CommandEncoder, set: QuerySet, index: u32) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.query("end_query", set, index),
     }
 }
 
 pub fn CommandEncoder.write_timestamp(mut e: CommandEncoder, set: QuerySet, index: u32) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.query("timestamp", set, index),
     }
 }
 
 /// Queries must be reset before they are written again.
 pub fn CommandEncoder.reset_queries(mut e: CommandEncoder, set: QuerySet, range: IndexRange) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.reset_queries(set, range),
     }
 }
 
@@ -178,20 +178,20 @@ pub fn CommandEncoder.reset_queries(mut e: CommandEncoder, set: QuerySet, range:
 /// `QUERY_RESOLVE`.
 pub fn CommandEncoder.copy_query_results(mut e: CommandEncoder, set: QuerySet, range: IndexRange, buffer: Buffer, offset: u64, stride: u64) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.copy_query_results(set, range, buffer, offset, stride),
     }
 }
 
 /// Starts a render pass, with nothing bound. No other pass may be open.
 pub fn CommandEncoder.begin_render_pass(mut e: CommandEncoder, desc: RenderPassDescriptor) needs { Gpu, std.Log } fails { DeviceError } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.begin_render_pass(desc),
     }
 }
 
 pub fn CommandEncoder.end_render_pass(mut e: CommandEncoder) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.note(|mut _j: bgpu_hal.noop.Journal| -> str { "end_render" }),
     }
 }
 
@@ -306,34 +306,34 @@ pub fn CommandEncoder.draw_mesh_tasks_indirect_count(mut e: CommandEncoder, buff
 /// Starts a compute pass, with nothing bound. No other pass may be open.
 pub fn CommandEncoder.begin_compute_pass(mut e: CommandEncoder, desc: ComputePassDescriptor) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.begin_compute_pass(desc),
     }
 }
 
 pub fn CommandEncoder.end_compute_pass(mut e: CommandEncoder) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.note(|mut _j: bgpu_hal.noop.Journal| -> str { "end_compute" }),
     }
 }
 
 @inline
 pub fn CommandEncoder.set_compute_pipeline(mut e: CommandEncoder, pipeline: ComputePipeline) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.note(|mut j: bgpu_hal.noop.Journal| -> str { "pipeline ${j.live("p", pipeline.raw.to_u32())}" }),
     }
 }
 
 @inline
 pub fn CommandEncoder.dispatch_workgroups(mut e: CommandEncoder, x: u32, y: u32, z: u32) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.note(|mut _j: bgpu_hal.noop.Journal| -> str { "dispatch [$x, $y, $z]" }),
     }
 }
 
 @inline
 pub fn CommandEncoder.dispatch_workgroups_indirect(mut e: CommandEncoder, buffer: Buffer, offset: u64) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.note(|mut j: bgpu_hal.noop.Journal| -> str { "dispatch ${j.buffer(buffer)} $offset" }),
     }
 }
 

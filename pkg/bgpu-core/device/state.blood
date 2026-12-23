@@ -32,6 +32,10 @@ linear struct Gear {
     queue: bgpu_hal.Queue
     /// All the encoders there are. [[State.idle_encoders]] says which can be taken.
     encoders: Vec<bgpu_hal.CommandEncoder>
+    /// The time of the last drop, as encoders see it.
+    clock: std.sync.Shared<std.sync.Atomic<u64>>
+    /// Where the other devices are.
+    instance: std.sync.Shared<std.sync.Mutex<InstanceState>>
 }
 
 struct State {
@@ -47,21 +51,45 @@ struct State {
     last_submission: u64 = 0
     life: Life = Life {}
     idle_encoders: Vec<u32> = []
+    pending: Pending
+    internals: Internals
+    buffers: Table<Buffer> = Table {}
+    textures: Table<Texture> = Table {}
+    views: Table<TextureView> = Table {}
+    samplers: Table<Sampler> = Table {}
+    query_sets: Table<QuerySet> = Table {}
+    external_textures: Table<ExternalTexture> = Table {}
+    shaders: Table<ShaderModule> = Table {}
+    layouts: Table<GroupLayout> = Table {}
+    layout_pool: LayoutPool = LayoutPool.new()
+    pipeline_layouts: Table<PipelineLayout> = Table {}
+    groups: Table<BindGroup> = Table {}
+    group_scratch: GroupScratch = GroupScratch {}
+    compute_pipelines: Table<ComputePipeline> = Table {}
+    render_pipelines: Table<RenderPipeline> = Table {}
+    buffer_uses: DeviceBufferTracker
+    texture_uses: DeviceTextureTracker
 }
 
 /// Why a device is no longer good.
 @derive(Eq) pub struct DeviceLost { pub reason: bgpu_types.DeviceLostReason, pub message: str }
 
-fn State.check_is_valid(s: State) fails { DeviceError } { if !s.valid { fail DeviceError.Lost } }
-
+/// The error if the device does not have all of `features`.
 @inline
-fn State.require_features(s: State, features: bgpu_types.Features) fails { MissingFeatures } {
-    if !s.facts.features.contains(features) { fail MissingFeatures { features } }
+fn State.lacks(s: State, features: bgpu_types.Features) -> Option<MissingFeatures> {
+    if s.facts.features.contains(features) { .None } else { .Some(MissingFeatures { features }) }
 }
 
+/// The error if the adapter does not have all of `flags`, `DownlevelFlags` bits.
 @inline
-fn State.require_downlevel(s: State, flags: u32) fails { MissingDownlevelFlags } {
-    if s.facts.downlevel & flags != flags { fail MissingDownlevelFlags { flags } }
+fn State.lacks_downlevel(s: State, flags: u32) -> Option<MissingDownlevelFlags> {
+    if s.facts.downlevel & flags == flags { .None } else { .Some(MissingDownlevelFlags { flags }) }
+}
+
+/// Acceleration structures come with any of two features. The error names the second.
+fn State.lacks_acceleration_structures(s: State) -> Option<MissingFeatures> {
+    let either = bgpu_types.Features.EXPERIMENTAL_RAY_QUERY.union(bgpu_types.Features.EXPERIMENTAL_RAY_TRACING_PIPELINES)
+    if s.facts.features.intersects(either) { .None } else { .Some(MissingFeatures { features: bgpu_types.Features.EXPERIMENTAL_RAY_TRACING_PIPELINES }) }
 }
 
 fn State.label(s: State, label: view str) -> Option<view str> from { label } { hal_label(s.facts.flags, label) }

@@ -1,0 +1,86 @@
+# Shader modules and compute pipelines.
+instance
+adapter
+device d features=IMMEDIATES limits=max_immediate_size:64
+shader ok label=ok <<
+@group(0) @binding(0) var<storage, read_write> a: array<u32>;
+@group(1) @binding(0) var<uniform> b: vec4<f32>;
+@compute @workgroup_size(1) fn main() { a[0] = u32(b.x); }
+@compute @workgroup_size(1) fn other() { a[0] = 1u; }
+.
+shader empty <<
+.
+shader bad label=bad <<
+fn main() { let x = ; }
+.
+shader inv label=inv <<
+
+fn f() -> f32 { return 1.0; }
+@compute @workgroup_size(1) fn main() -> @location(0) f32 { return f(); }
+.
+shader far label=far <<
+@group(7) @binding(1) var<uniform> b: vec4<f32>;
+@compute @workgroup_size(1) fn main() { }
+.
+shader f16 <<
+enable f16;
+@compute @workgroup_size(1) fn main() { }
+.
+shader ov <<
+@id(3) override n: u32;
+override m = 2.0;
+@compute @workgroup_size(n) fn main() { _ = m; }
+.
+compute p1 module=ok
+compute p1 module=ok entry=main label=p1
+compute p2 module=ok entry=other label=p2
+compute p3 module=ok entry=none label=p3
+compute p4 module=empty label=p4
+compute p5 module=bad label=p5
+compute p6 module=ov
+compute p7 module=ov constants=3:0
+compute p8 module=ov constants=3:4,m:1
+compute p9 module=ov constants=3:4000
+compute p10 module=ov constants=3:4,zz:1
+layout l0 0:COMPUTE:storage
+layout l1 0:COMPUTE:uniform
+layout l1m 0:COMPUTE:uniform:min8
+layout l1f 0:FRAGMENT:uniform
+layout l1t 0:COMPUTE:texture
+pipelinelayout pl l0 l1
+pipelinelayout plm l0 l1m
+pipelinelayout plf l0 l1f
+pipelinelayout plt l0 l1t
+pipelinelayout pl0 l0
+pipelinelayout plb bad
+compute q1 module=ok entry=main layout=pl label=q1
+compute q2 module=ok entry=main layout=plm label=q2
+compute q3 module=ok entry=main layout=plf label=q3
+compute q4 module=ok entry=main layout=plt label=q4
+compute q5 module=ok entry=main layout=pl0 label=q5
+compute q6 module=ok entry=other layout=pl0 label=q6 nozero
+drop ok
+drop pl
+drop l0
+drop q1
+drop p1
+drop p2
+shader im <<
+struct S { a: u32, b: vec4<f32> }
+var<immediate> s: S;
+@group(0) @binding(0) var<storage, read_write> a: array<u32>;
+@compute @workgroup_size(1) fn main() { a[0] = s.a; }
+.
+compute i1 module=im
+pipelinelayout pi l0 immediates=16
+layout l0 0:COMPUTE:storage
+pipelinelayout pi l0 immediates=16
+pipelinelayout pi2 l0 immediates=32
+pipelinelayout pi3 l0 immediates=30
+pipelinelayout pi4 l0 immediates=68
+compute i2 module=im layout=pi label=i2
+compute i3 module=im layout=pi2
+lose
+shader late <<
+.
+compute late module=im

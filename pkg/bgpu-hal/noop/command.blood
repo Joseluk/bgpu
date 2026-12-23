@@ -10,6 +10,8 @@ linear struct CommandEncoder {
     /// `.None` in an encoder of another back end.
     state: Option<std.sync.Shared<std.sync.Mutex<State>>> = .None
     commands: Vec<Command> = []
+    /// Its number, if calls are written down, and 0 if not.
+    name: u32 = 0
 }
 
 /// What an encoder of another back end holds.
@@ -23,15 +25,30 @@ fn CommandEncoder.close(move e: CommandEncoder) {
     }
 }
 
-fn CommandEncoder.begin_encoding(e: CommandEncoder) { assert e.commands.is_empty() }
+fn CommandEncoder.begin_encoding(e: CommandEncoder) {
+    assert e.commands.is_empty()
+    e.note(|mut _j: Journal| -> str { "begin" })
+}
 
-fn CommandEncoder.discard_encoding(mut e: CommandEncoder) { e.commands.clear() }
+fn CommandEncoder.discard_encoding(mut e: CommandEncoder) {
+    e.commands.clear()
+    e.note(|mut _j: Journal| -> str { "discard" })
+}
 
 fn CommandEncoder.end_encoding(mut e: CommandEncoder) -> bgpu_hal.CommandBuffer {
     let commands = std.mem.take(mut e.commands)
     let .Some(state) = e.state else { return bgpu_hal.CommandBuffer {} }
+    let number = e.name
+    let raw: u32 = 0
+    if number != 0 {
+        raw = std.sync.Shared.with_mutex(state, |mut s: State| -> u32 {
+            let n = s.journal.name("c")
+            s.journal.note("e$number end c$n")
+            n
+        })
+    }
     let entry = std.sync.Shared.with_mutex(state, |mut s: State| -> u32 { s.commands.insert(move commands) })
-    bgpu_hal.CommandBuffer { entry }
+    bgpu_hal.CommandBuffer { raw: raw.to_u64(), entry }
 }
 
 fn CommandEncoder.reset_all(e: CommandEncoder, command_buffers: [bgpu_hal.CommandBuffer]) {
@@ -42,10 +59,16 @@ fn CommandEncoder.reset_all(e: CommandEncoder, command_buffers: [bgpu_hal.Comman
 }
 
 fn CommandEncoder.clear_buffer(mut e: CommandEncoder, buffer: bgpu_hal.Buffer, range: bgpu_hal.MemoryRange) {
+    e.note(|mut j: Journal| -> str { "clear ${j.buffer(buffer)} ${range.start}..${range.end}" })
     e.commands.push(.ClearBuffer { buffer, range })
 }
 
 fn CommandEncoder.copy_buffer_to_buffer(mut e: CommandEncoder, src: bgpu_hal.Buffer, dst: bgpu_hal.Buffer, regions: [bgpu_hal.BufferCopy]) {
+    e.note(|mut j: Journal| -> str {
+        let out = "copy ${j.buffer(src)}>${j.buffer(dst)}"
+        for i in 0..regions.len() { out.push(" ${regions[i].src_offset}>${regions[i].dst_offset}*${regions[i].size}") }
+        out
+    })
     let kept: Vec<bgpu_hal.BufferCopy> = Vec.with_capacity(regions.len())
     for i in 0..regions.len() { kept.push(regions[i]) }
     e.commands.push(.CopyBufferToBuffer { src, dst, regions: move kept })

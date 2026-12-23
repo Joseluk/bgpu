@@ -84,13 +84,13 @@ pub fn Device.invalidate_mapped_ranges(d: Device, buffer: Buffer, ranges: [Memor
 /// Makes a texture, all of it in the state `UNINITIALIZED`.
 pub fn Device.create_texture(d: Device, desc: TextureDescriptor) -> Texture needs { Gpu, std.Log } fails { DeviceError } {
     match d.backend {
-        .Noop => Texture { format: desc.format, copy_size: desc.copy_extent() },
+        .Noop => d.noop[0].create_texture(desc),
     }
 }
 
 pub fn Device.destroy_texture(d: Device, texture: Texture) needs { Gpu } {
     match d.backend {
-        .Noop => (),
+        .Noop => d.noop[0].unmake("t", texture.id.to_u32()),
     }
 }
 
@@ -99,25 +99,25 @@ pub fn Device.add_raw_texture(_d: Device, _texture: Texture) {}
 
 pub fn Device.create_texture_view(d: Device, texture: Texture, desc: TextureViewDescriptor) -> TextureView needs { Gpu, std.Log } fails { DeviceError } {
     match d.backend {
-        .Noop => TextureView { format: desc.format, dimension: desc.dimension },
+        .Noop => d.noop[0].create_texture_view(texture, desc),
     }
 }
 
 pub fn Device.destroy_texture_view(d: Device, view_: TextureView) needs { Gpu } {
     match d.backend {
-        .Noop => (),
+        .Noop => d.noop[0].unmake("v", view_.id.to_u32()),
     }
 }
 
 pub fn Device.create_sampler(d: Device, desc: SamplerDescriptor) -> Sampler needs { Gpu, std.Log } fails { DeviceError } {
     match d.backend {
-        .Noop => Sampler {},
+        .Noop => d.noop[0].create_sampler(desc),
     }
 }
 
 pub fn Device.destroy_sampler(d: Device, sampler: Sampler) needs { Gpu } {
     match d.backend {
-        .Noop => (),
+        .Noop => d.noop[0].unmake("s", sampler.entry),
     }
 }
 
@@ -130,75 +130,75 @@ pub fn Device.create_command_encoder(d: Device, label: Option<view str>) -> Comm
 
 pub fn Device.create_bind_group_layout(d: Device, desc: BindGroupLayoutDescriptor) -> BindGroupLayout needs { Gpu, std.Log } fails { DeviceError } {
     match d.backend {
-        .Noop => BindGroupLayout {},
+        .Noop => d.noop[0].create_bind_group_layout(desc),
     }
 }
 
 pub fn Device.destroy_bind_group_layout(d: Device, layout: BindGroupLayout) needs { Gpu } {
     match d.backend {
-        .Noop => (),
+        .Noop => d.noop[0].unmake("l", layout.entry),
     }
 }
 
 pub fn Device.create_pipeline_layout(d: Device, desc: PipelineLayoutDescriptor) -> PipelineLayout needs { Gpu, std.Log } fails { DeviceError } {
     match d.backend {
-        .Noop => PipelineLayout {},
+        .Noop => d.noop[0].create_pipeline_layout(desc),
     }
 }
 
 pub fn Device.destroy_pipeline_layout(d: Device, layout: PipelineLayout) needs { Gpu } {
     match d.backend {
-        .Noop => (),
+        .Noop => d.noop[0].unmake("y", layout.entry),
     }
 }
 
 pub fn Device.create_bind_group(d: Device, desc: BindGroupDescriptor) -> BindGroup needs { Gpu, std.Log } fails { DeviceError } {
     match d.backend {
-        .Noop => BindGroup {},
+        .Noop => d.noop[0].create_bind_group(desc),
     }
 }
 
 pub fn Device.destroy_bind_group(d: Device, group: BindGroup) needs { Gpu } {
     match d.backend {
-        .Noop => (),
+        .Noop => d.noop[0].unmake("g", group.pool),
     }
 }
 
 /// A shader the back end takes as it is must be valid, and must do nothing the device has no feature for.
 pub fn Device.create_shader_module(d: Device, desc: ShaderModuleDescriptor, move shader: ShaderInput) -> ShaderModule needs { Gpu, std.Log } fails { ShaderError } {
     match d.backend {
-        .Noop => ShaderModule {},
+        .Noop => d.noop[0].create_shader_module(),
     }
 }
 
 pub fn Device.destroy_shader_module(d: Device, module: ShaderModule) needs { Gpu } {
     match d.backend {
-        .Noop => (),
+        .Noop => d.noop[0].unmake("m", module.entry),
     }
 }
 
 /// The pipeline does not need the layout, the shaders or the cache once it is made. The same goes for the other kinds.
 pub fn Device.create_render_pipeline(d: Device, desc: RenderPipelineDescriptor) -> RenderPipeline needs { Gpu, std.Log } fails { PipelineError } {
     match d.backend {
-        .Noop => RenderPipeline {},
+        .Noop => d.noop[0].create_render_pipeline(desc),
     }
 }
 
 pub fn Device.destroy_render_pipeline(d: Device, pipeline: RenderPipeline) needs { Gpu } {
     match d.backend {
-        .Noop => (),
+        .Noop => d.noop[0].unmake("r", pipeline.raw.to_u32()),
     }
 }
 
 pub fn Device.create_compute_pipeline(d: Device, desc: ComputePipelineDescriptor) -> ComputePipeline needs { Gpu, std.Log } fails { PipelineError } {
     match d.backend {
-        .Noop => ComputePipeline {},
+        .Noop => d.noop[0].create_compute_pipeline(desc),
     }
 }
 
 pub fn Device.destroy_compute_pipeline(d: Device, pipeline: ComputePipeline) needs { Gpu } {
     match d.backend {
-        .Noop => (),
+        .Noop => d.noop[0].unmake("p", pipeline.raw.to_u32()),
     }
 }
 
@@ -225,7 +225,7 @@ pub fn Device.get_raytracing_pipeline_group_data(d: Device, pipeline: RayTracing
 /// `desc.data` must be what a cache of this back end gave, for a device with the same `pipeline_cache_validation_key`.
 pub fn Device.create_pipeline_cache(d: Device, desc: PipelineCacheDescriptor) -> PipelineCache needs { Gpu, std.Log } fails { PipelineCacheError } {
     match d.backend {
-        .Noop => PipelineCache {},
+        .Noop => d.noop[0].create_pipeline_cache(),
     }
 }
 
@@ -238,7 +238,7 @@ pub fn Device.pipeline_cache_validation_key(d: Device) -> Option<[u8; 16]> {
 
 pub fn Device.destroy_pipeline_cache(d: Device, cache: PipelineCache) needs { Gpu } {
     match d.backend {
-        .Noop => (),
+        .Noop => d.noop[0].unmake("k", cache.raw.to_u32()),
     }
 }
 
@@ -251,13 +251,13 @@ pub fn Device.pipeline_cache_get_data(d: Device, cache: PipelineCache) -> Option
 
 pub fn Device.create_query_set(d: Device, desc: bgpu_types.QuerySetDescriptor) -> QuerySet needs { Gpu, std.Log } fails { DeviceError } {
     match d.backend {
-        .Noop => QuerySet {},
+        .Noop => d.noop[0].create_query_set(desc),
     }
 }
 
 pub fn Device.destroy_query_set(d: Device, set: QuerySet) needs { Gpu } {
     match d.backend {
-        .Noop => (),
+        .Noop => d.noop[0].unmake("q", set.raw.to_u32()),
     }
 }
 
@@ -338,5 +338,12 @@ pub fn Device.generate_allocator_report(d: Device) -> Option<bgpu_types.Allocato
 pub fn Device.check_if_oom(d: Device) needs { Gpu, std.Log } fails { DeviceError } {
     match d.backend {
         .Noop => (),
+    }
+}
+
+/// The calls the back end got since the last time, if it is the one that does nothing and was told to write them down.
+pub fn Device.take_calls(d: Device) -> Vec<str> {
+    match d.backend {
+        .Noop => d.noop[0].take_calls(),
     }
 }

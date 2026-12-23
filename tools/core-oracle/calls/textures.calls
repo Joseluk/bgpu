@@ -1,0 +1,74 @@
+# Textures, views, samplers and query sets.
+instance
+adapter
+device d label=dev features=TIMESTAMP_QUERY
+texture a size=16x16x6 mips=3 format=rgba8unorm usage=TEXTURE_BINDING|COPY_DST label=a
+view a1 a
+view a2 a dim=Cube
+view a3 a dim=CubeArray
+view a4 a dim=D2 layers=3+1 mips=1+2
+view a5 a dim=D2Array layers=5
+view a6 a dim=D2Array layers=5+2
+view a7 a dim=D2 mips=3
+view a8 a dim=D2 mips=2+2
+view a9 a dim=D3
+view b1 a dim=D2 format=rgba8unorm-srgb
+view b2 a dim=D2 usage=RENDER_ATTACHMENT
+view b3 a dim=D2 aspect=DepthOnly
+view b4 a dim=D2 swizzle=bgra
+view b5 a dim=D2 layers=0+2
+view b6 a dim=Cube layers=0+3
+view b7 a dim=CubeArray layers=0+4
+view b8 a dim=D2Array layers=0+0
+view b9 a dim=D2 mips=0+0
+texture r size=8x8x1 usage=RENDER_ATTACHMENT|TEXTURE_BINDING views=rgba8unorm-srgb
+view r1 r format=rgba8unorm-srgb
+texture depth format=depth24plus-stencil8 usage=RENDER_ATTACHMENT|TEXTURE_BINDING
+view d1 depth
+view d2 depth aspect=DepthOnly
+view d3 depth aspect=StencilOnly
+view d4 depth aspect=DepthOnly format=stencil8
+texture x1 size=0x1x1 usage=COPY_DST
+texture x2 size=20000x1x1 usage=COPY_DST
+texture x3 size=4x4x1 mips=4 usage=COPY_DST
+texture x4 usage=0
+texture x5 usage=0x10000
+texture x6 dim=D1 size=4x1x1 usage=RENDER_ATTACHMENT
+texture x7 dim=D3 size=4x4x4 usage=TEXTURE_BINDING format=depth16unorm
+texture x8 samples=4 usage=TEXTURE_BINDING
+texture x9 samples=4 usage=TEXTURE_BINDING|RENDER_ATTACHMENT
+texture y1 samples=2 usage=RENDER_ATTACHMENT
+texture y2 samples=3 usage=RENDER_ATTACHMENT
+texture y3 samples=4 usage=RENDER_ATTACHMENT|STORAGE_BINDING
+texture y4 samples=4 mips=2 usage=RENDER_ATTACHMENT
+texture y5 format=bc1-rgba-unorm usage=COPY_DST
+texture y6 format=r32float usage=RENDER_ATTACHMENT samples=4
+texture y7 format=bgra8unorm usage=STORAGE_BINDING label=y7
+texture y8 views=r8unorm usage=COPY_DST
+texture y9 usage=TRANSIENT_ATTACHMENT
+texture z1 usage=TRANSIENT_ATTACHMENT|RENDER_ATTACHMENT
+view z2 z1 usage=RENDER_ATTACHMENT
+texture z3 samples=4 format=rgba32float usage=RENDER_ATTACHMENT
+view z4 x9 dim=D2Array
+view z5 y9 dim=D2
+destroy a
+view c1 a
+destroy a
+drop a
+drop a
+sampler s1
+sampler s2 lodmin=-1 label=s2
+sampler s3 lodmin=3 lodmax=2.5
+sampler s4 aniso=0
+sampler s5 aniso=4 min=Linear
+sampler s6 aniso=4 min=Linear mag=Linear
+sampler s7 aniso=4 mag=Linear mip=Linear
+sampler s8 aniso=64 min=Linear mag=Linear mip=Linear
+sampler s9 address=ClampToBorder,Repeat,Repeat
+sampler t1 border=Zero
+queryset q1 type=timestamp
+queryset q2 count=0
+queryset q3 count=5000
+queryset q4 type=VERTEX_SHADER_INVOCATIONS
+destroy q1
+drop q1

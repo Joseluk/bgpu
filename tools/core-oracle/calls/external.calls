@@ -1,0 +1,68 @@
+# external_texture.rs
+instance
+adapter
+device d0
+texture t usage=TEXTURE_BINDING label=t
+view tv t
+external x planes=tv
+device d features=EXTERNAL_TEXTURE|TEXTURE_FORMAT_NV12
+texture r usage=TEXTURE_BINDING format=r8unorm size=512x512
+view rv r
+texture rg usage=TEXTURE_BINDING format=rg8unorm size=512x512
+view rgv rg
+texture rgba usage=TEXTURE_BINDING size=512x512 label=rgba
+view rgbav rgba
+external x1 planes=rgbav label=x1
+external x2 format=Nv12 planes=rv,rgv
+external x3 format=Yu12 planes=rv,rv,rv label=x3
+external x4 planes=rgbav,rgbav
+external x5 format=Nv12 planes=rv
+external x6 format=Yu12 planes=rv,rv
+external x7 planes=rgv
+external x8 format=Nv12 planes=rv,rgbav
+external x9 format=Yu12 planes=rv,rgv,rv
+external x10 format=Nv12 planes=rgv,rgv
+texture ms usage=TEXTURE_BINDING|RENDER_ATTACHMENT samples=4
+view msv ms
+external y1 planes=msv
+texture arr usage=TEXTURE_BINDING size=4x4x2
+view arrv arr
+external y2 planes=arrv
+texture fl usage=TEXTURE_BINDING format=rgba32float
+view flv fl
+external y3 planes=flv
+texture ui usage=TEXTURE_BINDING format=rgba8uint
+view uiv ui
+external y4 planes=uiv
+texture co usage=COPY_DST label=co
+view cov co label=cov
+external y5 planes=cov
+layout l 0:FRAGMENT:external
+layout lt 0:FRAGMENT:texture
+group g1 l 0:x1
+group g2 l 0:x2 label=g2
+group g3 l 0:x3
+group g4 l 0:rgbav
+group g5 l 0:rv
+group g6 l 0:msv
+group g7 l 0:arrv
+group g8 l 0:cov
+group g9 lt 0:x1
+group g10 l 0:x4
+texture mi usage=TEXTURE_BINDING mips=2
+view miv mi
+group g11 l 0:miv
+buffer b usage=UNIFORM size=4
+group g12 l 0:b
+layout lm 0:FRAGMENT:external 1:FRAGMENT:external 2:FRAGMENT:external 3:FRAGMENT:external 4:FRAGMENT:external
+destroy x1
+group g13 l 0:x1
+destroy rgba
+group g14 l 0:rgbav
+drop x1
+drop x2
+drop g1
+drop g2
+poll wait
+submitted
+poll wait

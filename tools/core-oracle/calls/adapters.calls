@@ -1,0 +1,29 @@
+# What an adapter says, and which devices it opens.
+instance none
+adapter
+instance disabled
+adapter
+instance
+adapter
+adapter fallback
+adapter prefer=LowPower
+device d label=first queue=q
+lost
+device d2 base=webgl2 limits=max_storage_buffers_in_vertex_stage:9
+device d3 features=EXPERIMENTAL_MESH_SHADER
+device d4 features=EXPERIMENTAL_MESH_SHADER experimental
+device d5 limits=min_uniform_buffer_offset_alignment:16,max_bind_groups:4294967295
+device d6 limits=min_uniform_buffer_offset_alignment:16,min_storage_buffer_offset_alignment:8
+instance features=TIMESTAMP_QUERY limits=max_bind_groups:3,max_buffer_size:1000
+adapter fallback
+device e
+device e features=SHADER_F16
+device e limits=max_bind_groups:3,max_buffer_size:1000 features=TIMESTAMP_QUERY
+instance limits=min_uniform_buffer_offset_alignment:3
+adapter
+instance flags=STRICT_WEBGPU_COMPLIANCE
+adapter
+device s base=webgl2
+device s2
+instance flags=STRICT_WEBGPU_COMPLIANCE features=TIMESTAMP_QUERY
+adapter

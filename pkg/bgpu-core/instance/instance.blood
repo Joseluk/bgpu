@@ -121,6 +121,7 @@ fn InstanceState.find_adapters(s: InstanceState, request: AdapterRequest, backen
             adjust_limits_for_indirect_validation(mut a.capabilities.limits, s.flags)
             filter_features_and_limits(mut a.features, mut a.capabilities.limits, s.flags)
             if !adapter_allowed(a, s.flags) { continue }
+            if request.apply_limit_buckets && !apply_limit_buckets(mut a.capabilities.limits, mut a.info, mut a.features) { continue }
             found.push(move a)
         }
         if kept == 0 { no_fallback = no_fallback | bit }

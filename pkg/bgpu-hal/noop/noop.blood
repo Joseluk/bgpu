@@ -8,12 +8,13 @@ struct State {
     buffers: bgpu_hal.Slab<u64>
     commands: bgpu_hal.Slab<Vec<Command>>
     fences: bgpu_hal.Slab<u64>
+    journal: Journal = Journal {}
 }
 
 struct Instance { options: bgpu_types.NoopBackendOptions }
-@derive(Copy) struct Adapter { unused: u8 = 0 }
-linear struct Device { state: std.sync.Shared<std.sync.Mutex<State>> }
-linear struct Queue { state: std.sync.Shared<std.sync.Mutex<State>> }
+@derive(Copy) struct Adapter { records: bool = false }
+linear struct Device { state: std.sync.Shared<std.sync.Mutex<State>>, records: bool }
+linear struct Queue { state: std.sync.Shared<std.sync.Mutex<State>>, records: bool }
 
 fn Instance.init(desc: bgpu_hal.InstanceDescriptor) -> Instance fails { bgpu_hal.InstanceError } {
     let options = desc.backend_options.noop.clone()
@@ -26,14 +27,15 @@ fn Instance.init(desc: bgpu_hal.InstanceDescriptor) -> Instance fails { bgpu_hal
 fn Instance.enumerate_adapters(i: Instance) -> Vec<bgpu_hal.ExposedAdapter> {
     let o = i.options
     let info = adapter_info()
-    info.device_type = o.device_type ?? bgpu_types.DeviceType.Other
+    // wgpu has this option too, but does not look at it.
+    info.device_type = o.device_type ?? info.device_type
     info.subgroup_min_size = o.subgroup_min_size ?? bgpu_types.MINIMUM_SUBGROUP_MIN_SIZE
     info.subgroup_max_size = o.subgroup_max_size ?? bgpu_types.MAXIMUM_SUBGROUP_MAX_SIZE
     let out = capabilities()
     if o.limits is .Some(limits) { out.limits = limits.clone() }
     let features = o.features ?? bgpu_types.Features.all()
     let adapters: Vec<bgpu_hal.ExposedAdapter> = []
-    adapters.push(bgpu_hal.ExposedAdapter { adapter: .Noop(Adapter {}), info: move info, features, capabilities: move out })
+    adapters.push(bgpu_hal.ExposedAdapter { adapter: .Noop(Adapter { records: o.record_calls }), info: move info, features, capabilities: move out })
     adapters
 }
 
@@ -71,23 +73,26 @@ priv fn matrix_property(size: [u32; 3], ab_type: bgpu_types.CooperativeScalarTyp
     bgpu_types.CooperativeMatrixProperties { m_size: size[0], n_size: size[1], k_size: size[2], ab_type, cr_type, saturating_accumulation: false }
 }
 
-fn Adapter.open(_a: Adapter) -> bgpu_hal.OpenDevice {
+fn Adapter.open(a: Adapter) -> bgpu_hal.OpenDevice {
     let state = std.sync.Shared.new_mutex(State {
         buffers: bgpu_hal.Slab.new<u64>(),
         commands: bgpu_hal.Slab.new<Vec<Command>>(),
         fences: bgpu_hal.Slab.new<u64>(),
     })
-    let queue = Queue { state: state.share() }
-    bgpu_hal.OpenDevice.new(bgpu_hal.Device.from_noop(move Device { state: move state }), bgpu_hal.Queue.from_noop(move queue))
+    let queue = Queue { state: state.share(), records: a.records }
+    bgpu_hal.OpenDevice.new(bgpu_hal.Device.from_noop(move Device { state: move state, records: a.records }), bgpu_hal.Queue.from_noop(move queue))
 }
 
 fn Device.close(move d: Device) {
-    let Device { state } = move d
+    let Device { state, .. } = move d
+    let left = std.sync.Shared.with_mutex(state, |mut s: State| -> u64 { s.journal.live.len() })
     std.sync.Shared.release_mutex(move state)
+    // Something was never destroyed.
+    assert left == 0
 }
 
 fn Queue.close(move q: Queue) {
-    let Queue { state } = move q
+    let Queue { state, .. } = move q
     std.sync.Shared.release_mutex(move state)
 }
 
@@ -95,17 +100,30 @@ fn Device.create_buffer(d: Device, desc: bgpu_hal.BufferDescriptor) -> (bgpu_hal
     let data = bgpu_vk.Ptr.alloc_zeroed(desc.size)
     if data.is_null() { fail bgpu_hal.DeviceError.OutOfMemory }
     let size = desc.size
-    let memory = std.sync.Shared.with_mutex(d.state, |mut s: State| -> u32 { s.buffers.insert(size) })
+    let memory = std.sync.Shared.with_mutex(d.state, |mut s: State| -> u32 {
+        let memory = s.buffers.insert(size)
+        if d.records {
+            let n = s.journal.name_buffer(memory)
+            s.journal.note("buffer b$n size=$size uses=${desc.usage} memory=${desc.memory_flags}")
+        }
+        memory
+    })
     (bgpu_hal.Buffer { raw: data.addr, memory }, size)
 }
 
 fn Device.destroy_buffer(d: Device, buffer: bgpu_hal.Buffer) needs { bgpu_hal.Gpu } {
-    std.sync.Shared.with_mutex(d.state, |mut s: State| { let _ = s.buffers.remove(buffer.memory) })
+    std.sync.Shared.with_mutex(d.state, |mut s: State| {
+        if d.records { s.journal.destroy("b", s.journal.buffers[buffer.memory.to_u64()]) }
+        let _ = s.buffers.remove(buffer.memory)
+    })
     bgpu_vk.Ptr { addr: buffer.raw }.free_heap()
 }
 
 fn Device.map_buffer(d: Device, buffer: bgpu_hal.Buffer, range: bgpu_hal.MemoryRange) -> bgpu_hal.BufferMapping {
-    let ptr = std.sync.Shared.with_mutex(d.state, |mut s: State| -> bgpu_vk.Ptr { s.slice(buffer, range) })
+    let ptr = std.sync.Shared.with_mutex(d.state, |mut s: State| -> bgpu_vk.Ptr {
+        if d.records { s.journal.note("map ${s.journal.buffer(buffer)} ${range.start}..${range.end}") }
+        s.slice(buffer, range)
+    })
     bgpu_hal.BufferMapping { ptr, is_coherent: true }
 }
 
@@ -120,7 +138,11 @@ fn State.slice(s: State, buffer: bgpu_hal.Buffer, range: bgpu_hal.MemoryRange) -
     bgpu_vk.Ptr { addr: buffer.raw + range.start }
 }
 
-fn Device.create_command_encoder(d: Device) -> CommandEncoder { CommandEncoder { state: .Some(d.state.share()) } }
+fn Device.create_command_encoder(d: Device) -> CommandEncoder {
+    let name: u32 = 0
+    if d.records { name = std.sync.Shared.with_mutex(d.state, |mut s: State| -> u32 { s.journal.name("e") }) }
+    CommandEncoder { state: .Some(d.state.share()), name }
+}
 
 fn Device.create_fence(d: Device) -> bgpu_hal.Fence {
     let entry = std.sync.Shared.with_mutex(d.state, |mut s: State| -> u32 { s.fences.insert(0u64) })
@@ -143,6 +165,11 @@ fn Device.wait(d: Device, fence: bgpu_hal.Fence, value: u64) -> bool {
 
 fn Queue.submit(q: Queue, command_buffers: [bgpu_hal.CommandBuffer], fence: bgpu_hal.Fence, value: u64) needs { bgpu_hal.Gpu } {
     std.sync.Shared.with_mutex(q.state, |mut s: State| {
+        if q.records {
+            let names = ""
+            for i in 0..command_buffers.len() { names.push(if i == 0 { "c${command_buffers[i].raw}" } else { ",c${command_buffers[i].raw}" }) }
+            s.journal.note("submit $names as $value")
+        }
         for i in 0..command_buffers.len() {
             if s.commands.items[command_buffers[i].entry.to_u64() - 1] is .Some(commands) {
                 for j in 0..commands.len() { commands[j].execute(s) }

@@ -85,6 +85,8 @@ pub fn MetalBackendOptions.with_env_values(o: MetalBackendOptions, version: Opti
     pub device_type: Option<DeviceType> = .None
     pub subgroup_min_size: Option<u32> = .None
     pub subgroup_max_size: Option<u32> = .None
+    /// The back end writes down the calls it gets and checks that what they name exists. wgpu has no such option.
+    pub record_calls: bool = false
 }
 
 pub fn NoopBackendOptions.default() -> NoopBackendOptions { NoopBackendOptions {} }

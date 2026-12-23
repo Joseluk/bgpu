@@ -1,0 +1,138 @@
+/// One line of a file: an operation, then words, some of them `key=value`. `args.rs` of `core-oracle` is its twin.
+namespace bgpu_core_parity.calls
+
+struct Line { op: str, words: Vec<str>, keys: Vec<(str, str)> }
+
+fn Line.new(text: str) -> Line {
+    let l = Line { op: "", words: [], keys: [] }
+    for part in text.split(" ") {
+        if part.is_empty() { continue }
+        if l.op.is_empty() {
+            l.op = part.clone()
+            continue
+        }
+        match try { part.find("=")? } {
+            .Ok(at) => l.keys.push((text_of(part[0..at]), text_of(part[at + 1..part.len()]))),
+            .Err(_) => l.words.push(part.clone()),
+        }
+    }
+    l
+}
+
+/// A copy of part of a text.
+fn text_of(s: view str) -> str { s.clone() }
+
+fn Line.key(l: Line, k: str) -> Option<str> {
+    for i in 0..l.keys.len() { if l.keys[i].0 == k { return .Some(l.keys[i].1.clone()) } }
+    .None
+}
+fn Line.has(l: Line, w: str) -> bool { l.words.contains(w) }
+fn Line.word(l: Line, i: u64) -> str { if i < l.words.len() { l.words[i].clone() } else { "" } }
+fn Line.num(l: Line, i: u64) -> u64 { number(l.word(i)) }
+fn Line.label(l: Line) -> str { l.key("label") ?? "" }
+fn Line.n(l: Line, k: str, or: u64) -> u64 { if l.key(k) is .Some(v) { number(v) } else { or } }
+fn Line.n32(l: Line, k: str, or: u32) -> u32 { l.n(k, or.to_u64()).to_u32() }
+fn Line.opt32(l: Line, k: str) -> Option<u32> { if l.key(k) is .Some(v) { .Some(number(v).to_u32()) } else { .None } }
+fn Line.list(l: Line, k: str) -> Vec<str> { commas(l.key(k) ?? "") }
+
+fn commas(s: str) -> Vec<str> { if s.is_empty() { [] } else { s.split(",") } }
+
+/// The files are ours, so what cannot be read is a mistake in them.
+fn unreadable(_what: str, _s: str) -> u64 {
+    assert false
+    0
+}
+
+/// Decimal, or hexadecimal after `0x`.
+fn number(s: str) -> u64 {
+    let hex = s.starts_with("0x")
+    let out: u64 = 0
+    for i in (if hex { 2u64 } else { 0u64 })..s.len() {
+        let b = s.byte(i)
+        let d = if b >= '0' && b <= '9' { b - '0' } else if hex && b >= 'a' && b <= 'f' { b - 'a' + 10 } else { return unreadable("a number", s) }
+        out = out * (if hex { 16 } else { 10 }) + d.to_u64()
+    }
+    if s.is_empty() { unreadable("a number", s) } else { out }
+}
+
+/// `A|B|0x10`, with the bits that `named` gives each name.
+fn flags(s: str, named: str -> Option<u64>) -> u64 {
+    let out: u64 = 0
+    for part in s.split("|") {
+        if part.is_empty() { continue }
+        out = out | (if named(part) is .Some(v) { v } else { number(part) })
+    }
+    out
+}
+fn wide(v: Option<u32>) -> Option<u64> { if v is .Some(n) { .Some(n.to_u64()) } else { .None } }
+fn buffer_usages(s: str) -> u64 { flags(s, { p => bgpu_types.BufferUsages.from_name(p) }) }
+fn texture_usages(s: str) -> u32 { flags(s, { p => wide(bgpu_types.TextureUsages.from_name(p)) }).to_u32() }
+fn instance_flags(s: str) -> u32 { flags(s, { p => wide(bgpu_types.InstanceFlags.from_name(p)) }).to_u32() }
+fn texture_uses(s: str) -> u32 { flags(s, { p => wide(bgpu_types.TextureUses.from_name(p)) }).to_u32() }
+fn buffer_uses(s: str) -> u16 { flags(s, { p => if bgpu_types.BufferUses.from_name(p) is .Some(n) { .Some(n.to_u64()) } else { .None } }).to_u16() }
+fn shader_stages(s: str) -> u64 { flags(s, { p => bgpu_types.ShaderStages.from_name(p) }) }
+fn color_writes(s: str) -> u32 { flags(s, { p => wide(bgpu_types.ColorWrites.from_name(p)) }).to_u32() }
+fn statistics(s: str) -> u8 { flags(s, { p => if bgpu_types.PipelineStatisticsTypes.from_name(p) is .Some(n) { .Some(n.to_u64()) } else { .None } }).to_u8() }
+
+fn features(s: str) -> bgpu_types.Features {
+    let out = bgpu_types.Features {}
+    for part in s.split("|") {
+        if part.is_empty() { continue }
+        if part == "ALL" { out = bgpu_types.Features.all() } else if bgpu_types.Features.from_name(part) is .Some(f) { out = out.union(f) } else { let _ = unreadable("a feature", part) }
+    }
+    out
+}
+
+/// The variant whose name is `s`.
+fn pick<T: std.Show + std.Copy>(all: Vec<T>, s: str) -> T {
+    for x in all { if bnaga.rust_debug(std.text.show(x)) == s { return x } }
+    let _ = unreadable("a name", s)
+    all[0]
+}
+fn texture_dimension(s: str) -> bgpu_types.TextureDimension { pick([.D1, .D2, .D3], s) }
+fn view_dimension(s: str) -> bgpu_types.TextureViewDimension { pick([.D1, .D2, .D2Array, .Cube, .CubeArray, .D3], s) }
+fn aspect(s: str) -> bgpu_types.TextureAspect { pick([.All, .StencilOnly, .DepthOnly, .Plane0, .Plane1, .Plane2], s) }
+fn address(s: str) -> bgpu_types.AddressMode { pick([.ClampToEdge, .Repeat, .MirrorRepeat, .ClampToBorder], s) }
+fn filter(s: str) -> bgpu_types.FilterMode { pick([.Nearest, .Linear], s) }
+fn mip_filter(s: str) -> bgpu_types.MipmapFilterMode { pick([.Nearest, .Linear], s) }
+fn compare(s: str) -> bgpu_types.CompareFunction { pick([.Never, .Less, .Equal, .LessEqual, .Greater, .NotEqual, .GreaterEqual, .Always], s) }
+fn border(s: str) -> bgpu_types.SamplerBorderColor { pick([.TransparentBlack, .OpaqueBlack, .OpaqueWhite, .Zero], s) }
+fn device_type(s: str) -> bgpu_types.DeviceType { pick([.Other, .IntegratedGpu, .DiscreteGpu, .VirtualGpu, .Cpu], s) }
+
+fn format(s: str) -> bgpu_types.TextureFormat {
+    if bgpu_types.TextureFormat.from_name(s) is .Some(f) { return f }
+    let _ = unreadable("a format", s)
+    .R8Unorm
+}
+
+fn swizzle(s: str) -> bgpu_types.TextureComponentSwizzle {
+    let c: Vec<bgpu_types.ComponentSwizzle> = []
+    for i in 0..s.len() { c.push(match s.byte(i) { '0' => .Zero, '1' => .One, 'r' => .R, 'g' => .G, 'b' => .B, _ => .A }) }
+    bgpu_types.TextureComponentSwizzle { r: c[0], g: c[1], b: c[2], a: c[3] }
+}
+
+/// `4x4x1`
+fn extent(s: str) -> bgpu_types.Extent3d {
+    let v = s.split("x")
+    bgpu_types.Extent3d {
+        width: number(v[0]).to_u32(),
+        height: if v.len() > 1 { number(v[1]).to_u32() } else { 1 },
+        depth_or_array_layers: if v.len() > 2 { number(v[2]).to_u32() } else { 1 },
+    }
+}
+
+fn origin(s: str) -> bgpu_types.Origin3d {
+    let v = s.split("x")
+    bgpu_types.Origin3d { x: number(v[0]).to_u32(), y: number(v[1]).to_u32(), z: number(v[2]).to_u32() }
+}
+
+/// `1` for the rest from there, `1+2` for a count.
+fn span(s: str) -> (u64, Option<u64>) {
+    let v = s.split("+")
+    (number(v[0]), if v.len() > 1 { .Some(number(v[1])) } else { .None })
+}
+fn span32(s: str) -> (u32, Option<u32>) {
+    let (a, b) = span(s)
+    (a.to_u32(), if b is .Some(n) { .Some(n.to_u32()) } else { .None })
+}
+fn external_format(s: str) -> bgpu_types.ExternalTextureFormat { pick([.Rgba, .Nv12, .Yu12], s) }

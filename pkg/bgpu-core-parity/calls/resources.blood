@@ -1,0 +1,134 @@
+/// Calls that make, use and drop resources.
+namespace bgpu_core_parity.calls
+
+fn Run.call_resource(mut r: Run, l: Line) -> Option<str> needs { bgpu_hal.Gpu, std.Log } {
+    let name = l.word(0)
+    match l.op {
+        "buffer" => {
+            let desc = bgpu_types.BufferDescriptor { label: l.label(), size: l.n("size", 16), usage: buffer_usages(l.key("usage") ?? ""), mapped_at_creation: l.has("mapped") }
+            let id = r.device().create_buffer(desc)
+            let _ = r.names.buffers.insert(name, id)
+            .Some(DONE)
+        }
+        "map" => {
+            let .Some(b) = r.names.buffers.lookup(name) else { return missing(name) }
+            let (offset, size) = span(l.word(2))
+            let mode: u32 = match l.word(1) { "read" => 1, "write" => 2, w => number(w).to_u32() }
+            .Some(index_text(r.device().map_async(b, mode, offset, size)))
+        }
+        "status" => {
+            let .Some(b) = r.names.buffers.lookup(name) else { return missing(name) }
+            .Some(match r.device().map_status(b) { .Unmapped => "Unmapped", .Pending => "Pending", .Mapped(m) => "Mapped ${bnaga.rust_debug("$m")}", .Failed(e) => "Failed: ${e.text()}" })
+        }
+        "unmap" => {
+            let .Some(b) = r.names.buffers.lookup(name) else { return missing(name) }
+            r.device().unmap_buffer(b)
+            .Some(DONE)
+        }
+        "range" | "fill" | "read" => {
+            let .Some(b) = r.names.buffers.lookup(name) else { return missing(name) }
+            let (offset, size) = span(l.word(1))
+            .Some(try { use_range(r.device(), l, b, offset, size)? } catch { e => e.text() })
+        }
+        "write" => {
+            let .Some(b) = r.names.buffers.lookup(name) else { return missing(name) }
+            let data: Vec<u8> = []
+            for i in 0..l.num(2) { data.push((i % 251 + 1).to_u8()) }
+            r.device().write_buffer(b, l.num(1), data)
+            .Some(DONE)
+        }
+        "texture" => {
+            let desc = bgpu_types.TextureDescriptor {
+                label: l.label(),
+                size: extent(l.key("size") ?? "4x4x1"),
+                mip_level_count: l.n32("mips", 1),
+                sample_count: l.n32("samples", 1),
+                dimension: texture_dimension(l.key("dim") ?? "D2"),
+                format: format(l.key("format") ?? "rgba8unorm"),
+                usage: texture_usages(l.key("usage") ?? ""),
+                view_formats: [format(f) for f in l.list("views")],
+                texture_binding_view_dimension: if l.key("binding") is .Some(b) { .Some(view_dimension(b)) } else { .None },
+            }
+            let id = r.device().create_texture(desc)
+            let _ = r.names.textures.insert(name, id)
+            .Some(DONE)
+        }
+        "view" => {
+            let .Some(t) = r.names.textures.lookup(l.word(1)) else { return missing(l.word(1)) }
+            let (mip, mips) = span32(l.key("mips") ?? "0")
+            let (layer, layers) = span32(l.key("layers") ?? "0")
+            let desc = bgpu_types.TextureViewDescriptor {
+                label: l.label(),
+                format: if l.key("format") is .Some(f) { .Some(format(f)) } else { .None },
+                dimension: if l.key("dim") is .Some(d) { .Some(view_dimension(d)) } else { .None },
+                usage: if l.key("usage") is .Some(u) { .Some(texture_usages(u)) } else { .None },
+                aspect: aspect(l.key("aspect") ?? "All"),
+                base_mip_level: mip, mip_level_count: mips, base_array_layer: layer, array_layer_count: layers,
+                swizzle: swizzle(l.key("swizzle") ?? "rgba"),
+            }
+            let id = r.device().create_view(t, desc)
+            let _ = r.names.views.insert(name, id)
+            .Some(DONE)
+        }
+        "sampler" => {
+            let modes = commas(l.key("address") ?? "ClampToEdge,ClampToEdge,ClampToEdge")
+            let desc = bgpu_types.SamplerDescriptor {
+                label: l.label(),
+                address_mode_u: address(modes[0]), address_mode_v: address(modes[1]), address_mode_w: address(modes[2]),
+                mag_filter: filter(l.key("mag") ?? "Nearest"), min_filter: filter(l.key("min") ?? "Nearest"), mipmap_filter: mip_filter(l.key("mip") ?? "Nearest"),
+                lod_min_clamp: float(l.key("lodmin") ?? "0"), lod_max_clamp: float(l.key("lodmax") ?? "32"),
+                compare: if l.key("compare") is .Some(c) { .Some(compare(c)) } else { .None },
+                anisotropy_clamp: l.n("aniso", 1).to_u16(),
+                border_color: if l.key("border") is .Some(b) { .Some(border(b)) } else { .None },
+            }
+            let id = r.device().create_sampler(desc)
+            let _ = r.names.samplers.insert(name, id)
+            .Some(DONE)
+        }
+        "queryset" => {
+            let ty = match l.key("type") ?? "occlusion" { "occlusion" => bgpu_types.QueryType.Occlusion, "timestamp" => bgpu_types.QueryType.Timestamp, s => bgpu_types.QueryType.PipelineStatistics(statistics(s)) }
+            let id = r.device().create_query_set(bgpu_types.QuerySetDescriptor { label: l.label(), ty, count: l.n32("count", 4) })
+            let _ = r.names.query_sets.insert(name, id)
+            .Some(DONE)
+        }
+        "destroy" => {
+            if r.names.buffers.lookup(name) is .Some(b) { r.device().destroy_buffer(b) }
+            else if r.names.textures.lookup(name) is .Some(t) { r.device().destroy_texture(t) }
+            else if r.names.query_sets.lookup(name) is .Some(q) { r.device().destroy_query_set(q) }
+            else if r.names.externals.lookup(name) is .Some(x) { r.device().destroy_external_texture(x) }
+            else { return missing(name) }
+            .Some(DONE)
+        }
+        "drop" => {
+            if r.names.buffers.remove(name) is .Some(x) { r.device().drop_buffer(x) }
+            else if r.names.textures.remove(name) is .Some(x) { r.device().drop_texture(x) }
+            else if r.names.views.remove(name) is .Some(x) { r.device().drop_view(x) }
+            else if r.names.samplers.remove(name) is .Some(x) { r.device().drop_sampler(x) }
+            else if r.names.query_sets.remove(name) is .Some(x) { r.device().drop_query_set(x) }
+            else if r.names.externals.remove(name) is .Some(x) { r.device().drop_external_texture(x) }
+            else if r.names.shaders.remove(name) is .Some(x) { r.device().drop_shader_module(x) }
+            else if r.names.layouts.remove(name) is .Some(x) { r.device().drop_bind_group_layout(x) }
+            else if r.names.pipeline_layouts.remove(name) is .Some(x) { r.device().drop_pipeline_layout(x) }
+            else if r.names.groups.remove(name) is .Some(x) { r.device().drop_bind_group(x) }
+            else if r.names.compute.remove(name) is .Some(x) { r.device().drop_compute_pipeline(x) }
+            else { return missing(name) }
+            .Some(DONE)
+        }
+        _ => .None,
+    }
+}
+
+fn float(s: str) -> f32 { (std.num.parse_f64(s) ?? 0.0).to_f32() }
+
+priv fn use_range(d: bgpu_core.Device, l: Line, b: bgpu_core.BufferId, offset: u64, size: Option<u64>) -> str needs { bgpu_hal.Gpu } fails { bgpu_core.BufferAccessError } {
+    let m = d.get_mapped_range(b, offset, size)?
+    if l.op == "fill" && m.mode is .Write { d.write_mapped(m, 0, Vec.filled(m.size, l.num(2).to_u8()))? }
+    if l.op == "read" && m.mode is .Read {
+        let out = "["
+        let bytes = d.read_mapped(m, 0, std.num.min(m.size, 64))?
+        for i in 0..bytes.len() { out.push(if i == 0 { "${bytes[i]}" } else { ", ${bytes[i]}" }) }
+        out.push("]")
+        return out
+    }
+    "${m.size} ${bnaga.rust_debug("${m.mode}")}"
+}

@@ -1,0 +1,94 @@
+# Making, mapping, writing and dropping buffers.
+instance
+adapter
+device d label=dev queue=q
+buffer a usage=COPY_DST|MAP_READ size=16 label=a
+write a 0 8
+map a read 0
+status a
+write a 0 4
+poll wait
+status a
+read a 0
+read a 8+8
+range a 4
+range a 24
+range a 0+20
+range a 0+3
+map a read 0
+unmap a
+status a
+range a 0
+map a read 0
+map a read 0
+unmap a
+status a
+poll now
+status a
+map a write 0
+map a 0 0
+map a 3 0
+map a read 4
+map a read 0+3
+map a read 24
+map a read 8+16
+map a read 16
+poll wait
+status a
+range a 16+0
+unmap a
+buffer m usage=VERTEX size=16 mapped label=m
+status m
+fill m 0 9
+range m 0+20
+write m 0 4
+unmap m
+buffer n usage=MAP_WRITE|COPY_SRC size=32 mapped
+fill n 8+8 5
+unmap n
+buffer o usage=MAP_WRITE|COPY_SRC size=10
+map o write 0+8
+poll wait
+range o 0+8
+destroy o
+status o
+map o write 0
+unmap o
+buffer z size=0 usage=MAP_WRITE mapped
+range z 0
+unmap z
+buffer p size=5 usage=COPY_DST|COPY_SRC
+buffer p2 size=5 usage=INDEX|COPY_DST
+buffer p3 size=6 usage=COPY_DST mapped
+buffer x1 usage=0
+buffer x2 usage=0x10000
+buffer x3 usage=MAP_READ|MAP_WRITE label=x3
+buffer x4 usage=COPY_DST size=99999999999999
+buffer x5 usage=BLAS_INPUT
+map x3 read 0
+range x3 0
+write x3 0 4
+destroy x3
+write p 0 4
+write p 2 4
+write p 0 3
+write p 8 4
+write p 4 4
+write p 0 0
+write m 0 4
+buffer v usage=VERTEX
+write v 0 4
+destroy p
+write p 0 4
+destroy p
+drop p
+drop a
+submitted
+poll wait
+poll wait index=9
+poll now
+lose
+buffer after usage=COPY_DST
+map m read 0
+poll wait
+lost

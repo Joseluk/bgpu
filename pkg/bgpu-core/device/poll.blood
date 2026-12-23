@@ -59,11 +59,19 @@ priv fn wait_for(mut s: State, mut g: Gear, index: u64, ns: u64) -> bool needs {
 fn maintain(mut s: State, mut g: Gear, target: Option<u64>, reached: bool) -> bgpu_types.PollStatus needs { bgpu_hal.Gpu, std.Log } fails { WaitIdleError } {
     let done = try { g.hal.get_fence_value(s.fence)? } catch { e => fail WaitIdleError.Device(s.hal_error(e)) }
     retire_submissions(mut s, mut g, done)
+    finish_mappings(mut s, mut g)
     let is_empty = s.life.active.is_empty()
+    if !s.valid && is_empty { release_gpu_resources(mut s, mut g) }
     if !s.valid && is_empty && s.lost is .None { s.lost = .Some(DeviceLost { reason: .Destroyed, message: "" }) }
     let .Some(index) = target else { return if is_empty { .QueueEmpty } else { .Poll } }
     if is_empty && reached { return .QueueEmpty }
     if done >= index { .WaitSucceeded } else { fail WaitIdleError.Timeout }
+}
+
+/// Destroys what takes memory in a device that is no longer good.
+priv fn release_gpu_resources(mut s: State, mut g: Gear) needs { bgpu_hal.Gpu, std.Log } {
+    for i in s.buffer_uses.indices() { discard_buffer(mut s, mut g, i) }
+    for i in s.texture_uses.indices() { discard_texture(mut s, mut g, i) }
 }
 
 /// Gives the device up if the GPU is so short of memory that it had better.

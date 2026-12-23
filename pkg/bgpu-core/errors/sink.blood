@@ -14,6 +14,21 @@ pub struct ContextError {
 pub enum ErrorSource {
     Device(DeviceError),
     InvalidResource(InvalidResource),
+    CreateBuffer(CreateBufferError),
+    BufferAccess(BufferAccessError),
+    CreateTexture(CreateTextureError),
+    CreateTextureView(CreateTextureViewError),
+    CreateSampler(CreateSamplerError),
+    CreateExternalTexture(CreateExternalTextureError),
+    CreateShaderModule(CreateShaderModuleError),
+    CreateBindGroupLayout(CreateBindGroupLayoutError),
+    CreatePipelineLayout(CreatePipelineLayoutError),
+    CreateBindGroup(CreateBindGroupError),
+    CreatePipeline(CreatePipelineError),
+    GetBindGroupLayout(GetBindGroupLayoutError),
+    CreateQuerySet(CreateQuerySetError),
+    QueueWrite(QueueWriteError),
+    QueueSubmit(QueueSubmitError),
 }
 
 pub fn ContextError.error_type(e: ContextError) -> bgpu_types.ErrorType { e.source.error_type() }
@@ -32,6 +47,21 @@ fn ErrorSource.report(e: ErrorSource, mut r: Report) {
     match e {
         .Device(x) => x.report(mut r),
         .InvalidResource(x) => x.report(mut r),
+        .CreateBuffer(x) => x.report(mut r),
+        .BufferAccess(x) => x.report(mut r),
+        .CreateTexture(x) => x.report(mut r),
+        .CreateTextureView(x) => x.report(mut r),
+        .CreateSampler(x) => x.report(mut r),
+        .CreateExternalTexture(x) => x.report(mut r),
+        .CreateShaderModule(x) => x.report(mut r),
+        .CreateBindGroupLayout(x) => x.report(mut r),
+        .CreatePipelineLayout(x) => x.report(mut r),
+        .CreateBindGroup(x) => x.report(mut r),
+        .CreatePipeline(x) => x.report(mut r),
+        .GetBindGroupLayout(x) => x.report(mut r),
+        .CreateQuerySet(x) => x.report(mut r),
+        .QueueWrite(x) => x.report(mut r),
+        .QueueSubmit(x) => x.report(mut r),
     }
 }
 
@@ -39,6 +69,21 @@ fn ErrorSource.error_type(e: ErrorSource) -> bgpu_types.ErrorType {
     match e {
         .Device(x) => x.error_type(),
         .InvalidResource(_) => .Validation,
+        .CreateBuffer(x) => x.error_type(),
+        .BufferAccess(x) => x.error_type(),
+        .CreateTexture(x) => x.error_type(),
+        .CreateTextureView(x) => x.error_type(),
+        .CreateSampler(x) => x.error_type(),
+        .CreateExternalTexture(x) => x.error_type(),
+        .CreateShaderModule(x) => x.error_type(),
+        .CreateBindGroupLayout(x) => x.error_type(),
+        .CreatePipelineLayout(x) => x.error_type(),
+        .CreateBindGroup(x) => x.error_type(),
+        .CreatePipeline(x) => x.error_type(),
+        .GetBindGroupLayout(x) => x.error_type(),
+        .CreateQuerySet(x) => x.error_type(),
+        .QueueWrite(x) => x.error_type(),
+        .QueueSubmit(x) => x.error_type(),
     }
 }
 
@@ -61,14 +106,14 @@ priv fn ErrorSink.here(mut k: ErrorSink) -> u64 {
 /// Gives an error to the innermost scope that wants its kind, which only keeps the first. That a device is lost is not an
 /// error of the call.
 @cold
-fn State.handle_error(mut s: State, move source: ErrorSource, label: str, fn_ident: str) {
+fn State.handle_error(mut s: State, move source: ErrorSource, label: view str, fn_ident: str) {
     let filter: bgpu_types.ErrorFilter = match source.error_type() {
         .Internal => .Internal,
         .OutOfMemory => .OutOfMemory,
         .Validation => .Validation,
         .DeviceLost => return,
     }
-    let error = ContextError { fn_ident: fn_ident.clone(), label: label.clone(), source: move source }
+    let error = ContextError { fn_ident: fn_ident.clone(), label: label.to_owned(), source: move source }
     let t = s.errors.here()
     let i = s.errors.threads[t].stack.len()
     while i > 0 {

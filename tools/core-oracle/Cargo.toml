@@ -1,0 +1,42 @@
+# Makes the calls a file lists on the wgpu-core that bgpu-core is ported from. Not part of the Blood workspace.
+#
+# It needs wgpu's back end that does nothing to write down its calls: a checkout at the revision below with noop.patch
+# applied. Point Cargo at each of wgpu-core, wgpu-hal, wgpu-types and naga of it:
+# cargo build --release --config 'patch."https://github.com/gfx-rs/wgpu".wgpu-hal.path="CHECKOUT/wgpu-hal"' ...
+[package]
+name = "core-oracle"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies.wgpu-core]
+git = "https://github.com/gfx-rs/wgpu"
+rev = "33b2d00cee3e58fe2b210d24bb84b57aae3c8036"
+features = ["noop", "wgsl", "spirv"]
+
+[dependencies.wgpu-hal]
+git = "https://github.com/gfx-rs/wgpu"
+rev = "33b2d00cee3e58fe2b210d24bb84b57aae3c8036"
+
+[dependencies]
+serde_json = "1"
+
+[dependencies.wgpu-types]
+git = "https://github.com/gfx-rs/wgpu"
+rev = "33b2d00cee3e58fe2b210d24bb84b57aae3c8036"
+features = ["serde"]
+
+[dependencies.naga]
+git = "https://github.com/gfx-rs/wgpu"
+rev = "33b2d00cee3e58fe2b210d24bb84b57aae3c8036"
+
+[workspace]
+
+[profile.release]
+debug = 1
+
+# As fast as Cargo can make it, for `core-oracle bench`.
+[profile.fastest]
+inherits = "release"
+lto = "fat"
+codegen-units = 1

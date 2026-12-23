@@ -101,6 +101,11 @@ pub fn MissingTextureUsage.text(e: MissingTextureUsage) -> str {
 }
 fn MissingTextureUsage.report(e: MissingTextureUsage, mut r: Report) { r.line(e.text()) }
 
+/// Two uses of a resource that cannot be in one usage scope, and the label of that resource.
+@derive(Eq) pub struct ResourceUsage { pub conflict: UsageConflict, pub label: str }
+pub fn ResourceUsage.text(e: ResourceUsage) -> str { e.conflict.text(e.label) }
+fn ResourceUsage.report(e: ResourceUsage, mut r: Report) { r.line(e.text()) }
+
 /// Why something cannot be used at all.
 @derive(Eq) pub enum Unusable {
     Device(DeviceError),

@@ -1,0 +1,15 @@
+/// Makes the calls that files list on bgpu-core, over the back end that does nothing, and writes down what they answer,
+/// for `tools/core-oracle` to compare with wgpu-core.
+namespace bgpu_core_parity.calls
+
+/// Writes `to`/x.bgpu for each x.calls in `from_`.
+pub fn run_all(from_: str, to: str) needs { std.sys.Fs, bgpu_hal.Gpu, std.Log } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.make_dir_all(to)?
+    for e in std.sys.Fs.list(from_)? {
+        let name = e.name
+        if !name.ends_with(".calls") { continue }
+        let text = std.sys.Fs.read_text("$from_/$name")?
+        let stem: view str = name[0..name.len() - 6]
+        std.sys.write_text("$to/$stem.bgpu", run_file(text))?
+    }
+}
