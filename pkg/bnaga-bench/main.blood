@@ -1,0 +1,55 @@
+/// `bnaga-bench ROUNDS FILE...` compiles each shader to SPIR-V ROUNDS times and prints how long each
+/// step takes: the fastest round of each shader, added up. Shaders that do not compile, or that have
+/// overrides, are left out.
+namespace bnaga_bench
+
+/// Nanoseconds.
+@derive(Copy)
+priv struct Times { parse: u64, validate: u64, spirv: u64 }
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    let rounds: u64 = if args.len() > 1 { try { std.num.parse_u64(args[0])? } catch { _ => 0 } } else { 0 }
+    if rounds == 0 {
+        std.sys.Stdio.eprintln("usage: bnaga-bench ROUNDS FILE...")
+        return 2
+    }
+    let total = Times { parse: 0, validate: 0, spirv: 0 }
+    let shaders: u64 = 0
+    let bytes: u64 = 0
+    let words: u64 = 0
+    for i in 1..args.len() {
+        let src = try { std.sys.Fs.read_text(args[i])? } catch { _ => continue }
+        let best = Times { parse: 0xFFFF_FFFF_FFFF, validate: 0xFFFF_FFFF_FFFF, spirv: 0xFFFF_FFFF_FFFF }
+        let size: Option<u64> = .None
+        for _ in 0..rounds {
+            size = compile(src, mut best)
+            if size.is_none() { break }
+        }
+        let .Some(n) = size else { continue }
+        total.parse += best.parse
+        total.validate += best.validate
+        total.spirv += best.spirv
+        shaders += 1
+        bytes += src.len()
+        words += n
+    }
+    std.sys.Stdio.eprintln("$shaders shaders, $bytes bytes, $words words: parse ${total.parse / 1000} us, validate ${total.validate / 1000} us, SPIR-V ${total.spirv / 1000} us")
+    0
+}
+
+/// Compiles `src` once and lowers each of `best` to what it took. Answers how many words came out.
+priv fn compile(src: str, mut best: Times) -> Option<u64> needs { std.sys.Clock } {
+    let t0 = std.sys.Clock.now()
+    let m = try { bnaga.lower(bnaga.wgsl.parse(src, false)?)? } catch { _ => return .None }
+    let t1 = std.sys.Clock.now()
+    let info = try { bnaga.validate(m, bnaga.ValidationOptions { capabilities: bnaga.CAP_ALL })? } catch { _ => return .None }
+    let t2 = std.sys.Clock.now()
+    if m.overrides.len() > 0 { return .None }
+    let words = try { bnaga.spv.write(m, info, bnaga.spv.Options { minor: 4 }, .None)? } catch { _ => return .None }
+    let t3 = std.sys.Clock.now()
+    best.parse = std.num.min(best.parse, t1 - t0)
+    best.validate = std.num.min(best.validate, t2 - t1)
+    best.spirv = std.num.min(best.spirv, t3 - t2)
+    .Some(words.len())
+}

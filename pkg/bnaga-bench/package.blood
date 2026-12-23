@@ -1,0 +1,8 @@
+/// `bnaga-bench`: times the shader compiler. `naga-oracle bench` does the same with naga.
+Package {
+    name: "bnaga-bench"
+    src: "."
+    entry: "bnaga_bench.main"
+    deps: [Dep { name: "bnaga" }]
+    caps: [.Clock, .Env, .Fs, .Stdio]
+}

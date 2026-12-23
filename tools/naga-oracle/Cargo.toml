@@ -25,3 +25,9 @@ git = "https://github.com/gfx-rs/wgpu"
 rev = "33b2d00cee3e58fe2b210d24bb84b57aae3c8036"
 
 [workspace]
+
+# As fast as Cargo can make naga, for `naga-oracle bench`: cargo build --profile fastest
+[profile.fastest]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
