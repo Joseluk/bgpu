@@ -44,6 +44,7 @@ priv fn odd_width(m: Module, end: TypeId) -> Option<ValidationError> {
 
 /// Checks `m` and answers what back ends need to know about it.
 pub fn validate(m: Module, move o: ValidationOptions) -> ModuleInfo fails { ValidationError } {
+    check_handles(m)?
     let caps = o.capabilities
     let subgroup = caps & CAP_SUBGROUP != 0
     let stages: u16 = (if caps & CAP_SUBGROUP_VERTEX_STAGE != 0 { STAGE_VERTEX } else { 0 }) | (if subgroup { STAGE_FRAGMENT | STAGE_COMPUTE_LIKE } else { 0 })

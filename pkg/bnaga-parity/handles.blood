@@ -1,0 +1,261 @@
+/// `bnaga-parity handles OUT_DIR MUTANTS FILE...`: breaks one id of each valid shader's module, MUTANTS
+/// times over, for `naga-oracle handles` to validate the same broken module.
+///
+/// Writes `NAME.N.ir`, the packed module, and `NAME.N.err`, what bnaga's validation says of it: the
+/// error and its causes, a line each, or nothing for a module it accepts.
+namespace bnaga_parity
+
+/// Changes the id it is told to, of all those it is shown.
+priv struct Breaker {
+    rng: std.rand.Rng
+    /// Ids left to pass before the one to change.
+    skip: u64
+    seen: u64 = 0
+}
+
+/// `old`, an id into something of `len` items, or another one in its place.
+priv fn Breaker.id(mut b: Breaker, old: u32, len: u64) -> u32 {
+    b.seen += 1
+    if b.skip == 0 {
+        b.skip = 0xFFFF_FFFF_FFFF
+        let new = match b.rng.below(8) {
+            0 => len.to_u32()
+            1 => len.to_u32() + 1 + b.rng.below(100).to_u32()
+            2 => 1_000_000
+            _ => b.rng.below(std.num.max(len, 1)).to_u32()
+        }
+        return if new == old { old + 1 } else { new }
+    }
+    b.skip -= 1
+    old
+}
+
+priv fn write_all_handles(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let mutants: u64 = 0
+    if args.len() > 3 { mutants = try { std.num.parse_u64(args[2])? } catch { std.Malformed { .. } | std.Overflow { .. } => 0 } }
+    if mutants == 0 {
+        std.sys.Stdio.eprintln("usage: bnaga-parity handles OUT_DIR MUTANTS FILE...")
+        return 2
+    }
+    let done = 0u64
+    for i in 3..args.len() {
+        try { done += write_handles(args[i], std.path.join(args[1], file_name(args[i])), mutants)? } catch {
+            std.sys.IoError { .. } => std.sys.Stdio.eprintln("${args[i]}: cannot be read or written")
+            std.Malformed { .. } => std.sys.Stdio.eprintln("${args[i]}: not UTF-8")
+        }
+    }
+    if done == 0 { 1 } else { 0 }
+}
+
+priv fn write_handles(path: str, out: str, mutants: u64) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let src = std.sys.Fs.read_text(path)?
+    let m = try { bnaga.lower(bnaga.wgsl.parse(src, bnaga.wgsl.Options {})?)? } catch { bnaga.wgsl.Error { .. } => return 0 }
+    try { let _ = bnaga.validate(m, bnaga.ValidationOptions { capabilities: bnaga.CAP_ALL })? } catch { bnaga.ValidationError { .. } => return 0 }
+    let count = Breaker { rng: std.rand.seeded(1), skip: 0xFFFF_FFFF_FFFF }
+    break_module(mut m, mut count)
+    if count.seen == 0 { return 0 }
+    let seed = 0xCBF2_9CE4_8422_2325u64
+    for i in 0..path.len() { seed = (seed ^ path.byte(i).to_u64()).wrapping_mul(0x100_0000_01B3) }
+    let rng = std.rand.seeded(seed)
+    for k in 0..mutants {
+        let broken = try { bnaga.lower(bnaga.wgsl.parse(src, bnaga.wgsl.Options {})?)? } catch { bnaga.wgsl.Error { .. } => return k }
+        let b = Breaker { rng: std.rand.seeded(rng.next()), skip: rng.below(count.seen) }
+        break_module(mut broken, mut b)
+        // Written first, so that the module that traps is on disk.
+        std.sys.Fs.write("$out.$k.ir", bnaga.pack_module(broken))?
+        let said = ""
+        try { let _ = bnaga.validate(broken, bnaga.ValidationOptions { capabilities: bnaga.CAP_ALL })? } catch {
+            e => said = std.text.join(e.chain, "\n")
+        }
+        std.sys.write_text("$out.$k.err", said)?
+    }
+    mutants
+}
+
+/// Shows `b` every id of `m`, in a fixed order.
+priv fn break_module(mut m: bnaga.Module, mut b: Breaker) {
+    let types = m.types.items.len()
+    let globals_len = m.global_exprs.items.len()
+    for i in 0..m.types.items.len() {
+        let inner = m.types.items[i].inner
+        match inner {
+            .Pointer { base, space } => m.types.items[i].inner = .Pointer { base: type_id(mut b, base, types), space }
+            .Array { base, size, stride } => {
+                let base = type_id(mut b, base, types)
+                m.types.items[i].inner = .Array { base, size: array_size(mut b, size, m.overrides.len()), stride }
+            }
+            .BindingArray { base, size } => {
+                let base = type_id(mut b, base, types)
+                m.types.items[i].inner = .BindingArray { base, size: array_size(mut b, size, m.overrides.len()) }
+            }
+            _ => {}
+        }
+    }
+    for member in mut m.types.members { member.ty = type_id(mut b, member.ty, types) }
+    for k in mut m.constants {
+        k.ty = type_id(mut b, k.ty, types)
+        k.init = expr_id(mut b, k.init, globals_len)
+    }
+    for o in mut m.overrides {
+        o.ty = type_id(mut b, o.ty, types)
+        o.init = optional_expr(mut b, o.init, globals_len)
+    }
+    for g in mut m.globals {
+        g.ty = type_id(mut b, g.ty, types)
+        g.init = optional_expr(mut b, g.init, globals_len)
+    }
+    let n = Sizes {
+        types
+        constants: m.constants.len()
+        overrides: m.overrides.len()
+        globals: m.globals.len()
+        functions: m.functions.len()
+    }
+    for i in 0..globals_len { m.global_exprs.items[i] = break_expr(mut b, m.global_exprs.items[i], n, globals_len, 0) }
+    for item in mut m.global_exprs.lists { item = expr_id(mut b, item, globals_len) }
+    for f in mut m.functions { break_function(mut f, mut b, n) }
+    for e in mut m.entry_points {
+        break_function(mut e.function, mut b, n)
+        if e.workgroup_overrides is .Some(w) {
+            e.workgroup_overrides = .Some(bnaga.WorkgroupOverrides {
+                x: optional_expr(mut b, w.x, globals_len), y: optional_expr(mut b, w.y, globals_len), z: optional_expr(mut b, w.z, globals_len),
+            })
+        }
+        let payload = e.task_payload
+        if payload is .Some(g) { e.task_payload = .Some(global_id(mut b, g, n.globals)) }
+    }
+    if m.special.ray_desc is .Some(t) { m.special.ray_desc = .Some(type_id(mut b, t, types)) }
+    if m.special.ray_intersection is .Some(t) { m.special.ray_intersection = .Some(type_id(mut b, t, types)) }
+}
+
+@derive(Copy)
+priv struct Sizes { types: u64, constants: u64, overrides: u64, globals: u64, functions: u64 }
+
+priv fn type_id(mut b: Breaker, x: bnaga.TypeId, len: u64) -> bnaga.TypeId { bnaga.TypeId { ix: b.id(x.ix, len) } }
+priv fn expr_id(mut b: Breaker, x: bnaga.ExprId, len: u64) -> bnaga.ExprId { bnaga.ExprId { ix: b.id(x.ix, len) } }
+priv fn global_id(mut b: Breaker, x: bnaga.GlobalId, len: u64) -> bnaga.GlobalId { bnaga.GlobalId { ix: b.id(x.ix, len) } }
+priv fn function_id(mut b: Breaker, x: bnaga.FnId, len: u64) -> bnaga.FnId { bnaga.FnId { ix: b.id(x.ix, len) } }
+
+priv fn optional_expr(mut b: Breaker, x: Option<bnaga.ExprId>, len: u64) -> Option<bnaga.ExprId> {
+    let .Some(e) = x else { return .None }
+    .Some(expr_id(mut b, e, len))
+}
+
+priv fn array_size(mut b: Breaker, s: bnaga.ArraySize, overrides: u64) -> bnaga.ArraySize {
+    let .Pending(o) = s else { return s }
+    .Pending(bnaga.OverrideId { ix: b.id(o.ix, overrides) })
+}
+
+priv fn break_function(mut f: bnaga.Function, mut b: Breaker, n: Sizes) {
+    let len = f.exprs.items.len()
+    let locals = f.locals.len()
+    for a in mut f.arguments { a.ty = type_id(mut b, a.ty, n.types) }
+    if f.result is .Some(r) { f.result = .Some(bnaga.FunctionResult { ty: type_id(mut b, r.ty, n.types), binding: r.binding }) }
+    for i in 0..locals {
+        f.locals[i].ty = type_id(mut b, f.locals[i].ty, n.types)
+        f.locals[i].init = optional_expr(mut b, f.locals[i].init, len)
+    }
+    for i in 0..len { f.exprs.items[i] = break_expr(mut b, f.exprs.items[i], n, len, locals) }
+    for item in mut f.exprs.lists { item = expr_id(mut b, item, len) }
+    for named in mut f.named { named.expr = expr_id(mut b, named.expr, len) }
+    for slot in mut f.body.stmts {
+        let s = slot
+        if s is .Call { arguments, .. } {
+            for k in arguments.start..arguments.start + arguments.len { f.body.lists[k.to_u64()] = b.id(f.body.lists[k.to_u64()], len) }
+        }
+        slot = break_statement(mut b, s, n, len)
+    }
+}
+
+priv fn break_expr(mut b: Breaker, x: bnaga.Expr, n: Sizes, len: u64, locals: u64) -> bnaga.Expr {
+    match x {
+        .Constant(k) => .Constant(bnaga.ConstId { ix: b.id(k.ix, n.constants) })
+        .Override(o) => .Override(bnaga.OverrideId { ix: b.id(o.ix, n.overrides) })
+        .ZeroValue(ty) => .ZeroValue(type_id(mut b, ty, n.types))
+        .Compose { ty, components } => .Compose { ty: type_id(mut b, ty, n.types), components }
+        .Access { base, index } => .Access { base: expr_id(mut b, base, len), index: expr_id(mut b, index, len) }
+        .AccessIndex { base, index } => .AccessIndex { base: expr_id(mut b, base, len), index }
+        .Splat { size, value } => .Splat { size, value: expr_id(mut b, value, len) }
+        .Swizzle { size, vector, pattern } => .Swizzle { size, vector: expr_id(mut b, vector, len), pattern }
+        .GlobalVariable(g) => .GlobalVariable(global_id(mut b, g, n.globals))
+        .LocalVariable(v) => .LocalVariable(bnaga.LocalId { ix: b.id(v.ix, locals) })
+        .Load { pointer } => .Load { pointer: expr_id(mut b, pointer, len) }
+        .ImageSample { image, sampler, gather, coordinate, array_index, offset, level, depth_ref, clamp_to_edge } => {
+            let image = expr_id(mut b, image, len)
+            let sampler = expr_id(mut b, sampler, len)
+            let coordinate = expr_id(mut b, coordinate, len)
+            let array_index = optional_expr(mut b, array_index, len)
+            let offset = optional_expr(mut b, offset, len)
+            let level: bnaga.SampleLevel = match level {
+                .Exact(e) => .Exact(expr_id(mut b, e, len))
+                .Bias(e) => .Bias(expr_id(mut b, e, len))
+                .Gradient { x: dx, y: dy } => .Gradient { x: expr_id(mut b, dx, len), y: expr_id(mut b, dy, len) }
+                .Auto => .Auto
+                .Zero => .Zero
+            }
+            .ImageSample { image, sampler, gather, coordinate, array_index, offset, level, depth_ref: optional_expr(mut b, depth_ref, len), clamp_to_edge }
+        }
+        .ImageLoad { image, coordinate, array_index, sample, level } => {
+            let image = expr_id(mut b, image, len)
+            let coordinate = expr_id(mut b, coordinate, len)
+            let array_index = optional_expr(mut b, array_index, len)
+            let sample = optional_expr(mut b, sample, len)
+            .ImageLoad { image, coordinate, array_index, sample, level: optional_expr(mut b, level, len) }
+        }
+        .ImageQuery { image, query } => {
+            let image = expr_id(mut b, image, len)
+            let query: bnaga.ImageQuery = if query is .Size { level } { .Size { level: optional_expr(mut b, level, len) } } else { query }
+            .ImageQuery { image, query }
+        }
+        .Unary { op, expr } => .Unary { op, expr: expr_id(mut b, expr, len) }
+        .Binary { op, left, right } => .Binary { op, left: expr_id(mut b, left, len), right: expr_id(mut b, right, len) }
+        .Select { condition, accept, reject } => {
+            .Select { condition: expr_id(mut b, condition, len), accept: expr_id(mut b, accept, len), reject: expr_id(mut b, reject, len) }
+        }
+        .Derivative { axis, ctrl, expr } => .Derivative { axis, ctrl, expr: expr_id(mut b, expr, len) }
+        .Relational { fun, argument } => .Relational { fun, argument: expr_id(mut b, argument, len) }
+        .Math { fun, arg, arg1, arg2, arg3 } => {
+            let arg = expr_id(mut b, arg, len)
+            let arg1 = optional_expr(mut b, arg1, len)
+            let arg2 = optional_expr(mut b, arg2, len)
+            .Math { fun, arg, arg1, arg2, arg3: optional_expr(mut b, arg3, len) }
+        }
+        .As { expr, target } => .As { expr: expr_id(mut b, expr, len), target }
+        .Bitcast { expr, ty } => .Bitcast { expr: expr_id(mut b, expr, len), ty: type_id(mut b, ty, n.types) }
+        .CallResult(f) => .CallResult(function_id(mut b, f, n.functions))
+        .AtomicResult { ty, comparison } => .AtomicResult { ty: type_id(mut b, ty, n.types), comparison }
+        .WorkGroupUniformLoadResult { ty } => .WorkGroupUniformLoadResult { ty: type_id(mut b, ty, n.types) }
+        .SubgroupOperationResult { ty } => .SubgroupOperationResult { ty: type_id(mut b, ty, n.types) }
+        .ArrayLength(e) => .ArrayLength(expr_id(mut b, e, len))
+        .RayQueryGetIntersection { query, committed } => .RayQueryGetIntersection { query: expr_id(mut b, query, len), committed }
+        other => other
+    }
+}
+
+priv fn break_statement(mut b: Breaker, s: bnaga.Stmt, n: Sizes, len: u64) -> bnaga.Stmt {
+    match s {
+        .Emit { start, end } => .Emit { start: b.id(start, len), end: b.id(end, len) }
+        .If { condition, accept, reject } => .If { condition: expr_id(mut b, condition, len), accept, reject }
+        .Switch { selector, cases } => .Switch { selector: expr_id(mut b, selector, len), cases }
+        .Loop { body, continuing, break_if } => .Loop { body, continuing, break_if: optional_expr(mut b, break_if, len) }
+        .Return { value } => .Return { value: optional_expr(mut b, value, len) }
+        .Store { pointer, value } => .Store { pointer: expr_id(mut b, pointer, len), value: expr_id(mut b, value, len) }
+        .ImageStore { image, coordinate, array_index, value } => {
+            let image = expr_id(mut b, image, len)
+            let coordinate = expr_id(mut b, coordinate, len)
+            let array_index = optional_expr(mut b, array_index, len)
+            .ImageStore { image, coordinate, array_index, value: expr_id(mut b, value, len) }
+        }
+        .Atomic { pointer, fun, value, result } => {
+            let pointer = expr_id(mut b, pointer, len)
+            let value = expr_id(mut b, value, len)
+            .Atomic { pointer, fun, value, result: optional_expr(mut b, result, len) }
+        }
+        .WorkGroupUniformLoad { pointer, result } => .WorkGroupUniformLoad { pointer: expr_id(mut b, pointer, len), result: expr_id(mut b, result, len) }
+        .Call { function, arguments, result } => {
+            let function = function_id(mut b, function, n.functions)
+            .Call { function, arguments, result: optional_expr(mut b, result, len) }
+        }
+        other => other
+    }
+}
