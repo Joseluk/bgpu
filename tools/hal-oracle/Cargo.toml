@@ -36,4 +36,10 @@ features = ["spv-out", "wgsl-in"]
 [profile.release]
 debug-assertions = false
 
+# As fast as Cargo can make it, for `tools/bench.sh`.
+[profile.fastest]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+
 [workspace]
