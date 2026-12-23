@@ -2,7 +2,7 @@
 namespace bgpu
 
 /// It stops the program if a call names what is not there, or if something is left at the end.
-fn open_noop(features: bgpu_types.Features = bgpu_types.Features {}) -> (Instance, Device) needs { Gpu, std.Log } fails { Error } {
+fn open_noop(features: bgpu_types.Features = bgpu_types.Features {}, limits: bgpu_types.Limits = bgpu_types.Limits.defaults()) -> (Instance, Device) needs { Gpu, std.Log } fails { Error } {
     let desc = bgpu_types.InstanceDescriptor { backends: bgpu_types.Backends.NOOP }
     desc.backend_options.noop.enable = true
     desc.backend_options.noop.record_calls = true
@@ -10,7 +10,7 @@ fn open_noop(features: bgpu_types.Features = bgpu_types.Features {}) -> (Instanc
     let opened = try { i.request_adapter()? }
     match move opened {
         .Ok(a) => {
-            let d = try { a.request_device(required_features: features)? }
+            let d = try { a.request_device(required_features: features, required_limits: limits.clone(), experimental_features: .enabled())? }
             a.close()
             match move d {
                 .Ok(x) => (move i, move x)

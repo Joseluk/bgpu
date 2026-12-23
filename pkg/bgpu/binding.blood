@@ -13,6 +13,8 @@ namespace bgpu
     TextureView(TextureView),
     TextureViewArray([TextureView]),
     ExternalTexture(ExternalTexture),
+    AccelerationStructure(Tlas),
+    AccelerationStructureArray([Tlas]),
 }
 
 /// All of a buffer, for `BindingResource.BufferArray`.
@@ -57,7 +59,7 @@ pub fn Device.create_pipeline_layout(d: Device, desc: PipelineLayoutDescriptor) 
 priv fn core_binding(b: BufferBinding) -> bgpu_core.BufferBinding { bgpu_core.BufferBinding { buffer: b.buffer.id, offset: b.offset, size: b.size } }
 
 /// The lists of the entries that are arrays, one for each kind.
-priv struct Lists { buffers: Vec<bgpu_core.BufferBinding> = [], samplers: Vec<bgpu_core.SamplerId> = [], views: Vec<bgpu_core.TextureViewId> = [] }
+priv struct Lists { buffers: Vec<bgpu_core.BufferBinding> = [], samplers: Vec<bgpu_core.SamplerId> = [], views: Vec<bgpu_core.TextureViewId> = [], structures: Vec<bgpu_core.TlasId> = [] }
 
 /// Puts something at each binding of a layout.
 pub fn Device.create_bind_group(d: Device, desc: BindGroupDescriptor) -> BindGroup needs { Gpu, std.Log } {
@@ -67,10 +69,11 @@ pub fn Device.create_bind_group(d: Device, desc: BindGroupDescriptor) -> BindGro
             .BufferArray(all) => for b in all { lists.buffers.push(core_binding(b)) },
             .SamplerArray(all) => for s in all { lists.samplers.push(s.id) },
             .TextureViewArray(all) => for v in all { lists.views.push(v.id) },
+            .AccelerationStructureArray(all) => for t in all { lists.structures.push(t.id) },
             _ => (),
         }
     }
-    let (buffers, samplers, views): (u64, u64, u64) = (0, 0, 0)
+    let (buffers, samplers, views, structures): (u64, u64, u64, u64) = (0, 0, 0, 0)
     let entries: Vec<bgpu_core.BindGroupEntry> = Vec.with_capacity(desc.entries.len())
     for e in desc.entries {
         let resource: bgpu_core.BindingResource = match e.resource {
@@ -90,6 +93,11 @@ pub fn Device.create_bind_group(d: Device, desc: BindGroupDescriptor) -> BindGro
                 .TextureViewArray(lists.views[views - all.len()..views])
             }
             .ExternalTexture(t) => .ExternalTexture(t.id),
+            .AccelerationStructure(t) => .AccelerationStructure(t.id),
+            .AccelerationStructureArray(all) => {
+                structures += all.len()
+                .AccelerationStructureArray(lists.structures[structures - all.len()..structures])
+            }
         }
         entries.push(bgpu_core.BindGroupEntry { binding: e.binding, resource })
     }

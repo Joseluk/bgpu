@@ -80,6 +80,9 @@ pub fn QuerySet.count(q: QuerySet) -> u32 { q.count }
     PipelineCache(PipelineCache),
     RenderBundle(RenderBundle),
     CommandBuffer(CommandBuffer),
+    Blas(Blas),
+    Tlas(Tlas),
+    RayTracingPipeline(RayTracingPipeline),
 }
 
 /// What [[Device.drop]] and [[Scope.keep]] take.
@@ -99,6 +102,9 @@ impl Resource for RenderPipeline { fn any(x: RenderPipeline) -> AnyResource { .R
 impl Resource for PipelineCache { fn any(x: PipelineCache) -> AnyResource { .PipelineCache(x) } }
 impl Resource for RenderBundle { fn any(x: RenderBundle) -> AnyResource { .RenderBundle(x) } }
 impl Resource for CommandBuffer { fn any(x: CommandBuffer) -> AnyResource { .CommandBuffer(x) } }
+impl Resource for Blas { fn any(x: Blas) -> AnyResource { .Blas(x) } }
+impl Resource for Tlas { fn any(x: Tlas) -> AnyResource { .Tlas(x) } }
+impl Resource for RayTracingPipeline { fn any(x: RayTracingPipeline) -> AnyResource { .RayTracingPipeline(x) } }
 impl Resource for AnyResource { fn any(x: AnyResource) -> AnyResource { x } }
 
 /// Lets go of something the device made. It is freed when nothing else needs it: a bind group keeps its buffers, and a
@@ -120,6 +126,9 @@ pub fn Device.drop<T: Resource>(d: Device, x: T) needs { Gpu } {
         .PipelineCache(r) => d.core.drop_pipeline_cache(r.id),
         .RenderBundle(r) => d.core.drop_render_bundle(r.id),
         .CommandBuffer(r) => d.core.drop_command_buffer(r.id),
+        .Blas(r) => d.core.drop_blas(r.id),
+        .Tlas(r) => d.core.drop_tlas(r.id),
+        .RayTracingPipeline(r) => d.core.drop_ray_tracing_pipeline(r.id),
     }
     d.check()
 }

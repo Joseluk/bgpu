@@ -118,13 +118,13 @@ pub struct MeshPipelineDescriptor {
 }
 
 @inline
-priv fn stage(module: ShaderModule, entry_point: view str, constants: [bnaga.PipelineConstant], zeros: bool) -> bgpu_core.ProgrammableStage from { entry_point, constants } {
+fn stage(module: ShaderModule, entry_point: view str, constants: [bnaga.PipelineConstant], zeros: bool) -> bgpu_core.ProgrammableStage from { entry_point, constants } {
     let name: Option<view str> = if entry_point.is_empty() { .None } else { .Some(entry_point) }
     bgpu_core.ProgrammableStage { module: module.id, entry_point: name, constants, zero_initialize_workgroup_memory: zeros }
 }
 
-priv fn layout_id(l: Option<PipelineLayout>) -> Option<bgpu_core.PipelineLayoutId> { if l is .Some(x) { .Some(x.id) } else { .None } }
-priv fn cache_id(c: Option<PipelineCache>) -> Option<bgpu_core.PipelineCacheId> { if c is .Some(x) { .Some(x.id) } else { .None } }
+fn layout_id(l: Option<PipelineLayout>) -> Option<bgpu_core.PipelineLayoutId> { if l is .Some(x) { .Some(x.id) } else { .None } }
+fn cache_id(c: Option<PipelineCache>) -> Option<bgpu_core.PipelineCacheId> { if c is .Some(x) { .Some(x.id) } else { .None } }
 priv fn fragment_state(f: Option<FragmentState>) -> Option<bgpu_core.FragmentState> from { f } {
     if f is .Some(x) { .Some(bgpu_core.FragmentState { stage: stage(x.module, x.entry_point, x.constants, true), targets: x.targets }) } else { .None }
 }
@@ -165,16 +165,18 @@ pub fn Device.create_mesh_pipeline(d: Device, desc: MeshPipelineDescriptor) -> R
 }
 
 /// What [[Device.get_bind_group_layout]] takes.
-@derive(Copy) pub enum AnyPipeline { Compute(ComputePipeline), Render(RenderPipeline) }
+@derive(Copy) pub enum AnyPipeline { Compute(ComputePipeline), Render(RenderPipeline), RayTracing(RayTracingPipeline) }
 pub trait Pipeline { fn any_pipeline(p: Self) -> AnyPipeline }
 impl Pipeline for ComputePipeline { fn any_pipeline(p: ComputePipeline) -> AnyPipeline { .Compute(p) } }
 impl Pipeline for RenderPipeline { fn any_pipeline(p: RenderPipeline) -> AnyPipeline { .Render(p) } }
+impl Pipeline for RayTracingPipeline { fn any_pipeline(p: RayTracingPipeline) -> AnyPipeline { .RayTracing(p) } }
 
 /// The layout of one of the groups of a pipeline.
 pub fn Device.get_bind_group_layout<P: Pipeline>(d: Device, pipeline: P, group: u32) -> BindGroupLayout needs { Gpu } {
     let id = match pipeline.any_pipeline() {
         .Compute(p) => d.core.compute_pipeline_bind_group_layout(p.id, group),
         .Render(p) => d.core.render_pipeline_bind_group_layout(p.id, group),
+        .RayTracing(p) => d.core.ray_tracing_pipeline_bind_group_layout(p.id, group),
     }
     d.check()
     BindGroupLayout { id }
