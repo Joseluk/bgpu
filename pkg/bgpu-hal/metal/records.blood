@@ -29,6 +29,8 @@ fn naga_stages() -> [bnaga.ShaderStage; 5] { [.Vertex, .Task, .Mesh, .Fragment, 
 /// What recording a pipeline sets besides its state. Lists of words follow it: see `StageLists`.
 @derive(Copy) @repr(C) struct PipelineRecord {
     raw: u64 = 0
+    /// The same for draws from an indirect command buffer, or zero.
+    icb_raw: u64 = 0
     depth_stencil: u64 = 0
     /// How many words follow.
     words: u64 = 0

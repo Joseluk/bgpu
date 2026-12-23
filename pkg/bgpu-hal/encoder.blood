@@ -629,4 +629,4 @@ pub fn CommandEncoder.read_acceleration_structure_compact_size(mut e: CommandEnc
 ///
 /// Call it outside any pass, after the passes with such draws end and while recording a command buffer that will run before
 /// theirs. The buffers those draws read must not change in between.
-pub fn CommandEncoder.encode_deferred_multi_draws(mut _e: CommandEncoder) {}
+pub fn CommandEncoder.encode_deferred_multi_draws(mut e: CommandEncoder) needs { Gpu } { if e.backend is .Metal { e.metal[0].encode_deferred_multi_draws() } }

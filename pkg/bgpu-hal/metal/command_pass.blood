@@ -394,10 +394,12 @@ priv const DRAW_INDEXED_ARGS: u64 = 20
 priv const DISPATCH_ARGS: u64 = 12
 
 fn CommandEncoder.draw_indirect(mut e: CommandEncoder, buffer: bgpu_hal.Buffer, offset: u64, draw_count: u32) needs { bgpu_hal.Gpu } {
+    if e.defer_multi_draw(ICB_DRAW, buffer, offset, draw_count) { return }
     for i in 0..draw_count.to_u64() { e.render.draw_indirect(e.c.objc, e.primitive(), bgpu_metal.MTLBuffer { raw: buffer.raw }, offset + i * DRAW_ARGS) }
 }
 
 fn CommandEncoder.draw_indexed_indirect(mut e: CommandEncoder, buffer: bgpu_hal.Buffer, offset: u64, draw_count: u32) needs { bgpu_hal.Gpu } {
+    if e.defer_multi_draw(if e.pass.index_stride == 2 { ICB_INDEXED_16 } else { ICB_INDEXED_32 }, buffer, offset, draw_count) { return }
     let indices = bgpu_metal.MTLBuffer { raw: e.pass.index_buffer }
     for i in 0..draw_count.to_u64() { e.render.draw_indexed_indirect(e.c.objc, e.primitive(), e.pass.index_type, indices, e.pass.index_offset, bgpu_metal.MTLBuffer { raw: buffer.raw }, offset + i * DRAW_INDEXED_ARGS) }
 }
@@ -407,6 +409,7 @@ fn CommandEncoder.draw_mesh_tasks(mut e: CommandEncoder, x: u32, y: u32, z: u32)
 }
 
 fn CommandEncoder.draw_mesh_tasks_indirect(mut e: CommandEncoder, buffer: bgpu_hal.Buffer, offset: u64, draw_count: u32) needs { bgpu_hal.Gpu } {
+    if e.defer_multi_draw(ICB_MESH, buffer, offset, draw_count) { return }
     for i in 0..draw_count.to_u64() { e.render.draw_mesh_indirect(e.c.objc, bgpu_metal.MTLBuffer { raw: buffer.raw }, offset + i * DISPATCH_ARGS, e.pass.pipeline.group_size, e.pass.pipeline.mesh_group_size) }
 }
 

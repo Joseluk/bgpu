@@ -255,6 +255,14 @@ priv fn Context.describe_rest(c: Context, desc: bgpu_hal.RenderPipelineDescripto
     }
 }
 
+/// With a reference, or null.
+priv fn Context.build(c: Context, p: Descriptor, mut error: bgpu_metal.NSError) -> bgpu_metal.MTLRenderPipelineState needs { bgpu_hal.Gpu } {
+    match p {
+        .Standard(x) => c.device.new_render_pipeline(c.objc, x, mut error),
+        .Mesh(x) => c.device.new_mesh_pipeline(c.objc, x, bgpu_metal.MTLPipelineOption {}, bgpu_metal.Ptr {}, mut error),
+    }
+}
+
 priv fn Device.make_render_pipeline(d: Device, desc: bgpu_hal.RenderPipelineDescriptor, layout: ShaderLayout) -> bgpu_hal.RenderPipeline needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.PipelineError } {
     let o = d.c.objc.clone()
     let p: Descriptor = if desc.vertex_processor is .Standard { .. } { .Standard(bgpu_metal.MTLRenderPipelineDescriptor.new(o)) } else { .Mesh(bgpu_metal.MTLMeshRenderPipelineDescriptor.new(o)) }
@@ -271,14 +279,20 @@ priv fn Device.make_render_pipeline(d: Device, desc: bgpu_hal.RenderPipelineDesc
     d.c.describe_rest(desc, p)
 
     let error = bgpu_metal.NSError {}
-    let raw = match p {
-        .Standard(x) => d.c.device.new_render_pipeline(o, x, mut error),
-        .Mesh(x) => d.c.device.new_mesh_pipeline(o, x, bgpu_metal.MTLPipelineOption {}, bgpu_metal.Ptr {}, mut error),
-    }
+    let raw = d.c.build(p, mut error)
     if raw.is_null() { fail bgpu_hal.PipelineError.Linkage { stages: bgpu_types.ShaderStages.VERTEX | bgpu_types.ShaderStages.FRAGMENT, why: "new_render_pipeline_state: ${error.text(o)}" } }
     errdefer o.release(raw.raw)
     let r = l.record
     r.raw = raw.raw
+    if desc.multiview_mask is .None && d.icb.has(if p is .Mesh(_) { ICB_MESH } else { ICB_DRAW }) {
+        match p {
+            .Standard(x) => x.set_support_indirect_command_buffers(o, true),
+            .Mesh(x) => x.set_support_indirect_command_buffers(o, true),
+        }
+        // Metal takes none whose fragment shader reads textures. Then multi-draws are a loop.
+        r.icb_raw = d.c.build(p, mut error).raw
+    }
+    errdefer o.release(r.icb_raw)
     r.primitive = map_primitive_topology(desc.primitive.topology).1.raw
     r.fill_mode = (if desc.primitive.polygon_mode is .Line { bgpu_metal.MTLTriangleFillMode.Lines } else { bgpu_metal.MTLTriangleFillMode.Fill }).raw
     r.winding = (if desc.primitive.front_face is .Cw { bgpu_metal.MTLWinding.Clockwise } else { bgpu_metal.MTLWinding.CounterClockwise }).raw
@@ -339,6 +353,7 @@ fn Device.destroy_pipeline(d: Device, raw: u64) needs { bgpu_hal.Gpu } {
     let words: Vec<u64> = []
     x.load(raw, mut words)
     d.c.objc.release(x.raw)
+    d.c.objc.release(x.icb_raw)
     d.c.objc.release(x.depth_stencil)
     forget(raw)
 }

@@ -19,7 +19,7 @@ fn Capabilities.lang_version(c: Capabilities) -> bnaga.msl.Version { bnaga.msl.V
 struct Refused { why: str }
 
 /// Compiles text. Fails with what Metal says of it.
-priv fn Context.compile(c: Context, source: str, from_naga: bool) -> bgpu_metal.MTLLibrary needs { bgpu_hal.Gpu } fails { Refused } {
+fn Context.compile(c: Context, source: str, from_naga: bool) -> bgpu_metal.MTLLibrary needs { bgpu_hal.Gpu } fails { Refused } {
     let o = c.objc.clone()
     let how = bgpu_metal.MTLCompileOptions.new(o)
     how.set_language_version(o, c.caps.msl)

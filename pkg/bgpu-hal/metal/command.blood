@@ -29,6 +29,7 @@ linear struct CommandEncoder {
     c: Context
     queue: bgpu_metal.MTLCommandQueue
     line: std.sync.Shared<std.sync.Mutex<Line>>
+    icb: Icb
     /// The command buffer being recorded, or null, and the encoder of it that is open. At most one of these is.
     raw: bgpu_metal.MTLCommandBuffer = bgpu_metal.MTLCommandBuffer {}
     blit: bgpu_metal.MTLBlitCommandEncoder = bgpu_metal.MTLBlitCommandEncoder {}
@@ -38,6 +39,11 @@ linear struct CommandEncoder {
     /// Those it gave and did not take back.
     made: Vec<u64> = []
     pending_queries: Vec<TimerQuery> = []
+    /// Multi-draws whose commands are not written yet, the buffers that this command buffer writes, and those that each of `made`
+    /// wrote.
+    deferred: Vec<IcbRequest> = []
+    written: Vec<IcbAllocation> = []
+    held: Vec<(u64, IcbAllocation)> = []
     pass: PassState = PassState {}
     /// The last group read, for the same one is often set over and over.
     group_raw: u64 = 0
@@ -48,11 +54,12 @@ linear struct CommandEncoder {
 }
 
 fn Device.create_command_encoder(d: Device) -> CommandEncoder needs { bgpu_hal.Gpu } {
-    CommandEncoder { c: d.c.share(), queue: bgpu_metal.MTLCommandQueue { raw: d.c.objc.retain(d.queue.raw) }, line: d.line.share() }
+    CommandEncoder { c: d.c.share(), queue: bgpu_metal.MTLCommandQueue { raw: d.c.objc.retain(d.queue.raw) }, line: d.line.share(), icb: d.icb }
 }
 
 fn CommandEncoder.close(move e: CommandEncoder) needs { bgpu_hal.Gpu } {
     e.discard_encoding()
+    e.drop_deferred()
     e.give_back_all()
     let CommandEncoder { c, queue, line, .. } = move e
     release_line(move line, c.objc)
@@ -70,8 +77,10 @@ priv fn CommandEncoder.give_back(e: CommandEncoder, raw: u64) needs { bgpu_hal.G
     e.c.objc.release(raw)
 }
 priv fn CommandEncoder.give_back_all(mut e: CommandEncoder) needs { bgpu_hal.Gpu } {
-    for raw in e.made { e.give_back(raw) }
-    e.made.clear()
+    while e.made.try_pop() is .Some(raw) {
+        e.give_back_icbs(raw)
+        e.give_back(raw)
+    }
 }
 
 fn CommandEncoder.begin_encoding(mut e: CommandEncoder, label: Option<view str>) needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
@@ -103,6 +112,7 @@ fn CommandEncoder.discard_encoding(mut e: CommandEncoder) needs { bgpu_hal.Gpu }
     e.end_render_pass()
     e.end_compute_pass()
     e.pending_queries.clear()
+    e.drop_deferred()
     e.give_back(e.raw.raw)
     e.raw = bgpu_metal.MTLCommandBuffer {}
 }
@@ -118,6 +128,8 @@ fn CommandEncoder.end_encoding(mut e: CommandEncoder) -> bgpu_hal.CommandBuffer 
     assert raw != 0
     e.raw = bgpu_metal.MTLCommandBuffer {}
     e.made.push(raw)
+    for a in e.written { e.held.push((raw, a)) }
+    e.written.clear()
     bgpu_hal.CommandBuffer { raw }
 }
 
@@ -126,6 +138,7 @@ fn CommandEncoder.reset_all(mut e: CommandEncoder, command_buffers: [bgpu_hal.Co
         let at: u64 = 0
         while at < e.made.len() && e.made[at] != command_buffers[i].raw { at += 1 }
         if at == e.made.len() { continue }
+        e.give_back_icbs(e.made[at])
         e.give_back(e.made[at])
         bgpu_hal.take_at(mut e.made, at)
     }

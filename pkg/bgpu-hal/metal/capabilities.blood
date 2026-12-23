@@ -15,6 +15,10 @@ namespace bgpu_hal.metal
     mesh_shaders: bool = false
     debug_printf: bool = false
     component_swizzle: bool = false
+    /// Multi-draws may go through indirect command buffers, also those of mesh shaders, and whether it helps to optimize them.
+    indirect_buffers: bool = false
+    indirect_mesh: bool = false
+    optimize_icb: bool = false
     /// Intel's drivers before macOS 10.14 do not add the near depth of a viewport.
     broken_viewport_near_depth: bool = false
     is_intel: bool = false
@@ -162,6 +166,8 @@ fn Query.ask(c: Context, options: bgpu_types.MetalBackendOptions) -> Option<Quer
     let amplification: u32 = 1
     while amplification < 32 && d.supports_vertex_amplification_count(o, amplification.to_u64() * 2) { amplification *= 2 }
 
+    // Virtual devices, and GPUs that only have the first tier of argument buffers, draw wrong or fail.
+    let draws_icbs = !is_virtual && d.argument_buffers_support(o).raw >= bgpu_metal.MTLArgumentBuffersTier.Tier2.raw && c.flags & bgpu_types.InstanceFlags.STRICT_WEBGPU_COMPLIANCE == 0
     let caps = Capabilities {
         msl, low_power: d.is_low_power(o), headless: d.is_headless(o), unified_memory: d.has_unified_memory(o),
         timestamps: TimestampSupport {
@@ -172,6 +178,7 @@ fn Query.ask(c: Context, options: bgpu_types.MetalBackendOptions) -> Option<Quer
         },
         memoryless: a.metal4 || a.apple1, mesh_shaders: mesh, debug_printf: msl.raw >= bgpu_metal.MTLLanguageVersion.Version3_2.raw,
         component_swizzle: a.metal3 || a.mac2 || a.apple2,
+        indirect_buffers: draws_icbs, indirect_mesh: draws_icbs && version >= 2600 && a.apple9, optimize_icb: !a.apple4,
         broken_viewport_near_depth: name.starts_with("Intel") && !d.supports_feature_set(o, bgpu_metal.MTLFeatureSet.macOS_GPUFamily1_v4),
         is_intel: name.starts_with("Intel"),
     }

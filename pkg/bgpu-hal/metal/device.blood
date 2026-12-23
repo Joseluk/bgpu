@@ -8,6 +8,7 @@ linear struct Device {
     /// The queue, which encoders make their command buffers with.
     queue: bgpu_metal.MTLCommandQueue
     line: std.sync.Shared<std.sync.Mutex<Line>>
+    icb: Icb
     group_layouts: std.sync.Mutex<bgpu_hal.dx12.SharedTable<Vec<bgpu_types.BindGroupLayoutEntry>>>
     pipeline_layouts: std.sync.Mutex<bgpu_hal.dx12.SharedTable<ShaderLayout>>
     shaders: std.sync.Mutex<bgpu_hal.dx12.SharedTable<ShaderModule>>
@@ -25,12 +26,13 @@ fn Adapter.open(a: Adapter, features: bgpu_types.Features, limits: bgpu_types.Li
     let queue = c.device.new_command_queue_with_descriptor(o, how)
     o.release(log)
     o.release(how.raw)
-    o.close_pool(move pool)
+    defer o.close_pool(move pool)
     if queue.is_null() { fail bgpu_hal.DeviceError.OutOfMemory }
-    let line = std.sync.Shared.new_mutex(Line {})
+    let icb = c.create_icb()
+    let line = std.sync.Shared.new_mutex(Line { icb })
     let q = Queue { c: c.share(), raw: bgpu_metal.MTLCommandQueue { raw: o.retain(queue.raw) }, line: line.share() }
     let d = Device {
-        c: c.share(), limits: limits.clone(), queue, line: move line,
+        c: c.share(), limits: limits.clone(), queue, line: move line, icb,
         group_layouts: std.sync.Mutex.new(bgpu_hal.dx12.SharedTable.new<Vec<bgpu_types.BindGroupLayoutEntry>>()),
         pipeline_layouts: std.sync.Mutex.new(bgpu_hal.dx12.SharedTable.new<ShaderLayout>()),
         shaders: std.sync.Mutex.new(bgpu_hal.dx12.SharedTable.new<ShaderModule>()),

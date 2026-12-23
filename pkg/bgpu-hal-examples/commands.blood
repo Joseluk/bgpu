@@ -4,11 +4,11 @@ namespace bgpu_hal_examples
 priv const COPY_TO: u16 = bgpu_types.BufferUses.COPY_DST
 priv const COPY_FROM: u16 = bgpu_types.BufferUses.COPY_SRC
 priv const READ: u16 = bgpu_types.BufferUses.MAP_READ
-priv const WRITE: u16 = bgpu_types.BufferUses.MAP_WRITE
+const WRITE: u16 = bgpu_types.BufferUses.MAP_WRITE
 priv const STORE: u16 = bgpu_types.BufferUses.STORAGE_READ_WRITE
 
 /// A buffer that starts with `words`.
-priv fn Session.words(s: Session, label: str, words: Vec<u32>, usage: u16) -> bgpu_hal.Buffer needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+fn Session.words(s: Session, label: str, words: Vec<u32>, usage: u16) -> bgpu_hal.Buffer needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
     let size = words.len() * 4
     let b = s.buffer(label, size, usage | WRITE)?
     s.map(b, size)?.write_u32(0, words)
@@ -276,6 +276,7 @@ fn commands(mut s: Session, triangle: str) -> Checks needs { bgpu_hal.Gpu, std.L
     copy_piece(mut s, mut c)?
     dispatch(mut s, mut c)?
     draws(mut s, triangle, mut c)?
+    many_draws(mut s, mut c)?
     reports(s, mut c)?
     c
 }

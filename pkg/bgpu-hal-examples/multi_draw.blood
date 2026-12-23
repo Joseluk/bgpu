@@ -1,0 +1,111 @@
+/// Many indirect draws in one call, which some back ends record as something else.
+namespace bgpu_hal_examples
+
+priv const DOTS: str = "
+@vertex fn vs(@location(0) p: vec2<f32>) -> @builtin(position) vec4<f32> { return vec4<f32>(p, 0.0, 1.0); }
+@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(1.0, 1.0, 1.0, 1.0); }
+"
+/// Each draw is one pixel of a square with this side.
+priv const DOT_SIDE: u32 = 32
+priv const DOT_DRAWS: u32 = 700
+
+/// Every seventh draw has no vertices.
+priv fn has_dot(i: u32) -> bool { i < DOT_DRAWS && i % 7 != 0 }
+
+/// The corners of a triangle around the middle of each pixel, in the order of the draws.
+priv fn dots() -> Vec<u32> {
+    let out: Vec<u32> = []
+    let step = 2.0f32 / DOT_SIDE.to_f32()
+    for i in 0..DOT_DRAWS {
+        let x = ((i % DOT_SIDE).to_f32() + 0.5) * step - 1.0
+        let y = 1.0 - ((i / DOT_SIDE).to_f32() + 0.5) * step
+        for (dx, dy) in [(-0.4f32, -0.4f32), (0.4, -0.4), (0.0, 0.4)] {
+            out.push((x + dx * step).to_bits())
+            out.push((y + dy * step).to_bits())
+        }
+    }
+    out
+}
+
+/// Draws a dot with each of many draws, by vertices and by indices of both sizes, and looks which pixels have one.
+fn many_draws(mut s: Session, mut c: Checks) needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let (target, v) = s.target("dots", FORMAT, DOT_SIDE, DOT_SIDE, 1, COLOR | bgpu_types.TextureUses.COPY_SRC)?
+    let module = s.shader(DOTS)?
+    let none: Vec<bnaga.PipelineConstant> = []
+    let no_layouts: [Option<bgpu_hal.BindGroupLayout>; 0] = []
+    let layout = try { s.device.create_pipeline_layout(bgpu_hal.PipelineLayoutDescriptor { bind_group_layouts: no_layouts })? } catch { e => fail .Device(e) }
+    let attributes: [bgpu_types.VertexAttribute; 1] = [bgpu_types.VertexAttribute { format: .Float32x2, offset: 0, shader_location: 0 }]
+    let buffers: [Option<bgpu_hal.VertexBufferLayout>; 1] = [.Some(bgpu_hal.VertexBufferLayout { array_stride: 8, attributes })]
+    let targets: [Option<bgpu_types.ColorTargetState>; 1] = [.Some(bgpu_types.ColorTargetState { format: FORMAT })]
+    let pipeline = try {
+        s.device.create_render_pipeline(bgpu_hal.RenderPipelineDescriptor {
+            layout, vertex_processor: .Standard { vertex_buffers: buffers, vertex_stage: stage(module, "vs", none) }, fragment_stage: .Some(stage(module, "fs", none)), color_targets: targets,
+        })?
+    } catch { e => fail .Pipeline(e.text()) }
+
+    let vertices = s.words("dots", dots(), bgpu_types.BufferUses.VERTEX)?
+    let plain: Vec<u32> = []
+    let indexed: Vec<u32> = []
+    for i in 0..DOT_DRAWS {
+        let n: u32 = if has_dot(i) { 3 } else { 0 }
+        for x in [n, 1, i * 3, 0] { plain.push(x) }
+        for x in [n, 1, i * 3, 0, 0] { indexed.push(x) }
+    }
+    let arguments = s.words("plain draws", plain, bgpu_types.BufferUses.INDIRECT)?
+    let indexed_arguments = s.words("indexed draws", indexed, bgpu_types.BufferUses.INDIRECT)?
+    let long: Vec<u32> = [i for i in 0..DOT_DRAWS * 3]
+    let short: Vec<u32> = [(i * 2) | ((i * 2 + 1) << 16) for i in 0..DOT_DRAWS * 3 / 2]
+    let long_indices = s.words("long indices", long, bgpu_types.BufferUses.INDEX)?
+    let short_indices = s.words("short indices", short, bgpu_types.BufferUses.INDEX)?
+
+    for how in ["vertices", "short indices", "long indices"] {
+        s.begin("dots")?
+        s.change_buffer(vertices, WRITE, bgpu_types.BufferUses.VERTEX)
+        s.change_buffer(arguments, WRITE, bgpu_types.BufferUses.INDIRECT)
+        s.change_buffer(indexed_arguments, WRITE, bgpu_types.BufferUses.INDIRECT)
+        s.change_buffer(short_indices, WRITE, bgpu_types.BufferUses.INDEX)
+        s.change_buffer(long_indices, WRITE, bgpu_types.BufferUses.INDEX)
+        s.change(target, if how == "vertices" { bgpu_types.TextureUses.UNINITIALIZED } else { bgpu_types.TextureUses.COPY_SRC }, COLOR)
+        let attachments: [Option<bgpu_hal.ColorAttachment>; 1] = [.Some(whole_target(v, bgpu_types.Color {}))]
+        try {
+            s.encoder.begin_render_pass(bgpu_hal.RenderPassDescriptor { extent: bgpu_types.Extent3d { width: DOT_SIDE, height: DOT_SIDE, depth_or_array_layers: 1 }, color_attachments: attachments })?
+        } catch { e => fail .Device(e) }
+        s.encoder.set_render_pipeline(pipeline)
+        s.encoder.set_vertex_buffer(0, bgpu_hal.BufferBinding { buffer: vertices, size: (DOT_DRAWS * 24).to_u64() })
+        match how {
+            "vertices" => s.encoder.draw_indirect(arguments, 0, DOT_DRAWS),
+            "short indices" => {
+                s.encoder.set_index_buffer(bgpu_hal.BufferBinding { buffer: short_indices, size: (DOT_DRAWS * 6).to_u64() }, .Uint16)
+                s.encoder.draw_indexed_indirect(indexed_arguments, 0, DOT_DRAWS)
+            }
+            _ => {
+                s.encoder.set_index_buffer(bgpu_hal.BufferBinding { buffer: long_indices, size: (DOT_DRAWS * 12).to_u64() }, .Uint32)
+                s.encoder.draw_indexed_indirect(indexed_arguments, 0, DOT_DRAWS)
+            }
+        }
+        s.encoder.end_render_pass()
+        // What the draws put off is recorded after them and runs before them.
+        try {
+            let pass = s.encoder.end_encoding()?
+            s.encoder.begin_encoding(.Some("before the dots"))?
+            s.encoder.encode_deferred_multi_draws()
+            let commands: [bgpu_hal.CommandBuffer; 2] = [s.encoder.end_encoding()?, pass]
+            let no_textures: [bgpu_hal.SurfaceTexture; 0] = []
+            s.last += 1
+            s.queue.submit(commands, no_textures, s.fence, s.last)?
+            let _ = s.device.wait(s.fence, s.last, .None)?
+            s.encoder.reset_all(commands)
+        } catch { e => fail .Device(e) }
+        let pixels = s.read_pixels(target, COLOR, DOT_SIDE, DOT_SIDE)?
+        let wrong: u32 = 0
+        for i in 0..DOT_SIDE * DOT_SIDE { if (pixels[i.to_u64() * 4] != 0) != has_dot(i) { wrong += 1 } }
+        c.that("many indirect draws in one call all draw, by $how: $wrong pixels are wrong", wrong == 0)
+    }
+
+    s.device.destroy_render_pipeline(pipeline)
+    s.device.destroy_pipeline_layout(layout)
+    s.device.destroy_shader_module(module)
+    s.device.destroy_texture_view(v)
+    s.device.destroy_texture(target)
+    for x in [vertices, arguments, indexed_arguments, short_indices, long_indices] { s.device.destroy_buffer(x) }
+}

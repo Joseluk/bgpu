@@ -22,6 +22,9 @@ struct Line {
     /// What the next submission waits for and signals besides its own fence.
     waits: Vec<EventValue> = []
     signals: Vec<EventValue> = []
+    icb: Icb = Icb {}
+    /// Indirect command buffers to use again.
+    icbs: Vec<IcbAllocation> = []
 }
 
 /// Changes a fence, which must exist.
@@ -43,6 +46,8 @@ fn release_line(move line: std.sync.Shared<std.sync.Mutex<Line>>, o: bgpu_metal.
     std.sync.Shared.release_mutex_with(move line, |move l: Line| {
         for x in l.waits { o.release(x.event) }
         for x in l.signals { o.release(x.event) }
+        l.icb.release(o)
+        for a in l.icbs { a.release(o) }
         for f in l.fences.items { if f is .Some(state) { state.release(o) } }
     })
 }
@@ -83,6 +88,7 @@ fn Queue.submit(q: Queue, command_buffers: [bgpu_hal.CommandBuffer], fence: bgpu
     let pool = o.open_pool()
     defer o.close_pool(move pool)
     std.sync.Shared.with_mutex(q.line, |mut l: Line| {
+        l.drop_idle_icbs(q.c)
         if !l.waits.is_empty() {
             let first = q.raw.command_buffer_with_unretained_references(o)
             if first.is_null() { fail bgpu_hal.DeviceError.Lost }
