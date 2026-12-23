@@ -1,0 +1,9 @@
+/// `bgpu-vk-examples`: programs that use Vulkan through `bgpu-vk`, and prove it on a real GPU.
+Package {
+    name: "bgpu-vk-examples"
+    src: "."
+    entry: "bgpu_vk_examples.main"
+    deps: [Dep { name: "bgpu-vk", allow_ffi: true }]
+    caps: [.Stdio]
+    ffi: Ffi {}
+}

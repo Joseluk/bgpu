@@ -12,12 +12,12 @@
 </p>
 
 bgpu is a port of [wgpu](https://github.com/gfx-rs/wgpu) from Rust to
-[Blood](https://github.com/anomalyco/blood). It is written in Blood, with no `unsafe`, and is checked
-against the original at every step.
+[Blood](https://github.com/anomalyco/blood). It is written in Blood and checked against the original
+at every step. Only the packages that call a graphics driver use `unsafe`.
 
 > [!WARNING]
-> bgpu is at an early stage. It compiles WGSL to SPIR-V, but it cannot run a shader or draw
-> anything yet.
+> bgpu is at an early stage. It compiles WGSL to SPIR-V and can call Vulkan, but there is
+> no graphics API on top yet.
 
 ## Status
 
@@ -30,7 +30,9 @@ The shader compiler comes first, because its output can be compared with naga's 
   compile to it, with the options of naga's own tests and with five other sets.
 - **Done:** wgpu's types: features, limits, texture formats and descriptors. Every table and rule gives
   the same answers as wgpu's.
-- **In progress:** a Vulkan backend, and output for Metal, HLSL and GLSL.
+- **Done:** bindings for all of Vulkan, whose layouts and constants match those of Rust's ash. An
+  example runs a compute shader on the GPU.
+- **In progress:** a Vulkan backend on those bindings, and output for Metal, HLSL and GLSL.
 - **After that:** rendering, windows, and the other shader languages.
 
 ## Getting started
@@ -57,6 +59,7 @@ triangle.wgsl:3:23: error: expected `;`, found "}"
 
 - [`bnaga`](pkg/bnaga/) is the shader compiler, the counterpart of naga.
 - [`bgpu-types`](pkg/bgpu-types/) has the types that every layer shares, the counterpart of wgpu-types.
+- [`bgpu-vk`](pkg/bgpu-vk/) has the Vulkan bindings and loader, the counterpart of ash.
 - [`bnaga-cli`](pkg/bnaga-cli/) is its command line.
 - [`bnaga-parity`](pkg/bnaga-parity/) and [`bgpu-types-parity`](pkg/bgpu-types-parity/) write what bgpu
   makes of each input, to compare it with the original.

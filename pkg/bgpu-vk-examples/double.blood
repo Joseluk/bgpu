@@ -1,0 +1,239 @@
+/// Doubles 64 numbers on the first GPU that can compute, with nothing between this program and Vulkan but `bgpu-vk`.
+///
+///     blood build bgpu_vk_examples.main -o double.exe
+///
+/// Prints every adapter. Exits with 1 if a number comes back wrong or Vulkan refuses something.
+namespace bgpu_vk_examples
+
+priv const COUNT: u64 = 64
+priv const BYTES: u64 = 256
+priv const VALIDATION: str = "VK_LAYER_KHRONOS_validation"
+
+/// Vulkan offers nothing this program can use.
+@derive(Copy) pub struct Unsuitable { what: Missing }
+@derive(Copy, Eq) pub enum Missing { Adapter, MemoryType }
+
+@derive(Copy) priv struct Adapter { device: bgpu_vk.PhysicalDevice, family: u32, api_version: u32 }
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { std.Unsafe } {
+        provide { bgpu_vk.Driver } {
+            try {
+                if run()? { 0u8 } else { 1u8 }
+            } catch {
+                bgpu_vk.LoadError.MissingLibrary => failed("this machine has no Vulkan library"),
+                bgpu_vk.LoadError.MissingFunction { name } => failed("Vulkan has no $name here"),
+                bgpu_vk.Error { result } => failed("Vulkan answered ${result.name()} (${result.raw})"),
+                Unsuitable { what: Missing.Adapter } => failed("no adapter has a compute queue"),
+                Unsuitable { what: Missing.MemoryType } => failed("no memory the CPU can write"),
+            }
+        }
+    }
+}
+
+priv fn failed(why: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("double: $why")
+    1u8
+}
+
+priv fn run() -> bool needs { bgpu_vk.Driver, std.sys.Stdio } fails { bgpu_vk.LoadError, bgpu_vk.Error, Unsuitable } {
+    let entry = bgpu_vk.Entry.load()?
+    let instance = create_instance(entry)?
+    let adapter = pick_adapter(instance)?
+    let device = create_device(instance, adapter)?
+    let right = compute(instance, device, adapter)?
+    device.destroy_device()
+    instance.destroy_instance()
+    entry.close()
+    right
+}
+
+priv fn create_instance(entry: bgpu_vk.Entry) -> bgpu_vk.Instance needs { bgpu_vk.Driver, std.sys.Stdio } fails { bgpu_vk.LoadError, bgpu_vk.Error } {
+    let supported = entry.instance_version()?
+    let version = if supported < bgpu_vk.API_VERSION_1_3 { supported } else { bgpu_vk.API_VERSION_1_3 }
+    let layers = bgpu_vk.CStrings.new()
+    defer bgpu_vk.keep(layers)
+    for layer in entry.enumerate_instance_layer_properties()? {
+        if bgpu_vk.text_is(layer.layer_name, VALIDATION) { layers.push(VALIDATION) }
+    }
+    say("Vulkan ${version_text(supported)}, validation ${if layers.len() > 0 { "on" } else { "not installed" }}")
+    let app = bgpu_vk.ApplicationInfo {
+        p_application_name: bgpu_vk.CStrPtr.of(c"double"),
+        api_version: version,
+    }
+    let info = bgpu_vk.InstanceCreateInfo {
+        p_application_info: bgpu_vk.At.application_info(app),
+        enabled_layer_count: layers.len().to_u32(),
+        pp_enabled_layer_names: layers.list(),
+    }
+    let handle = entry.create_instance(info)?
+    bgpu_vk.Instance.load(entry, handle, version)?
+}
+
+/// Lists the adapters and takes the first with a compute queue, a real GPU before a software one.
+priv fn pick_adapter(instance: bgpu_vk.Instance) -> Adapter needs { bgpu_vk.Driver, std.sys.Stdio } fails { bgpu_vk.Error, Unsuitable } {
+    let best: Option<Adapter> = .None
+    let best_is_cpu = true
+    for physical in instance.enumerate_physical_devices()? {
+        // Vulkan fills the whole chain: the driver's name comes with the properties.
+        let driver = bgpu_vk.PhysicalDeviceDriverProperties {}
+        let found = bgpu_vk.PhysicalDeviceProperties2 { p_next: bgpu_vk.At.physical_device_driver_properties(mut driver) }
+        instance.get_physical_device_properties2(physical, mut found)
+        let p = found.properties
+        say("adapter: ${bgpu_vk.text(p.device_name)}")
+        say("  type ${p.device_type.name()}, API ${version_text(p.api_version)}")
+        say("  driver ${bgpu_vk.text(driver.driver_name)} ${bgpu_vk.text(driver.driver_info)} (${driver.driver_id.name()})")
+        let is_cpu = p.device_type == bgpu_vk.PhysicalDeviceType.CPU
+        if best is .Some && (is_cpu || !best_is_cpu) { continue }
+        let families = instance.get_physical_device_queue_family_properties(physical)
+        for i in 0..families.len() {
+            if families[i].queue_flags.contains(bgpu_vk.QueueFlags.COMPUTE) {
+                best = .Some(Adapter { device: physical, family: i.to_u32(), api_version: p.api_version })
+                best_is_cpu = is_cpu
+                break
+            }
+        }
+    }
+    best ?? fail Unsuitable { what: Missing.Adapter }
+}
+
+priv fn create_device(instance: bgpu_vk.Instance, adapter: Adapter) -> bgpu_vk.Device needs { bgpu_vk.Driver } fails { bgpu_vk.LoadError, bgpu_vk.Error } {
+    let priorities = [1.0f32]
+    let queue = bgpu_vk.DeviceQueueCreateInfo { queue_family_index: adapter.family }
+    queue.set_queue_priorities(priorities)
+    let queues = [queue]
+    let info = bgpu_vk.DeviceCreateInfo {}
+    info.set_queue_create_infos(queues)
+    let handle = instance.create_device(adapter.device, info)?
+    let version = if adapter.api_version < bgpu_vk.API_VERSION_1_3 { adapter.api_version } else { bgpu_vk.API_VERSION_1_3 }
+    bgpu_vk.Device.load(instance, handle, version)?
+}
+
+/// Runs the shader once and checks every number.
+priv fn compute(instance: bgpu_vk.Instance, device: bgpu_vk.Device, adapter: Adapter) -> bool needs { bgpu_vk.Driver, std.sys.Stdio } fails { bgpu_vk.Error, Unsuitable } {
+    let queue = device.get_device_queue(adapter.family, 0)
+
+    let buffer = device.create_buffer(bgpu_vk.BufferCreateInfo { size: BYTES, usage: bgpu_vk.BufferUsageFlags.STORAGE_BUFFER })?
+    defer device.destroy_buffer(buffer)
+    let needed = device.get_buffer_memory_requirements(buffer)
+    let memory = device.allocate_memory(bgpu_vk.MemoryAllocateInfo {
+        allocation_size: needed.size,
+        memory_type_index: memory_type(instance.get_physical_device_memory_properties(adapter.device), needed.memory_type_bits)?,
+    })?
+    defer device.free_memory(memory)
+    device.bind_buffer_memory(buffer, memory, 0)?
+    let mapped = device.map_memory(memory, 0, bgpu_vk.WHOLE_SIZE, bgpu_vk.MemoryMapFlags {})?
+    let numbers = [i.to_u32() * 3 + 1 for i in 0..COUNT]
+    mapped.upload_u32(numbers)
+
+    let bindings = [bgpu_vk.DescriptorSetLayoutBinding {
+        binding: 0,
+        descriptor_type: bgpu_vk.DescriptorType.STORAGE_BUFFER,
+        descriptor_count: 1,
+        stage_flags: bgpu_vk.ShaderStageFlags.COMPUTE,
+    }]
+    let set_layout_info = bgpu_vk.DescriptorSetLayoutCreateInfo {}
+    set_layout_info.set_bindings(bindings)
+    let set_layout = device.create_descriptor_set_layout(set_layout_info)?
+    defer device.destroy_descriptor_set_layout(set_layout)
+    let set_layouts = [set_layout]
+    let layout_info = bgpu_vk.PipelineLayoutCreateInfo {}
+    layout_info.set_set_layouts(set_layouts)
+    let layout = device.create_pipeline_layout(layout_info)?
+    defer device.destroy_pipeline_layout(layout)
+
+    let pipeline = create_pipeline(device, layout)?
+    defer device.destroy_pipeline(pipeline)
+
+    let sizes = [bgpu_vk.DescriptorPoolSize { ty: bgpu_vk.DescriptorType.STORAGE_BUFFER, descriptor_count: 1 }]
+    let pool_info = bgpu_vk.DescriptorPoolCreateInfo { max_sets: 1 }
+    pool_info.set_pool_sizes(sizes)
+    let descriptor_pool = device.create_descriptor_pool(pool_info)?
+    defer device.destroy_descriptor_pool(descriptor_pool)
+    let sets = [bgpu_vk.DescriptorSet {}]
+    let set_info = bgpu_vk.DescriptorSetAllocateInfo { descriptor_pool }
+    set_info.set_set_layouts(set_layouts)
+    device.allocate_descriptor_sets(set_info, mut sets)?
+    let whole = [bgpu_vk.DescriptorBufferInfo { buffer, offset: 0, range: bgpu_vk.WHOLE_SIZE }]
+    let write = bgpu_vk.WriteDescriptorSet { dst_set: sets[0], descriptor_type: bgpu_vk.DescriptorType.STORAGE_BUFFER }
+    write.set_buffer_info(whole)
+    device.update_descriptor_sets([write], [])
+
+    let pool = device.create_command_pool(bgpu_vk.CommandPoolCreateInfo { queue_family_index: adapter.family })?
+    defer device.destroy_command_pool(pool)
+    let commands = [bgpu_vk.CommandBuffer {}]
+    device.allocate_command_buffers(bgpu_vk.CommandBufferAllocateInfo { command_pool: pool, command_buffer_count: 1 }, mut commands)?
+    let cmd = commands[0]
+    device.begin_command_buffer(cmd, bgpu_vk.CommandBufferBeginInfo { flags: bgpu_vk.CommandBufferUsageFlags.ONE_TIME_SUBMIT })?
+    device.cmd_bind_pipeline(cmd, bgpu_vk.PipelineBindPoint.COMPUTE, pipeline)
+    device.cmd_bind_descriptor_sets(cmd, bgpu_vk.PipelineBindPoint.COMPUTE, layout, 0, sets, [])
+    device.cmd_dispatch(cmd, 1, 1, 1)
+    let barrier = bgpu_vk.MemoryBarrier { src_access_mask: bgpu_vk.AccessFlags.SHADER_WRITE, dst_access_mask: bgpu_vk.AccessFlags.HOST_READ }
+    device.cmd_pipeline_barrier(cmd, bgpu_vk.PipelineStageFlags.COMPUTE_SHADER, bgpu_vk.PipelineStageFlags.HOST, bgpu_vk.DependencyFlags {}, [barrier], [], [])
+    device.end_command_buffer(cmd)?
+
+    let fence = device.create_fence(bgpu_vk.FenceCreateInfo {})?
+    defer device.destroy_fence(fence)
+    let submit = bgpu_vk.SubmitInfo {}
+    submit.set_command_buffers(commands)
+    device.queue_submit(queue, [submit], fence)?
+    if device.wait_for_fences([fence], 1, 5_000_000_000)? == bgpu_vk.VkResult.TIMEOUT {
+        std.sys.Stdio.eprintln("double: the GPU did not finish in five seconds")
+        device.device_wait_idle()?
+        return false
+    }
+
+    let results = Vec.filled(COUNT, 0u32)
+    mapped.download_u32(mut results)
+    device.unmap_memory(memory)
+    let wrong: u64 = 0
+    for i in 0..COUNT {
+        if results[i] != numbers[i] * 2 {
+            wrong += 1
+            std.sys.Stdio.eprintln("double: number $i is ${results[i]}, not ${numbers[i] * 2}")
+        }
+    }
+    say("${COUNT - wrong} of $COUNT numbers doubled")
+    wrong == 0
+}
+
+priv fn create_pipeline(device: bgpu_vk.Device, layout: bgpu_vk.PipelineLayout) -> bgpu_vk.Pipeline needs { bgpu_vk.Driver } fails { bgpu_vk.Error } {
+    // The size is in bytes and the pointer is to words, so this pair has no `set_`.
+    let words = DOUBLE_SPV
+    let shader = device.create_shader_module(bgpu_vk.ShaderModuleCreateInfo {
+        code_size: words.len() * 4,
+        p_code: bgpu_vk.At.u32_slice(words),
+    })?
+    defer device.destroy_shader_module(shader)
+    let info = bgpu_vk.ComputePipelineCreateInfo {
+        stage: bgpu_vk.PipelineShaderStageCreateInfo {
+            stage: bgpu_vk.ShaderStageFlags.COMPUTE,
+            module: shader,
+            p_name: bgpu_vk.CStrPtr.of(c"main"),
+        },
+        layout,
+    }
+    let pipelines = [bgpu_vk.Pipeline {}]
+    let _ = device.create_compute_pipelines(bgpu_vk.PipelineCache {}, [info], mut pipelines)?
+    pipelines[0]
+}
+
+/// The first type of memory `bits` allows that the CPU can write without flushing.
+priv fn memory_type(properties: bgpu_vk.PhysicalDeviceMemoryProperties, bits: u32) -> u32 fails { Unsuitable } {
+    let wanted = bgpu_vk.MemoryPropertyFlags.HOST_VISIBLE.or(bgpu_vk.MemoryPropertyFlags.HOST_COHERENT)
+    for i in 0..properties.memory_type_count {
+        if bits & (1u32 << i) != 0 && properties.memory_types[i.to_u64()].property_flags.contains(wanted) { return i }
+    }
+    fail Unsuitable { what: Missing.MemoryType }
+}
+
+priv fn version_text(v: u32) -> str {
+    "${bgpu_vk.api_version_major(v)}.${bgpu_vk.api_version_minor(v)}.${bgpu_vk.api_version_patch(v)}"
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } {
+    let out = std.bytes.Bytes.new()
+    out.push_str(line)
+    out.push_byte('\n')
+    std.sys.Stdio.write_out(out) ?? ()
+}
