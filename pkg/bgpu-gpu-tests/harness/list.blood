@@ -37,6 +37,7 @@ fn all_tests(mut t: Tests) needs { Test } {
     sampler_tests(mut t)
     scissor_tests(mut t)
     shader_builtins(mut t)
+    shader_sources(mut t)
     shader_tests(mut t)
     struct_layout(mut t)
     subgroups(mut t)

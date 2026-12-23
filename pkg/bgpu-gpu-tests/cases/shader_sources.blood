@@ -1,0 +1,73 @@
+/// The languages that shaders are read from. wgpu has no such test.
+namespace bgpu_gpu_tests
+
+fn shader_sources(mut t: Tests) needs { Test } {
+    if t.picks("shader_sources::wgsl", Params {}) {
+        let c = t.c()
+        draw_upper_half(c, c.device.create_shader_module(source: .Wgsl(UPPER_HALF)), c.device.create_shader_module(source: .Wgsl(ALL_WHITE)))
+    }
+    if t.picks("shader_sources::glsl", Params {}) {
+        let c = t.c()
+        let vertex = c.device.create_shader_module(source: .Glsl { shader: UPPER_HALF_GLSL, stage: .Vertex, defines: [("LEFT", "-1.0"), ("RIGHT", "3.0")] })
+        draw_upper_half(c, vertex, c.device.create_shader_module(source: .Glsl { shader: ALL_WHITE_GLSL, stage: .Fragment, defines: [] }))
+    }
+    // The words say where things go as the text does.
+    if t.picks("shader_sources::spirv", Params {}) {
+        let c = t.c()
+        draw_upper_half(c, c.device.create_shader_module(source: .SpirV(words_of(UPPER_HALF))), c.device.create_shader_module(source: .SpirV(words_of(ALL_WHITE))))
+    }
+}
+
+/// The y of its corners is no less than 0, which is up.
+priv const UPPER_HALF: str = "
+@vertex
+fn main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+    var corners = array<vec2f, 6>(vec2f(-1.0, 0.0), vec2f(1.0, 0.0), vec2f(-1.0, 1.0), vec2f(-1.0, 1.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0));
+    return vec4f(corners[i], 0.0, 1.0);
+}
+"
+priv const ALL_WHITE: str = "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }"
+
+/// From the middle up beyond the target.
+priv const UPPER_HALF_GLSL: str = "#version 450
+void main() {
+    vec2 corners[6] = vec2[6](vec2(LEFT, 0.0), vec2(RIGHT, 0.0), vec2(LEFT, 1.0), vec2(LEFT, 1.0), vec2(RIGHT, 0.0), vec2(RIGHT, 1.0));
+    gl_Position = vec4(corners[gl_VertexIndex], 0.0, 1.0);
+}
+"
+priv const ALL_WHITE_GLSL: str = "#version 450
+layout(location = 0) out vec4 color;
+void main() { color = vec4(1.0); }
+"
+
+/// A shader as SPIR-V, without turning it over.
+priv fn words_of(source: str) -> Vec<u32> needs { Test } {
+    try {
+        let module = try { bnaga.lower(bnaga.wgsl.parse(source, bnaga.wgsl.Options {})?)? } catch { e => {
+            give_up(e.emit_to_string(source))
+            return []
+        } }
+        let info = try { bnaga.validate(module, bnaga.ValidationOptions {})? } catch { e => {
+            give_up(e.emit_to_string(source))
+            return []
+        } }
+        bnaga.spv.write(module, info, bnaga.spv.Options { flags: 0 }, .None)?
+    } catch { e => {
+        give_up("the shader cannot be written: ${e.text()}")
+        []
+    } }
+}
+
+priv fn draw_upper_half(c: Context, vertex: bgpu.ShaderModule, fragment: bgpu.ShaderModule) needs { Test } {
+    let pipeline = c.device.create_render_pipeline(vertex: .{ module: vertex }, fragment: .Some(.{ module: fragment, targets: [.Some(.{ format: .Rgba8Unorm })] }))
+    let target = c.device.create_texture(size: .{ width: 1, height: 2 }, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.COPY_SRC | bgpu_types.TextureUsages.RENDER_ATTACHMENT)
+    let readback = Readback.new(c, target)
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_render_pass(color_attachments: [.Some(cleared(c.device.create_view(target)))])
+    pass.set_pipeline(pipeline)
+    pass.draw(0..6)
+    pass.end(mut e)
+    readback.copy_from(c, mut e, target)
+    submit(c, move e)
+    readback.expect(c, [255, 255, 255, 255, 0, 0, 0, 0])
+}

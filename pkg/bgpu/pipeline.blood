@@ -10,6 +10,9 @@ pub struct ShaderModuleDescriptor {
 /// A shader, in one of the languages that are read.
 @derive(Copy) pub enum ShaderSource {
     Wgsl(view str),
+    /// One stage in GLSL 4.40 or later, as for Vulkan. `defines` has macros, as name and replacement, and the last of a name
+    /// counts.
+    Glsl { shader: view str, stage: bnaga.ShaderStage, defines: [(str, str)] },
     /// The words of a SPIR-V module: see [[make_spirv]].
     SpirV([u32]),
 }
@@ -31,7 +34,9 @@ pub fn Device.create_shader_module_passthrough(d: Device, desc: bgpu_types.Creat
 priv fn Device.shader_of(d: Device, desc: ShaderModuleDescriptor, checks: bgpu_types.ShaderRuntimeChecks) -> ShaderModule needs { Gpu } {
     let source: bgpu_core.ShaderSource = match desc.source {
         .Wgsl(text) => .Wgsl(text.to_owned()),
-        .SpirV(words) => .SpirV(words, bnaga.spv_in.Options {}),
+        .Glsl { shader, stage, defines } => .Glsl(shader.to_owned(), bnaga.glsl_in.Options { stage, defines: defines.to_vec() }),
+        // The clip space is as SPIR-V says, and not that of WebGPU, as in wgpu.
+        .SpirV(words) => .SpirV(words, bnaga.spv_in.Options { adjust_coordinate_space: false }),
     }
     d.add_shader(desc.label, checks, move source)
 }
