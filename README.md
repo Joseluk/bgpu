@@ -28,8 +28,8 @@ those comparisons, except the ones that need a GPU.
   others, and so are the errors. So is what the command line does.
 - **Types, done:** features, limits, formats and descriptors.
 - **Core, in progress:** devices, resources, pipelines, copies, compute passes, render passes, bundles and ray
-  tracing give the same errors as wgpu's and make the same calls on the back end. More than 150 of
-  wgpu's own GPU tests are here, and give the same results.
+  tracing give the same errors as wgpu's and make the same calls on the back end. wgpu's own GPU
+  tests are here, and none that passes in wgpu fails in bgpu.
 - **Back ends, in progress:** Vulkan and Direct3D 12 report what wgpu's do and draw the same pixels, with ray
   tracing and mesh shaders too. So does OpenGL, on Windows and Linux. Metal is being written.
 - **API, in progress:** what wgpu's users know, and windows on Windows, X11 and Wayland. wgpu's
