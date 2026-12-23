@@ -31,6 +31,9 @@ priv fn AdapterContext.release_external(c: AdapterContext) needs { bgpu_hal.Gpu 
 /// Gives back what `new_external` made, after everything made from it is closed. The context stays as it is.
 pub fn close_external(move a: bgpu_hal.Adapter) needs { bgpu_hal.Gpu } { if a is .Gles(g) { if !g.common.context.is_owned() { g.common.context.release_external() } } }
 
+/// The version of GLSL that shaders are written in for the adapter. That of OpenGL ES is another language than that of desktops.
+pub fn glsl_version(a: bgpu_hal.Adapter) -> Option<bnaga.glsl_out.Version> { if a is .Gles(g) { .Some(g.common.glsl) } else { .None } }
+
 /// Runs `f` with the functions of the device's context, which is current on this thread and no other until it returns. `.None`
 /// for a device of another back end.
 ///
