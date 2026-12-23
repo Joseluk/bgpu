@@ -1,0 +1,44 @@
+# Adapters that tell less of what they are: limit_buckets.rs of the validation tests of wgpu, and experimental.rs. Other types of adapter are in `pkg/bgpu/validation_tests.blood`.
+# enabled, enumerate_adapters_bucketing_enabled, device_creation_exceeding_bucket_fails
+instance features=CORE_FEATURES_AND_LIMITS min=4 max=128
+adapter buckets
+device d
+device d8 limits=max_bind_groups:8
+# exempt_features
+instance features=EXTERNAL_TEXTURE|TEXTURE_FORMAT_NV12|TEXTURE_FORMAT_P010|TEXTURE_FORMAT_16BIT_NORM|SUBGROUP|CORE_FEATURES_AND_LIMITS min=4 max=128
+adapter buckets
+device x features=EXTERNAL_TEXTURE|TEXTURE_FORMAT_NV12
+device y features=SUBGROUP
+# limits_below_minimums_returns_no_adapter
+instance features=CORE_FEATURES_AND_LIMITS limits=max_bind_groups:3
+adapter buckets
+adapter
+# no_core_features_and_limits
+instance features=
+adapter buckets
+# subgroup_sizes_fixed_when_unsupported
+instance features=CORE_FEATURES_AND_LIMITS min=64 max=64
+adapter buckets
+# fallback_adapter
+instance type=Cpu features=CORE_FEATURES_AND_LIMITS
+adapter buckets
+adapter buckets fallback
+# subgroup_max_above_bucket
+instance min=32 max=65 features=CORE_FEATURES_AND_LIMITS|DEPTH_CLIP_CONTROL|DEPTH32FLOAT_STENCIL8|TEXTURE_COMPRESSION_BC|TEXTURE_COMPRESSION_BC_SLICED_3D|TIMESTAMP_QUERY|INDIRECT_FIRST_INSTANCE|RG11B10UFLOAT_RENDERABLE|BGRA8UNORM_STORAGE|FLOAT32_FILTERABLE|DUAL_SOURCE_BLENDING|PRIMITIVE_INDEX|SUBGROUP|IMMEDIATES
+adapter buckets
+# The same with a size that fits
+instance min=32 max=64 features=CORE_FEATURES_AND_LIMITS|DEPTH_CLIP_CONTROL|DEPTH32FLOAT_STENCIL8|TEXTURE_COMPRESSION_BC|TEXTURE_COMPRESSION_BC_SLICED_3D|TIMESTAMP_QUERY|INDIRECT_FIRST_INSTANCE|RG11B10UFLOAT_RENDERABLE|BGRA8UNORM_STORAGE|FLOAT32_FILTERABLE|DUAL_SOURCE_BLENDING|PRIMITIVE_INDEX|SUBGROUP|IMMEDIATES
+adapter buckets
+# subgroup_min_below_bucket
+instance min=7 max=32 limits=max_vertex_attributes:29
+adapter buckets
+# enumerate_adapters_bucketing_disabled
+instance limits=max_bind_groups:99
+adapter
+# experimental.rs: request_no_experimental_features, and with several that are not enabled
+instance
+adapter
+device n features=FLOAT32_FILTERABLE
+device n1 features=EXPERIMENTAL_MESH_SHADER
+device n2 features=EXPERIMENTAL_MESH_SHADER|EXPERIMENTAL_COOPERATIVE_MATRIX
+device n3 features=EXPERIMENTAL_MESH_SHADER|EXPERIMENTAL_COOPERATIVE_MATRIX experimental
