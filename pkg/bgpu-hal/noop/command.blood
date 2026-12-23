@@ -4,6 +4,8 @@ namespace bgpu_hal.noop
 enum Command {
     ClearBuffer { buffer: bgpu_hal.Buffer, range: bgpu_hal.MemoryRange },
     CopyBufferToBuffer { src: bgpu_hal.Buffer, dst: bgpu_hal.Buffer, regions: Vec<bgpu_hal.BufferCopy> },
+    /// Of an acceleration structure once compacted.
+    WriteSize { buffer: bgpu_hal.Buffer, size: u64 },
 }
 
 linear struct CommandEncoder {
@@ -84,6 +86,11 @@ fn Command.execute(c: Command, s: State) needs { bgpu_hal.Gpu } {
                 let to = s.slice(dst, bgpu_hal.MemoryRange { start: r.dst_offset, end: r.dst_offset + r.size })
                 to.copy_from(from_, r.size)
             }
+        }
+        .WriteSize { buffer, size } => {
+            let bytes: Vec<u8> = []
+            for k in 0u64..8 { bytes.push(((size >> (k * 8)) & 0xFF).to_u8()) }
+            bgpu_hal.BufferMapping { ptr: s.slice(buffer, bgpu_hal.MemoryRange { start: 0, end: 8 }), is_coherent: true }.write(0, bytes)
         }
     }
 }

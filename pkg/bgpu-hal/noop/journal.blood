@@ -7,7 +7,7 @@ namespace bgpu_hal.noop
 struct Journal {
     lines: Vec<str> = []
     /// How many there were of each kind of thing, by its place in `KINDS`.
-    counts: Vec<u32> = Vec.filled(14, 0)
+    counts: Vec<u32> = Vec.filled(16, 0)
     /// What was made and not destroyed.
     live: Set<str> = Set.new()
     /// The names of buffers, by their memory.
@@ -15,15 +15,16 @@ struct Journal {
 }
 
 /// The letters: buffers, textures, views, samplers, query sets, bind group layouts, pipeline layouts, bind groups, shader
-/// modules, compute and render pipelines, pipeline caches, encoders and command buffers.
-priv const KINDS: str = "btvsqlygmprkec"
+/// modules, compute and render pipelines, pipeline caches, acceleration structures, ray tracing pipelines, encoders and
+/// command buffers.
+priv const KINDS: str = "btvsqlygmprkanec"
 
 fn Journal.name(mut j: Journal, kind: str) -> u32 {
     let i = KINDS.find(kind) ?? 0
     j.counts[i] += 1
     let n = j.counts[i]
     // Encoders and command buffers go in other ways.
-    if i < 12 { let _ = j.live.insert("$kind$n") }
+    if i < 14 { let _ = j.live.insert("$kind$n") }
     n
 }
 
@@ -87,7 +88,7 @@ fn Device.note_new(d: Device, kind: str, what: |mut Journal| -> str from { what 
 
 priv fn kind_word(kind: str) -> str {
     let words = ["buffer", "texture", "texture_view", "sampler", "query_set", "bind_group_layout", "pipeline_layout", "bind_group", "shader_module",
-        "compute_pipeline", "render_pipeline", "pipeline_cache"]
+        "compute_pipeline", "render_pipeline", "pipeline_cache", "acceleration_structure", "ray_tracing_pipeline"]
     words[KINDS.find(kind) ?? 0].clone()
 }
 

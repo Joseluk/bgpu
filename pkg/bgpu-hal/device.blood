@@ -273,7 +273,7 @@ pub fn Device.destroy_compute_pipeline(d: Device, pipeline: ComputePipeline) nee
 
 pub fn Device.create_ray_tracing_pipeline(d: Device, desc: RayTracingPipelineDescriptor) -> RayTracingPipeline needs { Gpu, std.Log } fails { PipelineError } {
     match d.backend {
-        .Noop => RayTracingPipeline {},
+        .Noop => d.noop[0].create_ray_tracing_pipeline(desc),
         .Vulkan => d.vulkan[0].create_ray_tracing_pipeline(desc)?,
         .Dx12 => RayTracingPipeline {},
     }
@@ -281,7 +281,7 @@ pub fn Device.create_ray_tracing_pipeline(d: Device, desc: RayTracingPipelineDes
 
 pub fn Device.destroy_ray_tracing_pipeline(d: Device, pipeline: RayTracingPipeline) needs { Gpu } {
     match d.backend {
-        .Noop => (),
+        .Noop => d.noop[0].unmake("n", pipeline.raw.to_u32()),
         .Vulkan => d.vulkan[0].destroy_pipeline(pipeline.raw),
         .Dx12 => (),
     }
@@ -291,7 +291,7 @@ pub fn Device.destroy_ray_tracing_pipeline(d: Device, pipeline: RayTracingPipeli
 /// shader, 1 the miss shader, and the rest are the intersections in order.
 pub fn Device.get_raytracing_pipeline_group_data(d: Device, pipeline: RayTracingPipeline, groups: IndexRange) -> Vec<u8> needs { Gpu, std.Log } fails { DeviceError } {
     match d.backend {
-        .Noop => Vec.filled((groups.end - groups.start).to_u64(), 0u8),
+        .Noop => Vec.filled(((groups.end - groups.start) * bgpu_hal.noop.GROUP_DATA_SIZE).to_u64(), 0u8),
         .Vulkan => d.vulkan[0].get_raytracing_pipeline_group_data(pipeline, groups)?,
         .Dx12 => [],
     }
@@ -390,7 +390,7 @@ pub fn Device.stop_graphics_debugger_capture(_d: Device) {}
 
 pub fn Device.create_acceleration_structure(d: Device, desc: AccelerationStructureDescriptor) -> AccelerationStructure needs { Gpu, std.Log } fails { DeviceError } {
     match d.backend {
-        .Noop => AccelerationStructure {},
+        .Noop => d.noop[0].create_acceleration_structure(desc),
         .Vulkan => d.vulkan[0].create_acceleration_structure(desc)?,
         .Dx12 => d.dx12[0].create_acceleration_structure(desc)?,
     }
@@ -398,7 +398,7 @@ pub fn Device.create_acceleration_structure(d: Device, desc: AccelerationStructu
 
 pub fn Device.get_acceleration_structure_build_sizes(d: Device, desc: GetAccelerationStructureBuildSizesDescriptor) -> AccelerationStructureBuildSizes needs { Gpu } {
     match d.backend {
-        .Noop => AccelerationStructureBuildSizes {},
+        .Noop => bgpu_hal.noop.build_sizes(desc),
         .Vulkan => d.vulkan[0].get_acceleration_structure_build_sizes(desc),
         .Dx12 => d.dx12[0].get_acceleration_structure_build_sizes(desc),
     }
@@ -407,7 +407,7 @@ pub fn Device.get_acceleration_structure_build_sizes(d: Device, desc: GetAcceler
 /// What a `TlasInstance` names a bottom-level structure by.
 pub fn Device.get_acceleration_structure_device_address(d: Device, structure: AccelerationStructure) -> u64 needs { Gpu } {
     match d.backend {
-        .Noop => 0,
+        .Noop => structure.raw,
         .Vulkan => d.vulkan[0].get_acceleration_structure_device_address(structure),
         .Dx12 => d.dx12[0].get_acceleration_structure_device_address(structure),
     }
@@ -415,7 +415,7 @@ pub fn Device.get_acceleration_structure_device_address(d: Device, structure: Ac
 
 pub fn Device.destroy_acceleration_structure(d: Device, structure: AccelerationStructure) needs { Gpu } {
     match d.backend {
-        .Noop => (),
+        .Noop => d.noop[0].unmake("a", structure.raw.to_u32()),
         .Vulkan => d.vulkan[0].destroy_acceleration_structure(structure),
         .Dx12 => d.dx12[0].destroy_acceleration_structure(structure),
     }
@@ -424,7 +424,7 @@ pub fn Device.destroy_acceleration_structure(d: Device, structure: AccelerationS
 /// Adds an instance to `out` as the back end reads it: `Alignments.raw_tlas_instance_size` bytes.
 pub fn Device.tlas_instance_to_bytes(d: Device, instance: TlasInstance, mut out: Vec<u8>) {
     match d.backend {
-        .Noop => (),
+        .Noop => d.noop[0].tlas_instance_to_bytes(instance, mut out),
         .Vulkan => bgpu_hal.vulkan.tlas_instance_to_bytes(instance, mut out),
         .Dx12 => bgpu_hal.dx12.tlas_instance_to_bytes(instance, mut out),
     }

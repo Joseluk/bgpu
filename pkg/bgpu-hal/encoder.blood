@@ -133,7 +133,7 @@ pub fn CommandEncoder.copy_texture_to_buffer(mut e: CommandEncoder, src: Texture
 /// To compact, `dst` must have the size `read_acceleration_structure_compact_size` gave.
 pub fn CommandEncoder.copy_acceleration_structure_to_acceleration_structure(mut e: CommandEncoder, src: AccelerationStructure, dst: AccelerationStructure, copy: bgpu_types.AccelerationStructureCopy) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.copy_acceleration_structure(src, dst, copy),
         .Vulkan => e.vulkan.copy_acceleration_structure_to_acceleration_structure(src, dst, copy),
         .Dx12 => e.dx12.copy_acceleration_structure(src, dst, copy),
     }
@@ -437,7 +437,7 @@ pub fn CommandEncoder.dispatch_workgroups_indirect(mut e: CommandEncoder, buffer
 /// Starts a ray tracing pass, with nothing bound. No other pass may be open.
 pub fn CommandEncoder.begin_ray_tracing_pass(mut e: CommandEncoder, desc: RayTracingPassDescriptor) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.note(|mut _j: bgpu_hal.noop.Journal| -> str { "rays" }),
         .Vulkan => e.vulkan.begin_ray_tracing_pass(desc),
         .Dx12 => assert false,
     }
@@ -445,7 +445,7 @@ pub fn CommandEncoder.begin_ray_tracing_pass(mut e: CommandEncoder, desc: RayTra
 
 pub fn CommandEncoder.end_ray_tracing_pass(mut e: CommandEncoder) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.note(|mut _j: bgpu_hal.noop.Journal| -> str { "end_rays" }),
         .Vulkan => e.vulkan.end_ray_tracing_pass(),
         .Dx12 => assert false,
     }
@@ -453,7 +453,7 @@ pub fn CommandEncoder.end_ray_tracing_pass(mut e: CommandEncoder) needs { Gpu } 
 
 pub fn CommandEncoder.set_ray_tracing_pipeline(mut e: CommandEncoder, pipeline: RayTracingPipeline) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.note(|mut j: bgpu_hal.noop.Journal| -> str { "pipeline ${j.live("n", pipeline.raw.to_u32())}" }),
         .Vulkan => e.vulkan.set_ray_tracing_pipeline(pipeline),
         .Dx12 => assert false,
     }
@@ -462,7 +462,7 @@ pub fn CommandEncoder.set_ray_tracing_pipeline(mut e: CommandEncoder, pipeline: 
 /// The tables hold what `Device.get_raytracing_pipeline_group_data` gave for the pipeline that is set.
 pub fn CommandEncoder.trace_rays(mut e: CommandEncoder, count: [u32; 3], ray_generation: PipelineGroupData, miss: PipelineGroupData, intersection: PipelineGroupData) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.trace_rays(count, ray_generation, miss, intersection),
         .Vulkan => e.vulkan.trace_rays(count, ray_generation, miss, intersection),
         .Dx12 => assert false,
     }
@@ -472,7 +472,7 @@ pub fn CommandEncoder.trace_rays(mut e: CommandEncoder, count: [u32; 3], ray_gen
 /// device must have been opened with `EXPERIMENTAL_RAY_TRACING_PIPELINES_INDIRECT`.
 pub fn CommandEncoder.trace_rays_indirect(mut e: CommandEncoder, buffer: Buffer, offset: u64, ray_generation: PipelineGroupData, miss: PipelineGroupData, intersection: PipelineGroupData) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.trace_rays_indirect(buffer, offset, ray_generation, miss, intersection),
         .Vulkan => e.vulkan.trace_rays_indirect(buffer, offset, ray_generation, miss, intersection),
         .Dx12 => assert false,
     }
@@ -482,7 +482,7 @@ pub fn CommandEncoder.trace_rays_indirect(mut e: CommandEncoder, buffer: Buffer,
 /// here. Their sizes come from `Device.get_acceleration_structure_build_sizes`.
 pub fn CommandEncoder.build_acceleration_structures(mut e: CommandEncoder, descriptors: [BuildAccelerationStructureDescriptor]) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.build_acceleration_structures(descriptors),
         .Vulkan => e.vulkan.build_acceleration_structures(descriptors),
         .Dx12 => e.dx12.build_acceleration_structures(descriptors),
     }
@@ -490,7 +490,7 @@ pub fn CommandEncoder.build_acceleration_structures(mut e: CommandEncoder, descr
 
 pub fn CommandEncoder.place_acceleration_structure_barrier(mut e: CommandEncoder, barrier: AccelerationStructureBarrier) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.structure_barrier(barrier),
         .Vulkan => e.vulkan.place_acceleration_structure_barrier(barrier),
         .Dx12 => e.dx12.place_acceleration_structure_barrier(),
     }
@@ -499,7 +499,7 @@ pub fn CommandEncoder.place_acceleration_structure_barrier(mut e: CommandEncoder
 /// Writes the size a structure made with `allow_compaction` would have, as eight bytes at the start of `buffer`.
 pub fn CommandEncoder.read_acceleration_structure_compact_size(mut e: CommandEncoder, structure: AccelerationStructure, buffer: Buffer) needs { Gpu } {
     match e.backend {
-        .Noop => (),
+        .Noop => e.noop.read_compact_size(structure, buffer),
         .Vulkan => e.vulkan.read_acceleration_structure_compact_size(structure, buffer),
         .Dx12 => e.dx12.read_acceleration_structure_compact_size(structure, buffer),
     }

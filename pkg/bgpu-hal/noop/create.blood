@@ -64,10 +64,12 @@ priv fn group_text(j: Journal, desc: bgpu_hal.BindGroupDescriptor) -> str {
         let planes = "${j.live("v", x.planes[0].view.id.to_u32())}${j.live("v", x.planes[1].view.id.to_u32())}${j.live("v", x.planes[2].view.id.to_u32())}"
         external.push("$planes${j.buffer(x.params.buffer)}+${x.params.offset}+${x.params.size}")
     }
+    let structures: Vec<str> = []
+    for i in 0..desc.acceleration_structures.len() { structures.push(j.live("a", desc.acceleration_structures[i].raw.to_u32())) }
     let entries: Vec<str> = []
     for i in 0..desc.entries.len() { entries.push("${desc.entries[i].binding}@${desc.entries[i].resource_index}*${desc.entries[i].count}") }
     let all = "of ${j.live("l", desc.layout.entry)} buffers=${std.text.join(buffers, ",")} textures=${std.text.join(textures, ",")} samplers=${std.text.join(samplers, ",")}"
-    "$all external=${std.text.join(external, ",")} entries=${std.text.join(entries, ",")}"
+    "$all external=${std.text.join(external, ",")} structures=${std.text.join(structures, ",")} entries=${std.text.join(entries, ",")}"
 }
 
 fn Device.create_shader_module(d: Device) -> bgpu_hal.ShaderModule { bgpu_hal.ShaderModule { entry: d.note_new("m", |mut _j: Journal| -> str { "" }) } }

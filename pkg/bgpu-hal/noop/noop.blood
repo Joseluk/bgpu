@@ -52,7 +52,13 @@ pub fn adapter_info() -> bgpu_types.AdapterInfo {
 pub fn capabilities() -> bgpu_hal.Capabilities {
     bgpu_hal.Capabilities {
         limits: bgpu_types.Limits.unlimited(),
-        alignments: bgpu_hal.Alignments {},
+        alignments: bgpu_hal.Alignments {
+            raw_tlas_instance_size: TLAS_INSTANCE_SIZE,
+            ray_tracing_scratch_buffer_alignment: 64,
+            ray_tracing_pipeline_group_data_size: GROUP_DATA_SIZE,
+            ray_tracing_pipeline_group_data_alignment: GROUP_DATA_SIZE,
+            ray_tracing_pipeline_data_offset_alignment: GROUP_DATA_ALIGNMENT,
+        },
         downlevel: bgpu_types.DownlevelCapabilities { flags: bgpu_types.DownlevelFlags.ALL_BITS, shader_model: .Sm5 },
         cooperative_matrix_properties: cooperative_matrix_properties(),
     }

@@ -17,16 +17,16 @@ fn Device.create_render_pipeline(d: Device, desc: bgpu_hal.RenderPipelineDescrip
 }
 
 /// The variant, as Rust prints it.
-priv fn variant<T: std.Show>(x: T) -> str { bnaga.rust_debug(std.text.show(x)) }
+fn variant<T: std.Show>(x: T) -> str { bnaga.rust_debug(std.text.show(x)) }
 priv fn variant_or<T: std.Show + std.Copy>(x: Option<T>) -> str { if x is .Some(v) { variant(v) } else { "-" } }
 
-priv fn Journal.cache(j: Journal, c: Option<bgpu_hal.PipelineCache>) -> str { if c is .Some(k) { j.live("k", k.raw.to_u32()) } else { "-" } }
+fn Journal.cache(j: Journal, c: Option<bgpu_hal.PipelineCache>) -> str { if c is .Some(k) { j.live("k", k.raw.to_u32()) } else { "-" } }
 
 /// module:entry point:whether memory is zeroed
-priv fn Journal.stage(j: Journal, s: bgpu_hal.ProgrammableStage) -> str {
+fn Journal.stage(j: Journal, s: bgpu_hal.ProgrammableStage) -> str {
     "${j.live("m", s.module.entry)}:${s.entry_point}:${s.zero_initialize_workgroup_memory}"
 }
-priv fn Journal.stage_or(j: Journal, s: Option<bgpu_hal.ProgrammableStage>) -> str { if s is .Some(x) { j.stage(x) } else { "-" } }
+fn Journal.stage_or(j: Journal, s: Option<bgpu_hal.ProgrammableStage>) -> str { if s is .Some(x) { j.stage(x) } else { "-" } }
 
 priv fn vertex_buffer_text(b: Option<bgpu_hal.VertexBufferLayout>) -> str {
     let .Some(l) = b else { return "-" }
