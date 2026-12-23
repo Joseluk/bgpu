@@ -150,6 +150,7 @@ fn Adapter.device_of(a: Adapter, move open: bgpu_hal.OpenDevice, desc: bgpu_type
         matrices: a.exposed.capabilities.cooperative_matrix_properties.clone(),
         ordered_buffer_uses: a.exposed.adapter.get_ordered_buffer_usages(),
         ordered_texture_uses: a.exposed.adapter.get_ordered_texture_usages(),
+        needs_structure_dependencies: a.exposed.capabilities.needs_structure_dependencies,
     }
     let device = open_device(move open, move facts, a.instance)?
     a.consumed.store(true, .SeqCst)

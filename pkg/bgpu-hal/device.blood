@@ -544,9 +544,14 @@ pub fn Device.tlas_instance_to_bytes(d: Device, instance: TlasInstance, mut out:
     }
 }
 
-/// Says which bottom-level structures the command buffers read through others, for back ends that must be told.
+/// Says which bottom-level structures the command buffers read through others, before they are submitted. Only for back ends whose
+/// `Capabilities.needs_structure_dependencies` is true.
 pub fn Device.set_acceleration_structure_dependencies(d: Device, command_buffers: [CommandBuffer], dependencies: [AccelerationStructure]) needs { Gpu, std.Log } {
-    if d.backend is .Metal { d.metal[0].set_acceleration_structure_dependencies(command_buffers, dependencies) }
+    match d.backend {
+        .Noop => d.noop[0].set_acceleration_structure_dependencies(command_buffers, dependencies),
+        .Metal => d.metal[0].set_acceleration_structure_dependencies(command_buffers, dependencies),
+        _ => (),
+    }
 }
 
 /// The buffers and textures that have memory, and how many bytes.

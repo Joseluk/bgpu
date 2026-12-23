@@ -108,3 +108,17 @@ fn settle_rays(mut s: State, mut g: Gear, mut undo: RayUndo) needs { bgpu_hal.Gp
     for u in undo.tlases { release_blases(mut s, mut g, u.content.blases) }
     undo.tlases.clear()
 }
+
+/// Tells the back end which bottom-level structures the command buffers of `w` read: those that each top-level one they bind had by
+/// then, and those of each one they build. Only for a back end that wants to know. `undo` has what the builds put aside, from
+/// `first_undo` on by `w`, and `first_build` is the number of its first build.
+fn State.tell_dependencies(s: State, g: Gear, w: Work, undo: RayUndo, first_undo: u64, first_build: u64) needs { bgpu_hal.Gpu, std.Log } {
+    let all: Vec<bgpu_hal.AccelerationStructure> = []
+    for b in w.held.read_blases { all.push(s.blases.items[b.to_u64()].raw) }
+    for k in first_undo..undo.tlases.len() {
+        // What was built here and then built again was read too.
+        if undo.tlases[k].content.built >= first_build { for b in undo.tlases[k].content.blases { all.push(s.blases.items[b.to_u64()].raw) } }
+        for b in s.tlases.items[undo.tlases[k].index.to_u64()].content.blases { all.push(s.blases.items[b.to_u64()].raw) }
+    }
+    if !all.is_empty() { g.hal.set_acceleration_structure_dependencies(w.list, all) }
+}

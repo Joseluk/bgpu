@@ -63,7 +63,7 @@ priv fn submit_checked(mut s: State, mut g: Gear, commands: [CommandBufferId], m
 }
 
 /// Takes the work out of every command buffer, and requires that all of it can run.
-priv fn take_works(mut s: State, mut g: Gear, commands: [CommandBufferId]) -> Vec<Work> needs { bgpu_hal.Gpu } fails { QueueSubmitError } {
+priv fn take_works(mut s: State, mut g: Gear, commands: [CommandBufferId]) -> Vec<Work> needs { bgpu_hal.Gpu, std.Log } fails { QueueSubmitError } {
     let works: Vec<Work> = Vec.with_capacity(commands.len())
     let failed: Option<QueueSubmitError> = .None
     let undo = std.mem.take(mut s.ray_undo)
@@ -71,7 +71,9 @@ priv fn take_works(mut s: State, mut g: Gear, commands: [CommandBufferId]) -> Ve
         match move try { take_work(mut s, g, id)? } {
             .Ok(w) => {
                 if failed.is_none() { failed = s.why_not_ready(w) }
+                let (first_undo, first_build) = (undo.tlases.len(), s.next_build)
                 if failed.is_none() { try { s.apply_rays(mut w, mut undo)? } catch { e => failed = .Some(.ValidateAsActions(move e)) } }
+                if s.facts.needs_structure_dependencies && failed.is_none() { s.tell_dependencies(g, w, undo, first_undo, first_build) }
                 works.push(move w)
             }
             .Err(e) => if failed.is_none() { failed = .Some(move e) },

@@ -32,6 +32,7 @@ fn Instance.enumerate_adapters(i: Instance) -> Vec<bgpu_hal.ExposedAdapter> {
     info.subgroup_min_size = o.subgroup_min_size ?? bgpu_types.MINIMUM_SUBGROUP_MIN_SIZE
     info.subgroup_max_size = o.subgroup_max_size ?? bgpu_types.MAXIMUM_SUBGROUP_MAX_SIZE
     let out = capabilities()
+    out.needs_structure_dependencies = o.needs_structure_dependencies
     if o.limits is .Some(limits) { out.limits = limits.clone() }
     let features = o.features ?? bgpu_types.Features.all()
     let adapters: Vec<bgpu_hal.ExposedAdapter> = []

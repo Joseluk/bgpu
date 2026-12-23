@@ -21,6 +21,8 @@ struct Facts {
     /// `BufferUses` and `TextureUses` bits that the hardware orders by itself.
     ordered_buffer_uses: u16
     ordered_texture_uses: u32
+    /// The back end wants to know which bottom-level structures each command buffer reads.
+    needs_structure_dependencies: bool
 }
 
 /// What the lock guards. The state is in a box because the lock moves what it guards.
