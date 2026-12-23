@@ -181,6 +181,14 @@ test "expressions" {
     assert accepted("#version 450\nvoid main() { const vec4 positions[1] = { vec4(0) }; gl_Position = positions[gl_VertexIndex]; }")
 }
 
+// ---------------------------------------------------------------- beside naga's
+
+test "the length of a constant array is a constant" {
+    assert valid("#version 450\nconst int n = float[3](1.0, 2.0, 3.0).length();\nfloat a[n];\nvoid main() { gl_Position = vec4(a[2]); }", .Vertex)
+    let bad = "#version 450\nconst vec3 a = vec3(1.0);\nconst int n = a.length();\nvoid main() {}"
+    assert errors_of(bad).contains("Cannot get the array length of a non array type")
+}
+
 // ---------------------------------------------------------------- parser_tests/matrix_components.rs
 
 test "matrix component selection" {
