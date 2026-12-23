@@ -12,6 +12,7 @@ priv const USAGE: str = "usage: bgpu-hal-examples COMMAND [--validate]
   rays FILE, mesh FILE, external FILE, layers FILE
              the same with ray tracing, mesh shaders, the planes of a video, and textures
              with layers and slices
+  commands   use every other command, and check what it does
   interop    lend Vulkan objects to the hal, and use the hal's with Vulkan
   window [dxgi | visual]
              draw in a window for a second, resize it, and check what it showed; on
@@ -38,6 +39,13 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Cloc
 }
 
 priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
+
+/// Says what did not hold, and whether everything did.
+priv fn tell(name: str, c: Checks) -> bool needs { std.sys.Stdio } {
+    say("$name: ${c.failed.len()} of ${c.done} checks failed")
+    for what in c.failed { say("  not true: $what") }
+    c.failed.is_empty()
+}
 
 priv fn shader(name: str) -> str needs { std.sys.Fs } fails { Failed } {
     let path = "$SHADERS/$name.wgsl"
@@ -97,12 +105,12 @@ priv fn run(command: str, file: str, validate: bool) -> u8 needs { bgpu_hal.Gpu,
             defer Session.close(move s)
             write(file, layers(mut s, shader("views")?, shader("triangle")?)?)?
         }
-        "interop" => {
-            let c = interop(validate)?
-            say("interop: ${c.failed.len()} of ${c.done} checks failed")
-            for what in c.failed { say("  not true: $what") }
-            if c.failed.len() > 0 { return 1 }
+        "commands" => {
+            let s = Session.open(validate, .Native)?
+            defer Session.close(move s)
+            if !tell("commands", commands(mut s, shader("triangle")?)?) { return 1 }
         }
+        "interop" => if !tell("interop", interop(validate)?) { return 1 }
         "window" => {
             let through: bgpu_types.VulkanSwapchainKind = match file { "dxgi" => .DxgiFromHwnd, "visual" => .DxgiFromVisual, _ => .Native }
             let s = Session.open(validate, through)?

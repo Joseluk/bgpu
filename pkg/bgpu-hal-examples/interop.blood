@@ -73,9 +73,9 @@ fn Raw.image(r: Raw, sharing: Sharing) -> RawImage needs { bgpu_hal.Gpu } fails 
     RawImage { image, memory, size: needed.size }
 }
 
-priv const NO_FORMATS: [bgpu_types.TextureFormat; 0] = []
+const NO_FORMATS: [bgpu_types.TextureFormat; 0] = []
 
-priv fn image_desc(label: view str, none: [bgpu_types.TextureFormat]) -> bgpu_hal.TextureDescriptor {
+fn image_desc(label: view str, none: [bgpu_types.TextureFormat]) -> bgpu_hal.TextureDescriptor {
     bgpu_hal.TextureDescriptor { label: .Some(label), size: bgpu_types.Extent3d { width: SIDE, height: SIDE, depth_or_array_layers: 1 }, format: FORMAT_HERE, usage: COPIES, view_formats: none }
 }
 
@@ -92,7 +92,7 @@ priv fn pattern(seed: u8) -> Vec<u8> {
 }
 
 /// Copies `texels` to a texture through the hal. Its rows are 256 bytes, so there is no padding.
-priv fn fill(mut s: Session, t: bgpu_hal.Texture, texels: Vec<u8>) needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+fn fill(mut s: Session, t: bgpu_hal.Texture, texels: Vec<u8>) needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
     let size = texels.len()
     let from_ = s.buffer("texels", size, bgpu_types.BufferUses.MAP_WRITE | bgpu_types.BufferUses.COPY_SRC)?
     s.map(from_, size)?.write(0, texels)

@@ -37,8 +37,9 @@ priv fn place_instances(s: Session, buffer: bgpu_hal.Buffer, blas_address: u64, 
 
 priv fn size_text(x: bgpu_hal.AccelerationStructureBuildSizes) -> str { "${x.acceleration_structure_size} ${x.build_scratch_size} ${x.update_scratch_size}" }
 
-/// Traces with a pipeline: one shader makes the rays, and the others say what each one meets.
-priv fn trace(mut s: Session, wgsl: str, bound: Bound, target: bgpu_hal.Texture) needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+/// Traces with a pipeline: one shader makes the rays, and the others say what each one meets. How many there are may come
+/// from a buffer.
+priv fn trace(mut s: Session, wgsl: str, bound: Bound, target: bgpu_hal.Texture, is_indirect: bool) needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
     let module = s.shader(wgsl)?
     let none: Vec<bnaga.PipelineConstant> = []
     let hits: [bgpu_hal.RayObjectIntersectionState; 1] = [bgpu_hal.RayObjectIntersectionState { closest_hit: stage(module, "closest_hit", none) }]
@@ -52,19 +53,23 @@ priv fn trace(mut s: Session, wgsl: str, bound: Bound, target: bgpu_hal.Texture)
     let table = s.buffer("table", 768, bgpu_types.BufferUses.MAP_WRITE | bgpu_types.BufferUses.RAY_TRACING_PIPELINE_SHADER_DATA)?
     let m = s.map(table, 768)?
     for i in 0..3 { m.write(i * 256, handles[i * size..(i + 1) * size]) }
+    let counts = s.buffer("counts", 12, bgpu_types.BufferUses.MAP_WRITE | bgpu_types.BufferUses.INDIRECT)?
+    let rays: [u32; 3] = [SIZE, SIZE, 1]
+    s.map(counts, 12)?.write_u32(0, rays)
     s.begin("trace")?
+    s.change_buffer(counts, bgpu_types.BufferUses.MAP_WRITE, bgpu_types.BufferUses.INDIRECT)
     s.change(target, bgpu_types.TextureUses.UNINITIALIZED, STORAGE)
     s.encoder.begin_ray_tracing_pass(bgpu_hal.RayTracingPassDescriptor { label: .Some("trace") })
     s.encoder.set_ray_tracing_pipeline(pipeline)
     let no_offsets: [u32; 0] = []
     s.encoder.set_bind_group(bound.layout, 0, bound.group, no_offsets)
-    s.encoder.trace_rays(
-        [SIZE, SIZE, 1], bgpu_hal.PipelineGroupData { buffer: table, stride: 256, count: 1 }, bgpu_hal.PipelineGroupData { buffer: table, offset: 256, stride: 256, count: 1 },
-        bgpu_hal.PipelineGroupData { buffer: table, offset: 512, stride: 256, count: 1 },
-    )
+    let generate = bgpu_hal.PipelineGroupData { buffer: table, stride: 256, count: 1 }
+    let miss = bgpu_hal.PipelineGroupData { buffer: table, offset: 256, stride: 256, count: 1 }
+    let hit = bgpu_hal.PipelineGroupData { buffer: table, offset: 512, stride: 256, count: 1 }
+    if is_indirect { s.encoder.trace_rays_indirect(counts, 0, generate, miss, hit) } else { s.encoder.trace_rays([SIZE, SIZE, 1], generate, miss, hit) }
     s.encoder.end_ray_tracing_pass()
     s.run()?
-    s.device.destroy_buffer(table)
+    for b in [table, counts] { s.device.destroy_buffer(b) }
     s.device.destroy_ray_tracing_pipeline(pipeline)
     s.device.destroy_shader_module(module)
 }
@@ -132,8 +137,13 @@ pub fn rays(mut s: Session, query: str, pipeline: str) -> (Vec<u8>, str) needs {
     if s.has(bgpu_types.Features.EXPERIMENTAL_RAY_TRACING_PIPELINES) {
         r.visibility = bgpu_types.ShaderStages.RAY_GENERATION
         let traced = s.bind(r)?
-        trace(mut s, pipeline, traced, target)?
-        pixels.append_copy(s.read_pixels(target, STORAGE, SIZE, SIZE)?)
+        trace(mut s, pipeline, traced, target, false)?
+        let direct = s.read_pixels(target, STORAGE, SIZE, SIZE)?
+        if s.has(bgpu_types.Features.EXPERIMENTAL_RAY_TRACING_PIPELINES_INDIRECT) {
+            trace(mut s, pipeline, traced, target, true)?
+            if s.read_pixels(target, STORAGE, SIZE, SIZE)? != direct { fail .Pipeline("rays with a count from a buffer give another picture") }
+        }
+        pixels.append_copy(direct)
         traced.destroy(s)
     }
 

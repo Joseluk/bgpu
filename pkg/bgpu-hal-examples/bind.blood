@@ -1,4 +1,4 @@
-/// What a compute or ray tracing shader binds, all in one group: a storage texture first, and then the rest.
+/// What a compute or ray tracing shader binds, all in one group.
 namespace bgpu_hal_examples
 
 pub const OUTPUT: bgpu_types.BindingType = .StorageTexture { access: .WriteOnly, format: .Rgba8Unorm, view_dimension: .D2 }
@@ -11,6 +11,7 @@ pub const STORAGE: u32 = bgpu_types.TextureUses.STORAGE_WRITE_ONLY
 pub struct Resources {
     pub visibility: u64
     pub types: Vec<(bgpu_types.BindingType, Option<u32>)> = []
+    pub buffers: Vec<bgpu_hal.BufferBinding> = []
     pub samplers: Vec<bgpu_hal.Sampler> = []
     pub textures: Vec<bgpu_hal.TextureBinding> = []
     pub structures: Vec<bgpu_hal.AccelerationStructure> = []
@@ -27,11 +28,10 @@ pub fn Session.bind(s: Session, r: Resources) -> Bound needs { bgpu_hal.Gpu, std
         let (resource_index, n) = r.counts[i]
         bound.push(bgpu_hal.BindGroupEntry { binding: i.to_u32(), resource_index, count: n })
     }
-    let buffers: [bgpu_hal.BufferBinding; 0] = []
     try {
         let group_layout = s.device.create_bind_group_layout(bgpu_hal.BindGroupLayoutDescriptor { flags: bgpu_hal.BindGroupLayoutFlags.PARTIALLY_BOUND, entries })?
         let group = s.device.create_bind_group(bgpu_hal.BindGroupDescriptor {
-            layout: group_layout, buffers, samplers: r.samplers, textures: r.textures, entries: bound, acceleration_structures: r.structures, external_textures: r.external,
+            layout: group_layout, buffers: r.buffers, samplers: r.samplers, textures: r.textures, entries: bound, acceleration_structures: r.structures, external_textures: r.external,
         })?
         let layouts: [Option<bgpu_hal.BindGroupLayout>; 1] = [.Some(group_layout)]
         Bound { layout: s.device.create_pipeline_layout(bgpu_hal.PipelineLayoutDescriptor { bind_group_layouts: layouts })?, group, group_layout }
