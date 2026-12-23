@@ -203,4 +203,12 @@ oracle bin "$shaders" "$out/bin/out"
 printf '%s\n' "$out"/docs/in/*.wgsl | xargs "$out/bnaga-parity" bin "$out/bin/docs-out"
 oracle bin "$out/docs/in" "$out/bin/docs-out"
 
+echo "Diagnostics: bnaga shows errors on their source as naga does, and made-up ones as codespan-reporting does."
+mkdir -p "$out/diag/out" "$out/diag/errors-out"
+oracle diag-cases "$out/diag/cases" 3000
+printf '%s\n' "$out"/diag/cases/*.case | xargs "$out/bnaga-parity" diag "$out/diag/out"
+oracle diag "$out/diag/cases" "$out/diag/out"
+"$out/bnaga-parity" diag "$out/diag/errors-out" "$out"/errors/*.wgsl
+oracle diag "$out/errors" "$out/diag/errors-out"
+
 fi
