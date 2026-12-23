@@ -82,12 +82,12 @@ priv fn read_shader(rules: ShaderRules, label: view str, move source: ShaderSour
         .Wgsl(code) => {
             text = move code
             try { bnaga.lower(bnaga.wgsl.parse(text, bnaga.wgsl.Options { capabilities: rules.capabilities })?)? } catch { e => {
-                info.messages.push(error_message("\nShader '$label' parsing ${plain_error(e, text)}", location_of(e, text)))
+                info.messages.push(error_message("\nShader '$label' parsing ${e.emit_to_string(text)}", of_bnaga(e.location(text))))
                 fail CreateShaderModuleError.Parsing { label: label.to_owned() }
             } }
         }
         .SpirV(words, options) => try { bnaga.spv_in.parse(words, options)? } catch { e => {
-            info.messages.push(error_message("\nShader '$label' parsing error: ${e.debug()}\n\n", .None))
+            info.messages.push(error_message("\nShader '$label' parsing ${e.emit_to_string("")}", .None))
             fail CreateShaderModuleError.ParsingSpirV { label: label.to_owned() }
         } },
         .Naga(m) => move m,
@@ -100,10 +100,7 @@ priv fn read_shader(rules: ShaderRules, label: view str, move source: ShaderSour
         }
     }
     let facts = try { bnaga.validate(module, bnaga.ValidationOptions { capabilities: rules.capabilities, cooperative_matrices: .Some(rules.matrices.clone()) })? } catch { e => {
-        let shown = e.report()
-        // Places in a module without a text lead nowhere.
-        if text.is_empty() { shown.labels = [] }
-        info.messages.push(error_message("\nShader validation ${plain_error(shown, text)}", location_of(shown, text)))
+        info.messages.push(error_message("\nShader validation ${e.emit_to_string_with_path(text, label)}", of_bnaga(e.location(text))))
         fail CreateShaderModuleError.Validation { label: label.to_owned() }
     } }
     let debug_source: Option<bgpu_hal.DebugSource> = .None
@@ -117,25 +114,9 @@ priv fn error_message(message: str, location: Option<bgpu_types.SourceLocation>)
     bgpu_types.CompilationMessage { message: message.clone(), message_type: .Error, location }
 }
 
-/// The error and the source it points at, without the path and place before it.
-priv fn plain_error(e: bnaga.wgsl.Error, source: str) -> str {
-    let all = e.render(source, "")
-    let start = all.find("error: ") ?? 0
-    all[start..all.len()].clone()
-}
-
-priv fn location_of(e: bnaga.wgsl.Error, source: str) -> Option<bgpu_types.SourceLocation> {
-    if e.labels.is_empty() { return .None }
-    let span = e.labels[0].span
-    let line: u32 = 1
-    let line_start: u32 = 0
-    for i in 0..span.start {
-        if source.byte(i.to_u64()) == '\n' {
-            line += 1
-            line_start = i + 1
-        }
-    }
-    .Some(bgpu_types.SourceLocation { line_number: line, line_position: span.start - line_start + 1, offset: span.start, length: span.end - span.start })
+priv fn of_bnaga(at: Option<bnaga.SourceLocation>) -> Option<bgpu_types.SourceLocation> {
+    let .Some(l) = at else { return .None }
+    .Some(bgpu_types.SourceLocation { line_number: l.line_number, line_position: l.line_position, offset: l.offset, length: l.length })
 }
 
 /// Takes a shader that is already in the form the driver wants, which nobody checks: whoever gives it answers for it.

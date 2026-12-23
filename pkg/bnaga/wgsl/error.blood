@@ -139,3 +139,18 @@ priv fn is_invisible(c: u32) -> bool {
     c < 32 || (c >= 0x7F && c < 0xA0) || (c >= 0x200B && c <= 0x200F) || (c >= 0x2028 && c <= 0x202E)
         || (c >= 0x2060 && c <= 0x206F) || c == 0xFEFF
 }
+
+/// Where the first label is.
+pub fn Error.location(e: Error, src: view str) -> Option<bnaga.SourceLocation> {
+    if e.labels.is_empty() || e.labels[0].span.start.to_u64() > src.len() { return .None }
+    .Some(e.labels[0].span.location(src))
+}
+
+/// The error as naga writes it, byte for byte: see [[Error.render]] for bnaga's shorter form.
+pub fn Error.emit_to_string(e: Error, src: view str) -> str { e.emit_to_string_with_path(src, "wgsl") }
+
+/// `path` is what the source is called.
+pub fn Error.emit_to_string_with_path(e: Error, src: view str, path: view str) -> str {
+    let notes = ["note: $n" for n in e.notes]
+    bnaga.diag.emit(e.message, e.labels, notes, src, path)
+}

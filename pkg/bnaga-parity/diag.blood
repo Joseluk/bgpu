@@ -1,0 +1,111 @@
+/// `bnaga-parity diag OUT_DIR FILE...`: writes `NAME.diag` for `naga-oracle diag` to compare: the
+/// made-up diagnostic of a `.case` file, or what is wrong with a shader on top of its source.
+namespace bnaga_parity
+
+priv fn write_all_diag(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let done = 0u64
+    for i in 2..args.len() {
+        try {
+            write_diag(args[i], file_name(args[i]), args[1])?
+            done += 1
+        } catch {
+            std.sys.IoError { .. } => std.sys.Stdio.eprintln("${args[i]}: cannot be read or written")
+            std.Malformed { .. } => std.sys.Stdio.eprintln("${args[i]}: not UTF-8")
+        }
+    }
+    if done == 0 { 1 } else { 0 }
+}
+
+priv fn write_diag(path: str, name: str, dir: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let src = std.sys.Fs.read_text(path)?
+    let said = if name.ends_with(".case") {
+        made_up(src)
+    } else if name.ends_with(".wgsl") {
+        let both = wgsl_says(src, bnaga.CAP_ALL)
+        both.push(wgsl_says(src, 0))
+        both
+    } else if name.ends_with(".vert") {
+        glsl_says(src, .Vertex)
+    } else if name.ends_with(".frag") {
+        glsl_says(src, .Fragment)
+    } else {
+        glsl_says(src, .Compute)
+    }
+    std.sys.write_text("${std.path.join(dir, name)}.diag", said)?
+}
+
+priv fn number_of(text: view str) -> u32 {
+    let n: u32 = 0
+    for c in text.chars() { n = n * 10 + (c - 48) }
+    n
+}
+
+/// The diagnostic a `.case` file spells out: `M` its message, `L` a label, `N` a note, and after
+/// `---` the source.
+priv fn made_up(src: str) -> str {
+    let cut = src.find("---\n") ?? src.len()
+    let source = src[std.num.min(cut + 4, src.len())..src.len()].clone()
+    let message = ""
+    let labels: Vec<bnaga.wgsl.Label> = []
+    let notes: Vec<str> = []
+    for line in src[0..cut].lines() {
+        let rest: str = line[2..line.len()].clone()
+        if line.starts_with("M ") {
+            message = rest.clone()
+        } else if line.starts_with("N ") {
+            notes.push(rest.replace("\\n", "\n"))
+        } else {
+            let first = rest.find(" ") ?? 0
+            let after = rest[(first + 1)..rest.len()]
+            let second = after.find(" ") ?? after.len()
+            let span = bnaga.Span { start: number_of(rest[0..first]), end: number_of(after[0..second]) }
+            let text: str = if second < after.len() { after[(second + 1)..after.len()].clone() } else { "" }
+            labels.push(bnaga.wgsl.Label { span, text })
+        }
+    }
+    bnaga.diag.emit(message, labels, notes, source, "wgsl")
+}
+
+priv fn place(at: Option<bnaga.SourceLocation>) -> str {
+    let .Some(l) = at else { return "@none\n" }
+    "@${l.line_number}:${l.line_position}:${l.offset}:${l.length}\n"
+}
+
+priv fn validated(module: bnaga.Module, src: str, capabilities: u64) -> str {
+    try {
+        let _ = bnaga.validate(module, bnaga.ValidationOptions { capabilities })?
+        "ok\n"
+    } catch {
+        e => {
+            let out = e.emit_to_string(src)
+            out.push(place(e.location(src)))
+            out
+        }
+    }
+}
+
+priv fn wgsl_says(src: str, capabilities: u64) -> str {
+    try {
+        let module = bnaga.lower(bnaga.wgsl.parse(src, bnaga.wgsl.Options { capabilities })?)?
+        validated(module, src, capabilities)
+    } catch {
+        e => {
+            let out = e.emit_to_string(src)
+            out.push(place(e.location(src)))
+            out
+        }
+    }
+}
+
+priv fn glsl_says(src: str, stage: bnaga.ShaderStage) -> str {
+    try {
+        let module = bnaga.glsl_in.parse(src, bnaga.glsl_in.Options { stage })?
+        validated(module, src, bnaga.CAP_ALL)
+    } catch {
+        e => {
+            let out = e.emit_to_string(src)
+            for x in e.errors { out.push(place(x.location(src))) }
+            out
+        }
+    }
+}

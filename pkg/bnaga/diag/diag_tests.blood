@@ -1,0 +1,15 @@
+namespace bnaga.diag
+
+test "a label of several lines is bracketed, and one of a part of a line underlined" {
+    let source = "fn f() {\n    x\n}\n"
+    let labels = [
+        bnaga.wgsl.Label { span: bnaga.Span { start: 0, end: 16 }, text: "all of it" },
+        bnaga.wgsl.Label { span: bnaga.Span { start: 13, end: 14 }, text: "here" },
+    ]
+    let want = "error: wrong\n  ┌─ wgsl:1:1\n  │  \n1 │ ╭ fn f() {\n2 │ │     x\n  │ │     ^ here\n3 │ │ }\n  │ ╰─^ all of it\n  │  \n  = why\n\n"
+    assert emit("wrong", labels, ["why"], source, "wgsl") == want
+}
+
+test "without a label there is only the message" {
+    assert emit("wrong", [], [], "x", "spv") == "error: wrong\n\n"
+}

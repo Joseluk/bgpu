@@ -29,6 +29,7 @@
 ///
 /// `bnaga-parity docs OUT_DIR FILE...` parses with doc comments: see [[write_all_docs]].
 ///
+/// `bnaga-parity diag OUT_DIR FILE...` writes errors as naga shows them: see [[write_all_diag]].
 /// `bnaga-parity txt OUT_DIR FILE...` writes modules as Rust's `{:#?}` does: see [[write_all_txt]].
 ///
 /// `bnaga-parity bin OUT_DIR FILE...` writes modules in `bincode`: see [[write_all_bin]].
@@ -50,6 +51,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         "handles" => write_all_handles(args)
         "dot" => write_all_dot(args)
         "docs" => write_all_docs(args)
+        "diag" => write_all_diag(args)
         "txt" => write_all_txt(args)
         "bin" => write_all_bin(args)
         _ => {
@@ -63,6 +65,7 @@ usage: bnaga-parity ir|syntax OUT_DIR FILE...
        bnaga-parity handles OUT_DIR MUTANTS FILE...
        bnaga-parity dot OUT_DIR FILE...
        bnaga-parity docs OUT_DIR FILE...
+       bnaga-parity diag OUT_DIR FILE...
        bnaga-parity txt OUT_DIR FILE...
        bnaga-parity bin OUT_DIR FILE...
 """)

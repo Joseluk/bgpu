@@ -22,6 +22,8 @@
 //!
 //! `naga-oracle handles DIR`: see `handles.rs`.
 //!
+//! `naga-oracle diag-cases DIR COUNT` and `naga-oracle diag DIR WRITTEN`: see `diag.rs`.
+//!
 //! `naga-oracle docs-cases NAGA DIR COUNT` and `naga-oracle docs DIR WRITTEN`: see `docs.rs`.
 //!
 //! `naga-oracle dot SHADERS WRITTEN`: see `dot.rs`.
@@ -57,6 +59,7 @@
 
 mod bench;
 mod bin;
+mod diag;
 mod docs;
 mod dot;
 mod errors;
@@ -95,6 +98,8 @@ fn main() -> ExitCode {
             glsl_cases::write(Path::new(naga), Path::new(dir), mutants.parse().expect("a number of mutants"))
         }
         ["glsl-in", list, out] => glsl_in::compare(Path::new(list), Path::new(out)),
+        ["diag-cases", dir, count] => diag::cases(Path::new(dir), count.parse().expect("a number of cases")),
+        ["diag", dir, written] => diag::compare(Path::new(dir), Path::new(written)),
         ["docs-cases", naga, dir, count] => docs::cases(Path::new(naga), Path::new(dir), count.parse().expect("a number of copies")),
         ["docs", dir, written] => docs::compare(Path::new(dir), Path::new(written)),
         ["handles", dir] => handles::compare(Path::new(dir)),
@@ -144,6 +149,8 @@ fn main() -> ExitCode {
        naga-oracle glsl-cases NAGA DIR MUTANTS
        naga-oracle glsl-in LIST OUT
        naga-oracle handles DIR
+       naga-oracle diag-cases DIR COUNT
+       naga-oracle diag DIR WRITTEN
        naga-oracle docs-cases NAGA DIR COUNT
        naga-oracle docs DIR WRITTEN
        naga-oracle dot SHADERS WRITTEN
