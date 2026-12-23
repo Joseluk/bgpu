@@ -82,7 +82,6 @@ test "the ids of a device that is gone are not good" {
     } }
 }
 
-/// wgpu lets this through, and it corrupts its memory.
 test "a clear cannot begin after the last mip level" {
     provide { std.Unsafe } { provide { bgpu_hal.Gpu, std.Log.Null } {
         let (i, d) = open_noop(bgpu_types.DeviceDescriptor { required_features: bgpu_types.Features.CLEAR_TEXTURE })?

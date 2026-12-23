@@ -31,7 +31,7 @@ features = ["serde"]
 git = "https://github.com/gfx-rs/wgpu"
 rev = "33b2d00cee3e58fe2b210d24bb84b57aae3c8036"
 
-# Without wgpu's own checks some mistakes that it does not notice corrupt its memory. Leave them out only to time it.
+# Runs wgpu with the checks it has of itself. Leave them out only to time it.
 [features]
 default = ["strict"]
 strict = ["wgpu-core/strict_asserts"]

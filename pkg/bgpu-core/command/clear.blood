@@ -30,7 +30,7 @@ fn fill_texture(mut s: State, mut g: Gear, mut w: Work, m: Tape, name: Name, r: 
     if aspects == 0 { fail ClearError.MissingTextureAspect { texture_format: format, subresource_range_aspects: r.aspect } }
     if aspects != bgpu_hal.FormatAspects.of(format) { fail ClearError.InvalidClearAspect { format, aspect: r.aspect } }
     let mips = r.mip_range(extent.mips)
-    // wgpu lets a range that starts after its end through, and then writes outside of its tables.
+    // Without a count the range goes on to the end of the texture, so it may start after it.
     if mips.end > extent.mips || mips.start > mips.end {
         fail ClearError.InvalidTextureLevelRange { texture_level_range: bgpu_hal.IndexRange { start: 0, end: extent.mips }, subresource_base_mip_level: r.base_mip_level, subresource_mip_level_count: r.mip_level_count }
     }
