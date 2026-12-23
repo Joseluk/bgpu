@@ -1,4 +1,4 @@
-/// `bgpu-core`: what makes bgpu safe to use, ported from wgpu-core. It validates, tracks and keeps resources alive.
+/// `bgpu-core`: the safe layer of bgpu over the hal, ported from wgpu-core: it checks, tracks and keeps things alive.
 Package {
     name: "bgpu-core"
     src: "."

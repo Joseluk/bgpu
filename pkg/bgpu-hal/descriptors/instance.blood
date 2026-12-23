@@ -105,3 +105,9 @@ pub struct SurfaceConfiguration {
 pub linear struct OpenDevice { pub device: Device, pub queue: Queue }
 
 fn OpenDevice.new(move device: Device, move queue: Queue) -> OpenDevice { OpenDevice { device: move device, queue: move queue } }
+
+/// Both, for whoever keeps them apart. Another package cannot take a linear struct to pieces.
+pub fn OpenDevice.into_parts(move o: OpenDevice) -> (Device, Queue) {
+    let OpenDevice { device, queue } = move o
+    (move device, move queue)
+}

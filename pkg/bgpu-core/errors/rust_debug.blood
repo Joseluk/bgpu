@@ -1,0 +1,27 @@
+/// Values as Rust's `{:?}` shows them, where Blood's `Show` differs or there is none.
+namespace bgpu_core
+
+fn rust_flags(kind: str, names: str) -> str { if names.is_empty() { "$kind(0x0)" } else { "$kind($names)" } }
+
+fn rust_features(f: bgpu_types.Features) -> str {
+    let native = rust_flags("FeaturesWGPU", bgpu_types.Features.from_parts(f.features_wgpu, 0).text())
+    let web = rust_flags("FeaturesWebGPU", bgpu_types.Features.from_parts(0, f.features_webgpu).text())
+    "Features { features_wgpu: $native, features_webgpu: $web }"
+}
+fn rust_downlevel(flags: u32) -> str { rust_flags("DownlevelFlags", bgpu_types.DownlevelFlags.text(flags)) }
+fn rust_buffer_usages(v: u64) -> str { rust_flags("BufferUsages", bgpu_types.BufferUsages.text(v)) }
+fn rust_texture_usages(v: u32) -> str { rust_flags("TextureUsages", bgpu_types.TextureUsages.text(v)) }
+fn rust_stages(v: u64) -> str { rust_flags("ShaderStages", bgpu_types.ShaderStages.text(v)) }
+
+fn rust_option_u32(v: Option<u32>) -> str { if v is .Some(n) { "Some($n)" } else { "None" } }
+fn rust_option_u64(v: Option<u64>) -> str { if v is .Some(n) { "Some($n)" } else { "None" } }
+
+fn rust_list(v: [u32]) -> str {
+    let out = "["
+    for i in 0..v.len() {
+        if i > 0 { out.push(", ") }
+        std.text.push_u64(mut out, v[i].to_u64())
+    }
+    out.push("]")
+    out
+}

@@ -1,0 +1,48 @@
+/// What submissions keep alive until the GPU has finished them.
+namespace bgpu_core
+
+/// A resource of the hal that nothing but a submission uses any more.
+@derive(Copy) enum Temp {
+    Buffer(bgpu_hal.Buffer),
+}
+
+/// An encoder whose command buffers were submitted, and what they use.
+struct Run {
+    encoder: u32
+    list: Vec<bgpu_hal.CommandBuffer>
+    temps: Vec<Temp> = []
+}
+
+struct Submission { index: u64, runs: Vec<Run> }
+
+/// Submissions that may not have finished, by increasing number.
+struct Life { active: Vec<Submission> = [] }
+
+/// Lets go of what the submissions up to `done` used.
+fn retire_submissions(mut s: State, mut g: Gear, done: u64) needs { bgpu_hal.Gpu } {
+    let n: u64 = 0
+    while n < s.life.active.len() && s.life.active[n].index <= done { n += 1 }
+    if n == 0 { return }
+    let rest: Vec<Submission> = []
+    let all = std.mem.take(mut s.life.active)
+    for x in move all { if x.index <= done { x.retire(mut s, mut g) } else { rest.push(move x) } }
+    s.life.active = move rest
+}
+
+priv fn Submission.retire(move x: Submission, mut s: State, mut g: Gear) needs { bgpu_hal.Gpu } {
+    let Submission { runs, .. } = move x
+    for r in move runs { r.retire(mut s, mut g) }
+}
+
+fn Run.retire(move r: Run, mut s: State, mut g: Gear) needs { bgpu_hal.Gpu } {
+    let Run { encoder, list, temps } = move r
+    g.encoders[encoder.to_u64()].reset_all(list)
+    s.idle_encoders.push(encoder)
+    for i in 0..temps.len() { temps[i].destroy(g) }
+}
+
+fn Temp.destroy(t: Temp, g: Gear) needs { bgpu_hal.Gpu } {
+    match t {
+        .Buffer(b) => g.hal.destroy_buffer(b),
+    }
+}
