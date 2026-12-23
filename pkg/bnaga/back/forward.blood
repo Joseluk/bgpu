@@ -57,7 +57,7 @@ pub fn Forwarding.on_continue(mut f: Forwarding) -> Option<str> {
 }
 
 test "continue inside nested switches" {
-    let n = Namer.new(Reserved {})
+    let n = Namer.plain()
     let f = Forwarding {}
     assert f.enter_switch(mut n).is_none()
     assert f.on_continue().is_none()

@@ -1,11 +1,13 @@
-/// `bnaga-bench ROUNDS FILE...` compiles each shader to SPIR-V ROUNDS times and prints how long each
-/// step takes: the fastest round of each shader, added up. Shaders that do not compile, or that have
-/// overrides, are left out.
+/// `bnaga-bench ROUNDS FILE...` compiles each shader ROUNDS times to every language and prints how
+/// long each step takes: the fastest round of each shader, added up. With each time goes how many
+/// shaders it covers and how much came out, which must be what `naga-oracle bench` prints for naga.
+/// Shaders with overrides are left out, and so is what a language cannot express.
 namespace bnaga_bench
 
-/// Nanoseconds.
+priv const STEPS: [str; 7] = ["parse", "validate", "SPIR-V", "Metal", "HLSL", "GLSL", "WGSL"]
+
 @derive(Copy)
-priv struct Times { parse: u64, validate: u64, spirv: u64 }
+priv struct Tally { nanoseconds: u64 = 0, shaders: u64 = 0, size: u64 = 0 }
 
 /// Why a shader is not timed.
 priv struct Skipped { why: str }
@@ -18,10 +20,7 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdi
         std.sys.Stdio.eprintln("usage: bnaga-bench ROUNDS FILE...")
         return 2
     }
-    let total = Times { parse: 0, validate: 0, spirv: 0 }
-    let shaders: u64 = 0
-    let bytes: u64 = 0
-    let words: u64 = 0
+    let totals: [Tally; 7] = [Tally {}; 7]
     let failed: u8 = 0
     for i in 1..args.len() {
         let src = try { std.sys.Fs.read_text(args[i])? } catch {
@@ -31,37 +30,86 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdi
                 continue
             }
         }
-        let best = Times { parse: 0xFFFF_FFFF_FFFF, validate: 0xFFFF_FFFF_FFFF, spirv: 0xFFFF_FFFF_FFFF }
-        let n: u64 = 0
-        try { for _ in 0..rounds { n = compile(src, mut best)? } } catch {
-            Skipped { why } => {
-                std.sys.Stdio.eprintln("${args[i]}: left out: $why")
-                continue
-            }
-        }
-        total.parse += best.parse
-        total.validate += best.validate
-        total.spirv += best.spirv
-        shaders += 1
-        bytes += src.len()
-        words += n
+        try { compile(src, rounds, mut totals)? } catch { Skipped { why } => std.sys.Stdio.eprintln("${args[i]}: left out: $why") }
     }
-    std.sys.Stdio.eprintln("$shaders shaders, $bytes bytes, $words words: parse ${total.parse / 1000} us, validate ${total.validate / 1000} us, SPIR-V ${total.spirv / 1000} us")
+    for k in 0..STEPS.len() {
+        let t = totals[k]
+        std.sys.Stdio.eprintln("${STEPS[k]}: ${t.nanoseconds / 1000} us, ${t.shaders} shaders, ${t.size} out")
+    }
     failed
 }
 
-/// Compiles `src` once and lowers each of `best` to what it took. Answers how many words came out.
-priv fn compile(src: str, mut best: Times) -> u64 needs { std.sys.Clock } fails { Skipped } {
-    let t0 = std.sys.Clock.now()
-    let m = try { bnaga.lower(bnaga.wgsl.parse(src, false)?)? } catch { e => fail Skipped { why: e.message.clone() } }
-    let t1 = std.sys.Clock.now()
-    let info = try { bnaga.validate(m, bnaga.ValidationOptions { capabilities: bnaga.CAP_ALL })? } catch { e => fail Skipped { why: e.report().message.clone() } }
-    let t2 = std.sys.Clock.now()
+priv fn add(mut t: Tally, best: u64, size: u64) {
+    t.nanoseconds += best
+    t.shaders += 1
+    t.size += size
+}
+
+/// Times each step on `src`, and adds the fastest rounds to `totals`.
+priv fn compile(src: str, rounds: u64, mut totals: [Tally; 7]) needs { std.sys.Clock } fails { Skipped } {
+    let most: u64 = 0xFFFF_FFFF_FFFF
+    let parsing = most
+    let validating = most
+    let m = parse(src, mut parsing)?
+    let info = validate(m, mut validating)?
     if m.overrides.len() > 0 { fail Skipped { why: "it has overrides" } }
-    let words = try { bnaga.spv.write(m, info, bnaga.spv.Options { minor: 4 }, .None)? } catch { e => fail Skipped { why: e.text() } }
-    let t3 = std.sys.Clock.now()
-    best.parse = std.num.min(best.parse, t1 - t0)
-    best.validate = std.num.min(best.validate, t2 - t1)
-    best.spirv = std.num.min(best.spirv, t3 - t2)
-    words.len()
+    for _ in 1..rounds {
+        let again = parse(src, mut parsing)?
+        let _ = validate(again, mut validating)?
+    }
+    add(mut totals[0], parsing, src.len())
+    add(mut totals[1], validating, 0)
+    for k in 2..7u64 {
+        let best = most
+        let size: Result<u64, str> = .Err("")
+        for _ in 0..rounds {
+            let start = std.sys.Clock.now()
+            size = write(m, info, k)
+            best = std.num.min(best, std.sys.Clock.now() - start)
+            if size is .Err(_) { break }
+        }
+        if size is .Ok(n) { add(mut totals[k], best, n) }
+    }
+}
+
+priv fn parse(src: str, mut best: u64) -> bnaga.Module needs { std.sys.Clock } fails { Skipped } {
+    let start = std.sys.Clock.now()
+    let m = try { bnaga.lower(bnaga.wgsl.parse(src, false)?)? } catch { e => fail Skipped { why: e.message.clone() } }
+    best = std.num.min(best, std.sys.Clock.now() - start)
+    m
+}
+
+priv fn validate(m: bnaga.Module, mut best: u64) -> bnaga.ModuleInfo needs { std.sys.Clock } fails { Skipped } {
+    let start = std.sys.Clock.now()
+    let info = try { bnaga.validate(m, bnaga.ValidationOptions { capabilities: bnaga.CAP_ALL })? } catch {
+        e => fail Skipped { why: e.report().message.clone() }
+    }
+    best = std.num.min(best, std.sys.Clock.now() - start)
+    info
+}
+
+/// Writes `m` in language `step`, and answers how many bytes came out, or why it cannot be.
+priv fn write(m: bnaga.Module, info: bnaga.ModuleInfo, step: u64) -> Result<u64, str> {
+    match step {
+        2 => try { .Ok(bnaga.spv.write(m, info, bnaga.spv.Options { minor: 4 }, .None)?.len() * 4) } catch { e => .Err(e.text()) }
+        3 => {
+            let options = bnaga.msl.Options { lang_version: bnaga.msl.Version { major: 3, minor: 1 } }
+            try { .Ok(bnaga.msl.write(m, info, options, bnaga.msl.PipelineOptions {})?.text.len()) } catch { e => .Err(e.text()) }
+        }
+        4 => {
+            let options = bnaga.hlsl.Options { shader_model: .V6_5 }
+            try { .Ok(bnaga.hlsl.write(m, info, options, bnaga.hlsl.PipelineOptions {}, .None)?.text.len()) } catch { e => .Err(e.text()) }
+        }
+        5 => {
+            // One text for each entry point.
+            let size: u64 = 0
+            for e in m.entry_points {
+                let options = bnaga.glsl_out.Options { version: .Desktop(460) }
+                let entry = bnaga.glsl_out.PipelineOptions { shader_stage: e.stage, entry_point: e.name.clone() }
+                size += try { bnaga.glsl_out.write(m, info, options, entry, bnaga.back.BoundsChecks {})?.text.len() } catch { e => return .Err(e.text()) }
+            }
+            if size == 0 { .Err("no entry points") } else { .Ok(size) }
+        }
+        _ => try { .Ok(bnaga.wgsl_out.write(m, info, 0)?.len()) } catch { e => .Err(e.text()) }
+    }
 }

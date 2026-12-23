@@ -2,7 +2,7 @@
 namespace bnaga.wgsl_out
 
 /// Keywords and reserved words, which nothing may be called.
-priv const RESERVED: [str; 172] = [
+pub const RESERVED: [str; 172] = [
     "NULL", "Self", "abstract", "active", "alias", "alignas", "alignof", "as", "asm", "asm_fragment", "async",
     "attribute", "auto", "await", "become", "break", "case", "cast", "catch", "class", "co_await", "co_return",
     "co_yield", "coherent", "column_major", "common", "compile", "compile_fragment", "concept", "const",
@@ -23,7 +23,7 @@ priv const RESERVED: [str; 172] = [
 ]
 
 /// Predeclared names, which struct members may still use.
-priv const BUILTIN_IDENTIFIERS: [str; 239] = [
+pub const BUILTIN_IDENTIFIERS: [str; 239] = [
     "abs", "acos", "acosh", "all", "any", "array", "arrayLength", "asin", "asinh", "atan", "atan2", "atanh",
     "atomic", "atomicAdd", "atomicAnd", "atomicCompareExchangeWeak", "atomicExchange", "atomicLoad", "atomicMax",
     "atomicMin", "atomicOr", "atomicStore", "atomicSub", "atomicXor", "bgra8unorm", "bitcast", "bool", "ceil",

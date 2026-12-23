@@ -2,20 +2,15 @@
 /// vector and matrix shorthand, and the functions this back end writes.
 namespace bnaga.hlsl
 
-priv fn reserved() -> bnaga.back.Reserved {
-    bnaga.back.Reserved {
-        words: WORDS.to_vec()
-        any_case: ANY_CASE.to_vec()
-        prefixes: ["__dynamic_buffer_offsets", "LoadedStorageValueFrom", "naga_query_init_tracker_for_", "naga_"]
-    }
-}
+priv const PREFIXES: [str; 4] = ["__dynamic_buffer_offsets", "LoadedStorageValueFrom", "naga_query_init_tracker_for_", "naga_"]
 
 /// Reserved by FXC however they are capitalized.
-priv const ANY_CASE: [str; 8] = [
+pub const RESERVED_IN_ANY_CASE: [str; 8] = [
     "asm", "decl", "pass", "technique", "texture1d", "texture2d", "texture3d", "texturecube",
 ]
 
-priv const WORDS: [str; 1020] = [
+/// In the order of `<`, as all these lists are.
+pub const RESERVED: [str; 1020] = [
     "AcceptHitAndEndSearch", "AddUint64", "AllMemoryBarrier", "AllMemoryBarrierWithGroupSync", "AllocateRayQuery",
     "AppendStructuredBuffer", "BlendState", "Buffer", "ByteAddressBuffer", "CallShader", "CheckAccessFullyMapped",
     "CompileShader", "ComputeShader", "ConstantBuffer", "ConsumeStructuredBuffer", "CreateResourceFromHeap",
@@ -160,8 +155,3 @@ priv const WORDS: [str; 1020] = [
     "unorm", "unpack_s8s16", "unpack_s8s32", "unpack_u8u16", "unpack_u8u32", "unsigned", "using", "vector",
     "vertexfragment", "vertices", "virtual", "void", "volatile", "wchar_t", "while",
 ]
-
-test "reserved words are in order" {
-    for i in 1..WORDS.len() { assert WORDS[i - 1] < WORDS[i] }
-    for i in 1..ANY_CASE.len() { assert ANY_CASE[i - 1] < ANY_CASE[i] }
-}

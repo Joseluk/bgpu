@@ -1,25 +1,19 @@
 /// Names for everything a shader declares, in back ends that write text.
 namespace bnaga.back
 
-/// The words a language gives a meaning to.
-pub struct Reserved {
-    /// In order, as `<` compares them.
-    pub words: Vec<str> = []
-    /// Words that only module scope may not use, in order.
-    pub shadowable: Vec<str> = []
-    /// Reserved however they are capitalized; here in lower case and in order.
-    pub any_case: Vec<str> = []
-    pub prefixes: Vec<str> = []
-}
+/// A language that a back end writes. Each has words that nothing may be called.
+@derive(Copy, Eq)
+pub enum Language { Glsl, Hlsl, Metal, Wgsl }
 
-/// Makes names unique, and valid in the language of `reserved`.
+/// Makes names unique, and valid in a language.
 pub struct Namer {
-    priv reserved: Reserved
+    priv language: Option<Language>
+    /// Nothing may begin like these.
+    priv prefixes: Vec<str>
     /// How many times each name has been asked for again.
     priv used: Map<str, u32> = Map.new()
     priv in_struct: bool = false
 }
-
 
 pub struct FunctionNames {
     pub name: str
@@ -56,7 +50,7 @@ pub fn Names.of(n: Names, o: Owner) -> view FunctionNames {
     }
 }
 
-/// Whether `list`, which is in order, has `word`.
+/// Whether `list`, which is in the order of `<`, has `word`.
 priv fn has_word(list: [str], word: str) -> bool {
     let low: u64 = 0
     let high = list.len()
@@ -94,32 +88,40 @@ priv fn sanitize(label: str, prefixes: [str]) -> str {
         let c = label.byte(i)
         if !is_word_byte(c) || c == '_' && i + 1 < end && label.byte(i + 1) == '_' { clean = false }
     }
+    let rest: view str = label[start..end]
+    let made = if clean { rest.to_owned() } else { spell(rest) }
+    for p in prefixes { if made.starts_with(p) { return "gen_$made" } }
+    made
+}
+
+/// `label` with the bytes no identifier has replaced.
+@cold
+priv fn spell(label: str) -> str {
     let out = std.text.Builder.new()
-    if clean { out.push_str(label[start..end]) } else {
-        for c in label[start..end].chars() {
-            let n: u32 = c
-            let at_underscore = out.len() > 0 && out.byte(out.len() - 1) == '_'
-            if n == ':' || n == '<' || n == '>' || n == ',' || n == '_' {
-                if !at_underscore { out.push_byte('_') }
-            } else if n < 0x80 && is_word_byte(n.to_u8()) { out.push_byte(n.to_u8()) } else {
-                if out.len() > 0 && !at_underscore { out.push_byte('_') }
-                push_code(mut out, n)
-            }
+    for c in label.chars() {
+        let n: u32 = c
+        let at_underscore = out.len() > 0 && out.byte(out.len() - 1) == '_'
+        if n == ':' || n == '<' || n == '>' || n == ',' || n == '_' {
+            if !at_underscore { out.push_byte('_') }
+        } else if n < 0x80 && is_word_byte(n.to_u8()) { out.push_byte(n.to_u8()) } else {
+            if out.len() > 0 && !at_underscore { out.push_byte('_') }
+            push_code(mut out, n)
         }
     }
     let last = out.len()
     while last > 0 && out.byte(last - 1) == '_' { last -= 1 }
     out.truncate(last)
-    let made = if last == 0 { "unnamed" } else { out.finish() }
-    for p in prefixes { if made.starts_with(p) { return "gen_$made" } }
-    made
+    if last == 0 { "unnamed" } else { out.finish() }
 }
 
-pub fn Namer.new(move reserved: Reserved) -> Namer { Namer { reserved } }
+pub fn Namer.new(language: Language, move prefixes: Vec<str>) -> Namer { Namer { language: .Some(language), prefixes } }
+
+/// For names that only have to differ from each other.
+pub fn Namer.plain() -> Namer { Namer { language: .None, prefixes: [] } }
 
 /// A name like `label` that nothing else has.
 pub fn Namer.call(mut n: Namer, label: str) -> str {
-    let base = sanitize(label, n.reserved.prefixes)
+    let base = sanitize(label, n.prefixes)
     if n.used.lookup(base) is .Some(count) {
         let _ = n.used.insert(base.clone(), count + 1)
         return "${base}_${count + 1}"
@@ -132,9 +134,16 @@ pub fn Namer.call(mut n: Namer, label: str) -> str {
 /// Whether `name` cannot be used as it is.
 priv fn Namer.taken(n: Namer, name: str) -> bool {
     // A number at the end could be mistaken for one of ours.
-    if is_digit(name.byte(name.len() - 1)) || has_word(n.reserved.words, name) { return true }
-    if !n.in_struct && has_word(n.reserved.shadowable, name) { return true }
-    has_word(n.reserved.any_case, std.text.ascii_lower_str(name))
+    if is_digit(name.byte(name.len() - 1)) { return true }
+    let .Some(language) = n.language else { return false }
+    match language {
+        .Glsl => has_word(bnaga.glsl_out.RESERVED, name)
+        // FXC reserves some words however they are capitalized.
+        .Hlsl => has_word(bnaga.hlsl.RESERVED, name) || has_word(bnaga.hlsl.RESERVED_IN_ANY_CASE, std.text.ascii_lower_str(name))
+        .Metal => has_word(bnaga.msl.RESERVED, name)
+        // Members of a struct may be called what WGSL predeclares.
+        .Wgsl => has_word(bnaga.wgsl_out.RESERVED, name) || !n.in_struct && has_word(bnaga.wgsl_out.BUILTIN_IDENTIFIERS, name)
+    }
 }
 
 pub fn Namer.call_or(mut n: Namer, label: Option<str>, fallback: str) -> str {
@@ -210,17 +219,24 @@ pub fn Namer.name_module(mut n: Namer, m: bnaga.Module) -> Names {
 }
 
 test "names are unique and valid" {
-    let n = Namer.new(Reserved { words: ["break", "float", "while"], shadowable: ["vec2f"], any_case: ["pass"], prefixes: ["gl_"] })
+    let n = Namer.new(.Hlsl, ["gl_"])
     assert n.call("x") == "x"
     assert n.call("x") == "x_1"
     assert n.call("x1") == "x1_"
     assert n.call("__x") == "_x"
     assert n.call("1___x") == "_x_1"
     assert n.call("float") == "float_"
-    assert n.call("vec2f") == "vec2f_"
     assert n.call("PaSs") == "PaSs_"
     assert n.call("gl_x") == "gen_gl_x"
     assert n.call("a::b<c, d>") == "a_b_c_u0020_d"
     assert n.call("___") == "unnamed"
     assert n.call("é") == "u00e9_"
+    let plain = Namer.plain()
+    assert plain.call("float") == "float" && plain.call("float") == "float_1"
+}
+
+test "reserved words are in order" {
+    for list in [bnaga.glsl_out.RESERVED[..], bnaga.hlsl.RESERVED[..], bnaga.hlsl.RESERVED_IN_ANY_CASE[..], bnaga.msl.RESERVED[..], bnaga.wgsl_out.RESERVED[..], bnaga.wgsl_out.BUILTIN_IDENTIFIERS[..]] {
+        for i in 1..list.len() { assert list[i - 1] < list[i] }
+    }
 }

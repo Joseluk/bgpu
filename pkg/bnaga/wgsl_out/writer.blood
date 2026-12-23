@@ -17,17 +17,9 @@ priv struct Writer {
     polyfills: Vec<u32> = []
 }
 
-priv fn owned(words: [str]) -> Vec<str> {
-    let out = Vec.with_capacity<str>(words.len())
-    for w in words { out.push(w.clone()) }
-    out
-}
-
 /// `m` as WGSL. `info` is what validation found out about it; `flags` are [[EXPLICIT_TYPES]] or 0.
 pub fn write(m: bnaga.Module, info: bnaga.ModuleInfo, flags: u32) -> str fails { Error } {
-    let namer = bnaga.back.Namer.new(bnaga.back.Reserved {
-        words: owned(RESERVED), shadowable: owned(BUILTIN_IDENTIFIERS), prefixes: ["__", "_naga"],
-    })
+    let namer = bnaga.back.Namer.new(.Wgsl, ["__", "_naga"])
     let names = namer.name_module(m)
     let w = Writer { out: std.text.Builder.with_capacity(4096), flags, names, namer }
     write_module(mut w, m, info)?

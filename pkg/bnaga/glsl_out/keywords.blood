@@ -1,7 +1,7 @@
 /// Words GLSL gives a meaning to in some version, and the names of the helpers. In order.
 namespace bnaga.glsl_out
 
-priv const RESERVED: [str; 445] = [
+pub const RESERVED: [str; 445] = [
     "EmitStreamVertex", "EmitVertex", "EndPrimitive", "EndStreamPrimitive", "abs", "acos", "acosh", "active", "all",
     "allInvocations", "allInvocationsEqual", "any", "anyInvocation", "asin", "asinh", "asm", "atan", "atanh", "atomicAdd",
     "atomicAnd", "atomicCompSwap", "atomicCounter", "atomicCounterAdd", "atomicCounterAnd", "atomicCounterCompSwap",

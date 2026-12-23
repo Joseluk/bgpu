@@ -170,7 +170,7 @@ priv fn varyings_namer(m: bnaga.Module, names: bnaga.back.Names, namer: bnaga.ba
     for f in names.functions { if f.name.starts_with("gen_") || avoids_prefix(f.arguments) || avoids_prefix(f.locals) { differs = true } }
     for f in names.entry_points { if f.name.starts_with("gen_") || avoids_prefix(f.arguments) || avoids_prefix(f.locals) { differs = true } }
     if !differs { return .Some(namer.clone()) }
-    let n = bnaga.back.Namer.new(bnaga.back.Reserved { words: RESERVED.to_vec(), prefixes: [PREFIXES[0].clone()] })
+    let n = bnaga.back.Namer.new(.Metal, [PREFIXES[0].clone()])
     let _ = n.name_module(m)
     .Some(n)
 }
@@ -184,7 +184,7 @@ priv fn avoids_prefix(names: [str]) -> bool {
 /// Lists the arguments with structs taken apart, and names their members.
 priv fn gather_inputs(mut w: Writer, mut a: Assembly, c: Ctx) {
     // Varyings are members of a struct, so their names only have to differ from each other.
-    let varyings = bnaga.back.Namer.new(bnaga.back.Reserved {})
+    let varyings = bnaga.back.Namer.plain()
     if !a.pulls && has_varying_members(c.m, c.f) && w.varyings is .Some(n) { varyings = n.clone() }
     for i in 0..c.f.arguments.len() {
         let arg = c.f.arguments[i]

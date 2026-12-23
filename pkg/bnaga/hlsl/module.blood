@@ -32,7 +32,7 @@ priv fn uses_mesh_shaders(m: bnaga.Module) -> bool {
 pub fn write(
     m: bnaga.Module, info: bnaga.ModuleInfo, o: Options, pipeline: PipelineOptions, fragment: Option<FragmentEntryPoint>,
 ) -> Output fails { Error } {
-    let namer = bnaga.back.Namer.new(reserved())
+    let namer = bnaga.back.Namer.new(.Hlsl, PREFIXES.to_vec())
     let names = namer.name_module(m)
     if uses_mesh_shaders(m) && o.shader_model < ShaderModel.V6_5 { fail .ShaderModelTooLow { reason: "mesh shaders", needed: .V6_5 } }
     let from: u64 = 0

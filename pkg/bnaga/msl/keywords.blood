@@ -1,7 +1,7 @@
 /// Words Metal gives a meaning to, and the names of the helpers for integer dot products. In order.
 namespace bnaga.msl
 
-priv const RESERVED: [str; 335] = [
+pub const RESERVED: [str; 335] = [
     "CHAR_BIT", "CHAR_MAX", "CHAR_MIN", "DBL_DECIMAL_DIG", "DBL_DIG", "DBL_EPSILON", "DBL_MANT_DIG", "DBL_MAX", "DBL_MAX_10_EXP",
     "DBL_MAX_EXP", "DBL_MIN", "DBL_MIN_10_EXP", "DBL_MIN_EXP", "DBL_RADIX", "DefaultConstructible", "FLT_DECIMAL_DIG", "FLT_DIG",
     "FLT_EPSILON", "FLT_MANT_DIG", "FLT_MAX", "FLT_MAX_10_EXP", "FLT_MAX_EXP", "FLT_MIN", "FLT_MIN_10_EXP", "FLT_MIN_EXP",

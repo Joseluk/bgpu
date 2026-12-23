@@ -89,7 +89,7 @@ priv fn older(c: Ctx, major: u8, minor: u8) -> bool { c.o.lang_version.before(ma
 /// Writes `m`, whose overrides [[bnaga.specialize]] has replaced. `info` is what validation found out
 /// about it.
 pub fn write(m: bnaga.Module, info: bnaga.ModuleInfo, o: Options, p: PipelineOptions) -> Output fails { Error } {
-    let namer = bnaga.back.Namer.new(bnaga.back.Reserved { words: RESERVED.to_vec(), prefixes: PREFIXES.to_vec() })
+    let namer = bnaga.back.Namer.new(.Metal, PREFIXES.to_vec())
     let names = namer.name_module(m)
     let varyings = varyings_namer(m, names, namer)
     let w = Writer { names, namer, varyings, pads: Vec.filled(m.types.members.len(), 0), tail_pads: Vec.filled(m.types.items.len(), 0) }
