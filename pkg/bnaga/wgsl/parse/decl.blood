@@ -67,13 +67,10 @@ priv fn enable(mut p: Parser, w: Word) fails { Error } {
 }
 
 priv fn check_requires(p: Parser, w: Word) fails { Error } {
-    match p.ast.text(w.span) {
-        "readonly_and_readwrite_storage_textures" | "packed_4x8_integer_dot_product" | "pointer_composite_access"
-            | "immediate_address_space" | "texture_and_sampler_let" => {}
-        "unrestricted_pointer_parameters" => {
-            fail error_at(w.span, "the `unrestricted_pointer_parameters` language extension is not yet supported", "")
-        }
-        _ => {
+    match bnaga.wgsl.LanguageExtension.from_ident(p.ast.text(w.span)) {
+        .Some(.Implemented(_)) => {}
+        .Some(.Unimplemented(x)) => fail error_at(w.span, "the `${x.to_ident()}` language extension is not yet supported", "")
+        .None => {
             let e = error_at(w.span, "unknown language extension `${p.ast.text(w.span)}`", "")
             e.notes.push("See available extensions at <https://www.w3.org/TR/WGSL/#language-extensions-sec>.")
             fail e

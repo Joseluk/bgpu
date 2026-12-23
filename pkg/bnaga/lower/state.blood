@@ -44,6 +44,9 @@ priv struct Lower {
     fault: EvalFault = .Other
 }
 
+/// Reads a WGSL module with every capability.
+pub fn parse_str(source: str) -> Module fails { bnaga.wgsl.Error } { lower(bnaga.wgsl.parse(source, bnaga.wgsl.Options {})?)? }
+
 /// The IR of a parsed module, without the types and expressions only its constants needed.
 pub fn lower(move a: bnaga.wgsl.Ast) -> Module fails { bnaga.wgsl.Error } {
     let m = lower_all(move a)?

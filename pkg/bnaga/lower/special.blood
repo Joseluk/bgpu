@@ -55,7 +55,10 @@ priv fn declare_ray_intersection(mut m: Module) -> TypeId {
 }
 
 /// The parameters a `texture_external` is sampled with. The names are naga's, which back ends rely on.
-priv fn declare_external_texture(mut m: Module) {
+priv fn declare_external_texture(mut m: Module) { m.generate_external_texture_types() }
+
+/// Adds the types `texture_external` is sampled with to the module, unless it has them.
+pub fn Module.generate_external_texture_types(mut m: Module) {
     if m.special.external_texture_params.is_some() { return }
     let f = plain_type(mut m, .Scalar(F32))
     let u = plain_type(mut m, .Scalar(U32))
