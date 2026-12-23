@@ -31,8 +31,8 @@ those comparisons, except the ones that need a GPU.
   tracing give the same errors as wgpu's and make the same calls on the back end. wgpu's own GPU
   tests are here, and none that passes in wgpu fails in bgpu.
 - **Back ends, in progress:** Vulkan and Direct3D 12 report what wgpu's do and draw the same pixels, with ray
-  tracing and mesh shaders too. So does OpenGL, on Windows and Linux. With NVIDIA's driver on Linux it lacks
-  compute shaders and windows, as in wgpu. Metal is being written.
+  tracing and mesh shaders too. So does OpenGL, on Windows and Linux. With NVIDIA's driver on Linux bgpu
+  asks for a newer OpenGL than wgpu, and so has compute shaders there. Metal is being written.
 - **API, in progress:** what wgpu's users know, and windows on Windows, X11 and Wayland. wgpu's
   examples are here, those with ray tracing too, and draw the same pixels as in Rust.
 

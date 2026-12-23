@@ -40,6 +40,10 @@ fn EglContext.unset_current(e: EglContext) -> bool needs { bgpu_hal.Gpu } {
     srgb_kind: SrgbKind = .None
     /// The configuration can present to a window.
     supports_native_window: bool = false
+    /// It can, but EGL does not say so of whatever else draws there. Whether it does is tried with each window.
+    may_present: bool = false
+    /// EGL tells `egl_debug_callback` of its errors.
+    listens: bool = false
     /// `eglSwapBuffersWithDamage`, or zero.
     swap_with_damage: u64 = 0
     /// The library is of EGL 1.5, though the display may not be.
@@ -210,9 +214,27 @@ priv fn EglContext.config_for(e: EglContext, wanted: Vec<i32>, surfaces: i32) ->
     if config.raw == 0 { e.first_config(attributes) } else { config }
 }
 
-/// The best configuration, and whether it can present to a window. Each tier asks for all that the ones before it do, but that
-/// a context which needs no surface can do without the one that is not a window, which Wayland has none of.
-priv fn EglContext.choose_config(e: EglContext, srgb: SrgbKind, is_surfaceless: bool) -> (bgpu_gl.EglConfig, bool) needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.InstanceError } {
+/// All the configurations like the one of the context that can present to a window, without several samples.
+fn EglContext.window_configs(e: EglContext, srgb: SrgbKind) -> Vec<bgpu_gl.EglConfig> needs { bgpu_hal.Gpu } {
+    let wanted: Vec<i32> = [bgpu_gl.EGL_RENDERABLE_TYPE, bgpu_gl.EGL_OPENGL_ES2_BIT, bgpu_gl.EGL_SURFACE_TYPE, bgpu_gl.EGL_WINDOW_BIT]
+    wanted.append_copy([bgpu_gl.EGL_RED_SIZE, 8, bgpu_gl.EGL_GREEN_SIZE, 8, bgpu_gl.EGL_BLUE_SIZE, 8])
+    if srgb != SrgbKind.None { wanted.append_copy([bgpu_gl.EGL_ALPHA_SIZE, 8]) }
+    wanted.push(bgpu_gl.EGL_NONE)
+    let found: [bgpu_gl.EglConfig; 256] = [bgpu_gl.EglConfig {}; 256]
+    let count: [i32; 1] = [0]
+    if e.calls.choose_config(e.display, wanted, mut found, 256, mut count) == 0 { return [] }
+    let out: Vec<bgpu_gl.EglConfig> = []
+    for i in 0..std.num.min(count[0], 256).to_u64() {
+        let samples: [i32; 1] = [0]
+        if e.calls.get_config_attrib(e.display, found[i], bgpu_gl.EGL_SAMPLE_BUFFERS, mut samples) != 0 && samples[0] == 0 { out.push(found[i]) }
+    }
+    out
+}
+
+/// The best configuration, and which tier it is of: one of 2 can present to a window, and one of 1 may. Each tier asks for all
+/// that the ones before it do, but that a context which needs no surface can do without the one that is not a window, which
+/// Wayland has none of.
+priv fn EglContext.choose_config(e: EglContext, srgb: SrgbKind, is_surfaceless: bool) -> (bgpu_gl.EglConfig, u64) needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.InstanceError } {
     let names: [str; 3] = ["off-screen", "presentation", "native-render"]
     for back in 0..3u64 {
         let tier = 2 - back
@@ -228,7 +250,7 @@ priv fn EglContext.choose_config(e: EglContext, srgb: SrgbKind, is_surfaceless: 
             continue
         }
         if tier == 1 { std.Log.info("EGL says it can present to the window but not natively") }
-        return (config, tier >= if std.os.target() is std.os.Os.Windows { 1 } else { 2 })
+        return (config, tier)
     }
     fail bgpu_hal.InstanceError { message: "unable to find an acceptable EGL framebuffer configuration" }
 }
@@ -261,6 +283,39 @@ priv fn EglContext.create(e: EglContext, api: u32, config: bgpu_gl.EglConfig, ba
     .Err(error)
 }
 
+/// The version of the context, or `.None` if it is none that the back end can use.
+priv fn EglContext.version(e: EglContext) -> Option<ContextVersion> needs { bgpu_hal.Gpu } {
+    if !e.set_current(e.pbuffer) { return .None }
+    let g = bgpu_gl.Gl { get_string_fp: e.calls.get_proc_address(bgpu_gl.CStrPtr.of(c"glGetString")).addr }
+    let text = if g.get_string_fp == 0 { "" } else { g.get_string(bgpu_gl.VERSION).to_str() }
+    let _ = e.unset_current()
+    ContextVersion.parse(text)
+}
+
+/// Some drivers give just the version that is asked for, and others the last that they have. Compute shaders came with
+/// OpenGL 4.3, so for a context that is older this takes the last version there is from then on. Without one it stays.
+///
+/// `configs` are tried in order. The null one makes a context that can draw on windows of any configuration.
+priv fn EglContext.take_newer(mut e: EglContext, configs: Vec<bgpu_gl.EglConfig>, more: Vec<i32>, is_core: bool, has_ext: bool) needs { bgpu_hal.Gpu, std.Log } {
+    let .Some(first) = e.version() else { return }
+    if first.is_es || first.at_least(4, 3) { return }
+    for minor in [6i32, 5, 4, 3] {
+        let attributes: Vec<i32> = [bgpu_gl.EGL_CONTEXT_MAJOR_VERSION, 4, bgpu_gl.EGL_CONTEXT_MINOR_VERSION, minor]
+        attributes.append_copy(more)
+        for config in configs {
+            let .Ok(raw) = e.create(bgpu_gl.EGL_OPENGL_API, config, attributes, is_core, has_ext) else { continue }
+            let newer = EglContext { raw, ..e }
+            let is_newer = if newer.version() is .Some(v) { !v.is_es && v.at_least(4, 3) } else { false }
+            let _ = e.calls.destroy_context(e.display, if is_newer { e.raw } else { raw })
+            if is_newer {
+                std.Log.debug("Using OpenGL 4.$minor instead of ${first.major}.${first.minor}")
+                e.raw = raw
+                return
+            }
+        }
+    }
+}
+
 /// The attributes of a context, before its version.
 priv fn debug_attributes(is_1_5: bool, has_khr: bool) -> Vec<i32> {
     if is_1_5 { return [bgpu_gl.EGL_CONTEXT_OPENGL_DEBUG, bgpu_gl.EGL_TRUE.to_i32()] }
@@ -281,20 +336,23 @@ priv fn EglContext.open(mut e: EglContext, mut p: EglPlatform, version: (i32, i3
         p.swap_with_damage = e.calls.get_proc_address(bgpu_gl.CStrPtr.of(c"eglSwapBuffersWithDamageEXT")).addr
     }
     let is_surfaceless = is_1_5 || extensions.contains("EGL_KHR_surfaceless_context")
-    let (config, supports_native_window) = e.choose_config(p.srgb_kind, is_surfaceless)?
+    let (config, tier) = e.choose_config(p.srgb_kind, is_surfaceless)?
     p.config = config
-    p.supports_native_window = supports_native_window
+    p.supports_native_window = tier >= if std.os.target() is std.os.Os.Windows { 1 } else { 2 }
+    p.may_present = tier == 1 && std.os.target() is std.os.Os.Linux
 
     let knows_desktop = (is_1_5 || (major == 1 && minor >= 4)) && e.calls.query_string(e.display, bgpu_gl.EGL_CLIENT_APIS).to_str().split(" ").contains("OpenGL")
     let more = if desc.flags & bgpu_types.InstanceFlags.DEBUG != 0 { debug_attributes(is_1_5, extensions.contains("EGL_KHR_create_context")) } else { [] }
     let has_ext = extensions.contains("EGL_EXT_create_context_robustness")
     let wanted = desc.backend_options.gl.gles_minor_version
     let made: Result<bgpu_gl.EglContext, i32> = .Err(0)
+    let is_desktop = false
     if knows_desktop {
         if !(wanted is .Automatic) { std.Log.warn("Ignoring specified GLES minor version as OpenGL is used") }
         let attributes: Vec<i32> = [bgpu_gl.EGL_CONTEXT_MAJOR_VERSION, 3, bgpu_gl.EGL_CONTEXT_MINOR_VERSION, 3]
         attributes.append_copy(more)
         made = e.create(bgpu_gl.EGL_OPENGL_API, config, attributes, is_1_5, has_ext)
+        is_desktop = made is .Ok(_)
         if made is .Err(code) { std.Log.debug("Failed to create desktop OpenGL context: ${egl_error_name(code)}, falling back to OpenGL ES") }
     }
     if made is .Err(_) {
@@ -317,14 +375,20 @@ priv fn EglContext.open(mut e: EglContext, mut p: EglPlatform, version: (i32, i3
         .Ok(raw) => { e.raw = raw }
         .Err(code) => fail bgpu_hal.InstanceError { message: "unable to create OpenGL or GLES 3.x context: ${egl_error_name(code)}" }
     }
-    if is_surfaceless { return }
-    let one: [i32; 5] = [bgpu_gl.EGL_WIDTH, 1, bgpu_gl.EGL_HEIGHT, 1, bgpu_gl.EGL_NONE]
-    e.pbuffer = e.calls.create_pbuffer_surface(e.display, config, one)
-    if e.pbuffer.raw == 0 { fail egl_failed(e.calls, "error in create_pbuffer_surface") }
+    if !is_surfaceless {
+        let one: [i32; 5] = [bgpu_gl.EGL_WIDTH, 1, bgpu_gl.EGL_HEIGHT, 1, bgpu_gl.EGL_NONE]
+        e.pbuffer = e.calls.create_pbuffer_surface(e.display, config, one)
+        if e.pbuffer.raw == 0 { fail egl_failed(e.calls, "error in create_pbuffer_surface") }
+    }
+    if is_desktop {
+        let configs: Vec<bgpu_gl.EglConfig> = [config]
+        if p.may_present && extensions.contains("EGL_KHR_no_config_context") { configs = [bgpu_gl.EglConfig {}, config] }
+        e.take_newer(configs, more, is_1_5, has_ext)
+    }
 }
 
 /// Has EGL tell `egl_debug_callback` of its errors, or no longer tell anyone.
-priv fn listen_to_egl(calls: bgpu_gl.Egl, listens: bool) needs { bgpu_hal.Gpu } fails { bgpu_hal.InstanceError } {
+fn listen_to_egl(calls: bgpu_gl.Egl, listens: bool) needs { bgpu_hal.Gpu } fails { bgpu_hal.InstanceError } {
     let control = calls.get_proc_address(bgpu_gl.CStrPtr.of(c"eglDebugMessageControlKHR")).addr
     if control == 0 { fail bgpu_hal.InstanceError { message: "failed to get `eglDebugMessageControlKHR` proc address" } }
     let attributes: [u64; 9] = [
@@ -384,6 +448,7 @@ fn EglInstance.init(desc: bgpu_hal.InstanceDescriptor) -> EglInstance needs { bg
         // EGL tries one thing after another, and what does not work on the way to a context is no error. So it is only heard
         // if there is none in the end.
         let listens = validates && extensions.contains("EGL_KHR_debug")
+        p.listens = listens
         if listens { listen_to_egl(calls, false)? }
         let started = try e.start(mut p, desc)
         if listens { listen_to_egl(calls, true)? }

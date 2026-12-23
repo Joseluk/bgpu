@@ -262,11 +262,48 @@ priv fn layer_of(view_: u64) -> u64 needs { bgpu_hal.Gpu } {
     System.objc_send(objc.symbol(c"objc_msgSend"), view_, name)
 }
 
+/// Finds the first configuration that the window takes, and that the context can draw on. The window has a format of its own,
+/// which some drivers want the configuration to have too.
+fn Surface.find_config(mut s: Surface) needs { bgpu_hal.Gpu, std.Log } {
+    let e = s.context.egl
+    let one = bgpu_types.Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }
+    let all: Vec<bgpu_gl.EglConfig> = [s.platform.config]
+    all.append_copy(e.window_configs(s.platform.srgb_kind))
+    s.context.lock_only()
+    defer s.context.unlock_only()
+    // What a configuration cannot do is no error here.
+    if s.platform.listens { try { listen_to_egl(e.calls, false)? } catch { why => std.Log.debug(why.text()) } }
+    defer { if s.platform.listens { try { listen_to_egl(e.calls, true)? } catch { why => std.Log.debug(why.text()) } } }
+    for config in all {
+        s.platform.config = config
+        let x = try { s.try_window(one, .Rgba8Unorm)? } catch { why => {
+            std.Log.debug("The window is of another system than the display: ${why.text()}")
+            return
+        } }
+        s.presentable = x.raw.raw != 0 && e.set_current(x.raw)
+        if s.presentable { let _ = e.unset_current() }
+        s.destroy_window(x)
+        if s.presentable { return }
+    }
+    std.Log.debug("No EGL configuration can present to the window")
+}
+
 /// Makes the surface of EGL for the window.
 priv fn Surface.create_window(s: Surface, config: bgpu_hal.SurfaceConfiguration) -> Swapchain needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.SurfaceError } {
+    let x = try { s.try_window(config.extent, config.format)? } catch { _ => fail failed("incompatible window kind") }
+    if x.raw.raw == 0 {
+        let why = s.lost("Error in create_window_surface")
+        s.destroy_window(x)
+        fail why
+    }
+    x
+}
+
+/// The same, but its `raw` is null if EGL makes none, and it says nothing. It fails for a window of another system.
+priv fn Surface.try_window(s: Surface, extent: bgpu_types.Extent3d, format: bgpu_types.TextureFormat) -> Swapchain needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.SurfaceError } {
     let e = s.context.egl
     let p = s.platform
-    let x = Swapchain { extent: config.extent, format: config.format }
+    let x = Swapchain { extent, format }
     // The platforms of X11 want the address of the window's number. The others want the window.
     let number: [u64; 1] = [0]
     let by_address = false
@@ -283,7 +320,7 @@ priv fn Surface.create_window(s: Surface, config: bgpu_hal.SurfaceConfiguration)
             native.addr = window.to_u64()
         }
         .Wayland { surface } => if p.kind == WindowKind.Wayland && p.wayland.create != 0 {
-            x.wl_window = System.wl_window_create(p.wayland.create, bgpu_gl.Ptr { addr: surface }, config.extent.width.to_i32(), config.extent.height.to_i32())
+            x.wl_window = System.wl_window_create(p.wayland.create, bgpu_gl.Ptr { addr: surface }, extent.width.to_i32(), extent.height.to_i32())
             native = x.wl_window
         },
         .Win32 { hwnd, .. } => if p.kind == WindowKind.Unknown { native.addr = hwnd },
@@ -292,13 +329,13 @@ priv fn Surface.create_window(s: Surface, config: bgpu_hal.SurfaceConfiguration)
         .OhosNdk { native_window } => if p.kind == WindowKind.Unknown { native.addr = native_window },
         _ => (),
     }
-    if native.is_null() || ((s.window is .Xlib { .. } | .Xcb { .. }) && p.kind == WindowKind.Wayland) { fail failed("incompatible window kind") }
+    if native.is_null() || ((s.window is .Xlib { .. } | .Xcb { .. }) && p.kind == WindowKind.Wayland) { fail bgpu_hal.SurfaceError.Lost }
     if by_address { native = bgpu_gl.At.words_mut(mut number) }
 
     // The back end keeps the picture itself, so the window needs only one buffer, where it can have just one.
-    let needs_back = !(std.os.target() is std.os.Os.Linux) || p.kind == WindowKind.AngleX11
+    let needs_back = !(std.os.target() is std.os.Os.Linux) || p.kind == WindowKind.AngleX11 || p.may_present
     let attributes: Vec<i32> = [bgpu_gl.EGL_RENDER_BUFFER, if needs_back { bgpu_gl.EGL_BACK_BUFFER } else { bgpu_gl.EGL_SINGLE_BUFFER }]
-    if config.format.has_srgb_suffix() {
+    if format.has_srgb_suffix() {
         match p.srgb_kind {
             .None => (),
             .Core => {
@@ -319,11 +356,6 @@ priv fn Surface.create_window(s: Surface, config: bgpu_hal.SurfaceConfiguration)
         e.calls.create_window_surface(e.display, p.config, native, attributes)
     }
     let _ = number[0].black_box()
-    if x.raw.raw == 0 {
-        let why = s.lost("Error in create_window_surface")
-        s.destroy_window(x)
-        fail why
-    }
     x
 }
 

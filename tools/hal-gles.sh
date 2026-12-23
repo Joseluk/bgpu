@@ -9,7 +9,8 @@
 # 4. All that again as if the context lacked what most have, where that changes nothing that is seen.
 #
 # All ours runs with debug output on, which may only speak of what is slow. On Linux with Mesa,
-# MESA_GL_VERSION_OVERRIDE=3.0 leaves only OpenGL ES to compare. With ANGLE set to a directory with libEGL.dll and
+# MESA_GL_VERSION_OVERRIDE=3.0 leaves only OpenGL ES to compare. Where bgpu has a newer OpenGL than wgpu-hal, a line that
+# starts with `newer` says so, and the adapter may tell of more. With ANGLE set to a directory with libEGL.dll and
 # libGLESv2.dll, the adapter and the pictures that OpenGL ES 3.0 can draw are compared through it too, on Windows.
 # Needs cargo, and blood on PATH. OUT is for what it builds and draws.
 set -euo pipefail
@@ -40,14 +41,33 @@ ours() {
 }
 same() { if cmp "$1" "$2"; then echo "same: $3"; else failed=1; fi; }
 
+# version FACTS: that of desktop OpenGL, such as 4.6, or nothing for OpenGL ES.
+version() { sed -nE 's/^A 0 driver_info ([0-9]+\.[0-9]+).*/\1/p' "$1"; }
+
 # compare WHAT PICTURE...: the facts and some pictures.
 compare() {
-    local with=$1; shift
+    local with=$1 here there newer=
+    shift
     ours "$with-adapters" adapters
     "$theirs" adapters 2> /dev/null | tr -d '\r' > "$out/$with-adapters.wgpu"
-    same "$out/$with-adapters.out" "$out/$with-adapters.wgpu" "$with, $(wc -l < "$out/$with-adapters.wgpu") facts of the adapter"
+    here=$(version "$out/$with-adapters.out")
+    there=$(version "$out/$with-adapters.wgpu")
+    if [ -n "$there" ] && [ -n "$here" ] && [ "$here" != "$there" ] && [ "$(printf '%s\n' "$here" "$there" | sort -V | tail -1)" = "$here" ]; then
+        newer=1
+        echo "newer: $with, OpenGL $here here and $there in wgpu-hal, so $(diff "$out/$with-adapters.wgpu" "$out/$with-adapters.out" | grep -c '^>') facts of the adapter are others"
+        if grep '^F ' "$out/$with-adapters.wgpu" | grep -vxFf "$out/$with-adapters.out"; then echo "FAILED: $with lacks those features"; failed=1; fi
+    else
+        same "$out/$with-adapters.out" "$out/$with-adapters.wgpu" "$with, $(wc -l < "$out/$with-adapters.wgpu") facts of the adapter"
+    fi
     for picture in "$@"; do
-        "$theirs" "$picture" "$out/$with-$picture.wgpu" > /dev/null 2>&1
+        if ! "$theirs" "$picture" "$out/$with-$picture.wgpu" > /dev/null 2>&1; then
+            if [ -z "$newer" ]; then echo "FAILED: $picture in wgpu-hal"; failed=1; continue; fi
+            echo "only here: $with, $picture"
+            ours "$with-$picture" "$picture" "$out/$with-$picture.raw"
+            # What follows is compared with it.
+            cp "$out/$with-$picture.raw" "$out/$with-$picture.wgpu"
+            continue
+        fi
         ours "$with-$picture" "$picture" "$out/$with-$picture.raw"
         same "$out/$with-$picture.raw" "$out/$with-$picture.wgpu" "$with, pixels of $picture"
     done

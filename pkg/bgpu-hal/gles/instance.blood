@@ -47,7 +47,7 @@ fn Instance.enumerate_adapters(i: Instance) -> Vec<bgpu_hal.ExposedAdapter> need
     }
 }
 
-fn Instance.create_surface(i: Instance, _display: bgpu_types.RawDisplayHandle, window: bgpu_types.RawWindowHandle) -> Surface fails { bgpu_hal.InstanceError } {
+fn Instance.create_surface(i: Instance, _display: bgpu_types.RawDisplayHandle, window: bgpu_types.RawWindowHandle) -> Surface needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.InstanceError } {
     match i.kind {
         .Wgl(w) => {
             let .Win32 { .. } = window else { fail bgpu_hal.InstanceError { message: "unsupported window" } }
@@ -55,7 +55,9 @@ fn Instance.create_surface(i: Instance, _display: bgpu_types.RawDisplayHandle, w
         }
         .Egl(e) => {
             if window is .UiKit { .. } | .Drm { .. } { fail bgpu_hal.InstanceError { message: "unsupported window" } }
-            Surface.new(e.context, e.platform, window, e.platform.supports_native_window)
+            let s = Surface.new(e.context, e.platform, window, e.platform.supports_native_window)
+            if e.platform.may_present { s.find_config() }
+            move s
         }
     }
 }

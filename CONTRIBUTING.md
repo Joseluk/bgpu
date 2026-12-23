@@ -41,8 +41,10 @@ bash tools/hal-gles.sh
 blood build bgpu_gpu_tests.main -o target/gpu-tests --release && target/gpu-tests run
 ```
 
-On Linux, NVIDIA's driver gives wgpu, and so bgpu, a context of OpenGL 3.3, without compute shaders or
-windows. There `hal-gles.sh` and most of the OpenGL tests fail, as wgpu's do. Use Mesa for OpenGL:
+On Linux, NVIDIA's driver gives just the version of OpenGL that is asked for. bgpu asks for 3.3, as wgpu
+does, and if the first is older than 4.3, which brought compute shaders, for 4.6 to 4.3. So there it can do more
+than wgpu, and `hal-gles.sh` says so in a line that starts with `newer`. To compare the same version of
+OpenGL, use Mesa:
 
 ```sh
 export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json LIBGL_ALWAYS_SOFTWARE=1
