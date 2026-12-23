@@ -56,7 +56,7 @@ pub fn run_validation(shaders: str, dir: str) needs { std.sys.Fs } fails { BadCa
 
 priv fn load(path: str) -> Module needs { std.sys.Fs } fails { BadCase, std.sys.IoError, std.Malformed } {
     let src = std.sys.Fs.read_text(path)?
-    let ir = try { bnaga.lower(bnaga.wgsl.parse(src, false)?)? } catch { e => fail BadCase { why: e.render(src, path) } }
+    let ir = try { bnaga.lower(bnaga.wgsl.parse(src, bnaga.wgsl.Options {})?)? } catch { e => fail BadCase { why: e.render(src, path) } }
     let capabilities = bgpu_core.shader_capabilities(bgpu_types.Features.all(), bgpu_types.DownlevelFlags.ALL_BITS)
     let info = try { bnaga.validate(ir, bnaga.ValidationOptions { capabilities })? } catch { e => fail BadCase { why: e.report().render(src, path) } }
     Module { ir, info }

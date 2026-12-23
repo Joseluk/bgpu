@@ -5,12 +5,15 @@
 //!
 //! `core-logic-oracle rest FILE SEED STEPS`: see `rest.rs`.
 //!
+//! `core-logic-oracle bench ROUNDS`: see `bench.rs`.
+//!
 //! `core-logic-oracle internal DIR`: see `internal.rs`.
 //!
 //! `core-logic-oracle cases SHADERS DIR` and `core-logic-oracle validation DIR`: see `pipelines.rs`.
 //!
 //! `core-logic-oracle init FILE SEED STEPS`: see `initialization.rs`.
 
+mod bench;
 mod initialization;
 mod internal;
 mod pipelines;
@@ -34,6 +37,10 @@ fn main() -> ExitCode {
             file,
             &initialization::run(number(seed), number(steps) as u32),
         ),
+        ["bench", rounds] => {
+            bench::run(number(rounds) as u32);
+            ExitCode::SUCCESS
+        }
         ["rest", file, seed, steps] => {
             compare("rest", file, &rest::run(number(seed), number(steps) as u32))
         }
@@ -43,6 +50,7 @@ fn main() -> ExitCode {
         _ => {
             eprintln!(
                 "usage: core-logic-oracle track|init|rest FILE SEED STEPS
+       core-logic-oracle bench ROUNDS
        core-logic-oracle cases SHADERS DIR
        core-logic-oracle validation|internal DIR"
             );

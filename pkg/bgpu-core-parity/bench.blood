@@ -1,0 +1,114 @@
+/// Times the trackers, on the same work as the oracle's `bench.rs`.
+namespace bgpu_core_parity
+
+priv const BENCH_BUFFERS: u32 = 10_000
+priv const BENCH_TEXTURES: u32 = 1_000
+priv const DRAWS: u32 = 5_000
+
+/// Nanoseconds of the fastest round, and how many barriers a round finds.
+priv struct Timing { name: str, best: u64, barriers: u64 }
+
+priv struct Group { buffers: Vec<bgpu_core.BufferUse>, textures: Vec<bgpu_core.TextureUse> }
+
+priv fn texture_part(r: Random, index: u32) -> bgpu_core.TextureUse {
+    let extent = bgpu_core.TextureExtent { mips: 1 + index % 8, layers: 1 }
+    bgpu_core.TextureUse { index, extent, selector: extent.selector(), state: bgpu_types.TextureUses.RESOURCE }
+}
+
+/// What a draw binds: uniforms, vertices and indices, storage to read, and three textures.
+priv fn random_groups(mut r: Random) -> Vec<Group> {
+    let states = [bgpu_types.BufferUses.UNIFORM, bgpu_types.BufferUses.VERTEX, bgpu_types.BufferUses.INDEX, bgpu_types.BufferUses.STORAGE_READ_ONLY]
+    let out: Vec<Group> = []
+    for _ in 0..DRAWS {
+        let g = Group { buffers: [], textures: [] }
+        for state in states { g.buffers.push(bgpu_core.BufferUse { index: r.below(BENCH_BUFFERS), state }) }
+        for _ in 0..3 { g.textures.push(texture_part(r, r.below(BENCH_TEXTURES))) }
+        out.push(g)
+    }
+    out
+}
+
+priv fn full_scope(state: u16) -> Scope fails { bgpu_core.UsageConflict } {
+    let s = Scope {}
+    for i in 0..BENCH_BUFFERS { s.buffers.merge_single(i, state)? }
+    for i in 0..BENCH_TEXTURES { s.textures.merge_single(texture_part(Random.new(1), i))? }
+    s
+}
+
+priv fn keep_best(mut t: Timing, start: u64, end: u64, barriers: u64) {
+    t.best = std.num.min(t.best, end - start)
+    t.barriers = barriers
+}
+
+priv fn timing(name: str) -> Timing { Timing { name: name.clone(), best: 0xFFFF_FFFF_FFFF, barriers: 0 } }
+
+pub fn run_bench(rounds: u32) -> str needs { std.sys.Clock } fails { bgpu_core.UsageConflict } {
+    let r = Random.new(7)
+    let groups = random_groups(mut r)
+    let reads = full_scope(bgpu_types.BufferUses.UNIFORM)?
+    let more = full_scope(bgpu_types.BufferUses.VERTEX)?
+    let ordered_buffers = bgpu_types.BufferUses.INCLUSIVE
+    let ordered_textures = bgpu_types.TextureUses.INCLUSIVE
+    let new = timing("merge into an empty scope")
+    let same = timing("merge into a full scope")
+    let pass = timing("frame of draws in a pass")
+    let dispatches = timing("as many dispatches")
+    let scope = Scope {}
+    let tracker = Tracker { buffers: bgpu_core.BufferTracker.new(ordered_buffers), textures: bgpu_core.TextureTracker.new(ordered_textures) }
+    let device_buffers = bgpu_core.DeviceBufferTracker.new(ordered_buffers)
+    let device_textures = bgpu_core.DeviceTextureTracker.new(ordered_textures)
+    for i in 0..BENCH_BUFFERS { device_buffers.insert(i, 0) }
+    for i in 0..BENCH_TEXTURES { device_textures.insert(i, texture_part(r, i).extent, bgpu_types.TextureUses.UNINITIALIZED) }
+    for _ in 0..rounds {
+        scope.buffers.clear()
+        scope.textures.clear()
+        let t0 = std.sys.Clock.now()
+        scope.buffers.merge_scope(reads.buffers)?
+        scope.textures.merge_scope(reads.textures)?
+        let t1 = std.sys.Clock.now()
+        scope.buffers.merge_scope(more.buffers)?
+        scope.textures.merge_scope(more.textures)?
+        let t2 = std.sys.Clock.now()
+        keep_best(mut new, t0, t1, 0)
+        keep_best(mut same, t1, t2, scope.buffers.get(77).to_u64())
+
+        // Something writes a tenth of the resources, and then the pass reads them.
+        for i in 0..BENCH_BUFFERS / 10 { let _ = tracker.buffers.set_single(i * 10, bgpu_types.BufferUses.COPY_DST) }
+        for i in 0..BENCH_TEXTURES / 10 { tracker.textures.set_single(bgpu_core.TextureUse { state: bgpu_types.TextureUses.COPY_DST, ..texture_part(r, i * 10) }) }
+        scope.buffers.clear()
+        scope.textures.clear()
+        let t3 = std.sys.Clock.now()
+        for g in groups {
+            scope.buffers.merge_uses(g.buffers)?
+            scope.textures.merge_uses(g.textures)?
+        }
+        tracker.buffers.set_from_scope(scope.buffers)
+        tracker.textures.set_from_scope(scope.textures)
+        device_buffers.set_from_tracker(tracker.buffers)
+        device_textures.set_from_tracker(tracker.textures)
+        let t4 = std.sys.Clock.now()
+        let found = tracker.buffers.barriers.len() + tracker.textures.barriers.len() + device_buffers.barriers.len() + device_textures.barriers.len()
+        keep_best(mut pass, t3, t4, found)
+        device_buffers.barriers.clear()
+        device_textures.barriers.clear()
+        tracker.buffers.clear()
+        tracker.textures.clear()
+
+        scope.buffers.clear()
+        scope.textures.clear()
+        let t5 = std.sys.Clock.now()
+        for g in groups {
+            scope.buffers.merge_uses(g.buffers)?
+            scope.textures.merge_uses(g.textures)?
+            tracker.buffers.set_and_remove_from_scope(mut scope.buffers, g.buffers)
+            tracker.textures.set_and_remove_from_scope(mut scope.textures, g.textures)
+        }
+        let t6 = std.sys.Clock.now()
+        keep_best(mut dispatches, t5, t6, tracker.buffers.barriers.len() + tracker.textures.barriers.len())
+        tracker.buffers.clear()
+        tracker.textures.clear()
+    }
+    let out = ""
+    for t in [new, same, pass, dispatches] { out.push("${t.name}: ${t.best} ns, ${t.barriers}\n") }
+    out
+}

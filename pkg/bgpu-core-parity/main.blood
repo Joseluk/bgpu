@@ -7,10 +7,12 @@
 ///
 /// `bgpu-core-parity internal DIR` writes the shaders wgpu uses on its own, and their labels.
 ///
+/// `bgpu-core-parity bench ROUNDS` times the trackers: see [[run_bench]].
+///
 /// `bgpu-core-parity validation SHADERS DIR` answers the cases the oracle wrote in DIR: see [[run_validation]].
 namespace bgpu_core_parity
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let args = std.os.args()
     if args.len() == 4 && (args[0] == "track" || args[0] == "init") {
         let seed = number(args[1])
@@ -27,6 +29,13 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         }
         return write(args[3], text)
     }
+    if args.len() == 2 && args[0] == "bench" {
+        try { std.sys.Stdio.eprintln(run_bench(number(args[1]).to_u32())?) } catch { e => {
+            std.sys.Stdio.eprintln(e.text("bench"))
+            return 1
+        } }
+        return 0
+    }
     if args.len() == 2 && args[0] == "internal" { return write_internal(args[1]) }
     if args.len() == 3 && args[0] == "validation" {
         try { run_validation(args[1], args[2])? } catch {
@@ -41,7 +50,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         }
         return 0
     }
-    std.sys.Stdio.eprintln("usage: bgpu-core-parity track|init|rest SEED STEPS FILE\n       bgpu-core-parity validation SHADERS DIR\n       bgpu-core-parity internal DIR")
+    std.sys.Stdio.eprintln("usage: bgpu-core-parity track|init|rest SEED STEPS FILE\n       bgpu-core-parity validation SHADERS DIR\n       bgpu-core-parity internal DIR\n       bgpu-core-parity bench ROUNDS")
     2
 }
 
