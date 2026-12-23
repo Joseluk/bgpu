@@ -1,0 +1,222 @@
+/// Calls about encoders, passes and the queue.
+namespace bgpu_core_parity.calls
+
+fn Names.encoder(n: Names, name: str) -> Option<u64> {
+    let i = n.encoders.len()
+    while i > 0 {
+        i -= 1
+        if n.encoders[i] == name { return .Some(i) }
+    }
+    .None
+}
+
+priv fn Names.pass(n: Names, name: str) -> Option<u64> {
+    let i = n.passes.len()
+    while i > 0 {
+        i -= 1
+        if n.passes[i].0 == name { return .Some(i) }
+    }
+    .None
+}
+
+fn Run.call_encoder(mut r: Run, l: Line) -> Option<str> needs { bgpu_hal.Gpu, std.Log } {
+    let name = l.word(0)
+    match l.op {
+        "encoder" => {
+            let label = l.label()
+            let e = r.device().create_command_encoder(label)
+            r.encoders.push_linear(move e)
+            r.names.encoders.push(name)
+            return .Some(DONE)
+        }
+        "finish" => {
+            let .Some(i) = r.names.encoder(name) else { return missing(name) }
+            let label = l.label()
+            let id = r.encoders[i].finish(label)
+            let _ = r.names.commands.insert(l.word(1), id)
+            return .Some(DONE)
+        }
+        "submit" => {
+            let all: Vec<bgpu_core.CommandBufferId> = []
+            for i in 0..l.words.len() {
+                let .Some(c) = r.names.commands.lookup(l.words[i]) else { return missing(l.words[i]) }
+                all.push(c)
+            }
+            return .Some(index_text(r.device().submit(all)))
+        }
+        "writetexture" => {
+            let .Some(to) = r.names.place(l, "to") else { return missing(l.key("to") ?? "") }
+            r.device().write_texture(to, Vec.filled(l.n("bytes", 0), 7u8), buffer_layout(l), extent(l.key("size") ?? "1"))
+            return .Some(DONE)
+        }
+        _ => (),
+    }
+    let dot = l.op.find(".") ?? return .None
+    let who = text_of(l.op[0..dot])
+    let op = text_of(l.op[dot + 1..l.op.len()])
+    if r.names.encoder(who) is .Some(i) { return r.encode(i, op, l) }
+    let .Some(i) = r.names.pass(who) else { return missing(who) }
+    r.in_pass(i, op, l)
+}
+
+priv fn buffer_layout(l: Line) -> bgpu_types.TexelCopyBufferLayout {
+    bgpu_types.TexelCopyBufferLayout { offset: l.n("offset", 0), bytes_per_row: l.opt32("row"), rows_per_image: l.opt32("rows") }
+}
+
+priv fn Names.place(n: Names, l: Line, k: str) -> Option<bgpu_types.TexelCopyTextureInfo<bgpu_core.TextureId>> {
+    let .Some(texture) = n.textures.lookup(l.key(k) ?? "") else { return .None }
+    let at = if l.key("${k}at") is .Some(o) { origin(o) } else { bgpu_types.Origin3d { x: 0, y: 0, z: 0 } }
+    .Some(bgpu_types.TexelCopyTextureInfo { texture, mip_level: l.n32("${k}mip", 0), origin: at, aspect: aspect(l.key("${k}aspect") ?? "All") })
+}
+
+/// name:uses,...
+priv fn Names.buffer_transitions(n: Names, l: Line, mut out: Vec<bgpu_types.BufferTransition<bgpu_core.BufferId>>) -> Option<str> {
+    for x in l.list("buffers") {
+        let p = x.split(":")
+        let .Some(buffer) = n.buffers.lookup(p[0]) else { return missing(p[0]) }
+        out.push(bgpu_types.BufferTransition { buffer, state: buffer_uses(p[1]) })
+    }
+    .None
+}
+
+/// Of name:uses:mip+count:layer+count, the last two.
+priv fn selector_of(p: Vec<str>) -> Option<bgpu_types.TextureSelector> {
+    if p.len() < 4 { return .None }
+    let (m, mc) = span32(p[2])
+    let (a, ac) = span32(p[3])
+    .Some(bgpu_types.TextureSelector { mips: bgpu_types.MipRange { start: m, end: m + (mc ?? 0) }, layers: bgpu_types.MipRange { start: a, end: a + (ac ?? 0) } })
+}
+
+priv fn Run.encode(mut r: Run, i: u64, op: str, l: Line) -> Option<str> needs { bgpu_hal.Gpu, std.Log } {
+    match op {
+        "copybb" => {
+            let .Some(a) = r.names.buffers.lookup(l.word(0)) else { return missing(l.word(0)) }
+            let .Some(b) = r.names.buffers.lookup(l.word(2)) else { return missing(l.word(2)) }
+            let size: Option<u64> = if l.words.len() > 4 { .Some(l.num(4)) } else { .None }
+            r.encoders[i].copy_buffer_to_buffer(a, l.num(1), b, l.num(3), size)
+        }
+        "copybt" => {
+            let from_ = l.key("from") ?? ""
+            let .Some(buffer) = r.names.buffers.lookup(from_) else { return missing(from_) }
+            let .Some(to) = r.names.place(l, "to") else { return missing(l.key("to") ?? "") }
+            r.encoders[i].copy_buffer_to_texture(bgpu_types.TexelCopyBufferInfo { buffer, layout: buffer_layout(l) }, to, extent(l.key("size") ?? "1"))
+        }
+        "copytb" => {
+            let .Some(from_) = r.names.place(l, "from") else { return missing(l.key("from") ?? "") }
+            let to = l.key("to") ?? ""
+            let .Some(buffer) = r.names.buffers.lookup(to) else { return missing(to) }
+            r.encoders[i].copy_texture_to_buffer(from_, bgpu_types.TexelCopyBufferInfo { buffer, layout: buffer_layout(l) }, extent(l.key("size") ?? "1"))
+        }
+        "copytt" => {
+            let .Some(from_) = r.names.place(l, "from") else { return missing(l.key("from") ?? "") }
+            let .Some(to) = r.names.place(l, "to") else { return missing(l.key("to") ?? "") }
+            r.encoders[i].copy_texture_to_texture(from_, to, extent(l.key("size") ?? "1"))
+        }
+        "clearb" => {
+            let (offset, size) = span(if l.words.len() > 1 { l.word(1) } else { "0" })
+            let .Some(b) = r.names.buffers.lookup(l.word(0)) else { return missing(l.word(0)) }
+            r.encoders[i].clear_buffer(b, offset, size)
+        }
+        "cleart" => {
+            let (mip, mips) = span32(l.key("mips") ?? "0")
+            let (layer, layers) = span32(l.key("layers") ?? "0")
+            let .Some(t) = r.names.textures.lookup(l.word(0)) else { return missing(l.word(0)) }
+            let range = bgpu_types.ImageSubresourceRange { aspect: aspect(l.key("aspect") ?? "All"), base_mip_level: mip, mip_level_count: mips, base_array_layer: layer, array_layer_count: layers }
+            r.encoders[i].clear_texture(t, range)
+        }
+        "timestamp" => {
+            let .Some(q) = r.names.query_sets.lookup(l.word(0)) else { return missing(l.word(0)) }
+            r.encoders[i].write_timestamp(q, l.num(1).to_u32())
+        }
+        "resolve" => {
+            let .Some(q) = r.names.query_sets.lookup(l.word(0)) else { return missing(l.word(0)) }
+            let .Some(b) = r.names.buffers.lookup(l.word(3)) else { return missing(l.word(3)) }
+            r.encoders[i].resolve_query_set(q, l.num(1).to_u32(), l.num(2).to_u32(), b, l.num(4))
+        }
+        "push" => r.encoders[i].push_debug_group(l.word(0)),
+        "pop" => r.encoders[i].pop_debug_group(),
+        "marker" => r.encoders[i].insert_debug_marker(l.word(0)),
+        "transition" => {
+            let buffers: Vec<bgpu_types.BufferTransition<bgpu_core.BufferId>> = []
+            if r.names.buffer_transitions(l, mut buffers) is .Some(a) { return .Some(a.clone()) }
+            let textures: Vec<bgpu_types.TextureTransition<bgpu_core.TextureId>> = []
+            for x in l.list("textures") {
+                let p = x.split(":")
+                let .Some(texture) = r.names.textures.lookup(p[0]) else { return missing(p[0]) }
+                textures.push(bgpu_types.TextureTransition { texture, selector: selector_of(p), state: texture_uses(p[1]) })
+            }
+            r.encoders[i].transition_resources(buffers, textures)
+        }
+        "compute" => {
+            let label = l.label()
+            let desc = bgpu_core.ComputePassDescriptor { label }
+            if l.key("ts") is .Some(ts) {
+                let p = ts.split(":")
+                let .Some(query_set) = r.names.query_sets.lookup(p[0]) else { return missing(p[0]) }
+                let begin: Option<u32> = if p[1] == "-" { .None } else { .Some(number(p[1]).to_u32()) }
+                let end: Option<u32> = if p[2] == "-" { .None } else { .Some(number(p[2]).to_u32()) }
+                desc.timestamp_writes = .Some(bgpu_core.PassTimestampWrites { query_set, beginning_of_pass_write_index: begin, end_of_pass_write_index: end })
+            }
+            let p = r.encoders[i].begin_compute_pass(desc)
+            r.passes.push_linear(move p)
+            r.names.passes.push((l.word(0), i))
+        }
+        _ => return .None,
+    }
+    .Some(DONE)
+}
+
+priv fn Run.in_pass(mut r: Run, i: u64, op: str, l: Line) -> Option<str> needs { bgpu_hal.Gpu, std.Log } {
+    match op {
+        "pipeline" => {
+            let .Some(p) = r.names.compute.lookup(l.word(0)) else { return missing(l.word(0)) }
+            r.passes[i].set_pipeline(p)
+        }
+        "group" => {
+            let group: Option<bgpu_core.BindGroupId> = .None
+            if l.word(1) != "-" {
+                group = r.names.groups.lookup(l.word(1))
+                if group.is_none() { return missing(l.word(1)) }
+            }
+            let offsets: Vec<u32> = []
+            for k in 2..l.words.len() { offsets.push(l.num(k).to_u32()) }
+            r.passes[i].set_bind_group(l.num(0).to_u32(), group, offsets)
+        }
+        "immediates" => {
+            let data: Vec<u8> = []
+            for k in 0..l.num(1) { data.push(((k + 1) % 256).to_u8()) }
+            r.passes[i].set_immediates(l.num(0).to_u32(), data)
+        }
+        "dispatch" => r.passes[i].dispatch_workgroups(l.num(0).to_u32(), l.num(1).to_u32(), l.num(2).to_u32()),
+        "indirect" => {
+            let .Some(b) = r.names.buffers.lookup(l.word(0)) else { return missing(l.word(0)) }
+            r.passes[i].dispatch_workgroups_indirect(b, l.num(1))
+        }
+        "push" => r.passes[i].push_debug_group(l.word(0)),
+        "pop" => r.passes[i].pop_debug_group(),
+        "marker" => r.passes[i].insert_debug_marker(l.word(0)),
+        "timestamp" => {
+            let .Some(q) = r.names.query_sets.lookup(l.word(0)) else { return missing(l.word(0)) }
+            r.passes[i].write_timestamp(q, l.num(1).to_u32())
+        }
+        "begin" => {
+            let .Some(q) = r.names.query_sets.lookup(l.word(0)) else { return missing(l.word(0)) }
+            r.passes[i].begin_pipeline_statistics_query(q, l.num(1).to_u32())
+        }
+        "stop" => r.passes[i].end_pipeline_statistics_query(),
+        "transition" => {
+            let buffers: Vec<bgpu_types.BufferTransition<bgpu_core.BufferId>> = []
+            if r.names.buffer_transitions(l, mut buffers) is .Some(a) { return .Some(a.clone()) }
+            let views: Vec<bgpu_types.TextureTransition<bgpu_core.TextureViewId>> = []
+            for x in l.list("views") {
+                let p = x.split(":")
+                let .Some(texture) = r.names.views.lookup(p[0]) else { return missing(p[0]) }
+                views.push(bgpu_types.TextureTransition { texture, selector: selector_of(p), state: texture_uses(p[1]) })
+            }
+            r.passes[i].transition_resources(buffers, views)
+        }
+        "end" => r.passes[i].end(mut r.encoders[r.names.passes[i].1]),
+        _ => return .None,
+    }
+    .Some(DONE)
+}

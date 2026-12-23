@@ -4,6 +4,18 @@ namespace bgpu_core
 /// Resources that a command buffer or a submission needs, each once.
 struct Held {
     buffers: Vec<u32> = []
+    textures: Vec<u32> = []
+    groups: Vec<u32> = []
+    compute_pipelines: Vec<u32> = []
+    query_sets: Vec<u32> = []
+}
+
+fn Held.clear(mut h: Held) {
+    h.buffers.clear()
+    h.textures.clear()
+    h.groups.clear()
+    h.compute_pipelines.clear()
+    h.query_sets.clear()
 }
 
 /// Gives up a hold on a resource. If that was all it had, it goes.
@@ -20,6 +32,7 @@ fn release(mut s: State, mut g: Gear, kind: ResourceKind, i: u32) needs { bgpu_h
         .PipelineLayout => s.pipeline_layouts.let_go(i),
         .BindGroup => s.groups.let_go(i),
         .ComputePipeline => s.compute_pipelines.let_go(i),
+        .CommandBuffer => s.command_buffers.let_go(i),
         _ => false,
     }
     if is_loose { retire(mut s, mut g, kind, i) }
@@ -50,6 +63,7 @@ fn State.slot(mut s: State, kind: ResourceKind, i: u32, f: |mut Slot| -> u64 fro
         .PipelineLayout => .Some(f(mut s.pipeline_layouts.slots[i.to_u64()])),
         .BindGroup => .Some(f(mut s.groups.slots[i.to_u64()])),
         .ComputePipeline => .Some(f(mut s.compute_pipelines.slots[i.to_u64()])),
+        .CommandBuffer => .Some(f(mut s.command_buffers.slots[i.to_u64()])),
         _ => .None,
     }
 }
@@ -67,6 +81,7 @@ priv fn free_resource(mut s: State, mut g: Gear, kind: ResourceKind, i: u32) nee
         .PipelineLayout => free_pipeline_layout(mut s, mut g, i),
         .BindGroup => free_group(mut s, mut g, i),
         .ComputePipeline => free_compute_pipeline(mut s, mut g, i),
+        .CommandBuffer => free_command_buffer(mut s, mut g, i),
         _ => (),
     }
 }
@@ -83,19 +98,28 @@ fn unpark(mut s: State, mut g: Gear) needs { bgpu_hal.Gpu } {
 
 /// Lets go of everything in `h`.
 fn Held.release(move h: Held, mut s: State, mut g: Gear) needs { bgpu_hal.Gpu } {
-    let Held { buffers } = move h
-    for i in buffers { if s.buffers.let_go(i) { retire(mut s, mut g, .Buffer, i) } }
+    for i in h.groups { if s.groups.let_go(i) { retire(mut s, mut g, .BindGroup, i) } }
+    for i in h.compute_pipelines { if s.compute_pipelines.let_go(i) { retire(mut s, mut g, .ComputePipeline, i) } }
+    for i in h.buffers { if s.buffers.let_go(i) { retire(mut s, mut g, .Buffer, i) } }
+    for i in h.textures { if s.textures.let_go(i) { retire(mut s, mut g, .Texture, i) } }
+    for i in h.query_sets { if s.query_sets.let_go(i) { retire(mut s, mut g, .QuerySet, i) } }
+    h.clear()
+    s.spare_helds.push(move h)
 }
 
 /// Notes that submission `index` uses all this.
 fn Held.note_use(h: Held, mut s: State, index: u64) {
     for i in h.buffers { s.buffers.slots[i.to_u64()].last_use = index }
+    for i in h.textures { s.textures.slots[i.to_u64()].last_use = index }
+    for i in h.query_sets { s.query_sets.slots[i.to_u64()].last_use = index }
 }
 
 /// Where a good id leads.
-fn State.find(s: State, kind: ResourceKind, at: Ref) -> Option<u32> {
+fn State.find(s: State, kind: ResourceKind, at: Ref) -> Option<u32> { s.find_at(kind, at, s.clock.now) }
+
+/// Where an id led at `now`.
+fn State.find_at(s: State, kind: ResourceKind, at: Ref, now: u64) -> Option<u32> {
     let tag = s.facts.tag
-    let now = s.clock.now
     match kind {
         .Buffer => s.buffers.find(at, tag, now),
         .Texture => s.textures.find(at, tag, now),
@@ -108,6 +132,7 @@ fn State.find(s: State, kind: ResourceKind, at: Ref) -> Option<u32> {
         .PipelineLayout => s.pipeline_layouts.find(at, tag, now),
         .BindGroup => s.groups.find(at, tag, now),
         .ComputePipeline => s.compute_pipelines.find(at, tag, now),
+        .CommandBuffer => s.command_buffers.find(at, tag, now),
         _ => .None,
     }
 }
@@ -196,6 +221,7 @@ priv fn State.describe(s: State, kind: ResourceKind, at: Ref) -> Option<Foreign>
         .PipelineLayout => .Some(Foreign { device, label: s.pipeline_layouts.items[i.to_u64()].label.clone(), valid: s.pipeline_layouts.is_valid(i) }),
         .BindGroup => .Some(Foreign { device, label: s.groups.items[i.to_u64()].label.clone(), valid: s.groups.is_valid(i) }),
         .ComputePipeline => .Some(Foreign { device, label: s.compute_pipelines.items[i.to_u64()].label.clone(), valid: s.compute_pipelines.is_valid(i) }),
+        .CommandBuffer => .Some(Foreign { device, label: s.command_buffers.items[i.to_u64()].label.clone(), valid: true }),
         _ => .None,
     }
 }
@@ -203,7 +229,7 @@ priv fn State.describe(s: State, kind: ResourceKind, at: Ref) -> Option<Foreign>
 /// Destroys every resource, whoever needs it. The GPU must be idle.
 fn free_all(mut s: State, mut g: Gear) needs { bgpu_hal.Gpu } {
     // What is made of others goes first, so that nothing is freed by letting go of it.
-    let kinds: [ResourceKind; 11] = [.BindGroup, .ComputePipeline, .PipelineLayout, .BindGroupLayout, .ShaderModule, .ExternalTexture, .TextureView, .Buffer, .Texture, .Sampler, .QuerySet]
+    let kinds: [ResourceKind; 12] = [.CommandBuffer, .BindGroup, .ComputePipeline, .PipelineLayout, .BindGroupLayout, .ShaderModule, .ExternalTexture, .TextureView, .Buffer, .Texture, .Sampler, .QuerySet]
     for k in 0..kinds.len() {
         for i in 0..s.size_of(kinds[k]) {
             // Whoever still has a hold does not get to give it up.
@@ -226,6 +252,20 @@ priv fn State.size_of(s: State, kind: ResourceKind) -> u32 {
         .PipelineLayout => s.pipeline_layouts.size(),
         .BindGroup => s.groups.size(),
         .ComputePipeline => s.compute_pipelines.size(),
+        .CommandBuffer => s.command_buffers.size(),
         _ => 0,
+    }
+}
+
+/// The name that errors give what is at `i`.
+fn State.ident(s: State, kind: ResourceKind, i: u32) -> ResourceIdent {
+    match kind {
+        .Buffer => s.buffer_ident(i),
+        .Texture => s.texture_ident(i),
+        .TextureView => s.view_ident(i),
+        .QuerySet => s.query_set_ident(i),
+        .BindGroup => s.group_ident(i),
+        .ComputePipeline => s.compute_pipeline_ident(i),
+        _ => ResourceIdent { kind, label: "" },
     }
 }

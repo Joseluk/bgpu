@@ -27,6 +27,9 @@ pub enum ErrorSource {
     CreatePipeline(CreatePipelineError),
     GetBindGroupLayout(GetBindGroupLayoutError),
     CreateQuerySet(CreateQuerySetError),
+    EncoderState(EncoderStateError),
+    CommandEncoder(CommandEncoderError),
+    PassState(PassStateError),
     QueueWrite(QueueWriteError),
     QueueSubmit(QueueSubmitError),
 }
@@ -60,6 +63,9 @@ fn ErrorSource.report(e: ErrorSource, mut r: Report) {
         .CreatePipeline(x) => x.report(mut r),
         .GetBindGroupLayout(x) => x.report(mut r),
         .CreateQuerySet(x) => x.report(mut r),
+        .EncoderState(x) => x.report(mut r),
+        .CommandEncoder(x) => x.report(mut r),
+        .PassState(x) => x.report(mut r),
         .QueueWrite(x) => x.report(mut r),
         .QueueSubmit(x) => x.report(mut r),
     }
@@ -82,6 +88,9 @@ fn ErrorSource.error_type(e: ErrorSource) -> bgpu_types.ErrorType {
         .CreatePipeline(x) => x.error_type(),
         .GetBindGroupLayout(x) => x.error_type(),
         .CreateQuerySet(x) => x.error_type(),
+        .EncoderState(x) => x.error_type(),
+        .CommandEncoder(x) => x.error_type(),
+        .PassState(_) => .Validation,
         .QueueWrite(x) => x.error_type(),
         .QueueSubmit(x) => x.error_type(),
     }

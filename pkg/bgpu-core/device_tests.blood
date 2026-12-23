@@ -4,6 +4,8 @@ namespace bgpu_core
 fn noop_desc(flags: u32) -> bgpu_types.InstanceDescriptor {
     let desc = bgpu_types.InstanceDescriptor { flags }
     desc.backend_options.noop.enable = true
+    // It then stops if a call names what is not there, or if something is left at the end.
+    desc.backend_options.noop.record_calls = true
     desc
 }
 

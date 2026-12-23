@@ -25,6 +25,8 @@ namespace bgpu_core
     dropped_at: u64 = u64.MAX
     /// The last submission that used it.
     last_use: u64 = 0
+    /// The last command buffer that was found to need it, by [[State.mark]].
+    mark: u64 = 0
 }
 
 /// Slots apart from the data, since checking an id only takes the slot. Places are used again, the last one freed first,

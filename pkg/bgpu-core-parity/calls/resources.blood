@@ -111,6 +111,8 @@ fn Run.call_resource(mut r: Run, l: Line) -> Option<str> needs { bgpu_hal.Gpu, s
             else if r.names.pipeline_layouts.remove(name) is .Some(x) { r.device().drop_pipeline_layout(x) }
             else if r.names.groups.remove(name) is .Some(x) { r.device().drop_bind_group(x) }
             else if r.names.compute.remove(name) is .Some(x) { r.device().drop_compute_pipeline(x) }
+            else if r.names.commands.remove(name) is .Some(x) { r.device().drop_command_buffer(x) }
+            else if r.names.encoder(name) is .Some(i) { r.names.encoders[i] = "" }
             else { return missing(name) }
             .Some(DONE)
         }

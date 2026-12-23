@@ -7,6 +7,9 @@ linear struct Run {
     instance: Vec<bgpu_core.Instance>
     adapter: Vec<bgpu_core.Adapter>
     devices: Vec<bgpu_core.Device>
+    /// By place in [[Names.encoders]] and [[Names.passes]].
+    encoders: Vec<bgpu_core.CommandEncoder>
+    passes: Vec<bgpu_core.ComputePass>
     names: Names
 }
 
@@ -26,12 +29,17 @@ struct Names {
     pipeline_layouts: Map<str, bgpu_core.PipelineLayoutId> = Map.new()
     groups: Map<str, bgpu_core.BindGroupId> = Map.new()
     compute: Map<str, bgpu_core.ComputePipelineId> = Map.new()
+    /// The last with a name counts. One that was dropped has none.
+    encoders: Vec<str> = []
+    /// Each with the encoder it is of.
+    passes: Vec<(str, u64)> = []
+    commands: Map<str, bgpu_core.CommandBufferId> = Map.new()
 }
 
 fn escape(s: str) -> str { s.replace("\\", "\\\\").replace("\n", "\\n") }
 
 fn run_file(text: str) -> str needs { bgpu_hal.Gpu, std.Log } {
-    let r = Run { out: std.text.Builder.new(), instance: Vec.new_linear(), adapter: Vec.new_linear(), devices: Vec.new_linear(), names: Names {} }
+    let r = Run { out: std.text.Builder.new(), instance: Vec.new_linear(), adapter: Vec.new_linear(), devices: Vec.new_linear(), encoders: Vec.new_linear(), passes: Vec.new_linear(), names: Names {} }
     let lines = text.lines()
     let i: u64 = 0
     while i < lines.len() {
@@ -54,7 +62,9 @@ fn run_file(text: str) -> str needs { bgpu_hal.Gpu, std.Log } {
 }
 
 fn Run.close(move r: Run) -> str needs { bgpu_hal.Gpu, std.Log } {
-    let Run { out, instance, adapter, devices, .. } = move r
+    let Run { out, instance, adapter, devices, encoders, passes, .. } = move r
+    passes.drain_with(|move p: bgpu_core.ComputePass| { bgpu_core.ComputePass.close(move p) })
+    encoders.drain_with(|move e: bgpu_core.CommandEncoder| { bgpu_core.CommandEncoder.close(move e) })
     devices.drain_with(|move d: bgpu_core.Device| { bgpu_core.Device.close(move d) })
     adapter.drain_with(|move a: bgpu_core.Adapter| { bgpu_core.Adapter.close(move a) })
     instance.drain_with(|move i: bgpu_core.Instance| { bgpu_core.Instance.close(move i) })
@@ -89,6 +99,8 @@ priv fn Run.call(mut r: Run, l: Line, body: str) -> Option<str> needs { bgpu_hal
     if made is .Some(a) { return if a == DONE { .None } else { .Some(a.clone()) } }
     let bound = r.call_binding(l, body)
     if bound is .Some(a) { return if a == DONE { .None } else { .Some(a.clone()) } }
+    let encoded = r.call_encoder(l)
+    if encoded is .Some(a) { return if a == DONE { .None } else { .Some(a.clone()) } }
     let _ = unreadable("a call", l.op)
     .None
 }

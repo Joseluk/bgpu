@@ -1,0 +1,148 @@
+# The states of encoders and passes, and what is told when.
+instance
+adapter
+device d label=dev queue=q
+buffer a usage=COPY_SRC|COPY_DST size=16 label=a
+buffer b usage=COPY_SRC|COPY_DST size=16 label=b
+encoder e label=enc
+finish e c label=cmd
+finish e c2
+e.clearb a 0
+e.push x
+submit c
+submit c
+submit c2
+encoder e label=enc
+e.copybb a 0 b 0 16
+finish e c
+submit c
+poll wait
+encoder e label=enc
+e.compute p label=pass
+e.copybb a 0 b 0 16
+p.dispatch 1 1 1
+p.end
+p.dispatch 1 1 1
+p.end
+finish e c
+submit c
+encoder e label=enc
+e.compute p label=pass
+finish e c
+p.end
+encoder e label=enc
+e.compute p label=pass
+e.compute p2 label=second
+p2.dispatch 1 1 1
+p2.end
+p.end
+finish e c
+encoder e label=enc
+finish e c
+e.compute p label=late
+p.dispatch 1 1 1
+p.end
+encoder e label=enc
+e.pop
+finish e c
+encoder e label=enc
+e.push group
+e.marker here
+finish e c
+encoder e label=enc
+e.push group
+e.marker here
+e.push another
+e.pop
+e.pop
+e.compute p label=pass
+p.push inner
+p.marker inside
+p.pop
+p.end
+finish e c
+submit c
+encoder e label=enc
+e.compute p label=pass
+p.push inner
+p.end
+finish e c
+encoder e label=enc
+e.compute p label=pass
+p.pop
+p.end
+finish e c
+# An invalid resource is told before an earlier mistake of another kind.
+buffer bad usage=MAP_READ|MAP_WRITE size=4 label=bad
+encoder e label=enc
+e.copybb a 0 a 0 16
+e.clearb bad 0
+finish e c
+encoder e label=enc
+e.copybb a 0 a 0 16
+e.clearb b 0
+finish e c
+encoder e label=enc
+e.copybb a 0 b 0 16
+drop b
+finish e c
+submit c
+buffer b usage=COPY_SRC|COPY_DST size=16 label=b
+encoder e label=enc
+e.copybb a 0 b 0 16
+destroy b
+finish e c
+submit c
+buffer b usage=COPY_SRC|COPY_DST size=16 label=b
+encoder e label=enc
+e.copybb a 0 b 0 16
+finish e c
+destroy b
+submit c
+buffer b usage=COPY_SRC|COPY_DST size=16 label=b
+buffer m usage=COPY_DST|MAP_READ size=16 label=m
+encoder e label=enc
+e.copybb a 0 m 0 16
+finish e c
+map m read 0
+submit c
+unmap m
+encoder e label=enc
+e.copybb a 0 m 0 16
+finish e c
+submit c
+map m read 0
+poll wait
+status m
+drop e
+drop c
+device d2 label=second
+buffer other usage=COPY_SRC|COPY_DST size=16 label=other
+encoder x label=theirs
+finish x cx
+use d
+submit cx
+encoder e label=enc
+e.copybb a 0 other 0 16
+finish e c
+encoder e
+e.copybb other 0 a 0 16
+finish e c
+encoder e1
+encoder e2
+e1.clearb a 0
+e2.clearb b 0
+finish e2 c2
+finish e1 c1
+submit c1 c2
+encoder e
+e.clearb a 0
+finish e c
+submit c c
+lose
+encoder e
+e.clearb a 0
+finish e c
+submit c
+poll wait
+lost

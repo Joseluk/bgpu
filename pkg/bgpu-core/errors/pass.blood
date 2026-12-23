@@ -148,7 +148,14 @@ fn ComputePassErrorInner.report(e: ComputePassErrorInner, mut r: Report) {
     }
 }
 
-pub fn ComputePassErrorInner.error_type(_: ComputePassErrorInner) -> bgpu_types.ErrorType { .Validation }
+pub fn ComputePassErrorInner.error_type(e: ComputePassErrorInner) -> bgpu_types.ErrorType {
+    match e {
+        .Device(x) => x.error_type(),
+        .QueryUse(x) => x.error_type(),
+        .TransitionResources(x) => x.error_type(),
+        _ => .Validation,
+    }
+}
 
 /// A bind group that does not go with its dynamic offsets.
 pub enum BindError {

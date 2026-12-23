@@ -1,0 +1,177 @@
+# Queries, and states that are asked for.
+instance
+adapter
+device d label=dev queue=q features=TIMESTAMP_QUERY|TIMESTAMP_QUERY_INSIDE_ENCODERS|TIMESTAMP_QUERY_INSIDE_PASSES|PIPELINE_STATISTICS_QUERY
+queryset t type=timestamp count=8 label=t
+queryset o count=4 label=o
+queryset st type=COMPUTE_SHADER_INVOCATIONS|VERTEX_SHADER_INVOCATIONS count=4 label=st
+buffer b usage=QUERY_RESOLVE|COPY_SRC|STORAGE|COPY_DST size=1024 label=b
+buffer nob usage=COPY_DST size=1024 label=nob
+encoder e label=enc
+e.timestamp t 0
+e.timestamp t 1
+e.resolve t 0 2 b 0
+e.resolve t 0 4 b 256
+e.timestamp t 3
+e.resolve t 0 4 b 512
+finish e c
+submit c
+encoder e label=enc
+e.resolve t 0 8 b 256
+e.clearb b 0
+finish e c
+submit c
+encoder e label=enc
+e.compute p label=p ts=t:4:5
+p.timestamp t 6
+p.begin st 1
+p.stop
+p.end
+e.resolve st 0 2 b 0
+e.resolve t 4 3 b 256
+finish e c
+submit c
+encoder e
+e.compute p ts=t:2:-
+p.end
+e.compute p ts=t:-:7
+p.end
+finish e c
+submit c
+encoder e label=enc
+e.resolve t 0 8 b 128
+finish e c
+encoder e label=enc
+e.resolve t 6 4 b 0
+finish e c
+encoder e label=enc
+e.resolve st 0 4 b 1024
+finish e c
+encoder e label=enc
+e.resolve t 0 8 b 768
+finish e c
+encoder e label=enc
+e.resolve t 0 8 b 1280
+finish e c
+encoder e label=enc
+e.resolve t 0 8 nob 0
+finish e c
+encoder e label=enc
+e.timestamp o 0
+finish e c
+encoder e label=enc
+e.timestamp t 8
+finish e c
+encoder e label=enc
+e.compute p label=p ts=t:1:1
+p.end
+finish e c
+encoder e label=enc
+e.compute p label=p ts=t:-:-
+p.end
+finish e c
+encoder e label=enc
+e.compute p label=p ts=o:0:1
+p.end
+finish e c
+encoder e label=enc
+e.compute p label=p ts=t:0:8
+p.end
+finish e c
+encoder e label=enc
+e.compute p label=p
+p.begin st 0
+p.begin st 1
+p.end
+finish e c
+encoder e label=enc
+e.compute p label=p
+p.stop
+p.end
+finish e c
+encoder e label=enc
+e.compute p label=p
+p.begin o 0
+p.end
+finish e c
+encoder e label=enc
+e.compute p label=p
+p.begin st 4
+p.end
+finish e c
+encoder e label=enc
+e.compute p label=p
+p.timestamp o 0
+p.end
+finish e c
+encoder e label=enc
+e.compute p label=p
+p.begin st 0
+p.end
+finish e c
+submit c
+queryset badq count=0 label=badq
+encoder e label=enc
+e.timestamp badq 0
+finish e c
+encoder e label=enc
+e.compute p label=p ts=badq:0:1
+p.dispatch 1 1 1
+p.end
+finish e c
+encoder e label=enc
+e.timestamp t 0
+finish e c
+destroy t
+submit c
+encoder e label=enc
+e.timestamp t 0
+finish e c
+submit c
+encoder e label=enc
+e.compute p label=p ts=t:0:1
+p.end
+finish e c
+submit c
+poll wait
+# transition_resources
+texture x usage=TEXTURE_BINDING|COPY_SRC|STORAGE_BINDING|COPY_DST size=4x4x2 mips=2 label=x
+view xv x label=xv
+encoder e label=enc
+e.transition buffers=b:STORAGE_READ_WRITE textures=x:RESOURCE:0+1:0+2
+e.transition buffers=b:STORAGE_READ_ONLY textures=x:COPY_SRC
+e.compute p label=p
+p.transition buffers=b:STORAGE_READ_WRITE views=xv:STORAGE_READ_ONLY
+p.transition buffers=b:COPY_SRC views=xv:RESOURCE
+p.end
+finish e c
+submit c
+encoder e label=enc
+e.transition buffers=b:STORAGE_READ_WRITE,b:COPY_SRC
+finish e c
+encoder e label=enc
+e.transition textures=x:RESOURCE,x:COPY_DST
+finish e c
+encoder e label=enc
+e.compute p label=p
+p.transition buffers=b:STORAGE_READ_WRITE,b:COPY_SRC
+p.end
+finish e c
+device nd label=plain
+queryset q2 count=2
+buffer b2 usage=QUERY_RESOLVE size=512 label=b2
+encoder e label=enc
+e.timestamp q2 0
+finish e c
+encoder e label=enc
+e.compute p label=p ts=q2:0:1
+p.end
+finish e c
+encoder e label=enc
+e.resolve q2 0 2 b2 0
+e.resolve o 0 2 b2 0
+finish e c
+encoder e label=enc
+e.resolve q2 0 2 b2 0
+finish e c
+submit c

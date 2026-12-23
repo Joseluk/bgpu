@@ -51,6 +51,14 @@ struct State {
     last_submission: u64 = 0
     life: Life = Life {}
     idle_encoders: Vec<u32> = []
+    /// Things that are not in use, for the memory they have.
+    spare_tapes: Vec<EncoderTape> = []
+    spare_works: Vec<Work> = []
+    spare_helds: Vec<Held> = []
+    spare_passes: Vec<PassState> = []
+    buffer_clears: Vec<BufferClear> = []
+    hal_buffer_barriers: Vec<bgpu_hal.BufferBarrier> = []
+    hal_texture_barriers: Vec<bgpu_hal.TextureBarrier> = []
     pending: Pending
     internals: Internals
     buffers: Table<Buffer> = Table {}
@@ -67,6 +75,9 @@ struct State {
     group_scratch: GroupScratch = GroupScratch {}
     compute_pipelines: Table<ComputePipeline> = Table {}
     render_pipelines: Table<RenderPipeline> = Table {}
+    command_buffers: Table<CommandBuffer> = Table {}
+    /// The number of the last command buffer that was made: see [[Table.mark]].
+    mark: u64 = 0
     buffer_uses: DeviceBufferTracker
     texture_uses: DeviceTextureTracker
 }

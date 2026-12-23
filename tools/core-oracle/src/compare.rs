@@ -1,16 +1,53 @@
 //! Compares what the two sides wrote.
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-/// Lines that say the back end did something are only right if every barrier of one call is there; their order within
-/// the call means nothing to it, and each side goes through its resources in its own order.
-fn normal(line: &str) -> String {
-    let words: Vec<&str> = line.split(' ').collect();
-    if words.len() < 4 || !line.starts_with("  ") || !(words[3] == "buffers" || words[3] == "textures") {
-        return line.into();
+/// What reaches the back end, in a form in which two sides that do the same write the same.
+///
+/// - The order of the barriers of one call means nothing to the back end, and each side goes through its resources in
+///   its own order.
+/// - Only recordings that are submitted count: a mistake can be found before or after something is recorded. They are
+///   numbered as they begin, whatever encoder they use, and so are the command buffers they give.
+fn normal(text: &str) -> (Vec<String>, usize) {
+    // The recording of each line, which command buffer each recording gave, and which of those were submitted.
+    let mut of_line: Vec<Option<usize>> = vec![];
+    let mut current: HashMap<&str, usize> = HashMap::new();
+    let mut given: Vec<Option<&str>> = vec![];
+    let mut submitted: HashSet<&str> = HashSet::new();
+    for line in text.lines() {
+        let words: Vec<&str> = line.split(' ').collect();
+        let is_encoder = words.len() > 4 && line.starts_with("  > e");
+        if is_encoder && words[4] == "begin" {
+            current.insert(words[3], given.len());
+            given.push(None);
+        }
+        let r = if is_encoder { Some(current[words[3]]) } else { None };
+        if is_encoder && words[4] == "end" { given[r.unwrap()] = Some(words[5]); }
+        if line.starts_with("  > submit") { submitted.extend(words[4].split(',')); }
+        of_line.push(r);
     }
-    let mut list = words[4..].to_vec();
-    list.sort();
-    format!("{} {}", words[..4].join(" "), list.join(" "))
+    let mut numbers: HashMap<usize, usize> = HashMap::new();
+    for (i, c) in given.iter().enumerate() {
+        if c.is_some_and(|c| submitted.contains(c)) { numbers.insert(i, numbers.len() + 1); }
+    }
+    let number_of = |c: &str| given.iter().position(|g| *g == Some(c)).and_then(|i| numbers.get(&i)).map_or("?".into(), |n| format!("c{n}"));
+    let mut out = vec![];
+    for (line, r) in text.lines().zip(of_line) {
+        let mut words: Vec<String> = line.split(' ').map(String::from).collect();
+        if let Some(r) = r {
+            let Some(n) = numbers.get(&r) else { continue };
+            words[3] = format!("e{n}");
+            match words[4].as_str() {
+                "end" => words[5] = format!("c{n}"),
+                "buffers" | "textures" => words[5..].sort(),
+                _ => {}
+            }
+        } else if line.starts_with("  > submit") {
+            words[4] = words[4].split(',').map(number_of).collect::<Vec<_>>().join(",");
+        }
+        out.push(words.join(" "));
+    }
+    (out, numbers.len())
 }
 
 /// The part of `s` around the first place where it differs from `t`.
@@ -23,15 +60,16 @@ fn around(s: Option<&String>, t: Option<&String>) -> String {
 }
 
 pub fn all(from: &Path, to: &Path) {
-    let (mut files, mut calls, mut errors, mut hal, mut bad) = (0, 0, 0, 0, 0);
+    let (mut files, mut calls, mut errors, mut hal, mut recordings, mut bad) = (0, 0, 0, 0, 0, 0);
     let mut names: Vec<_> = std::fs::read_dir(from).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "calls")).collect();
     names.sort();
     for name in names {
         let stem = name.file_stem().unwrap().to_str().unwrap();
         let read = |end: &str| std::fs::read_to_string(to.join(format!("{stem}.{end}"))).unwrap_or_default().replace('\r', "");
         let (theirs, ours) = (read("wgpu"), read("bgpu"));
-        let a: Vec<String> = theirs.lines().map(normal).collect();
-        let b: Vec<String> = ours.lines().map(normal).collect();
+        let (a, n) = normal(&theirs);
+        let (b, _) = normal(&ours);
+        recordings += n;
         files += 1;
         calls += a.iter().filter(|l| !l.starts_with(' ')).count();
         errors += a.iter().filter(|l| l.starts_with("  ! ")).count();
@@ -45,7 +83,7 @@ pub fn all(from: &Path, to: &Path) {
             }
         }
     }
-    println!("{files} files, {calls} calls, {errors} errors, {hal} calls to the back end: {bad} files differ");
+    println!("{files} files, {calls} calls, {errors} errors, {hal} calls to the back end, {recordings} recordings submitted: {bad} files differ");
     if files == 0 || calls == 0 || bad > 0 {
         std::process::exit(1);
     }

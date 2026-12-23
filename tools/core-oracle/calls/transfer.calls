@@ -1,0 +1,243 @@
+# Copies and clears.
+instance
+adapter
+device d label=dev queue=q features=CLEAR_TEXTURE
+buffer a usage=COPY_SRC|COPY_DST size=1024 label=a
+buffer b usage=COPY_SRC|COPY_DST size=1024 label=b
+buffer v usage=VERTEX size=1024 label=v
+encoder e
+e.copybb a 0 b 0 16
+e.copybb a 4 b 8
+e.copybb b 0 a 1000 16
+e.copybb a 1024 b 0
+e.clearb a 0+16
+e.clearb a 0+0
+e.clearb b 512
+finish e c
+submit c
+encoder e
+e.copybb a 0 b 0 6
+finish e c
+encoder e
+e.copybb a 2 b 0 4
+finish e c
+encoder e
+e.copybb a 0 b 2 4
+finish e c
+encoder e
+e.copybb a 1028 b 0 4
+finish e c
+encoder e
+e.copybb a 1020 b 0 8
+finish e c
+encoder e
+e.copybb a 0 b 1028 4
+finish e c
+encoder e
+e.copybb a 0 b 1020 8
+finish e c
+encoder e
+e.copybb v 0 b 0 8
+finish e c
+encoder e
+e.copybb a 0 v 0 8
+finish e c
+encoder e
+e.clearb a 2
+finish e c
+encoder e
+e.clearb a 0+6
+finish e c
+encoder e
+e.clearb a 0+2000
+finish e c
+encoder e
+e.clearb a 8+18446744073709551612
+finish e c
+encoder e
+e.clearb v 0
+finish e c
+# Textures.
+texture t usage=COPY_SRC|COPY_DST size=16x16x4 mips=3 label=t
+texture u usage=COPY_SRC|COPY_DST size=16x16x4 mips=3 label=u
+texture r usage=COPY_SRC|COPY_DST|RENDER_ATTACHMENT size=16x16x4 label=r
+texture d3 usage=COPY_SRC|COPY_DST dim=D3 size=8x8x8 label=d3
+texture n usage=TEXTURE_BINDING size=16x16 label=n
+texture ms usage=COPY_SRC|COPY_DST|RENDER_ATTACHMENT|TEXTURE_BINDING samples=4 size=16x16 label=ms
+texture ms2 usage=COPY_SRC|COPY_DST|RENDER_ATTACHMENT|TEXTURE_BINDING samples=4 size=16x16 label=ms2
+texture dep usage=COPY_SRC|COPY_DST format=depth24plus-stencil8 size=16x16 label=dep
+texture dep2 usage=COPY_SRC|COPY_DST format=depth24plus-stencil8 size=16x16 label=dep2
+texture d32 usage=COPY_SRC|COPY_DST format=depth32float size=16x16 label=d32
+texture d24 usage=COPY_SRC|COPY_DST format=depth24plus size=16x16 label=d24
+texture d16 usage=COPY_SRC|COPY_DST format=depth16unorm size=16x16 label=d16
+texture srgb usage=COPY_SRC|COPY_DST format=rgba8unorm-srgb size=16x16 label=srgb
+texture r8 usage=COPY_SRC|COPY_DST format=r8unorm size=16x16 label=r8
+encoder e
+e.copybt from=a to=t size=4x4 row=256
+e.copybt from=a to=t size=4x1 tomip=1 toat=4x4x2 offset=512
+e.copytb from=t to=b size=2x2x2 row=256 rows=2
+e.copytt from=t to=u size=16x16x4
+e.copytt from=t to=t size=16x16x1 toat=0x0x1
+e.copytt from=t to=t size=4x4x1 tomip=2 fromat=0x0x3 toat=0x0x3
+e.copytt from=dep to=dep2 size=16x16
+e.copybt from=a to=d3 size=8x1x2 toat=0x0x3 row=256 rows=1
+e.copytt from=d3 to=d3 size=8x8x2 toat=0x0x4
+e.copytt from=t to=srgb size=4x4
+e.copytt from=t to=u size=0x4
+e.cleart t
+e.cleart r layers=1+2
+e.cleart dep
+e.cleart ms
+e.cleart d3
+finish e c
+submit c
+poll wait
+encoder e
+e.copybt from=a to=t size=4x4 row=256 tomip=3
+finish e c
+encoder e
+e.copybt from=a to=t size=4x4 row=256 toat=14x0x0
+finish e c
+encoder e
+e.copybt from=a to=t size=4x4 row=256 toat=0x14x0
+finish e c
+encoder e
+e.copybt from=a to=t size=4x4x2 row=256 rows=4 toat=0x0x3
+finish e c
+encoder e
+e.copybt from=a to=t size=4x4 row=255
+finish e c
+encoder e
+e.copybt from=a to=t size=4x4 row=100
+finish e c
+encoder e
+e.copybt from=a to=t size=4x4 row=8
+finish e c
+encoder e
+e.copybt from=a to=t size=4x4
+finish e c
+encoder e
+e.copybt from=a to=t size=4x1x2 row=256
+finish e c
+encoder e
+e.copybt from=a to=t size=4x2x2 row=256 rows=1
+finish e c
+encoder e
+e.copybt from=a to=t size=4x4 row=256 offset=2
+finish e c
+encoder e
+e.copybt from=a to=t size=4x4 row=256 offset=512
+finish e c
+encoder e
+e.copybt from=a to=t size=4x4 row=256 offset=2000
+finish e c
+encoder e
+e.copybt from=v to=t size=4x4 row=256
+finish e c
+encoder e
+e.copybt from=a to=n size=4x4 row=256
+finish e c
+encoder e
+e.copybt from=a to=ms size=16x16 row=256
+finish e c
+encoder e
+e.copybt from=a to=ms size=4x4 row=256
+finish e c
+encoder e
+e.copybt from=a to=t size=4x4 row=256 toaspect=DepthOnly
+finish e c
+encoder e
+e.copybt from=a to=dep size=16x16 row=256
+finish e c
+encoder e
+e.copybt from=a to=dep size=16x16 row=256 toaspect=DepthOnly
+finish e c
+encoder e
+e.copybt from=a to=d32 size=16x16 row=256
+finish e c
+encoder e
+e.copytb from=d24 to=b size=16x16 row=256
+finish e c
+encoder e
+e.copytb from=dep to=b size=16x16 row=256 fromaspect=DepthOnly
+finish e c
+encoder e
+e.copytb from=dep to=b size=16x4 row=256 fromaspect=StencilOnly
+finish e c
+encoder e
+e.copytb from=t to=v size=4x4 row=256
+finish e c
+encoder e
+e.copytb from=n to=b size=4x4 row=256
+finish e c
+encoder e
+e.copytt from=t to=t size=16x16x2 toat=0x0x1
+finish e c
+encoder e
+e.copytt from=t to=r8 size=4x4
+finish e c
+encoder e
+e.copytt from=dep to=dep2 size=16x16 fromaspect=DepthOnly
+finish e c
+encoder e
+e.copytt from=dep to=dep2 size=16x16 toaspect=StencilOnly
+finish e c
+encoder e
+e.copytt from=dep to=dep2 size=8x8
+finish e c
+encoder e
+e.copytt from=ms to=t size=16x16
+finish e c
+encoder e
+e.copytt from=ms to=ms2 size=16x16
+finish e c
+submit c
+encoder e
+e.copytt from=n to=t size=4x4
+finish e c
+encoder e
+e.copytt from=t to=n size=4x4
+finish e c
+encoder e
+e.cleart t mips=2+3
+finish e c
+encoder e
+e.cleart t layers=2+3
+finish e c
+encoder e
+e.cleart dep aspect=DepthOnly
+finish e c
+encoder e
+e.cleart t aspect=DepthOnly
+finish e c
+# Written before it was read, or not.
+buffer w usage=COPY_SRC|COPY_DST size=64 label=w
+texture x usage=COPY_SRC|COPY_DST size=16x16x2 mips=2 label=x
+write w 0 16
+encoder e
+e.copybb w 0 a 0 64
+e.copytb from=x to=b size=4x4 row=256
+finish e c
+submit c
+encoder e
+e.copybb w 0 a 0 64
+e.copytb from=x to=b size=4x4 row=256
+finish e c
+submit c
+writetexture to=x size=4x4 row=16 bytes=64 toat=0x0x1
+writetexture to=x size=16x16 row=64 bytes=1024 toat=0x0x1
+writetexture to=x size=4x4 bytes=64
+writetexture to=x size=4x4 row=16 bytes=60
+writetexture to=x size=4x4 row=16 bytes=80 offset=16
+writetexture to=x size=4x2x2 row=20 rows=3 bytes=200 toat=4x4x0
+writetexture to=x size=4x4 row=16 bytes=64 tomip=4
+writetexture to=n size=4x4 row=16 bytes=64
+writetexture to=ms size=16x16 row=64 bytes=1024
+writetexture to=x size=0x4 row=16 bytes=64
+writetexture to=d3 size=2x2x2 row=8 rows=2 bytes=32 toat=1x1x1
+writetexture to=dep size=16x16 row=16 bytes=256 toaspect=StencilOnly
+writetexture to=dep size=16x16 row=16 bytes=256
+submitted
+destroy x
+writetexture to=x size=4x4 row=16 bytes=64
+poll wait

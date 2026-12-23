@@ -1,0 +1,275 @@
+# Compute passes: compute_pass and late_binding_size.rs, immediates.rs, and the barriers between dispatches.
+instance
+adapter
+device d label=dev queue=q features=IMMEDIATES limits=max_immediate_size:64
+shader s label=sh <<
+@group(0) @binding(0) var<storage, read_write> a: array<u32>;
+@group(0) @binding(1) var<uniform> u: vec4<u32>;
+@group(1) @binding(0) var<storage, read> r: array<u32>;
+@compute @workgroup_size(1) fn both() { a[0] = r[0] + u.x; }
+@compute @workgroup_size(1) fn one() { a[0] = u.x; }
+@compute @workgroup_size(1) fn none() { }
+.
+layout l0 0:COMPUTE:storage 1:COMPUTE:uniform label=l0
+layout l1 0:COMPUTE:readonly label=l1
+layout ld 0:COMPUTE:storage:dynamic 1:COMPUTE:uniform:dynamic:min16 label=ld
+pipelinelayout both l0 l1
+pipelinelayout one l0
+pipelinelayout dyn ld
+compute pb module=s entry=both layout=both label=pb
+compute po module=s entry=one layout=one label=po
+compute pn module=s entry=none layout=one label=pn
+compute pa module=s entry=one label=auto
+buffer x usage=STORAGE|COPY_SRC|COPY_DST size=1024 label=x
+buffer y usage=STORAGE|COPY_SRC|INDIRECT size=1024 label=y
+buffer un usage=UNIFORM|COPY_DST size=1024 label=un
+group g0 l0 0:x 1:un label=g0
+group g0y l0 0:y 1:un label=g0y
+group g1x l1 0:x label=g1x
+group g1y l1 0:y label=g1y
+group gs l0 0:x 1:un@0+8 label=small
+group gd ld 0:x@0+256 1:un@0+16 label=gd
+encoder e
+e.compute p
+p.pipeline pb
+p.group 0 g0
+p.group 1 g1y
+p.dispatch 1 2 3
+p.dispatch 1 2 3
+p.group 0 g0
+p.pipeline pb
+p.dispatch 1 1 1
+p.pipeline po
+p.dispatch 1 1 1
+p.group 0 g0y
+p.dispatch 4 4 4
+p.end
+finish e c
+submit c
+poll wait
+encoder e
+e.compute p label=pp
+p.pipeline pb
+p.group 0 g0
+p.group 1 g1x
+p.dispatch 1 1 1
+p.end
+finish e c
+encoder e
+e.compute p label=pp
+p.dispatch 1 1 1
+p.end
+finish e c
+encoder e
+e.compute p label=pp
+p.pipeline pb
+p.group 0 g0
+p.dispatch 1 1 1
+p.end
+finish e c
+encoder e
+e.compute p label=pp
+p.pipeline pb
+p.group 0 g0
+p.group 1 g0
+p.dispatch 1 1 1
+p.end
+finish e c
+encoder e
+e.compute p label=pp
+p.pipeline pa
+p.group 0 g0
+p.dispatch 1 1 1
+p.end
+finish e c
+encoder e
+e.compute p label=pp
+p.pipeline po
+p.group 0 gs
+p.dispatch 1 1 1
+p.end
+finish e c
+encoder e
+e.compute p label=pp
+p.pipeline po
+p.group 0 g0
+p.dispatch 65536 1 1
+p.end
+finish e c
+encoder e
+e.compute p label=pp
+p.group 4 g0
+p.end
+finish e c
+encoder e
+e.compute p label=pp
+p.group 9 -
+p.end
+finish e c
+encoder e
+e.compute p label=pp
+p.group 0 - 256
+p.end
+finish e c
+encoder e
+e.compute p label=pp
+p.group 0 g0 256
+p.end
+finish e c
+encoder e
+e.compute p label=pp
+p.group 0 gd 256
+p.end
+finish e c
+encoder e
+e.compute p label=pp
+p.group 0 gd 256 255
+p.end
+finish e c
+encoder e
+e.compute p label=pp
+p.group 0 gd 1024 256
+p.end
+finish e c
+pipelinelayout dyn ld
+compute pd module=s entry=one layout=dyn label=pd
+encoder e
+e.compute p label=pp
+p.pipeline pd
+p.group 0 gd 256 256
+p.dispatch 1 1 1
+p.group 0 gd 256 256
+p.dispatch 1 1 1
+p.group 0 gd 512 0
+p.dispatch 1 1 1
+p.group 0 -
+p.dispatch 1 1 1
+p.end
+finish e c
+# Immediate data.
+shader im label=im <<
+struct S { a: u32, b: vec4<f32> }
+var<immediate> s: S;
+@group(0) @binding(0) var<storage, read_write> a: array<u32>;
+@compute @workgroup_size(1) fn main() { a[0] = s.a + u32(s.b.w); }
+.
+layout li 0:COMPUTE:storage
+pipelinelayout pi li immediates=32
+pipelinelayout pi2 li immediates=64
+compute im module=im layout=pi label=im
+compute im2 module=im layout=pi2 label=im2
+group gi li 0:x
+encoder e
+e.compute p label=pp
+p.pipeline im
+p.group 0 gi
+p.immediates 0 4
+p.immediates 16 16
+p.dispatch 1 1 1
+p.dispatch 1 1 1
+p.immediates 60 4
+p.dispatch 1 1 1
+p.pipeline im2
+p.dispatch 1 1 1
+p.end
+finish e c
+submit c
+encoder e
+e.compute p label=pp
+p.pipeline im
+p.group 0 gi
+p.immediates 16 8
+p.dispatch 1 1 1
+p.end
+finish e c
+encoder e
+e.compute p label=pp
+p.immediates 2 4
+p.end
+finish e c
+encoder e
+e.compute p label=pp
+p.immediates 4 6
+p.end
+finish e c
+encoder e
+e.compute p label=pp
+p.immediates 60 8
+p.end
+finish e c
+# Indirect.
+encoder e
+e.compute p label=pp
+p.pipeline po
+p.group 0 g0
+p.indirect y 0
+p.indirect y 260
+p.dispatch 1 1 1
+p.indirect y 1012
+p.end
+finish e c
+submit c
+encoder e
+e.compute p label=pp
+p.pipeline po
+p.group 0 g0y
+p.indirect y 0
+p.end
+finish e c
+encoder e
+e.compute p label=pp
+p.pipeline po
+p.group 0 g0
+p.indirect y 2
+p.end
+finish e c
+encoder e
+e.compute p label=pp
+p.pipeline po
+p.group 0 g0
+p.indirect y 1016
+p.end
+finish e c
+encoder e
+e.compute p label=pp
+p.pipeline po
+p.group 0 g0
+p.indirect x 0
+p.end
+finish e c
+encoder e
+e.compute p label=pp
+p.indirect y 0
+p.end
+finish e c
+# Something in a group is gone.
+encoder e
+e.compute p label=pp
+p.pipeline po
+p.group 0 g0
+p.dispatch 1 1 1
+p.end
+finish e c
+destroy x
+submit c
+encoder e
+e.compute p label=pp
+p.pipeline po
+p.group 0 g0
+p.dispatch 1 1 1
+p.end
+finish e c
+submit c
+group bad l0 0:un 1:un label=bad
+encoder e
+e.compute p label=pp
+p.dispatch 1 1 1
+p.group 0 bad
+p.end
+finish e c
+compute badp module=s entry=zzz label=badp
+encoder e
+e.compute p label=pp
+p.pipeline badp
+p.end
+finish e c
