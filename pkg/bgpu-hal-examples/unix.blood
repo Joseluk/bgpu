@@ -1,0 +1,107 @@
+/// Windows of X11 and Wayland. Their libraries are loaded at run time, so that programs link where they are missing.
+namespace bgpu_hal_examples
+
+extern service Unix {
+    @target(os: "linux") fn dlopen(name: std.ffi.CStr, flags: i32) -> u64 = "dlopen"
+    @target(os: "linux") fn dlsym(library: u64, name: std.ffi.CStr) -> u64 = "dlsym"
+    @indirect fn call(f: u64, a: u64) -> u64
+    @indirect fn call2(f: u64, a: u64, b: u64) -> u64
+    @indirect fn resize(f: u64, display: u64, window: u64, w: u32, h: u32) -> i32
+    @indirect fn sync(f: u64, display: u64, discard: i32) -> i32
+    @indirect fn create_window(f: u64, display: u64, parent: u64, x: i32, y: i32, w: u32, h: u32, border_width: u32, border: u64, background: u64) -> u64
+    @indirect fn marshal(f: u64, proxy: u64, opcode: u32, @ptr args: [u64], interface: u64) -> u64
+    @indirect fn marshal_versioned(f: u64, proxy: u64, opcode: u32, @ptr args: [u64], interface: u64, version: u32) -> u64
+    @indirect fn listen(f: u64, proxy: u64, @ptr mut functions: [u64], @ptr mut data: [u32]) -> i32
+    @c_symbol("bgpu_hal_examples_global") fn global_symbol() -> std.ffi.CFn<fn(Option<std.ffi.MutPtr<u32>>, u64, u32, Option<std.ffi.Ptr<u8>>, u32)>
+    @c_symbol("bgpu_hal_examples_gone") fn gone_symbol() -> std.ffi.CFn<fn(u64, u64, u32)>
+}
+
+/// Wayland tells of each thing it has. The compositor's number goes in `data`.
+@c_fn("bgpu_hal_examples_global")
+pub fn wayland_global(data: Option<std.ffi.MutPtr<u32>>, _registry: u64, name: u32, interface: Option<std.ffi.Ptr<u8>>, _version: u32) {
+    let .Some(out) = data else { return }
+    let .Some(text) = interface else { return }
+    let wanted: [u8] = "wl_compositor"
+    provide { std.Unsafe } {
+        for i in 0..wanted.len() { if text.read_at(i) != wanted[i] { return } }
+        if text.read_at(wanted.len()) == 0 { out.write(name) }
+    }
+}
+
+@c_fn("bgpu_hal_examples_gone")
+pub fn wayland_gone(_data: u64, _registry: u64, _name: u32) {}
+
+/// A loaded library. Asking for a function it lacks stops the program: the example knows what it asks.
+@derive(Copy) struct Library { handle: u64 }
+
+priv fn Library.open(name: std.ffi.CStr) -> Option<Library> needs { Unix } {
+    if std.os.target() is std.os.Os.Linux {
+        let handle = Unix.dlopen(name, 2)
+        if handle != 0 { return .Some(Library { handle }) }
+    }
+    .None
+}
+
+priv fn Library.get(l: Library, name: std.ffi.CStr) -> u64 needs { Unix } {
+    let f: u64 = 0
+    if std.os.target() is std.os.Os.Linux { f = Unix.dlsym(l.handle, name) }
+    assert f != 0
+    f
+}
+
+/// Opens a window with Xlib. `with_xcb` gives it the handles of Xcb, which shares the connection.
+fn open_x11(width: u32, height: u32, with_xcb: bool) -> Option<Window> needs { Unix } {
+    let .Some(x) = Library.open(c"libX11.so.6") else { return .None }
+    let display = Unix.call(x.get(c"XOpenDisplay"), 0)
+    if display == 0 { return .None }
+    let root = Unix.call(x.get(c"XDefaultRootWindow"), display)
+    let id = Unix.create_window(x.get(c"XCreateSimpleWindow"), display, root, 80, 80, width, height, 0, 0, 0)
+    let _ = Unix.call2(x.get(c"XMapWindow"), display, id)
+    let _ = Unix.sync(x.get(c"XSync"), display, 0)
+    if !with_xcb { return .Some(Window { kind: .Xlib, id, display, library: x.handle, width, height }) }
+    let .Some(bridge) = Library.open(c"libX11-xcb.so.1") else { return .None }
+    let connection = Unix.call(bridge.get(c"XGetXCBConnection"), display)
+    .Some(Window { kind: .Xcb, id, display, connection, library: x.handle, width, height })
+}
+
+/// A surface of Wayland without a role: Vulkan can draw on it, and nobody sees it.
+fn open_wayland(width: u32, height: u32) -> Option<Window> needs { Unix } {
+    let .Some(w) = Library.open(c"libwayland-client.so.0") else { return .None }
+    let display = Unix.call(w.get(c"wl_display_connect"), 0)
+    if display == 0 { return .None }
+    let marshal = w.get(c"wl_proxy_marshal_array_constructor")
+    let none: [u64; 1] = [0]
+    // `wl_display.get_registry`.
+    let registry = Unix.marshal(marshal, display, 1, none, w.get(c"wl_registry_interface"))
+    let functions: [u64; 2] = [Unix.global_symbol().raw(), Unix.gone_symbol().raw()]
+    let compositor_name: [u32; 1] = [0]
+    let _ = Unix.listen(w.get(c"wl_proxy_add_listener"), registry, mut functions, mut compositor_name)
+    let _ = Unix.call(w.get(c"wl_display_roundtrip"), display)
+    if compositor_name[0] == 0 { return .None }
+    // `wl_registry.bind`, and `wl_compositor.create_surface`.
+    let interface = w.get(c"wl_compositor_interface")
+    let bind: [u64; 4] = [compositor_name[0].to_u64(), c"wl_compositor".as_ptr(), 1, 0]
+    let compositor = Unix.marshal_versioned(w.get(c"wl_proxy_marshal_array_constructor_versioned"), registry, 0, bind, interface, 1)
+    let id = Unix.marshal(marshal, compositor, 0, none, w.get(c"wl_surface_interface"))
+    .Some(Window { kind: .Wayland, id, display, library: w.handle, width, height })
+}
+
+fn Window.resize_unix(mut w: Window, width: u32, height: u32) needs { Unix } {
+    if w.kind is .Xlib | .Xcb {
+        let x = Library { handle: w.library }
+        let _ = Unix.resize(x.get(c"XResizeWindow"), w.display, w.id, width, height)
+        let _ = Unix.sync(x.get(c"XSync"), w.display, 0)
+    }
+    w.width = width
+    w.height = height
+}
+
+fn Window.close_unix(w: Window) needs { Unix } {
+    let l = Library { handle: w.library }
+    if w.kind is .Wayland {
+        let _ = Unix.call(l.get(c"wl_display_disconnect"), w.display)
+    } else {
+        let _ = Unix.call2(l.get(c"XDestroyWindow"), w.display, w.id)
+        let _ = Unix.call(l.get(c"XCloseDisplay"), w.display)
+    }
+}

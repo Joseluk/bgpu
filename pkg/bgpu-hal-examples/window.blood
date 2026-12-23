@@ -1,0 +1,166 @@
+/// Draws the triangle in a real window for a while, resizes it, and checks what was presented.
+namespace bgpu_hal_examples
+
+priv fn whole_surface(e: bgpu_hal.SurfaceError) -> Failed { .Surface(e.text()) }
+
+/// A pipeline and what it needs, for targets of one format.
+@derive(Copy) priv struct Painter { module: bgpu_hal.ShaderModule, layout: bgpu_hal.PipelineLayout, pipeline: bgpu_hal.RenderPipeline }
+
+priv fn Painter.new(s: Session, wgsl: str, format: bgpu_types.TextureFormat) -> Painter needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let module = s.shader(wgsl)?
+    let none: Vec<bnaga.PipelineConstant> = []
+    let no_layouts: [Option<bgpu_hal.BindGroupLayout>; 0] = []
+    let no_buffers: [Option<bgpu_hal.VertexBufferLayout>; 0] = []
+    let targets: [Option<bgpu_types.ColorTargetState>; 1] = [.Some(bgpu_types.ColorTargetState { format })]
+    let layout = try { s.device.create_pipeline_layout(bgpu_hal.PipelineLayoutDescriptor { bind_group_layouts: no_layouts })? } catch { e => fail .Device(e) }
+    let pipeline = try {
+        s.device.create_render_pipeline(bgpu_hal.RenderPipelineDescriptor {
+            layout, vertex_processor: .Standard { vertex_buffers: no_buffers, vertex_stage: stage(module, "vs_main", none) },
+            fragment_stage: .Some(stage(module, "fs_main", none)), color_targets: targets,
+        })?
+    } catch { e => fail .Pipeline(e.text()) }
+    Painter { module, layout, pipeline }
+}
+
+priv fn Painter.destroy(p: Painter, d: bgpu_hal.Device) needs { bgpu_hal.Gpu } {
+    d.destroy_render_pipeline(p.pipeline)
+    d.destroy_pipeline_layout(p.layout)
+    d.destroy_shader_module(p.module)
+}
+
+/// Records the triangle on a target, which it leaves as a color target.
+priv fn Painter.paint(p: Painter, mut s: Session, texture: bgpu_hal.Texture, v: bgpu_hal.TextureView, width: u32, height: u32) needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let color = bgpu_types.TextureUses.COLOR_TARGET
+    s.change(texture, bgpu_types.TextureUses.UNINITIALIZED, color)
+    let attachments: [Option<bgpu_hal.ColorAttachment>; 1] = [.Some(whole_target(v, bgpu_types.Color { r: 0.1, g: 0.2, b: 0.3, a: 1.0 }))]
+    try {
+        s.encoder.begin_render_pass(bgpu_hal.RenderPassDescriptor { extent: bgpu_types.Extent3d { width, height, depth_or_array_layers: 1 }, color_attachments: attachments })?
+    } catch { e => fail .Device(e) }
+    s.encoder.set_render_pipeline(p.pipeline)
+    s.encoder.draw(0, 3, 0, 1)
+    s.encoder.end_render_pass()
+}
+
+/// The configuration for a window of this size: the first format without sRGB, and one image waiting.
+priv fn surface_config(caps: bgpu_hal.SurfaceCapabilities, width: u32, height: u32, mode: bgpu_types.PresentMode) -> bgpu_hal.SurfaceConfiguration {
+    let format = caps.formats[0].format
+    for f in caps.formats { if f.format is .Bgra8Unorm | .Rgba8Unorm { format = f.format } }
+    bgpu_hal.SurfaceConfiguration {
+        maximum_frame_latency: std.num.clamp(2, caps.min_frame_latency, caps.max_frame_latency), present_mode: mode, composite_alpha_mode: caps.composite_alpha_modes[0],
+        format, color_space: .Srgb, extent: bgpu_types.Extent3d { width, height, depth_or_array_layers: 1 },
+        usage: bgpu_types.TextureUses.COLOR_TARGET | (caps.usage & bgpu_types.TextureUses.COPY_SRC),
+    }
+}
+
+/// Draws and presents one frame. Gives its pixels if `wants_pixels`.
+priv fn frame(mut s: Session, surface: bgpu_hal.Surface, p: Painter, c: bgpu_hal.SurfaceConfiguration, wants_pixels: bool) -> Vec<u8> needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let color = bgpu_types.TextureUses.COLOR_TARGET
+    let width = c.extent.width
+    let height = c.extent.height
+    let acquired = try { surface.acquire_texture(.None, s.fence)? } catch { e => fail whole_surface(e) }
+    let t = acquired.texture.texture()
+    let v = try { s.device.create_texture_view(t, bgpu_hal.TextureViewDescriptor { format: c.format, usage: color })? } catch { e => fail .Device(e) }
+    s.begin("frame")?
+    p.paint(mut s, t, v, width, height)?
+    let pitch = (width * 4 + 255) & ~255u32
+    let out = bgpu_hal.Buffer {}
+    if wants_pixels {
+        out = s.buffer("presented", pitch.to_u64() * height.to_u64(), bgpu_types.BufferUses.MAP_READ | bgpu_types.BufferUses.COPY_DST)?
+        s.change(t, color, bgpu_types.TextureUses.COPY_SRC)
+        let all: [bgpu_hal.BufferTextureCopy; 1] = [bgpu_hal.BufferTextureCopy {
+            buffer_layout: bgpu_types.TexelCopyBufferLayout { offset: 0, bytes_per_row: .Some(pitch), rows_per_image: .None },
+            texture_base: bgpu_hal.TextureCopyBase { aspect: bgpu_hal.FormatAspects.COLOR }, size: bgpu_hal.CopyExtent { width, height, depth: 1 },
+        }]
+        s.encoder.copy_texture_to_buffer(t, bgpu_types.TextureUses.COPY_SRC, out, all)
+        s.change_buffer(out, bgpu_types.BufferUses.COPY_DST, bgpu_types.BufferUses.MAP_READ)
+        s.change(t, bgpu_types.TextureUses.COPY_SRC, bgpu_types.TextureUses.PRESENT)
+    } else {
+        s.change(t, color, bgpu_types.TextureUses.PRESENT)
+    }
+    let none: [bgpu_types.Rect; 0] = []
+    let pixels: Vec<u8> = []
+    try {
+        let commands: [bgpu_hal.CommandBuffer; 1] = [s.encoder.end_encoding()?]
+        let textures: [bgpu_hal.SurfaceTexture; 1] = [acquired.texture]
+        s.last += 1
+        s.queue.submit(commands, textures, s.fence, s.last)?
+        try { s.queue.present(surface, acquired.texture, none)? } catch { e => fail whole_surface(e) }
+        let _ = s.device.wait(s.fence, s.last, .None)?
+        s.encoder.reset_all(commands)
+    } catch {
+        bgpu_hal.DeviceError.OutOfMemory => fail .Device(.OutOfMemory)
+        bgpu_hal.DeviceError.Lost => fail .Device(.Lost)
+        bgpu_hal.DeviceError.Unexpected => fail .Device(.Unexpected)
+        other => fail other
+    }
+    s.device.destroy_texture_view(v)
+    if wants_pixels {
+        let m = s.map(out, pitch.to_u64() * height.to_u64())?
+        let row: Vec<u8> = Vec.filled(width.to_u64() * 4, 0)
+        for y in 0..height.to_u64() {
+            m.read(y * pitch.to_u64(), mut row)
+            pixels.append_copy(row)
+        }
+        s.device.destroy_buffer(out)
+    }
+    pixels
+}
+
+/// The same drawing on a texture of our own.
+priv fn off_screen(mut s: Session, p: Painter, c: bgpu_hal.SurfaceConfiguration) -> Vec<u8> needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
+    let color = bgpu_types.TextureUses.COLOR_TARGET
+    let (t, v) = s.target("same", c.format, c.extent.width, c.extent.height, 1, color | bgpu_types.TextureUses.COPY_SRC)?
+    s.begin("off screen")?
+    p.paint(mut s, t, v, c.extent.width, c.extent.height)?
+    s.run()?
+    let pixels = s.read_pixels(t, color, c.extent.width, c.extent.height)?
+    s.device.destroy_texture_view(v)
+    s.device.destroy_texture(t)
+    pixels
+}
+
+/// What came of showing the window. `wrong` counts pixels that differ from the same drawing off screen.
+pub struct Shown { pub frames: u64, pub sizes: str, pub wrong: u64, pub compared: u64 }
+
+/// Draws until `nanoseconds` have gone by, then checks a frame.
+priv fn show(mut s: Session, surface: bgpu_hal.Surface, w: Window, wgsl: str, adapter: bgpu_hal.Adapter, mode: bgpu_types.PresentMode, nanoseconds: u64, mut shown: Shown) needs { bgpu_hal.Gpu, std.Log, std.sys.Clock, User32 } fails { Failed } {
+    let .Some(caps) = adapter.surface_capabilities(surface) else { fail .Surface("the adapter cannot present to the window") }
+    if !caps.present_modes.contains(mode) { return }
+    let (width, height) = w.size()
+    let config = surface_config(caps, width, height, mode)
+    try { surface.configure(s.device, config)? } catch { e => fail whole_surface(e) }
+    let p = Painter.new(s, wgsl, config.format)?
+    let start = std.sys.Clock.now()
+    while std.sys.Clock.now() - start < nanoseconds {
+        w.pump()
+        let _ = frame(mut s, surface, p, config, false)?
+        shown.frames += 1
+    }
+    if config.usage & bgpu_types.TextureUses.COPY_SRC != 0 {
+        let a = frame(mut s, surface, p, config, true)?
+        let b = off_screen(mut s, p, config)?
+        shown.compared += a.len() / 4
+        for i in 0..a.len() / 4 { if a[i * 4..i * 4 + 4] != b[i * 4..i * 4 + 4] { shown.wrong += 1 } }
+    }
+    shown.sizes = "${shown.sizes} ${width}x${height}"
+    p.destroy(s.device)
+}
+
+/// Opens a window, draws for a second, resizes it, draws again, and closes it.
+/// `.None` if this system does not have such windows.
+fn window(mut s: Session, wgsl: str, adapter: bgpu_hal.Adapter, kind: WindowKind, mode: bgpu_types.PresentMode) -> Option<Shown> needs { bgpu_hal.Gpu, std.Log, std.sys.Clock, User32, Unix } fails { Failed } {
+    let .Some(w) = Window.open(kind, 640, 480) else { return .None }
+    defer w.close()
+    let (display, handle) = w.handles()
+    let surface = try { s.instance.create_surface(display, handle)? } catch { bgpu_hal.InstanceError { message } => fail .Surface(message) }
+    defer bgpu_hal.Surface.close(move surface)
+    let shown = Shown { frames: 0, sizes: "", wrong: 0, compared: 0 }
+    let first = try show(mut s, surface, w, wgsl, adapter, mode, 1_000_000_000, mut shown)
+    w.resize(900, 640)
+    w.pump()
+    let second = try show(mut s, surface, w, wgsl, adapter, mode, 500_000_000, mut shown)
+    surface.unconfigure(s.device)
+    (move first)?
+    (move second)?
+    .Some(shown)
+}

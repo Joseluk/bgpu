@@ -39,6 +39,7 @@ layer LogToStderr: std.Log needs { std.sys.Stdio } {
 /// An open device with one encoder and one fence. `last` is the value of the last submission.
 pub linear struct Session {
     pub instance: bgpu_hal.Instance
+    pub adapter: bgpu_hal.Adapter
     pub device: bgpu_hal.Device
     pub queue: bgpu_hal.Queue
     pub encoder: bgpu_hal.CommandEncoder
@@ -53,9 +54,9 @@ pub fn Session.open(features: Option<bgpu_types.Features>, validate: bool) -> Se
     let desc = bgpu_hal.InstanceDescriptor { name: "bgpu-hal-examples", flags, memory_budget_thresholds: bgpu_types.MemoryBudgetThresholds {}, backend_options: options }
     let instance = try { bgpu_hal.Instance.init(.Vulkan, desc)? } catch { bgpu_hal.InstanceError { message } => fail .Instance(message) }
     let adapters = instance.enumerate_adapters(.None)
-    if adapters.is_empty() { fail .NoAdapter }
-    let limits = adapters[0].capabilities.limits.clone()
-    let opened = try { adapters[0].adapter.open(features ?? adapters[0].features, limits, .MemoryUsage, 0)? } catch { e => fail .Device(e) }
+    adapters.truncate(1)
+    let .Some(first) = adapters.try_pop() else { fail .NoAdapter }
+    let opened = try { first.adapter.open(features ?? first.features, first.capabilities.limits, .MemoryUsage, 0)? } catch { e => fail .Device(e) }
     let (d, queue) = bgpu_hal.OpenDevice.split(move opened)
     let encoder = try { d.create_command_encoder(.Some("example"))? } catch {
         e => {
@@ -72,7 +73,7 @@ pub fn Session.open(features: Option<bgpu_types.Features>, validate: bool) -> Se
             fail .Device(e)
         }
     }
-    Session { instance: move instance, device: move d, queue: move queue, encoder: move encoder, fence, last: 0 }
+    Session { instance: move instance, adapter: first.adapter, device: move d, queue: move queue, encoder: move encoder, fence, last: 0 }
 }
 
 /// Everything made with the device must have been destroyed.

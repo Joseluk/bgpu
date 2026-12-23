@@ -67,7 +67,7 @@ priv fn limit_lines(mut out: std.text.Builder, tag: str, l: bgpu_types.Limits) {
 }
 
 /// A value as Rust's `Debug` writes a variant: `Show` without the name of the enum.
-priv fn variant<T: std.Show>(x: T) -> str {
+pub fn variant<T: std.Show>(x: T) -> str {
     let shown = "$x"
     let parts = shown.split(".")
     parts[parts.len() - 1].clone()
