@@ -91,7 +91,7 @@ pre .n, pre .a { color: var(--number); }
 .pictures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.5rem; }
 .pictures img { display: block; width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; object-position: left top; }
 
-.answers td, .answers thead th + th { text-align: right; font-variant-numeric: tabular-nums; }
+.answers td, .answers thead th + th { padding-left: 1.25rem; text-align: right; font-variant-numeric: tabular-nums; }
 .answers tbody th, .answers td { padding: 0.6rem 0; border-top: 1px solid var(--line); vertical-align: top; }
 .answers td { color: var(--ink); }
 .answers small { display: block; color: var(--muted); font-weight: 400; font-size: 0.8125rem; }
