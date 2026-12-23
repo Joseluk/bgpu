@@ -1,0 +1,23 @@
+# Times recording through wgpu, at the same work as bgpu-bench. Not part of the Blood workspace. Build with
+# RUSTFLAGS="-C target-cpu=x86-64-v3" cargo build --release, and bgpu-bench with --opt 3 --lto full.
+[package]
+name = "api-bench"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies.wgpu]
+git = "https://github.com/gfx-rs/wgpu"
+rev = "33b2d00cee3e58fe2b210d24bb84b57aae3c8036"
+default-features = false
+features = ["std", "wgsl", "noop"]
+
+[dependencies]
+pollster = "0.4"
+
+[workspace]
+
+# As fast as Cargo can make it.
+[profile.release]
+lto = "fat"
+codegen-units = 1

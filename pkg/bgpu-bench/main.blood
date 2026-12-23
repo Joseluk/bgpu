@@ -1,0 +1,116 @@
+/// Times passes of 100,000 dispatches and of 100,000 draws over the back end that does nothing: the same work as
+/// `bgpu-core-parity bench-calls`, through the API instead of the core. Each figure is that of the fastest of some rounds.
+namespace bgpu_bench
+
+priv const ROUNDS: u32 = 15
+priv const COUNT: u64 = 100_000
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null } {
+        try {
+            run()?
+            0
+        } catch { bgpu.Error { message, .. } => {
+            std.sys.Stdio.eprintln(message)
+            1
+        } }
+    } }
+}
+
+priv fn run() needs { bgpu.Gpu, std.Log, std.sys.Stdio } fails { bgpu.Error } {
+    let desc = bgpu_types.InstanceDescriptor { backends: bgpu_types.Backends.NOOP }
+    desc.backend_options.noop.enable = true
+    let instance = bgpu.Instance.new(desc)
+    defer instance.close()
+    let adapter = instance.request_adapter()?
+    defer adapter.close()
+    let device = adapter.request_device()?
+    defer device.close()
+    time_dispatches(device)
+    time_draws(device)
+}
+
+/// The least of each of the three parts: recording, finishing and submitting.
+@derive(Copy) priv struct Parts { least: [u64; 3] = [u64.MAX; 3] }
+
+priv fn Parts.see(mut p: Parts, start: u64, recorded: u64, finished: u64, submitted: u64) {
+    let now = [recorded - start, finished - recorded, submitted - finished]
+    for i in 0..3 { p.least[i] = std.num.min(p.least[i], now[i]) }
+}
+
+priv fn Parts.tell(p: Parts, what: str) needs { std.sys.Stdio } {
+    let names = ["recorded", "finished", "submitted"]
+    for i in 0..3 { std.sys.Stdio.write_out(std.bytes.of_str("$what, ${names[i]}: ${p.least[i] / 1000} us, ${p.least[i] / COUNT} ns each\n")) ?? () }
+}
+
+priv fn time_dispatches(d: bgpu.Device) needs { bgpu.Gpu, std.Log, std.sys.Stdio } {
+    let source = "@group(0) @binding(0) var<storage, read_write> a: array<u32>; @group(0) @binding(1) var<storage, read> b: array<u32>; @compute @workgroup_size(1) fn main() { a[0] = b[0]; }"
+    let pipeline = d.create_compute_pipeline(module: d.create_shader_module(source: .Wgsl(source)))
+    let layout = d.get_bind_group_layout(pipeline, 0)
+    let buffers: Vec<bgpu.Buffer> = [d.create_buffer(size: 64, usage: bgpu_types.BufferUsages.STORAGE) for _ in 0..1000]
+    let groups: Vec<bgpu.BindGroup> = []
+    for i in 0u64..1000 {
+        groups.push(d.create_bind_group(layout: layout, entries: [.{ binding: 0, resource: buffers[i].as_entire_binding() }, .{ binding: 1, resource: buffers[(i + 1) % 1000].as_entire_binding() }]))
+    }
+    let parts = Parts {}
+    for _ in 0..ROUNDS {
+        let encoder = d.create_command_encoder()
+        let start = std.perf.now_ns()
+        let pass = encoder.begin_compute_pass()
+        pass.set_pipeline(pipeline)
+        for i in 0..COUNT {
+            pass.set_bind_group(0, groups[i % 1000])
+            pass.dispatch_workgroups(1, 1, 1)
+        }
+        pass.end(mut encoder)
+        let recorded = std.perf.now_ns()
+        let commands = encoder.finish()
+        let finished = std.perf.now_ns()
+        let _ = d.submit([commands])
+        parts.see(start, recorded, finished, std.perf.now_ns())
+    }
+    parts.tell("a pass of 100,000 dispatches with a bind group each")
+}
+
+priv const DRAWN: str = "@group(0) @binding(0) var<uniform> u: vec4f; @vertex fn vs(@location(0) p: vec2f) -> @builtin(position) vec4f { return p.xyxy + u; } @fragment fn fs() -> @location(0) vec4f { return u; }"
+
+priv fn time_draws(d: bgpu.Device) needs { bgpu.Gpu, std.Log, std.sys.Stdio } {
+    let module = d.create_shader_module(source: .Wgsl(DRAWN))
+    let ty = bgpu_types.BindingType.Buffer { ty: .Uniform, has_dynamic_offset: false, min_binding_size: .None }
+    let layout = d.create_bind_group_layout(entries: [.{ binding: 0, visibility: bgpu_types.ShaderStages.VERTEX | bgpu_types.ShaderStages.FRAGMENT, ty: ty }])
+    let pipeline_layout = d.create_pipeline_layout(bind_group_layouts: [.Some(layout)])
+    let attributes = bgpu.vertex_attributes([(0, .Float32x2)])
+    let pipelines: Vec<bgpu.RenderPipeline> = []
+    for _ in 0..100 {
+        pipelines.push(d.create_render_pipeline(
+            layout: .Some(pipeline_layout), vertex: .{ module: module, buffers: [.Some(.{ array_stride: 8, attributes: attributes })] },
+            fragment: .Some(.{ module: module, targets: [.Some(.{ format: .Rgba8Unorm })] }),
+        ))
+    }
+    let vertices: Vec<bgpu.Buffer> = [d.create_buffer(size: 64, usage: bgpu_types.BufferUsages.VERTEX) for _ in 0..1000]
+    let groups: Vec<bgpu.BindGroup> = []
+    for _ in 0..1000 {
+        let uniforms = d.create_buffer(size: 64, usage: bgpu_types.BufferUsages.UNIFORM)
+        groups.push(d.create_bind_group(layout: layout, entries: [.{ binding: 0, resource: uniforms.as_entire_binding() }]))
+    }
+    let target = d.create_view(d.create_texture(size: .{ width: 64, height: 64 }, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT))
+    let parts = Parts {}
+    for _ in 0..ROUNDS {
+        let encoder = d.create_command_encoder()
+        let start = std.perf.now_ns()
+        let pass = encoder.begin_render_pass(color_attachments: [.Some(.{ view: target, ops: .{ load: .Clear(bgpu_types.Color.BLACK) } })])
+        for i in 0..COUNT {
+            pass.set_pipeline(pipelines[i % 100])
+            pass.set_bind_group(0, groups[i % 1000])
+            pass.set_vertex_buffer(0, vertices[i % 1000])
+            pass.draw(0..3)
+        }
+        pass.end(mut encoder)
+        let recorded = std.perf.now_ns()
+        let commands = encoder.finish()
+        let finished = std.perf.now_ns()
+        let _ = d.submit([commands])
+        parts.see(start, recorded, finished, std.perf.now_ns())
+    }
+    parts.tell("a pass of 100,000 draws that change everything")
+}
