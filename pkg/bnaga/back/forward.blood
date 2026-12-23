@@ -16,6 +16,8 @@ pub enum AfterSwitch {
 /// The loops and switches around the statement being written.
 pub struct Forwarding { priv stack: Vec<Nesting> = [] }
 
+pub fn Forwarding.new() -> Forwarding { Forwarding {} }
+
 pub fn Forwarding.enter_loop(mut f: Forwarding) { f.stack.push(.Loop) }
 pub fn Forwarding.exit_loop(mut f: Forwarding) { f.stack.truncate(f.stack.len() - 1) }
 

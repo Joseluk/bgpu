@@ -72,7 +72,7 @@ pub enum AddressSpace {
 }
 
 /// A value the pipeline supplies or consumes.
-@derive(Copy, Eq, Show, bind.Pack)
+@derive(Copy, Eq, Ord, Show, bind.Pack)
 pub enum BuiltIn {
     PrimitiveIndex
     Position { invariant: bool }
