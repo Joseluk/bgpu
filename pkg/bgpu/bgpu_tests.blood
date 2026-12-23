@@ -149,3 +149,28 @@ test "SPIR-V of either byte order" {
     assert (try make_spirv([1, 2, 3])) is .Err
     assert (try make_spirv([])) is .Err
 }
+
+fn draw_three<E: RenderEncoder + ?Discard>(mut e: E, pipeline: RenderPipeline) {
+    e.set_pipeline(pipeline)
+    e.draw(0..3, 0..1)
+}
+
+test "the same code draws in a pass and in a bundle" {
+    provide { std.Unsafe } { provide { Gpu, std.Log.Null } {
+        let (i, d) = open_noop()?
+        defer i.close()
+        defer d.close()
+        let module = d.create_shader_module(source: .Wgsl("@vertex fn vs() -> @builtin(position) vec4f { return vec4f(); } @fragment fn fs() -> @location(0) vec4f { return vec4f(); }"))
+        let pipeline = d.create_render_pipeline(vertex: .{ module: module }, fragment: .Some(.{ module: module, targets: [.Some(.{ format: .Rgba8Unorm })] }))
+        let bundle = d.create_render_bundle_encoder(color_formats: [.Some(.Rgba8Unorm)])
+        draw_three(mut bundle, pipeline)
+        let made = bundle.finish()
+        let target = d.create_view(d.create_texture(size: .{ width: 4, height: 4 }, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT))
+        let e = d.create_command_encoder()
+        let pass = e.begin_render_pass(color_attachments: [.Some(.{ view: target, ops: .{ load: .Clear(bgpu_types.Color.BLACK) } })])
+        draw_three(mut pass, pipeline)
+        pass.execute_bundles([made])
+        pass.end(mut e)
+        assert d.submit([e.finish()]) is .Some
+    } }
+}
