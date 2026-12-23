@@ -3,13 +3,13 @@ namespace bnaga.wgsl_out
 
 priv fn f32_text(v: f32) -> str {
     let out = std.text.Builder.new()
-    push_f32(mut out, v)
+    bnaga.back.push_f32(mut out, v)
     out.finish()
 }
 
 priv fn f64_text(v: f64) -> str {
     let out = std.text.Builder.new()
-    push_f64_debug(mut out, v)
+    bnaga.back.push_f64_debug(mut out, v)
     out.finish()
 }
 

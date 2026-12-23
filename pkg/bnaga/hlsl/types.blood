@@ -225,12 +225,12 @@ priv fn split_matrix_at(c: Ctx, pointer: bnaga.ExprId, direct: bool) -> Option<M
 priv fn put_literal(mut w: Writer, l: bnaga.Literal) fails { Error } {
     match l {
         .F64(v) => {
-            w.out.push_show(v)
+            bnaga.back.push_f64_debug(mut w.out, v)
             put(mut w, "L")
         }
-        .F32(v) => w.out.push_show(v)
+        .F32(v) => bnaga.back.push_f32_debug(mut w.out, v)
         .F16(v) => {
-            w.out.push_show(std.f16.from_bits(v).to_f32())
+            bnaga.back.push_f32_debug(mut w.out, std.f16.from_bits(v).to_f32())
             put(mut w, "h")
         }
         .U16(v) => {

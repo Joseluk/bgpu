@@ -1,0 +1,3 @@
+[hlsl]
+shader_model = "V6_2"
+fake_missing_bindings = true

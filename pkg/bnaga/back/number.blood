@@ -1,5 +1,5 @@
-/// Floating-point literals as Rust's `{}` and `{:?}` write them, which is how naga does.
-namespace bnaga.wgsl_out
+/// Floating-point numbers as Rust's `{}` and `{:?}` write them, which is how naga does.
+namespace bnaga.back
 
 /// The digits of a finite number, without leading or trailing zeros, and where the point goes: the
 /// value is `0.DIGITS * 10^point`.
@@ -105,53 +105,83 @@ priv fn push_plain(mut out: std.text.Builder, d: Decimal) {
     }
 }
 
-/// Rust's `{}` of an `f32`.
-priv fn push_f32(mut out: std.text.Builder, v: f32) {
+/// The digits of an `f32` or an `f64` that is not infinite or NaN.
+priv fn decimal_f32(v: f32) -> Decimal {
+    let d = decimal_of("$v")
     let bits = v.to_bits()
-    if bits & 0x7F80_0000 == 0x7F80_0000 {
-        out.push_str(if bits & 0x007F_FFFF != 0 { "NaN" } else if bits >> 31 != 0 { "-inf" } else { "inf" })
-        return
-    }
-    let text = "$v"
-    let d = decimal_of(text)
     let biased = (bits >> 23 & 0xFF).to_i64()
     let fraction = (bits & 0x007F_FFFF).to_u64()
-    let mantissa = if biased == 0 { fraction } else { fraction | 1 << 23 }
-    round_ties_up(mut d, mantissa, std.num.max(biased, 1) - 150)
-    push_plain(mut out, d)
+    round_ties_up(mut d, if biased == 0 { fraction } else { fraction | 1 << 23 }, std.num.max(biased, 1) - 150)
+    d
 }
 
-/// Rust's `{:?}` of an `f64`: with an exponent when it is very large or very small, and otherwise
-/// with a fraction.
-priv fn push_f64_debug(mut out: std.text.Builder, v: f64) {
-    if v.is_nan() {
-        out.push_str("NaN")
-        return
-    }
-    if !v.is_finite() {
-        out.push_str(if v < 0.0 { "-inf" } else { "inf" })
-        return
-    }
-    let text = "$v"
-    let d = decimal_of(text)
+priv fn decimal_f64(v: f64) -> Decimal {
+    let d = decimal_of("$v")
     let bits = v.to_bits()
     let biased = (bits >> 52 & 0x7FF).to_i64()
     let fraction = bits & 0x000F_FFFF_FFFF_FFFF
-    let mantissa = if biased == 0 { fraction } else { fraction | 1 << 52 }
-    round_ties_up(mut d, mantissa, std.num.max(biased, 1) - 1075)
-    let size = v.abs()
-    if v != 0.0 && (size < 1e-4 || size >= 1e16) {
-        if d.negative { out.push_byte('-') }
-        out.push_byte(d.digits[0])
-        if d.digits.len() > 1 {
-            out.push_byte('.')
-            for i in 1..d.digits.len() { out.push_byte(d.digits[i]) }
-        }
-        out.push_byte('e')
-        out.push_i64(d.point - 1)
-    } else {
+    round_ties_up(mut d, if biased == 0 { fraction } else { fraction | 1 << 52 }, std.num.max(biased, 1) - 1075)
+    d
+}
+
+/// Answers whether `v` was infinite or NaN, and written.
+priv fn push_special(mut out: std.text.Builder, v: f64) -> bool {
+    if v.is_finite() { return false }
+    out.push_str(if v.is_nan() { "NaN" } else if v < 0.0 { "-inf" } else { "inf" })
+    true
+}
+
+/// Rust's `{:?}`: with a fraction if `plain`, and otherwise with an exponent.
+priv fn push_debug(mut out: std.text.Builder, d: Decimal, plain: bool) {
+    if plain {
         let whole = d.digits.len().to_i64() <= d.point || d.digits.is_empty()
         push_plain(mut out, d)
         if whole { out.push_str(".0") }
+        return
     }
+    if d.negative { out.push_byte('-') }
+    out.push_byte(d.digits[0])
+    if d.digits.len() > 1 {
+        out.push_byte('.')
+        for i in 1..d.digits.len() { out.push_byte(d.digits[i]) }
+    }
+    out.push_byte('e')
+    out.push_i64(d.point - 1)
+}
+
+/// Rust's `{}` of an `f32`, which never has an exponent.
+pub fn push_f32(mut out: std.text.Builder, v: f32) {
+    if !push_special(mut out, v.to_f64()) { push_plain(mut out, decimal_f32(v)) }
+}
+
+/// The limits are those of the number's own type: `0.0001` as an `f32` is less than as an `f64`.
+pub fn push_f32_debug(mut out: std.text.Builder, v: f32) {
+    let size = v.abs()
+    if !push_special(mut out, v.to_f64()) { push_debug(mut out, decimal_f32(v), size == 0.0 || size >= 1e-4 && size < 1e16) }
+}
+
+pub fn push_f64_debug(mut out: std.text.Builder, v: f64) {
+    let size = v.abs()
+    if !push_special(mut out, v) { push_debug(mut out, decimal_f64(v), size == 0.0 || size >= 1e-4 && size < 1e16) }
+}
+
+priv fn shown(v: f32) -> str {
+    let b = std.text.Builder.new()
+    push_f32(mut b, v)
+    b.finish()
+}
+
+priv fn debugged(v: f64) -> str {
+    let b = std.text.Builder.new()
+    push_f64_debug(mut b, v)
+    b.finish()
+}
+
+test "floats are written as Rust does" {
+    assert shown(1.0) == "1" && shown(-0.0) == "-0" && shown(0.1) == "0.1" && shown(1e20) == "100000000000000000000"
+    // Halfway between two spellings of eight digits: Rust takes the greater.
+    assert shown(2097152.25) == "2097152.3" && shown(-2097152.75) == "-2097152.8"
+    assert debugged(1.0) == "1.0" && debugged(0.0) == "0.0" && debugged(1e16) == "1e16" && debugged(1.5e-7) == "1.5e-7"
+    assert debugged(1e15) == "1000000000000000.0" && debugged(-0.0001) == "-0.0001"
+    assert debugged(std.f64.INFINITY) == "inf" && debugged(std.f64.NAN) == "NaN"
 }

@@ -169,8 +169,9 @@ priv fn lossy(l: Literal, to: str) -> EvalError {
 
 /// `v` as Rust's `{:?}` writes it.
 priv fn rust_float(v: f64) -> str {
-    let s = "$v"
-    if s.contains(".") || s.contains("e") || s.contains("inf") || s.contains("NaN") { s } else { "$s.0" }
+    let b = std.text.Builder.new()
+    bnaga.back.push_f64_debug(mut b, v)
+    b.finish()
 }
 
 /// `l` as a `target`: https://www.w3.org/TR/WGSL/#conversion-builtin-functions

@@ -1,48 +1,12 @@
 /// Literals and what is built from constants.
 namespace bnaga.msl
 
-/// `v` as Rust's `{}` writes it, which never uses an exponent. With `point`, whole numbers end in `.0`.
+/// `v`, which never gets an exponent. With `point`, whole numbers end in `.0`.
 priv fn put_float(mut out: str, v: f32, point: bool) {
-    let shown = ""
-    std.text.push_f32_shortest(mut shown, v)
-    let b: [u8] = shown
-    let plain = ""
-    for i in 0..b.len() { if b[i] == 'e' { plain = without_exponent(shown, i) } }
-    if plain == "" { plain = shown.clone() }
-    let whole = v.fract() == 0.0
-    let zero_end = plain.ends_with(".0")
-    if whole && !point && zero_end { out.push(plain[0..plain.len() - 2]) } else { out.push(plain) }
-    if whole && point && !zero_end { out.push(".0") }
-}
-
-/// A number like `-1.5e-10`, whose `e` is at `at`, written out.
-priv fn without_exponent(shown: str, at: u64) -> str {
-    let negative = shown.byte(0) == '-'
-    let digits = ""
-    let whole: u64 = 0
-    let seen_point = false
-    for i in (if negative { 1u64 } else { 0 })..at {
-        if shown.byte(i) == '.' {
-            seen_point = true
-            continue
-        }
-        digits.push(shown[i..i + 1])
-        if !seen_point { whole += 1 }
-    }
-    let down = shown.byte(at + 1) == '-'
-    let n: u64 = 0
-    for i in at + 1..shown.len() { if shown.byte(i) >= '0' && shown.byte(i) <= '9' { n = n * 10 + (shown.byte(i) - '0').to_u64() } }
-    let out = if negative { "-" } else { "" }
-    if down {
-        // One digit comes before the point, and `n` is more than that.
-        out.push("0.")
-        for _ in whole..n { out.push("0") }
-        out.push(digits)
-        return out
-    }
-    out.push(digits)
-    for _ in digits.len()..whole + n { out.push("0") }
-    out
+    let b = std.text.Builder.new()
+    bnaga.back.push_f32(mut b, v)
+    out.push(b.finish())
+    if point && v.fract() == 0.0 { out.push(".0") }
 }
 
 priv fn put_literal(mut out: str, l: bnaga.Literal) fails { Error } {

@@ -25,11 +25,11 @@ priv fn is_named(w: Writer, e: bnaga.ExprId) -> bool { !w.named[e.ix.to_u64()].i
 priv fn write_literal(mut w: Writer, l: bnaga.Literal) fails { Error } {
     match l {
         .F16(bits) => {
-            push_f32(mut w.out, std.f16.from_bits(bits).to_f64().to_f32())
+            bnaga.back.push_f32(mut w.out, std.f16.from_bits(bits).to_f64().to_f32())
             put(mut w, "h")
         }
         .F32(v) => {
-            push_f32(mut w.out, v)
+            bnaga.back.push_f32(mut w.out, v)
             put(mut w, "f")
         }
         .U16(v) => {
@@ -55,7 +55,7 @@ priv fn write_literal(mut w: Writer, l: bnaga.Literal) fails { Error } {
         }
         .Bool(v) => put(mut w, if v { "true" } else { "false" })
         .F64(v) => {
-            push_f64_debug(mut w.out, v)
+            bnaga.back.push_f64_debug(mut w.out, v)
             put(mut w, "lf")
         }
         .I64(v) => if v == std.i64.MIN {
