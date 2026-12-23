@@ -49,6 +49,8 @@ priv struct Input {
     module: bnaga.Module
     /// Its text, if people can read it.
     text: Option<str>
+    /// [[bnaga.spv.Source]]`.language`.
+    language: u32 = 0
 }
 
 /// `None` once it has said why there is no module.
@@ -60,37 +62,64 @@ priv fn read(a: Args, s: Settings, path: str) -> Option<Input> needs { std.sys.F
         }
     }
     let ext = extension(path)
-    let kind = a.input_kind ?? if ext == "wgsl" { InputKind.Wgsl } else if ext == "spv" { InputKind.Spv } else {
+    let kind = a.input_kind ?? if ext == "wgsl" { InputKind.Wgsl } else if ext == "spv" { InputKind.Spv } else if ext == "glsl" { InputKind.Glsl } else {
         let _ = complain(path, "this extension does not tell what it is; --input-kind can")
         return .None
     }
-    match kind {
-        .Spv => {
-            let options = bnaga.spv_in.Options { adjust_coordinate_space: !a.keep_coordinate_space, strict_capabilities: false }
-            try { .Some(Input { module: bnaga.spv_in.parse_bytes(bytes, options)?, text: .None }) } catch {
-                e => {
-                    let _ = complain(path, e.text())
-                    .None
-                }
+    if kind is .Spv {
+        let options = bnaga.spv_in.Options { adjust_coordinate_space: !a.keep_coordinate_space, strict_capabilities: false }
+        return try { .Some(Input { module: bnaga.spv_in.parse_bytes(bytes, options)?, text: .None }) } catch {
+            e => {
+                let _ = complain(path, e.text())
+                .None
             }
         }
-        .Wgsl => {
-            let src = try { std.bytes.to_str(bytes)? } catch {
-                std.Malformed { .. } => {
-                    let _ = complain(path, "not UTF-8")
-                    return .None
-                }
+    }
+    let src = try { std.bytes.to_str(bytes)? } catch {
+        std.Malformed { .. } => {
+            let _ = complain(path, "not UTF-8")
+            return .None
+        }
+    }
+    if kind is .Glsl { read_glsl(a, path, src) } else { read_wgsl(s, path, src) }
+}
+
+priv fn read_wgsl(s: Settings, path: str, src: str) -> Option<Input> needs { std.sys.Stdio } {
+    try {
+        let ast = bnaga.wgsl.parse(src, bnaga.wgsl.Options { capabilities: s.capabilities })?
+        for w in ast.warnings { std.sys.Stdio.eprintln(w.render(src, path).trim()) }
+        .Some(Input { module: bnaga.lower(ast)?, text: .Some(src.clone()), language: 10 })
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln(e.render(src, path).trim())
+            .None
+        }
+    }
+}
+
+priv fn read_glsl(a: Args, path: str, src: str) -> Option<Input> needs { std.sys.Stdio } {
+    let stage: bnaga.ShaderStage = if a.shader_stage is .Some(s) {
+        match s { .Vertex => .Vertex, .Fragment => .Fragment, .Compute => .Compute }
+    } else {
+        // NAME.STAGE.glsl
+        match extension(path[..path.len() - extension(path).len() - 1]) {
+            "vert" | "vertex" => .Vertex
+            "frag" | "fragment" => .Fragment
+            "comp" | "compute" => .Compute
+            _ => {
+                let _ = complain(path, "its name does not tell the shader's stage; --shader-stage can")
+                return .None
             }
-            try {
-                let ast = bnaga.wgsl.parse(src, bnaga.wgsl.Options { capabilities: s.capabilities })?
-                for w in ast.warnings { std.sys.Stdio.eprintln(w.render(src, path).trim()) }
-                .Some(Input { module: bnaga.lower(ast)?, text: .Some(src.clone()) })
-            } catch {
-                e => {
-                    std.sys.Stdio.eprintln(e.render(src, path).trim())
-                    .None
-                }
+        }
+    }
+    let options = bnaga.glsl_in.Options { stage, defines: defines(a.defines) }
+    try { .Some(Input { module: bnaga.glsl_in.parse(src, options)?, text: .Some(src.clone()), language: 2 }) } catch {
+        all => {
+            for e in all.errors {
+                let shown = bnaga.wgsl.Error { message: e.message.clone(), labels: [bnaga.wgsl.Label { span: e.meta, text: "" }] }
+                std.sys.Stdio.eprintln(shown.render(src, path).trim())
             }
+            .None
         }
     }
 }
@@ -182,12 +211,13 @@ priv fn translated(a: Args, s: Settings, i: Input, info: bnaga.ModuleInfo, path:
     }
     let only: Option<bnaga.EntryPointName> = if a.compact || a.before_compaction.is_some() { entry.clone() } else { .None }
     let made = try { bnaga.specialize(i.module, only, s.constants)? } catch { e => fail Refused { why: e.text() } }
-    if made is .Some(p) { write_as(a, s, p.module, p.info, i.text, entry, path, format)? } else { write_as(a, s, i.module, info, i.text, entry, path, format)? }
+    if made is .Some(p) { write_as(a, s, p.module, p.info, i.text, i.language, entry, path, format)? } else { write_as(a, s, i.module, info, i.text, i.language, entry, path, format)? }
 }
 
 /// `m` has no overrides.
 priv fn write_as(
-    a: Args, s: Settings, m: bnaga.Module, info: bnaga.ModuleInfo, text: Option<str>, entry: Option<bnaga.EntryPointName>, path: str, format: str,
+    a: Args, s: Settings, m: bnaga.Module, info: bnaga.ModuleInfo, text: Option<str>, language: u32, entry: Option<bnaga.EntryPointName>, path: str,
+    format: str,
 ) -> Vec<u8> needs { std.sys.Stdio } fails { Refused } {
     match format {
         "spv" => {
@@ -196,7 +226,7 @@ priv fn write_as(
             if a.generate_debug_symbols {
                 if text is .Some(t) {
                     o.flags |= bnaga.spv.DEBUG
-                    o.source = .Some(bnaga.spv.Source { file_name: path.clone(), text: t.clone() })
+                    o.source = .Some(bnaga.spv.Source { file_name: path.clone(), text: t.clone(), language })
                 } else { std.sys.Stdio.eprintln("$path: warning: there is no text to give the positions of") }
             }
             let words = try { bnaga.spv.write(m, info, move o, entry)? } catch { e => fail Refused { why: e.text() } }

@@ -28,8 +28,8 @@ The shader compiler comes first, because its output can be compared with naga's 
   invalid shaders in naga's error tests with the same message, labels and notes.
 - **Done:** SPIR-V output. The words are the same as naga's for every one of those shaders that naga can
   compile to it, with the options of naga's own tests and with five other sets.
-- **Done:** SPIR-V as input too. bnaga builds the same IR or gives the same error as naga for thousands
-  of real, random and broken modules.
+- **Done:** SPIR-V and GLSL as input too. bnaga builds the same IR or gives the same errors as naga for
+  thousands of real, random and broken shaders.
 - **Done:** wgpu's types: features, limits, texture formats and descriptors. Every table and rule gives
   the same answers as wgpu's.
 - **Done:** bindings for all of Vulkan, whose layouts and constants match those of Rust's ash. An
@@ -39,8 +39,7 @@ The shader compiler comes first, because its output can be compared with naga's 
 - **Done:** the command line, which takes naga's options.
 - **Done:** the rules of wgpu's core: which barriers a command needs, what memory to clear before it is
   read, and whether shaders fit their pipeline. They agree with wgpu's in millions of random steps.
-- **In progress:** resources and commands on top of those rules, Vulkan and Direct3D 12 back ends, and
-  GLSL as input.
+- **In progress:** resources and commands on top of those rules, and Vulkan and Direct3D 12 back ends.
 - **After that:** wgpu's API on top, and windows.
 
 ## Getting started

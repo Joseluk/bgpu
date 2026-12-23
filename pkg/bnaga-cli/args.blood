@@ -28,6 +28,14 @@ priv enum Model {
 priv enum InputKind {
     @cli.Value(case_insensitive: true) Wgsl
     @cli.Value(case_insensitive: true) Spv
+    @cli.Value(case_insensitive: true) Glsl
+}
+
+@derive(Copy, cli.Value)
+priv enum Stage {
+    @cli.Value(name: "vert", alias: "vertex", case_insensitive: true) Vertex
+    @cli.Value(name: "frag", alias: "fragment", case_insensitive: true) Fragment
+    @cli.Value(name: "comp", alias: "compute", case_insensitive: true) Compute
 }
 
 @derive(cli.Command)
@@ -43,6 +51,8 @@ priv struct Args {
     @cli.Command(value_name: "1.N", help: "the version of SPIR-V (default: 1.0)") priv spirv_version: Option<str>
     @cli.Command(value_name: "N.N", help: "the version of Metal (default: 1.0)") priv metal_version: Option<str>
     @cli.Command(help: "what the input is, if its extension does not tell") priv input_kind: Option<InputKind>
+    @cli.Command(help: "the stage of GLSL input, if it is not called NAME.vert.glsl or the like") priv shader_stage: Option<Stage>
+    @cli.Command(short: "D", long: "defines", value_name: "NAME=TEXT,...", help: "define macros for GLSL input") priv defines: Vec<str>
     @cli.Command(help: "do not convert between the coordinates of WebGPU and those of the format") priv keep_coordinate_space: bool
     @cli.Command(value_name: "PATH", help: "read standard input, as if it was this file") priv stdin_file_path: Option<str>
     @cli.Command(short: "g", help: "write names and source positions to SPIR-V") priv generate_debug_symbols: bool
@@ -183,6 +193,18 @@ priv fn constants(options: Vec<str>) -> Vec<bnaga.PipelineConstant> fails { Refu
     out
 }
 
+/// What follows the first `=` of each, or nothing.
+priv fn defines(options: Vec<str>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for option in options {
+        for pair in option.split(",") {
+            let parts_ = pair.split_once("=") ?? std.text.Pair { before: pair.clone(), after: "" }
+            out.push((parts_.before.trim(), parts_.after.trim()))
+        }
+    }
+    out
+}
+
 priv fn task_limits(text: str) -> bnaga.back.TaskDispatchLimits fails { Refused } {
     let parts_ = text.split(",")
     if parts_.len() == 2 && number(parts_[0]) is .Some(a) && number(parts_[1]) is .Some(b) && a < 1 << 32 && b < 1 << 32 {
@@ -206,6 +228,12 @@ test "the last value of an override counts" {
     assert all.len() == 2
     assert all[0].key == "b" && all[0].value == 2.5
     assert all[1].key == "a" && all[1].value == -3.0
+}
+
+test "macros may have no text" {
+    let all = defines(["A=1, B", "C = x=y"])
+    assert all.len() == 3
+    assert all[0].0 == "A" && all[0].1 == "1" && all[1].0 == "B" && all[1].1 == "" && all[2].0 == "C" && all[2].1 == "x=y"
 }
 
 test "profiles and versions" {

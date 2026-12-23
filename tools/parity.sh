@@ -119,6 +119,11 @@ for cases in tests written made broken; do
     oracle spv-in "$out/spv-in/$cases.cases" "$out/spv-in/$cases.results"
 done
 
+echo "Reading GLSL: the same IR and the same errors, for naga's shaders, its own GLSL and mutants of them."
+oracle glsl-cases "$wgpu/naga" "$out/glsl-in" 10
+"$out/bnaga-parity" glsl-in "$out/glsl-in/out" "$out/glsl-in/list.txt"
+oracle glsl-in "$out/glsl-in/list.txt" "$out/glsl-in/out"
+
 echo "Errors: bnaga refuses what naga does, in the same words, with every capability and with none."
 oracle cases "$wgpu/naga/tests/naga/wgsl_errors.rs" "$out/errors"
 "$out/bnaga" --bulk-validate "$out"/errors/*.wgsl 2> "$out/all.txt" || true

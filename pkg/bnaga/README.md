@@ -14,7 +14,7 @@ let words = bnaga.spv.write(module, info, bnaga.spv.Options {}, .None)?
 a `bnaga.wgsl.Error`, and `Error.render` turns it into text. The second argument of `parse` keeps doc
 comments. `bnaga.wgsl.print` writes a syntax tree back as WGSL.
 
-`bnaga.spv_in.parse` reads SPIR-V into the same `Module`.
+`bnaga.spv_in.parse` reads SPIR-V into the same `Module`, and `bnaga.glsl_in.parse` reads GLSL.
 
 `bnaga.spv.write` gives SPIR-V, for one entry point or for all. If a module has overrides, replace them
 with their values first, with `bnaga.specialize`. `bnaga.msl.write`, `bnaga.hlsl.write`,
@@ -35,3 +35,5 @@ with their values first, with `bnaga.specialize`. `bnaga.msl.write`, `bnaga.hlsl
 - **Reading SPIR-V:** where naga panics, bnaga gives an error. A module that would need more than about four
   million expressions in one function is refused.
 - **Loops:** `while` and `for` stay in the syntax tree. naga turns them into `loop` while parsing.
+- **Reading GLSL:** where naga would run out of stack, bnaga gives an error. Shaders with more than about
+  200 nested parentheses are refused.
