@@ -96,7 +96,7 @@ priv fn RayTracingPass.report(p: RayTracingPass, move source: ErrorSource, fn_id
 }
 
 /// Whether commands are being taken down. If the pass was ended that is an error.
-@inline
+@inline(always)
 priv fn RayTracingPass.takes(p: RayTracingPass, scope: PassErrorScope, fn_ident: str) -> bool {
     if !p.is_open {
         p.report(.PassState(PassStateError { scope, inner: .Ended }), fn_ident)
@@ -105,12 +105,13 @@ priv fn RayTracingPass.takes(p: RayTracingPass, scope: PassErrorScope, fn_ident:
     p.error.is_none()
 }
 
-@inline
+@inline(always)
 priv fn RayTracingPass.push(mut p: RayTracingPass, c: RayCommand) {
     if p.link.new_time(mut p.seen) { p.tape.commands.push(.Clock(p.seen)) }
     p.tape.commands.push(c)
 }
 
+@inline(always)
 pub fn RayTracingPass.set_pipeline(mut p: RayTracingPass, pipeline: RayTracingPipelineId) {
     let is_set = p.pipeline is .Some(old) && old == pipeline
     p.pipeline = .Some(pipeline)
@@ -120,6 +121,7 @@ pub fn RayTracingPass.set_pipeline(mut p: RayTracingPass, pipeline: RayTracingPi
 }
 
 /// Without a group it takes away the one there is.
+@inline(always)
 pub fn RayTracingPass.set_bind_group(mut p: RayTracingPass, index: u32, group: Option<BindGroupId>, dynamic_offsets: [u32]) {
     if !p.takes(.SetBindGroup, "RayTracingPass::set_bind_group") { return }
     if index < 8 {
@@ -156,6 +158,7 @@ pub fn RayTracingPass.set_immediates(mut p: RayTracingPass, offset: u32, data: [
 }
 
 /// Runs the ray generation shader once for each point of a grid of this size.
+@inline(always)
 pub fn RayTracingPass.trace_rays(mut p: RayTracingPass, x: u32, y: u32, z: u32) { if p.takes(.TraceRays { indirect: false }, "RayTracingPass::trace_rays") { p.push(.Trace { x, y, z }) } }
 
 /// Takes the three numbers from a buffer. The device needs the feature `EXPERIMENTAL_RAY_TRACING_PIPELINES_INDIRECT`.

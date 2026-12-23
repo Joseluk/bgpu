@@ -89,27 +89,27 @@ struct RenderRecorder {
     groups: [LastGroup; 8] = [LastGroup {}, LastGroup {}, LastGroup {}, LastGroup {}, LastGroup {}, LastGroup {}, LastGroup {}, LastGroup {}]
 }
 
-@inline
+@inline(always)
 fn RenderRecorder.push(mut r: RenderRecorder, l: DeviceLink, c: RenderCommand) {
     if l.new_time(mut r.seen) { r.tape.commands.push(.Clock(r.seen)) }
     r.tape.commands.push(c)
 }
 
 /// Notes the pipeline, and says whether it is already set.
-@inline
+@inline(always)
 fn RenderRecorder.is_pipeline_set(mut r: RenderRecorder, id: RenderPipelineId) -> bool {
     let is_set = r.pipeline is .Some(old) && old == id
     r.pipeline = .Some(id)
     is_set
 }
 
-@inline
+@inline(always)
 fn RenderRecorder.set_pipeline(mut r: RenderRecorder, l: DeviceLink, id: RenderPipelineId) {
     let name = r.tape.more.name(id.at, l.tag)
     r.push(l, .SetPipeline(name))
 }
 
-@inline
+@inline(always)
 fn RenderRecorder.set_bind_group(mut r: RenderRecorder, l: DeviceLink, index: u32, group: Option<BindGroupId>, dynamic_offsets: [u32]) {
     if index < 8 {
         let i = index.to_u64()
@@ -133,7 +133,7 @@ fn RenderRecorder.forget(mut r: RenderRecorder) {
     for i in 0..8 { r.groups[i] = LastGroup {} }
 }
 
-@inline
+@inline(always)
 fn RenderRecorder.set_vertex_buffer(mut r: RenderRecorder, l: DeviceLink, slot: u32, buffer: Option<BufferId>, offset: u64, size: Option<u64>) {
     let .Some(b) = buffer else {
         r.push(l, .ClearVertexBuffer { slot, offset, size })

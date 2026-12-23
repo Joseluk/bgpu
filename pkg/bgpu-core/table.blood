@@ -74,6 +74,15 @@ fn Table.let_go<T>(mut t: Table<T>, i: u32) -> bool {
     t.slots[i.to_u64()].is_loose()
 }
 
+/// Gives up what a creator had at `now`, and says whether nothing needs what is at `i` any more.
+@inline
+fn Table.let_user_go<T>(mut t: Table<T>, i: u32, now: u64) -> bool {
+    let k = i.to_u64()
+    t.slots[k].users -= 1
+    if t.slots[k].users == 0 { t.slots[k].dropped_at = now }
+    t.slots[k].is_loose()
+}
+
 @inline fn Table.hold<T>(mut t: Table<T>, i: u32) { t.slots[i.to_u64()].holds += 1 }
 @inline fn Table.is_usable<T>(t: Table<T>, i: u32) -> bool { t.slots[i.to_u64()].valid && !t.slots[i.to_u64()].destroyed }
 fn Table.is_valid<T>(t: Table<T>, i: u32) -> bool { t.slots[i.to_u64()].valid }

@@ -70,7 +70,7 @@ priv fn ComputePass.report(p: ComputePass, move source: ErrorSource, fn_ident: s
 }
 
 /// Whether commands are being taken down. If the pass was ended that is an error.
-@inline
+@inline(always)
 priv fn ComputePass.takes(p: ComputePass, scope: PassErrorScope, fn_ident: str) -> bool {
     if !p.is_open {
         p.report(.PassState(PassStateError { scope, inner: .Ended }), fn_ident)
@@ -79,12 +79,13 @@ priv fn ComputePass.takes(p: ComputePass, scope: PassErrorScope, fn_ident: str) 
     p.error.is_none()
 }
 
-@inline
+@inline(always)
 priv fn ComputePass.push(mut p: ComputePass, c: ComputeCommand) {
     if p.link.new_time(mut p.seen) { p.tape.commands.push(.Clock(p.seen)) }
     p.tape.commands.push(c)
 }
 
+@inline(always)
 pub fn ComputePass.set_pipeline(mut p: ComputePass, pipeline: ComputePipelineId) {
     let is_set = p.pipeline is .Some(old) && old == pipeline
     p.pipeline = .Some(pipeline)
@@ -94,6 +95,7 @@ pub fn ComputePass.set_pipeline(mut p: ComputePass, pipeline: ComputePipelineId)
 }
 
 /// Without a group it takes away the one there is.
+@inline(always)
 pub fn ComputePass.set_bind_group(mut p: ComputePass, index: u32, group: Option<BindGroupId>, dynamic_offsets: [u32]) {
     if !p.takes(.SetBindGroup, "ComputePass::set_bind_group") { return }
     if index < 8 {
@@ -129,6 +131,7 @@ pub fn ComputePass.set_immediates(mut p: ComputePass, offset: u32, data: [u8]) {
     p.push(.SetImmediates { offset, words: words.to_u32() })
 }
 
+@inline(always)
 pub fn ComputePass.dispatch_workgroups(mut p: ComputePass, x: u32, y: u32, z: u32) {
     if p.takes(.Dispatch { indirect: false }, "ComputePass::dispatch_workgroups") { p.push(.Dispatch { x, y, z }) }
 }

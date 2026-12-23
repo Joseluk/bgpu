@@ -106,7 +106,7 @@ fn CommandEncoder.fail_locked(mut e: CommandEncoder) -> bool {
 }
 
 /// The time of the device, if it moved since `seen`.
-@inline
+@inline(always)
 fn DeviceLink.new_time(l: DeviceLink, mut seen: u64) -> bool {
     let now = std.sync.Shared.with(l.clock, |c: std.sync.Atomic<u64>| -> u64 { c.load(.Acquire) })
     if now == seen { return false }
