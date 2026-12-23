@@ -284,6 +284,8 @@ pipelinelayout pl2 - l1
     }
     let mistakes = *r.pick(&[12, 30, 60, 200]);
     for i in 0..6 {
+        // A bundle may be made of what is gone, which is only told when it runs.
+        if r.one_in(20) { writeln!(out, "{}", r.pick(&["destroy wb", "destroy ub", "destroy vb", "destroy ia", "destroy gonebuffer"])).unwrap(); }
         let mut t = r.below(TARGETS.len() as u64) as usize;
         if TARGETS[t].views > 0 && !m.has_multiview { t = 0; }
         let target = &TARGETS[t];
