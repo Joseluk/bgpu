@@ -142,12 +142,12 @@ fn CommandEncoder.end_pass(mut e: CommandEncoder) needs { bgpu_hal.Gpu } {
     }
 }
 
-fn CommandEncoder.set_bind_group(e: CommandEncoder, layout: bgpu_hal.PipelineLayout, index: u32, group: bgpu_hal.BindGroup, dynamic_offsets: [u32]) needs { bgpu_hal.Gpu } {
+@inline(always) fn CommandEncoder.set_bind_group(e: CommandEncoder, layout: bgpu_hal.PipelineLayout, index: u32, group: bgpu_hal.BindGroup, dynamic_offsets: [u32]) needs { bgpu_hal.Gpu } {
     let sets: [bgpu_vk.DescriptorSet; 1] = [bgpu_vk.DescriptorSet { raw: group.raw }]
     e.c.raw.cmd_bind_descriptor_sets(e.active, e.bind_point, bgpu_vk.PipelineLayout { raw: layout.raw }, index, sets, dynamic_offsets)
 }
 
-fn CommandEncoder.set_immediates(e: CommandEncoder, layout: bgpu_hal.PipelineLayout, offset_bytes: u32, data: [u32]) needs { bgpu_hal.Gpu } {
+@inline(always) fn CommandEncoder.set_immediates(e: CommandEncoder, layout: bgpu_hal.PipelineLayout, offset_bytes: u32, data: [u32]) needs { bgpu_hal.Gpu } {
     e.c.raw.cmd_push_constants(e.active, bgpu_vk.PipelineLayout { raw: layout.raw }, bgpu_vk.ShaderStageFlags.ALL, offset_bytes, data.len().to_u32() * 4, bgpu_vk.At.u32_slice(data).any())
 }
 
@@ -171,16 +171,16 @@ fn CommandEncoder.begin_debug_marker(mut e: CommandEncoder, name: str) needs { b
 
 fn CommandEncoder.end_debug_marker(e: CommandEncoder) needs { bgpu_hal.Gpu } { if e.c.has_debug_utils() { e.c.debug_utils.cmd_end_debug_utils_label(e.active) } }
 
-fn CommandEncoder.set_render_pipeline(mut e: CommandEncoder, pipeline: bgpu_hal.RenderPipeline) needs { bgpu_hal.Gpu } {
+@inline(always) fn CommandEncoder.set_render_pipeline(mut e: CommandEncoder, pipeline: bgpu_hal.RenderPipeline) needs { bgpu_hal.Gpu } {
     e.is_multiview = pipeline.is_multiview
     e.c.raw.cmd_bind_pipeline(e.active, bgpu_vk.PipelineBindPoint.GRAPHICS, bgpu_vk.Pipeline { raw: pipeline.raw })
 }
 
-fn CommandEncoder.set_index_buffer(e: CommandEncoder, binding: bgpu_hal.BufferBinding, format: bgpu_types.IndexFormat) needs { bgpu_hal.Gpu } {
+@inline(always) fn CommandEncoder.set_index_buffer(e: CommandEncoder, binding: bgpu_hal.BufferBinding, format: bgpu_types.IndexFormat) needs { bgpu_hal.Gpu } {
     e.c.raw.cmd_bind_index_buffer(e.active, bgpu_vk.Buffer { raw: binding.buffer.raw }, binding.offset, map_index_format(format))
 }
 
-fn CommandEncoder.set_vertex_buffer(e: CommandEncoder, index: u32, binding: bgpu_hal.BufferBinding) needs { bgpu_hal.Gpu } {
+@inline(always) fn CommandEncoder.set_vertex_buffer(e: CommandEncoder, index: u32, binding: bgpu_hal.BufferBinding) needs { bgpu_hal.Gpu } {
     let buffers: [bgpu_vk.Buffer; 1] = [bgpu_vk.Buffer { raw: binding.buffer.raw }]
     let offsets: [u64; 1] = [binding.offset]
     e.c.raw.cmd_bind_vertex_buffers(e.active, index, buffers, offsets)
@@ -208,12 +208,12 @@ fn CommandEncoder.set_blend_constants(e: CommandEncoder, color: [f32; 4]) needs 
     if e.is_multiview { assert first.to_u64() + count.to_u64() <= e.c.private_caps.multiview_instance_index_limit.to_u64() + 1 }
 }
 
-@inline fn CommandEncoder.draw(e: CommandEncoder, first_vertex: u32, vertex_count: u32, first_instance: u32, instance_count: u32) needs { bgpu_hal.Gpu } {
+@inline(always) fn CommandEncoder.draw(e: CommandEncoder, first_vertex: u32, vertex_count: u32, first_instance: u32, instance_count: u32) needs { bgpu_hal.Gpu } {
     e.check_instances(first_instance, instance_count)
     e.c.raw.cmd_draw(e.active, vertex_count, instance_count, first_vertex, first_instance)
 }
 
-@inline fn CommandEncoder.draw_indexed(e: CommandEncoder, first_index: u32, index_count: u32, base_vertex: i32, first_instance: u32, instance_count: u32) needs { bgpu_hal.Gpu } {
+@inline(always) fn CommandEncoder.draw_indexed(e: CommandEncoder, first_index: u32, index_count: u32, base_vertex: i32, first_instance: u32, instance_count: u32) needs { bgpu_hal.Gpu } {
     e.check_instances(first_instance, instance_count)
     e.c.raw.cmd_draw_indexed(e.active, index_count, instance_count, first_index, base_vertex, first_instance)
 }
@@ -279,11 +279,11 @@ fn CommandEncoder.begin_compute_pass(mut e: CommandEncoder, desc: bgpu_hal.Compu
 
 fn CommandEncoder.end_compute_pass(mut e: CommandEncoder) needs { bgpu_hal.Gpu } { e.end_pass() }
 
-fn CommandEncoder.set_compute_pipeline(e: CommandEncoder, pipeline: bgpu_hal.ComputePipeline) needs { bgpu_hal.Gpu } {
+@inline(always) fn CommandEncoder.set_compute_pipeline(e: CommandEncoder, pipeline: bgpu_hal.ComputePipeline) needs { bgpu_hal.Gpu } {
     e.c.raw.cmd_bind_pipeline(e.active, bgpu_vk.PipelineBindPoint.COMPUTE, bgpu_vk.Pipeline { raw: pipeline.raw })
 }
 
-fn CommandEncoder.dispatch_workgroups(e: CommandEncoder, x: u32, y: u32, z: u32) needs { bgpu_hal.Gpu } { e.c.raw.cmd_dispatch(e.active, x, y, z) }
+@inline(always) fn CommandEncoder.dispatch_workgroups(e: CommandEncoder, x: u32, y: u32, z: u32) needs { bgpu_hal.Gpu } { e.c.raw.cmd_dispatch(e.active, x, y, z) }
 
 fn CommandEncoder.dispatch_workgroups_indirect(e: CommandEncoder, buffer: bgpu_hal.Buffer, offset: u64) needs { bgpu_hal.Gpu } {
     e.c.raw.cmd_dispatch_indirect(e.active, bgpu_vk.Buffer { raw: buffer.raw }, offset)

@@ -164,7 +164,7 @@ priv fn CommandEncoder.reset_signature(mut e: CommandEncoder, l: LayoutShared) {
     e.layout_raw = raw
 }
 
-fn CommandEncoder.set_bind_group(mut e: CommandEncoder, layout: bgpu_hal.PipelineLayout, index: u32, group: bgpu_hal.BindGroup, dynamic_offsets: [u32]) needs { bgpu_hal.Gpu } {
+@inline(never) fn CommandEncoder.set_bind_group(mut e: CommandEncoder, layout: bgpu_hal.PipelineLayout, index: u32, group: bgpu_hal.BindGroup, dynamic_offsets: [u32]) needs { bgpu_hal.Gpu } {
     e.use_layout(layout.raw)
     let info = e.layout.groups[index.to_u64()]
     if e.group_raw != group.raw {
@@ -202,7 +202,7 @@ fn CommandEncoder.set_bind_group(mut e: CommandEncoder, layout: bgpu_hal.Pipelin
     if e.pass.layout.signature == e.layout.shared.signature { e.pass.dirty = e.pass.dirty | changed } else { e.reset_signature(e.layout.shared) }
 }
 
-fn CommandEncoder.set_immediates(mut e: CommandEncoder, layout: bgpu_hal.PipelineLayout, offset_bytes: u32, data: [u32]) needs { bgpu_hal.Gpu } {
+@inline(never) fn CommandEncoder.set_immediates(mut e: CommandEncoder, layout: bgpu_hal.PipelineLayout, offset_bytes: u32, data: [u32]) needs { bgpu_hal.Gpu } {
     e.use_layout(layout.raw)
     let first = offset_bytes.to_u64() / 4
     for i in 0..data.len() { e.pass.immediates[first + i] = data[i] }
@@ -270,7 +270,7 @@ priv fn CommandEncoder.update_root_elements(mut e: CommandEncoder) needs { bgpu_
     if e.pass.dirty != 0 { e.update_root_elements() }
 }
 
-fn CommandEncoder.set_render_pipeline(mut e: CommandEncoder, pipeline: bgpu_hal.RenderPipeline) needs { bgpu_hal.Gpu } {
+@inline(never) fn CommandEncoder.set_render_pipeline(mut e: CommandEncoder, pipeline: bgpu_hal.RenderPipeline) needs { bgpu_hal.Gpu } {
     let p = PipelineRecord.at(pipeline.raw)
     if e.pass.layout.signature != p.layout.signature {
         e.list.set_graphics_root_signature(bgpu_d3d12.ID3D12RootSignature { raw: p.layout.signature })
@@ -287,7 +287,7 @@ fn CommandEncoder.set_render_pipeline(mut e: CommandEncoder, pipeline: bgpu_hal.
     }
 }
 
-fn CommandEncoder.set_compute_pipeline(mut e: CommandEncoder, pipeline: bgpu_hal.ComputePipeline) needs { bgpu_hal.Gpu } {
+@inline(never) fn CommandEncoder.set_compute_pipeline(mut e: CommandEncoder, pipeline: bgpu_hal.ComputePipeline) needs { bgpu_hal.Gpu } {
     let p = PipelineRecord.at(pipeline.raw)
     if e.pass.layout.signature != p.layout.signature {
         e.list.set_compute_root_signature(bgpu_d3d12.ID3D12RootSignature { raw: p.layout.signature })
@@ -296,12 +296,12 @@ fn CommandEncoder.set_compute_pipeline(mut e: CommandEncoder, pipeline: bgpu_hal
     e.list.set_pipeline_state(bgpu_d3d12.ID3D12PipelineState { raw: p.raw })
 }
 
-fn CommandEncoder.set_index_buffer(e: CommandEncoder, binding: bgpu_hal.BufferBinding, format: bgpu_types.IndexFormat) needs { bgpu_hal.Gpu } {
+@inline(never) fn CommandEncoder.set_index_buffer(e: CommandEncoder, binding: bgpu_hal.BufferBinding, format: bgpu_types.IndexFormat) needs { bgpu_hal.Gpu } {
     let v = bgpu_d3d12.D3D12_INDEX_BUFFER_VIEW { buffer_location: resource(binding.buffer.raw).get_gpu_virtual_address() + binding.offset, size_in_bytes: binding.size.to_u32(), format: map_index_format(format) }
     e.list.ia_set_index_buffer(bgpu_d3d12.At.d3d12_index_buffer_view(v))
 }
 
-fn CommandEncoder.set_vertex_buffer(mut e: CommandEncoder, index: u32, binding: bgpu_hal.BufferBinding) needs { bgpu_hal.Gpu } {
+@inline(never) fn CommandEncoder.set_vertex_buffer(mut e: CommandEncoder, index: u32, binding: bgpu_hal.BufferBinding) needs { bgpu_hal.Gpu } {
     let i = index.to_u64()
     e.pass.vertex_buffers[i].buffer_location = resource(binding.buffer.raw).get_gpu_virtual_address() + binding.offset
     e.pass.vertex_buffers[i].size_in_bytes = binding.size.to_u32()
@@ -319,12 +319,12 @@ fn CommandEncoder.set_scissor_rect(e: CommandEncoder, rect: bgpu_hal.Rect<u32>) 
 fn CommandEncoder.set_stencil_reference(e: CommandEncoder, value: u32) needs { bgpu_hal.Gpu } { e.list.om_set_stencil_ref(value) }
 fn CommandEncoder.set_blend_constants(e: CommandEncoder, color: [f32; 4]) needs { bgpu_hal.Gpu } { e.list.om_set_blend_factor(color) }
 
-@inline fn CommandEncoder.draw(mut e: CommandEncoder, first_vertex: u32, vertex_count: u32, first_instance: u32, instance_count: u32) needs { bgpu_hal.Gpu } {
+@inline(never) fn CommandEncoder.draw(mut e: CommandEncoder, first_vertex: u32, vertex_count: u32, first_instance: u32, instance_count: u32) needs { bgpu_hal.Gpu } {
     e.prepare_draw(first_vertex, first_instance)
     System.draw(e.calls.draw, e.list.raw, vertex_count, instance_count, first_vertex, first_instance)
 }
 
-@inline fn CommandEncoder.draw_indexed(mut e: CommandEncoder, first_index: u32, index_count: u32, base_vertex: i32, first_instance: u32, instance_count: u32) needs { bgpu_hal.Gpu } {
+@inline(never) fn CommandEncoder.draw_indexed(mut e: CommandEncoder, first_index: u32, index_count: u32, base_vertex: i32, first_instance: u32, instance_count: u32) needs { bgpu_hal.Gpu } {
     e.prepare_draw(base_vertex.to_u32(), first_instance)
     System.draw_indexed(e.calls.draw_indexed, e.list.raw, index_count, instance_count, first_index, base_vertex, first_instance)
 }
@@ -400,7 +400,7 @@ fn CommandEncoder.draw_mesh_tasks_indirect_count(mut e: CommandEncoder, buffer: 
     e.execute(e.c.draw_mesh.raw, buffer, offset, max_count, count_buffer.raw, count_offset)
 }
 
-@inline fn CommandEncoder.dispatch_workgroups(mut e: CommandEncoder, x: u32, y: u32, z: u32) needs { bgpu_hal.Gpu } {
+@inline(never) fn CommandEncoder.dispatch_workgroups(mut e: CommandEncoder, x: u32, y: u32, z: u32) needs { bgpu_hal.Gpu } {
     e.prepare_dispatch(x, y, z)
     System.dispatch(e.calls.dispatch, e.list.raw, x, y, z)
 }

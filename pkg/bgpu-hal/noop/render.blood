@@ -28,8 +28,8 @@ fn CommandEncoder.begin_render_pass(e: CommandEncoder, d: bgpu_hal.RenderPassDes
 
 priv fn Journal.binding(j: Journal, b: bgpu_hal.BufferBinding) -> str { "${j.buffer(b.buffer)}+${b.offset}+${b.size}" }
 
-fn CommandEncoder.set_index_buffer(e: CommandEncoder, b: bgpu_hal.BufferBinding, f: bgpu_types.IndexFormat) { e.note(|mut j: Journal| -> str { "index ${j.binding(b)} ${bnaga.rust_debug("$f")}" }) }
-fn CommandEncoder.set_vertex_buffer(e: CommandEncoder, i: u32, b: bgpu_hal.BufferBinding) { e.note(|mut j: Journal| -> str { "vertex $i ${j.binding(b)}" }) }
+@inline(never) fn CommandEncoder.set_index_buffer(e: CommandEncoder, b: bgpu_hal.BufferBinding, f: bgpu_types.IndexFormat) { e.note(|mut j: Journal| -> str { "index ${j.binding(b)} ${bnaga.rust_debug("$f")}" }) }
+@inline(never) fn CommandEncoder.set_vertex_buffer(e: CommandEncoder, i: u32, b: bgpu_hal.BufferBinding) { e.note(|mut j: Journal| -> str { "vertex $i ${j.binding(b)}" }) }
 
 fn CommandEncoder.set_viewport(e: CommandEncoder, r: bgpu_hal.Rect<f32>, min_depth: f32, max_depth: f32) {
     e.note(|mut _j: Journal| -> str {
@@ -37,6 +37,13 @@ fn CommandEncoder.set_viewport(e: CommandEncoder, r: bgpu_hal.Rect<f32>, min_dep
         "viewport $rect ${bnaga.back.f32_debug(min_depth)} ${bnaga.back.f32_debug(max_depth)}"
     })
 }
+
+@inline(never) fn CommandEncoder.set_pipeline(e: CommandEncoder, kind: str, raw: u64) { e.note(|mut j: Journal| -> str { "pipeline ${j.live(kind, raw.to_u32())}" }) }
+@inline(never) fn CommandEncoder.draw(e: CommandEncoder, first_vertex: u32, vertices: u32, first_instance: u32, instances: u32) { e.note(|mut _j: Journal| -> str { "draw $first_vertex+$vertices $first_instance+$instances" }) }
+@inline(never) fn CommandEncoder.draw_indexed(e: CommandEncoder, first_index: u32, indices: u32, base_vertex: i32, first_instance: u32, instances: u32) {
+    e.note(|mut _j: Journal| -> str { "draw_indexed $first_index+$indices $base_vertex $first_instance+$instances" })
+}
+@inline(never) fn CommandEncoder.dispatch_workgroups(e: CommandEncoder, x: u32, y: u32, z: u32) { e.note(|mut _j: Journal| -> str { "dispatch [$x, $y, $z]" }) }
 
 /// The arguments of indirect draws.
 fn CommandEncoder.draw_indirect(e: CommandEncoder, what: str, b: bgpu_hal.Buffer, offset: u64, count: u32) { e.note(|mut j: Journal| -> str { "$what ${j.buffer(b)}+$offset $count" }) }

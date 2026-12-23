@@ -168,11 +168,11 @@ fn CommandEncoder.copy_query_results(e: CommandEncoder, set: bgpu_hal.QuerySet, 
     e.note(|mut j: Journal| -> str { "results ${j.live("q", set.raw.to_u32())} ${r.start}..${r.end}>${j.buffer(buffer)}+$offset stride=$stride" })
 }
 
-fn CommandEncoder.set_bind_group(e: CommandEncoder, layout: bgpu_hal.PipelineLayout, index: u32, group: bgpu_hal.BindGroup, offsets: [u32]) {
+@inline(never) fn CommandEncoder.set_bind_group(e: CommandEncoder, layout: bgpu_hal.PipelineLayout, index: u32, group: bgpu_hal.BindGroup, offsets: [u32]) {
     e.note(|mut j: Journal| -> str { "group $index ${j.live("y", layout.entry)} ${j.live("g", group.pool)} ${numbers(offsets)}" })
 }
 
-fn CommandEncoder.set_immediates(e: CommandEncoder, layout: bgpu_hal.PipelineLayout, offset: u32, data: [u32]) {
+@inline(never) fn CommandEncoder.set_immediates(e: CommandEncoder, layout: bgpu_hal.PipelineLayout, offset: u32, data: [u32]) {
     e.note(|mut j: Journal| -> str { "immediates ${j.live("y", layout.entry)} $offset ${numbers(data)}" })
 }
 

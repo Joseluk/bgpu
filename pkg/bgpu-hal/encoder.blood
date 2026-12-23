@@ -146,7 +146,7 @@ pub fn CommandEncoder.copy_acceleration_structure_to_acceleration_structure(mut 
 /// - The group's layout must be the one `layout` has at `index`.
 /// - `dynamic_offsets` has one offset for each buffer of that layout with a dynamic offset, by increasing binding, and each
 ///   must be good for its buffer.
-@inline
+@inline(always)
 pub fn CommandEncoder.set_bind_group(mut e: CommandEncoder, layout: PipelineLayout, index: u32, group: BindGroup, dynamic_offsets: [u32]) needs { Gpu } {
     match e.backend {
         .Noop => e.noop.set_bind_group(layout, index, group, dynamic_offsets),
@@ -156,7 +156,7 @@ pub fn CommandEncoder.set_bind_group(mut e: CommandEncoder, layout: PipelineLayo
 }
 
 /// Sets immediate data from `offset_bytes`, a multiple of four. `data` must not be empty, and must fit the layout.
-@inline
+@inline(always)
 pub fn CommandEncoder.set_immediates(mut e: CommandEncoder, layout: PipelineLayout, offset_bytes: u32, data: [u32]) needs { Gpu } {
     match e.backend {
         .Noop => e.noop.set_immediates(layout, offset_bytes, data),
@@ -250,10 +250,10 @@ pub fn CommandEncoder.end_render_pass(mut e: CommandEncoder) needs { Gpu } {
     }
 }
 
-@inline
+@inline(always)
 pub fn CommandEncoder.set_render_pipeline(mut e: CommandEncoder, pipeline: RenderPipeline) needs { Gpu } {
     match e.backend {
-        .Noop => e.noop.note(|mut j: bgpu_hal.noop.Journal| -> str { "pipeline ${j.live("r", pipeline.raw.to_u32())}" }),
+        .Noop => e.noop.set_pipeline("r", pipeline.raw),
         .Vulkan => e.vulkan.set_render_pipeline(pipeline),
         .Dx12 => e.dx12.set_render_pipeline(pipeline),
     }
@@ -261,7 +261,7 @@ pub fn CommandEncoder.set_render_pipeline(mut e: CommandEncoder, pipeline: Rende
 
 /// `binding.offset` must be a multiple of four and less than the size of the buffer. Some back ends ignore the size: what lies
 /// between an empty binding and the end of the buffer must be zeros, and the same goes for vertex buffers.
-@inline
+@inline(always)
 pub fn CommandEncoder.set_index_buffer(mut e: CommandEncoder, binding: BufferBinding, format: bgpu_types.IndexFormat) needs { Gpu } {
     match e.backend {
         .Noop => e.noop.set_index_buffer(binding, format),
@@ -270,7 +270,7 @@ pub fn CommandEncoder.set_index_buffer(mut e: CommandEncoder, binding: BufferBin
     }
 }
 
-@inline
+@inline(always)
 pub fn CommandEncoder.set_vertex_buffer(mut e: CommandEncoder, index: u32, binding: BufferBinding) needs { Gpu } {
     match e.backend {
         .Noop => e.noop.set_vertex_buffer(index, binding),
@@ -315,19 +315,19 @@ pub fn CommandEncoder.set_blend_constants(mut e: CommandEncoder, color: [f32; 4]
     }
 }
 
-@inline
+@inline(always)
 pub fn CommandEncoder.draw(mut e: CommandEncoder, first_vertex: u32, vertex_count: u32, first_instance: u32, instance_count: u32) needs { Gpu } {
     match e.backend {
-        .Noop => e.noop.note(|mut _j: bgpu_hal.noop.Journal| -> str { "draw $first_vertex+$vertex_count $first_instance+$instance_count" }),
+        .Noop => e.noop.draw(first_vertex, vertex_count, first_instance, instance_count),
         .Vulkan => e.vulkan.draw(first_vertex, vertex_count, first_instance, instance_count),
         .Dx12 => e.dx12.draw(first_vertex, vertex_count, first_instance, instance_count),
     }
 }
 
-@inline
+@inline(always)
 pub fn CommandEncoder.draw_indexed(mut e: CommandEncoder, first_index: u32, index_count: u32, base_vertex: i32, first_instance: u32, instance_count: u32) needs { Gpu } {
     match e.backend {
-        .Noop => e.noop.note(|mut _j: bgpu_hal.noop.Journal| -> str { "draw_indexed $first_index+$index_count $base_vertex $first_instance+$instance_count" }),
+        .Noop => e.noop.draw_indexed(first_index, index_count, base_vertex, first_instance, instance_count),
         .Vulkan => e.vulkan.draw_indexed(first_index, index_count, base_vertex, first_instance, instance_count),
         .Dx12 => e.dx12.draw_indexed(first_index, index_count, base_vertex, first_instance, instance_count),
     }
@@ -407,19 +407,19 @@ pub fn CommandEncoder.end_compute_pass(mut e: CommandEncoder) needs { Gpu } {
     }
 }
 
-@inline
+@inline(always)
 pub fn CommandEncoder.set_compute_pipeline(mut e: CommandEncoder, pipeline: ComputePipeline) needs { Gpu } {
     match e.backend {
-        .Noop => e.noop.note(|mut j: bgpu_hal.noop.Journal| -> str { "pipeline ${j.live("p", pipeline.raw.to_u32())}" }),
+        .Noop => e.noop.set_pipeline("p", pipeline.raw),
         .Vulkan => e.vulkan.set_compute_pipeline(pipeline),
         .Dx12 => e.dx12.set_compute_pipeline(pipeline),
     }
 }
 
-@inline
+@inline(always)
 pub fn CommandEncoder.dispatch_workgroups(mut e: CommandEncoder, x: u32, y: u32, z: u32) needs { Gpu } {
     match e.backend {
-        .Noop => e.noop.note(|mut _j: bgpu_hal.noop.Journal| -> str { "dispatch [$x, $y, $z]" }),
+        .Noop => e.noop.dispatch_workgroups(x, y, z),
         .Vulkan => e.vulkan.dispatch_workgroups(x, y, z),
         .Dx12 => e.dx12.dispatch_workgroups(x, y, z),
     }
