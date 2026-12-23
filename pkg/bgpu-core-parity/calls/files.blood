@@ -3,7 +3,7 @@
 namespace bgpu_core_parity.calls
 
 /// Writes `to`/x.bgpu for each x.calls in `from_`.
-pub fn run_all(from_: str, to: str) needs { std.sys.Fs, bgpu_hal.Gpu, std.Log } fails { std.sys.IoError, std.Malformed } {
+pub fn run_all(from_: str, to: str) needs { std.sys.Fs, bgpu_hal.Gpu, std.Log, std.Unsafe } fails { std.sys.IoError, std.Malformed } {
     std.sys.Fs.make_dir_all(to)?
     for e in std.sys.Fs.list(from_)? {
         let name = e.name

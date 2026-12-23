@@ -1,0 +1,987 @@
+# What shaders ask of layouts and of each other, one mistake at a time.
+instance
+adapter
+device d
+shader none <<
+fn f() {}
+.
+shader many <<
+@compute @workgroup_size(1) fn a() { }
+@compute @workgroup_size(1) fn b() { }
+.
+shader zero <<
+override n: u32 = 0u;
+@compute @workgroup_size(n) fn main() { }
+.
+shader memory <<
+var<workgroup> w: array<vec4f, 1025>;
+@compute @workgroup_size(1) fn main() { w[0] = vec4f(); }
+.
+compute a0 module=none
+compute a1 module=many
+compute a2 module=zero
+compute a3 module=zero constants=n:1
+compute a4 module=memory
+shader samp label=samp <<
+@group(0) @binding(0) var t: texture_2d<f32>;
+@group(0) @binding(1) var s: sampler;
+@compute @workgroup_size(1) fn main() { _ = textureSampleLevel(t, s, vec2f(), 0.0); }
+@fragment fn fs() { _ = textureSampleLevel(t, s, vec2f(), 0.0); }
+.
+compute dsamp module=samp
+getlayout dsamp0 dsamp 0
+shader comp label=comp <<
+@group(0) @binding(0) var t: texture_depth_2d;
+@group(0) @binding(1) var s: sampler_comparison;
+@compute @workgroup_size(1) fn main() { _ = textureSampleCompareLevel(t, s, vec2f(), 0.0); }
+@fragment fn fs() { _ = textureSampleCompareLevel(t, s, vec2f(), 0.0); }
+.
+compute dcomp module=comp
+getlayout dcomp0 dcomp 0
+shader ints label=ints <<
+@group(0) @binding(0) var t: texture_2d<i32>;
+@group(0) @binding(1) var s: sampler;
+@compute @workgroup_size(1) fn main() { _ = textureGather(0, t, s, vec2f()); }
+@fragment fn fs() { _ = textureGather(0, t, s, vec2f()); }
+.
+compute dints module=ints
+getlayout dints0 dints 0
+shader image label=image <<
+@group(0) @binding(0) var t: texture_storage_2d<rgba8unorm, write>;
+@group(0) @binding(1) var s: sampler;
+@compute @workgroup_size(1) fn main() { textureStore(t, vec2u(), vec4f()); _ = s; }
+@fragment fn fs() { textureStore(t, vec2u(), vec4f()); _ = s; }
+.
+compute dimage module=image
+getlayout dimage0 dimage 0
+shader read label=read <<
+@group(0) @binding(0) var t: texture_storage_2d<r32float, read>;
+@group(0) @binding(1) var s: sampler;
+@compute @workgroup_size(1) fn main() { _ = textureLoad(t, vec2u()); _ = s; }
+@fragment fn fs() { _ = textureLoad(t, vec2u()); _ = s; }
+.
+compute dread module=read
+getlayout dread0 dread 0
+shader buf label=buf <<
+@group(0) @binding(0) var<storage, read_write> t: array<atomic<u32>>;
+@group(0) @binding(1) var<uniform> s: mat4x4f;
+@compute @workgroup_size(1) fn main() { atomicAdd(&t[0], 1u); _ = s; }
+@fragment fn fs() { atomicAdd(&t[0], 1u); _ = s; }
+.
+compute dbuf module=buf
+getlayout dbuf0 dbuf 0
+shader ro label=ro <<
+@group(0) @binding(0) var<storage, read> t: array<u32>;
+@group(0) @binding(1) var<uniform> s: vec3f;
+@compute @workgroup_size(1) fn main() { _ = t[0]; _ = s; }
+@fragment fn fs() { _ = t[0]; _ = s; }
+.
+compute dro module=ro
+getlayout dro0 dro 0
+shader ms label=ms <<
+@group(0) @binding(0) var t: texture_multisampled_2d<f32>;
+@group(0) @binding(1) var s: sampler;
+@compute @workgroup_size(1) fn main() { _ = textureLoad(t, vec2u(), 0); _ = s; }
+@fragment fn fs() { _ = textureLoad(t, vec2u(), 0); _ = s; }
+.
+compute dms module=ms
+getlayout dms0 dms 0
+shader cube label=cube <<
+@group(0) @binding(0) var t: texture_cube_array<f32>;
+@group(0) @binding(1) var s: sampler;
+@compute @workgroup_size(1) fn main() { _ = textureSampleLevel(t, s, vec3f(), 0, 0.0); }
+@fragment fn fs() { _ = textureSampleLevel(t, s, vec3f(), 0, 0.0); }
+.
+compute dcube module=cube
+getlayout dcube0 dcube 0
+layout l0_0 0:COMPUTE:texture 1:COMPUTE:sampler
+pipelinelayout p0_0 l0_0
+compute c0_0samp module=samp layout=p0_0
+compute c0_0comp module=comp layout=p0_0
+compute c0_0ints module=ints layout=p0_0
+compute c0_0image module=image layout=p0_0
+compute c0_0read module=read layout=p0_0
+compute c0_0buf module=buf layout=p0_0
+compute c0_0ro module=ro layout=p0_0
+compute c0_0ms module=ms layout=p0_0
+compute c0_0cube module=cube layout=p0_0
+layout l0_1 0:COMPUTE:texture 1:COMPUTE:sampler:nonfiltering
+pipelinelayout p0_1 l0_1
+compute c0_1samp module=samp layout=p0_1
+compute c0_1comp module=comp layout=p0_1
+compute c0_1ints module=ints layout=p0_1
+compute c0_1image module=image layout=p0_1
+compute c0_1read module=read layout=p0_1
+compute c0_1buf module=buf layout=p0_1
+compute c0_1ro module=ro layout=p0_1
+compute c0_1ms module=ms layout=p0_1
+compute c0_1cube module=cube layout=p0_1
+layout l0_2 0:COMPUTE:texture 1:COMPUTE:sampler:comparison
+pipelinelayout p0_2 l0_2
+compute c0_2samp module=samp layout=p0_2
+compute c0_2comp module=comp layout=p0_2
+compute c0_2ints module=ints layout=p0_2
+compute c0_2image module=image layout=p0_2
+compute c0_2read module=read layout=p0_2
+compute c0_2buf module=buf layout=p0_2
+compute c0_2ro module=ro layout=p0_2
+compute c0_2ms module=ms layout=p0_2
+compute c0_2cube module=cube layout=p0_2
+layout l0_3 0:COMPUTE:texture 1:COMPUTE:uniform
+pipelinelayout p0_3 l0_3
+compute c0_3samp module=samp layout=p0_3
+compute c0_3comp module=comp layout=p0_3
+compute c0_3ints module=ints layout=p0_3
+compute c0_3image module=image layout=p0_3
+compute c0_3read module=read layout=p0_3
+compute c0_3buf module=buf layout=p0_3
+compute c0_3ro module=ro layout=p0_3
+compute c0_3ms module=ms layout=p0_3
+compute c0_3cube module=cube layout=p0_3
+layout l0_4 0:COMPUTE:texture 1:COMPUTE:uniform:min12
+pipelinelayout p0_4 l0_4
+compute c0_4samp module=samp layout=p0_4
+compute c0_4comp module=comp layout=p0_4
+compute c0_4ints module=ints layout=p0_4
+compute c0_4image module=image layout=p0_4
+compute c0_4read module=read layout=p0_4
+compute c0_4buf module=buf layout=p0_4
+compute c0_4ro module=ro layout=p0_4
+compute c0_4ms module=ms layout=p0_4
+compute c0_4cube module=cube layout=p0_4
+layout l0_5 0:COMPUTE:texture 1:COMPUTE:uniform:min16
+pipelinelayout p0_5 l0_5
+compute c0_5samp module=samp layout=p0_5
+compute c0_5comp module=comp layout=p0_5
+compute c0_5ints module=ints layout=p0_5
+compute c0_5image module=image layout=p0_5
+compute c0_5read module=read layout=p0_5
+compute c0_5buf module=buf layout=p0_5
+compute c0_5ro module=ro layout=p0_5
+compute c0_5ms module=ms layout=p0_5
+compute c0_5cube module=cube layout=p0_5
+layout l0_6 0:COMPUTE:texture 1:COMPUTE:uniform:min64
+pipelinelayout p0_6 l0_6
+compute c0_6samp module=samp layout=p0_6
+compute c0_6comp module=comp layout=p0_6
+compute c0_6ints module=ints layout=p0_6
+compute c0_6image module=image layout=p0_6
+compute c0_6read module=read layout=p0_6
+compute c0_6buf module=buf layout=p0_6
+compute c0_6ro module=ro layout=p0_6
+compute c0_6ms module=ms layout=p0_6
+compute c0_6cube module=cube layout=p0_6
+layout l0_7 0:COMPUTE:texture 1:COMPUTE:texture
+pipelinelayout p0_7 l0_7
+compute c0_7samp module=samp layout=p0_7
+compute c0_7comp module=comp layout=p0_7
+compute c0_7ints module=ints layout=p0_7
+compute c0_7image module=image layout=p0_7
+compute c0_7read module=read layout=p0_7
+compute c0_7buf module=buf layout=p0_7
+compute c0_7ro module=ro layout=p0_7
+compute c0_7ms module=ms layout=p0_7
+compute c0_7cube module=cube layout=p0_7
+layout l1_0 0:COMPUTE:texture:unfilterable 1:COMPUTE:sampler
+pipelinelayout p1_0 l1_0
+compute c1_0samp module=samp layout=p1_0
+compute c1_0comp module=comp layout=p1_0
+compute c1_0ints module=ints layout=p1_0
+compute c1_0image module=image layout=p1_0
+compute c1_0read module=read layout=p1_0
+compute c1_0buf module=buf layout=p1_0
+compute c1_0ro module=ro layout=p1_0
+compute c1_0ms module=ms layout=p1_0
+compute c1_0cube module=cube layout=p1_0
+layout l1_1 0:COMPUTE:texture:unfilterable 1:COMPUTE:sampler:nonfiltering
+pipelinelayout p1_1 l1_1
+compute c1_1samp module=samp layout=p1_1
+compute c1_1comp module=comp layout=p1_1
+compute c1_1ints module=ints layout=p1_1
+compute c1_1image module=image layout=p1_1
+compute c1_1read module=read layout=p1_1
+compute c1_1buf module=buf layout=p1_1
+compute c1_1ro module=ro layout=p1_1
+compute c1_1ms module=ms layout=p1_1
+compute c1_1cube module=cube layout=p1_1
+layout l1_2 0:COMPUTE:texture:unfilterable 1:COMPUTE:sampler:comparison
+pipelinelayout p1_2 l1_2
+compute c1_2samp module=samp layout=p1_2
+compute c1_2comp module=comp layout=p1_2
+compute c1_2ints module=ints layout=p1_2
+compute c1_2image module=image layout=p1_2
+compute c1_2read module=read layout=p1_2
+compute c1_2buf module=buf layout=p1_2
+compute c1_2ro module=ro layout=p1_2
+compute c1_2ms module=ms layout=p1_2
+compute c1_2cube module=cube layout=p1_2
+layout l1_3 0:COMPUTE:texture:unfilterable 1:COMPUTE:uniform
+pipelinelayout p1_3 l1_3
+compute c1_3samp module=samp layout=p1_3
+compute c1_3comp module=comp layout=p1_3
+compute c1_3ints module=ints layout=p1_3
+compute c1_3image module=image layout=p1_3
+compute c1_3read module=read layout=p1_3
+compute c1_3buf module=buf layout=p1_3
+compute c1_3ro module=ro layout=p1_3
+compute c1_3ms module=ms layout=p1_3
+compute c1_3cube module=cube layout=p1_3
+layout l1_4 0:COMPUTE:texture:unfilterable 1:COMPUTE:uniform:min12
+pipelinelayout p1_4 l1_4
+compute c1_4samp module=samp layout=p1_4
+compute c1_4comp module=comp layout=p1_4
+compute c1_4ints module=ints layout=p1_4
+compute c1_4image module=image layout=p1_4
+compute c1_4read module=read layout=p1_4
+compute c1_4buf module=buf layout=p1_4
+compute c1_4ro module=ro layout=p1_4
+compute c1_4ms module=ms layout=p1_4
+compute c1_4cube module=cube layout=p1_4
+layout l1_5 0:COMPUTE:texture:unfilterable 1:COMPUTE:uniform:min16
+pipelinelayout p1_5 l1_5
+compute c1_5samp module=samp layout=p1_5
+compute c1_5comp module=comp layout=p1_5
+compute c1_5ints module=ints layout=p1_5
+compute c1_5image module=image layout=p1_5
+compute c1_5read module=read layout=p1_5
+compute c1_5buf module=buf layout=p1_5
+compute c1_5ro module=ro layout=p1_5
+compute c1_5ms module=ms layout=p1_5
+compute c1_5cube module=cube layout=p1_5
+layout l1_6 0:COMPUTE:texture:unfilterable 1:COMPUTE:uniform:min64
+pipelinelayout p1_6 l1_6
+compute c1_6samp module=samp layout=p1_6
+compute c1_6comp module=comp layout=p1_6
+compute c1_6ints module=ints layout=p1_6
+compute c1_6image module=image layout=p1_6
+compute c1_6read module=read layout=p1_6
+compute c1_6buf module=buf layout=p1_6
+compute c1_6ro module=ro layout=p1_6
+compute c1_6ms module=ms layout=p1_6
+compute c1_6cube module=cube layout=p1_6
+layout l1_7 0:COMPUTE:texture:unfilterable 1:COMPUTE:texture
+pipelinelayout p1_7 l1_7
+compute c1_7samp module=samp layout=p1_7
+compute c1_7comp module=comp layout=p1_7
+compute c1_7ints module=ints layout=p1_7
+compute c1_7image module=image layout=p1_7
+compute c1_7read module=read layout=p1_7
+compute c1_7buf module=buf layout=p1_7
+compute c1_7ro module=ro layout=p1_7
+compute c1_7ms module=ms layout=p1_7
+compute c1_7cube module=cube layout=p1_7
+layout l2_0 0:COMPUTE:texture:depth 1:COMPUTE:sampler
+pipelinelayout p2_0 l2_0
+compute c2_0samp module=samp layout=p2_0
+compute c2_0comp module=comp layout=p2_0
+compute c2_0ints module=ints layout=p2_0
+compute c2_0image module=image layout=p2_0
+compute c2_0read module=read layout=p2_0
+compute c2_0buf module=buf layout=p2_0
+compute c2_0ro module=ro layout=p2_0
+compute c2_0ms module=ms layout=p2_0
+compute c2_0cube module=cube layout=p2_0
+layout l2_1 0:COMPUTE:texture:depth 1:COMPUTE:sampler:nonfiltering
+pipelinelayout p2_1 l2_1
+compute c2_1samp module=samp layout=p2_1
+compute c2_1comp module=comp layout=p2_1
+compute c2_1ints module=ints layout=p2_1
+compute c2_1image module=image layout=p2_1
+compute c2_1read module=read layout=p2_1
+compute c2_1buf module=buf layout=p2_1
+compute c2_1ro module=ro layout=p2_1
+compute c2_1ms module=ms layout=p2_1
+compute c2_1cube module=cube layout=p2_1
+layout l2_2 0:COMPUTE:texture:depth 1:COMPUTE:sampler:comparison
+pipelinelayout p2_2 l2_2
+compute c2_2samp module=samp layout=p2_2
+compute c2_2comp module=comp layout=p2_2
+compute c2_2ints module=ints layout=p2_2
+compute c2_2image module=image layout=p2_2
+compute c2_2read module=read layout=p2_2
+compute c2_2buf module=buf layout=p2_2
+compute c2_2ro module=ro layout=p2_2
+compute c2_2ms module=ms layout=p2_2
+compute c2_2cube module=cube layout=p2_2
+layout l3_0 0:COMPUTE:texture:sint 1:COMPUTE:sampler
+pipelinelayout p3_0 l3_0
+compute c3_0samp module=samp layout=p3_0
+compute c3_0comp module=comp layout=p3_0
+compute c3_0ints module=ints layout=p3_0
+compute c3_0image module=image layout=p3_0
+compute c3_0read module=read layout=p3_0
+compute c3_0buf module=buf layout=p3_0
+compute c3_0ro module=ro layout=p3_0
+compute c3_0ms module=ms layout=p3_0
+compute c3_0cube module=cube layout=p3_0
+layout l3_1 0:COMPUTE:texture:sint 1:COMPUTE:sampler:nonfiltering
+pipelinelayout p3_1 l3_1
+compute c3_1samp module=samp layout=p3_1
+compute c3_1comp module=comp layout=p3_1
+compute c3_1ints module=ints layout=p3_1
+compute c3_1image module=image layout=p3_1
+compute c3_1read module=read layout=p3_1
+compute c3_1buf module=buf layout=p3_1
+compute c3_1ro module=ro layout=p3_1
+compute c3_1ms module=ms layout=p3_1
+compute c3_1cube module=cube layout=p3_1
+layout l3_2 0:COMPUTE:texture:sint 1:COMPUTE:sampler:comparison
+pipelinelayout p3_2 l3_2
+compute c3_2samp module=samp layout=p3_2
+compute c3_2comp module=comp layout=p3_2
+compute c3_2ints module=ints layout=p3_2
+compute c3_2image module=image layout=p3_2
+compute c3_2read module=read layout=p3_2
+compute c3_2buf module=buf layout=p3_2
+compute c3_2ro module=ro layout=p3_2
+compute c3_2ms module=ms layout=p3_2
+compute c3_2cube module=cube layout=p3_2
+layout l4_0 0:COMPUTE:texture:uint 1:COMPUTE:sampler
+pipelinelayout p4_0 l4_0
+compute c4_0samp module=samp layout=p4_0
+compute c4_0comp module=comp layout=p4_0
+compute c4_0ints module=ints layout=p4_0
+compute c4_0image module=image layout=p4_0
+compute c4_0read module=read layout=p4_0
+compute c4_0buf module=buf layout=p4_0
+compute c4_0ro module=ro layout=p4_0
+compute c4_0ms module=ms layout=p4_0
+compute c4_0cube module=cube layout=p4_0
+layout l4_1 0:COMPUTE:texture:uint 1:COMPUTE:sampler:nonfiltering
+pipelinelayout p4_1 l4_1
+compute c4_1samp module=samp layout=p4_1
+compute c4_1comp module=comp layout=p4_1
+compute c4_1ints module=ints layout=p4_1
+compute c4_1image module=image layout=p4_1
+compute c4_1read module=read layout=p4_1
+compute c4_1buf module=buf layout=p4_1
+compute c4_1ro module=ro layout=p4_1
+compute c4_1ms module=ms layout=p4_1
+compute c4_1cube module=cube layout=p4_1
+layout l4_2 0:COMPUTE:texture:uint 1:COMPUTE:sampler:comparison
+pipelinelayout p4_2 l4_2
+compute c4_2samp module=samp layout=p4_2
+compute c4_2comp module=comp layout=p4_2
+compute c4_2ints module=ints layout=p4_2
+compute c4_2image module=image layout=p4_2
+compute c4_2read module=read layout=p4_2
+compute c4_2buf module=buf layout=p4_2
+compute c4_2ro module=ro layout=p4_2
+compute c4_2ms module=ms layout=p4_2
+compute c4_2cube module=cube layout=p4_2
+layout l5_0 0:COMPUTE:texture:D3 1:COMPUTE:sampler
+pipelinelayout p5_0 l5_0
+compute c5_0samp module=samp layout=p5_0
+compute c5_0comp module=comp layout=p5_0
+compute c5_0ints module=ints layout=p5_0
+compute c5_0image module=image layout=p5_0
+compute c5_0read module=read layout=p5_0
+compute c5_0buf module=buf layout=p5_0
+compute c5_0ro module=ro layout=p5_0
+compute c5_0ms module=ms layout=p5_0
+compute c5_0cube module=cube layout=p5_0
+layout l5_1 0:COMPUTE:texture:D3 1:COMPUTE:sampler:nonfiltering
+pipelinelayout p5_1 l5_1
+compute c5_1samp module=samp layout=p5_1
+compute c5_1comp module=comp layout=p5_1
+compute c5_1ints module=ints layout=p5_1
+compute c5_1image module=image layout=p5_1
+compute c5_1read module=read layout=p5_1
+compute c5_1buf module=buf layout=p5_1
+compute c5_1ro module=ro layout=p5_1
+compute c5_1ms module=ms layout=p5_1
+compute c5_1cube module=cube layout=p5_1
+layout l5_2 0:COMPUTE:texture:D3 1:COMPUTE:sampler:comparison
+pipelinelayout p5_2 l5_2
+compute c5_2samp module=samp layout=p5_2
+compute c5_2comp module=comp layout=p5_2
+compute c5_2ints module=ints layout=p5_2
+compute c5_2image module=image layout=p5_2
+compute c5_2read module=read layout=p5_2
+compute c5_2buf module=buf layout=p5_2
+compute c5_2ro module=ro layout=p5_2
+compute c5_2ms module=ms layout=p5_2
+compute c5_2cube module=cube layout=p5_2
+layout l6_0 0:COMPUTE:texture:CubeArray 1:COMPUTE:sampler
+pipelinelayout p6_0 l6_0
+compute c6_0samp module=samp layout=p6_0
+compute c6_0comp module=comp layout=p6_0
+compute c6_0ints module=ints layout=p6_0
+compute c6_0image module=image layout=p6_0
+compute c6_0read module=read layout=p6_0
+compute c6_0buf module=buf layout=p6_0
+compute c6_0ro module=ro layout=p6_0
+compute c6_0ms module=ms layout=p6_0
+compute c6_0cube module=cube layout=p6_0
+layout l6_1 0:COMPUTE:texture:CubeArray 1:COMPUTE:sampler:nonfiltering
+pipelinelayout p6_1 l6_1
+compute c6_1samp module=samp layout=p6_1
+compute c6_1comp module=comp layout=p6_1
+compute c6_1ints module=ints layout=p6_1
+compute c6_1image module=image layout=p6_1
+compute c6_1read module=read layout=p6_1
+compute c6_1buf module=buf layout=p6_1
+compute c6_1ro module=ro layout=p6_1
+compute c6_1ms module=ms layout=p6_1
+compute c6_1cube module=cube layout=p6_1
+layout l6_2 0:COMPUTE:texture:CubeArray 1:COMPUTE:sampler:comparison
+pipelinelayout p6_2 l6_2
+compute c6_2samp module=samp layout=p6_2
+compute c6_2comp module=comp layout=p6_2
+compute c6_2ints module=ints layout=p6_2
+compute c6_2image module=image layout=p6_2
+compute c6_2read module=read layout=p6_2
+compute c6_2buf module=buf layout=p6_2
+compute c6_2ro module=ro layout=p6_2
+compute c6_2ms module=ms layout=p6_2
+compute c6_2cube module=cube layout=p6_2
+layout l7_0 0:COMPUTE:texture:unfilterable:ms 1:COMPUTE:sampler
+pipelinelayout p7_0 l7_0
+compute c7_0samp module=samp layout=p7_0
+compute c7_0comp module=comp layout=p7_0
+compute c7_0ints module=ints layout=p7_0
+compute c7_0image module=image layout=p7_0
+compute c7_0read module=read layout=p7_0
+compute c7_0buf module=buf layout=p7_0
+compute c7_0ro module=ro layout=p7_0
+compute c7_0ms module=ms layout=p7_0
+compute c7_0cube module=cube layout=p7_0
+layout l7_1 0:COMPUTE:texture:unfilterable:ms 1:COMPUTE:sampler:nonfiltering
+pipelinelayout p7_1 l7_1
+compute c7_1samp module=samp layout=p7_1
+compute c7_1comp module=comp layout=p7_1
+compute c7_1ints module=ints layout=p7_1
+compute c7_1image module=image layout=p7_1
+compute c7_1read module=read layout=p7_1
+compute c7_1buf module=buf layout=p7_1
+compute c7_1ro module=ro layout=p7_1
+compute c7_1ms module=ms layout=p7_1
+compute c7_1cube module=cube layout=p7_1
+layout l7_2 0:COMPUTE:texture:unfilterable:ms 1:COMPUTE:sampler:comparison
+pipelinelayout p7_2 l7_2
+compute c7_2samp module=samp layout=p7_2
+compute c7_2comp module=comp layout=p7_2
+compute c7_2ints module=ints layout=p7_2
+compute c7_2image module=image layout=p7_2
+compute c7_2read module=read layout=p7_2
+compute c7_2buf module=buf layout=p7_2
+compute c7_2ro module=ro layout=p7_2
+compute c7_2ms module=ms layout=p7_2
+compute c7_2cube module=cube layout=p7_2
+layout l8_0 0:COMPUTE:image:write:rgba8unorm 1:COMPUTE:sampler
+pipelinelayout p8_0 l8_0
+compute c8_0samp module=samp layout=p8_0
+compute c8_0comp module=comp layout=p8_0
+compute c8_0ints module=ints layout=p8_0
+compute c8_0image module=image layout=p8_0
+compute c8_0read module=read layout=p8_0
+compute c8_0buf module=buf layout=p8_0
+compute c8_0ro module=ro layout=p8_0
+compute c8_0ms module=ms layout=p8_0
+compute c8_0cube module=cube layout=p8_0
+layout l8_1 0:COMPUTE:image:write:rgba8unorm 1:COMPUTE:sampler:nonfiltering
+pipelinelayout p8_1 l8_1
+compute c8_1samp module=samp layout=p8_1
+compute c8_1comp module=comp layout=p8_1
+compute c8_1ints module=ints layout=p8_1
+compute c8_1image module=image layout=p8_1
+compute c8_1read module=read layout=p8_1
+compute c8_1buf module=buf layout=p8_1
+compute c8_1ro module=ro layout=p8_1
+compute c8_1ms module=ms layout=p8_1
+compute c8_1cube module=cube layout=p8_1
+layout l8_2 0:COMPUTE:image:write:rgba8unorm 1:COMPUTE:sampler:comparison
+pipelinelayout p8_2 l8_2
+compute c8_2samp module=samp layout=p8_2
+compute c8_2comp module=comp layout=p8_2
+compute c8_2ints module=ints layout=p8_2
+compute c8_2image module=image layout=p8_2
+compute c8_2read module=read layout=p8_2
+compute c8_2buf module=buf layout=p8_2
+compute c8_2ro module=ro layout=p8_2
+compute c8_2ms module=ms layout=p8_2
+compute c8_2cube module=cube layout=p8_2
+layout l9_0 0:COMPUTE:image:write:rgba16float 1:COMPUTE:sampler
+pipelinelayout p9_0 l9_0
+compute c9_0samp module=samp layout=p9_0
+compute c9_0comp module=comp layout=p9_0
+compute c9_0ints module=ints layout=p9_0
+compute c9_0image module=image layout=p9_0
+compute c9_0read module=read layout=p9_0
+compute c9_0buf module=buf layout=p9_0
+compute c9_0ro module=ro layout=p9_0
+compute c9_0ms module=ms layout=p9_0
+compute c9_0cube module=cube layout=p9_0
+layout l9_1 0:COMPUTE:image:write:rgba16float 1:COMPUTE:sampler:nonfiltering
+pipelinelayout p9_1 l9_1
+compute c9_1samp module=samp layout=p9_1
+compute c9_1comp module=comp layout=p9_1
+compute c9_1ints module=ints layout=p9_1
+compute c9_1image module=image layout=p9_1
+compute c9_1read module=read layout=p9_1
+compute c9_1buf module=buf layout=p9_1
+compute c9_1ro module=ro layout=p9_1
+compute c9_1ms module=ms layout=p9_1
+compute c9_1cube module=cube layout=p9_1
+layout l9_2 0:COMPUTE:image:write:rgba16float 1:COMPUTE:sampler:comparison
+pipelinelayout p9_2 l9_2
+compute c9_2samp module=samp layout=p9_2
+compute c9_2comp module=comp layout=p9_2
+compute c9_2ints module=ints layout=p9_2
+compute c9_2image module=image layout=p9_2
+compute c9_2read module=read layout=p9_2
+compute c9_2buf module=buf layout=p9_2
+compute c9_2ro module=ro layout=p9_2
+compute c9_2ms module=ms layout=p9_2
+compute c9_2cube module=cube layout=p9_2
+layout l10_0 0:COMPUTE:image:read:r32float 1:COMPUTE:sampler
+pipelinelayout p10_0 l10_0
+compute c10_0samp module=samp layout=p10_0
+compute c10_0comp module=comp layout=p10_0
+compute c10_0ints module=ints layout=p10_0
+compute c10_0image module=image layout=p10_0
+compute c10_0read module=read layout=p10_0
+compute c10_0buf module=buf layout=p10_0
+compute c10_0ro module=ro layout=p10_0
+compute c10_0ms module=ms layout=p10_0
+compute c10_0cube module=cube layout=p10_0
+layout l10_1 0:COMPUTE:image:read:r32float 1:COMPUTE:sampler:nonfiltering
+pipelinelayout p10_1 l10_1
+compute c10_1samp module=samp layout=p10_1
+compute c10_1comp module=comp layout=p10_1
+compute c10_1ints module=ints layout=p10_1
+compute c10_1image module=image layout=p10_1
+compute c10_1read module=read layout=p10_1
+compute c10_1buf module=buf layout=p10_1
+compute c10_1ro module=ro layout=p10_1
+compute c10_1ms module=ms layout=p10_1
+compute c10_1cube module=cube layout=p10_1
+layout l10_2 0:COMPUTE:image:read:r32float 1:COMPUTE:sampler:comparison
+pipelinelayout p10_2 l10_2
+compute c10_2samp module=samp layout=p10_2
+compute c10_2comp module=comp layout=p10_2
+compute c10_2ints module=ints layout=p10_2
+compute c10_2image module=image layout=p10_2
+compute c10_2read module=read layout=p10_2
+compute c10_2buf module=buf layout=p10_2
+compute c10_2ro module=ro layout=p10_2
+compute c10_2ms module=ms layout=p10_2
+compute c10_2cube module=cube layout=p10_2
+layout l11_0 0:COMPUTE:image:readwrite:r32float 1:COMPUTE:sampler
+pipelinelayout p11_0 l11_0
+compute c11_0samp module=samp layout=p11_0
+compute c11_0comp module=comp layout=p11_0
+compute c11_0ints module=ints layout=p11_0
+compute c11_0image module=image layout=p11_0
+compute c11_0read module=read layout=p11_0
+compute c11_0buf module=buf layout=p11_0
+compute c11_0ro module=ro layout=p11_0
+compute c11_0ms module=ms layout=p11_0
+compute c11_0cube module=cube layout=p11_0
+layout l11_1 0:COMPUTE:image:readwrite:r32float 1:COMPUTE:sampler:nonfiltering
+pipelinelayout p11_1 l11_1
+compute c11_1samp module=samp layout=p11_1
+compute c11_1comp module=comp layout=p11_1
+compute c11_1ints module=ints layout=p11_1
+compute c11_1image module=image layout=p11_1
+compute c11_1read module=read layout=p11_1
+compute c11_1buf module=buf layout=p11_1
+compute c11_1ro module=ro layout=p11_1
+compute c11_1ms module=ms layout=p11_1
+compute c11_1cube module=cube layout=p11_1
+layout l11_2 0:COMPUTE:image:readwrite:r32float 1:COMPUTE:sampler:comparison
+pipelinelayout p11_2 l11_2
+compute c11_2samp module=samp layout=p11_2
+compute c11_2comp module=comp layout=p11_2
+compute c11_2ints module=ints layout=p11_2
+compute c11_2image module=image layout=p11_2
+compute c11_2read module=read layout=p11_2
+compute c11_2buf module=buf layout=p11_2
+compute c11_2ro module=ro layout=p11_2
+compute c11_2ms module=ms layout=p11_2
+compute c11_2cube module=cube layout=p11_2
+layout l12_0 0:COMPUTE:uniform 1:COMPUTE:sampler
+pipelinelayout p12_0 l12_0
+compute c12_0samp module=samp layout=p12_0
+compute c12_0comp module=comp layout=p12_0
+compute c12_0ints module=ints layout=p12_0
+compute c12_0image module=image layout=p12_0
+compute c12_0read module=read layout=p12_0
+compute c12_0buf module=buf layout=p12_0
+compute c12_0ro module=ro layout=p12_0
+compute c12_0ms module=ms layout=p12_0
+compute c12_0cube module=cube layout=p12_0
+layout l12_1 0:COMPUTE:uniform 1:COMPUTE:sampler:nonfiltering
+pipelinelayout p12_1 l12_1
+compute c12_1samp module=samp layout=p12_1
+compute c12_1comp module=comp layout=p12_1
+compute c12_1ints module=ints layout=p12_1
+compute c12_1image module=image layout=p12_1
+compute c12_1read module=read layout=p12_1
+compute c12_1buf module=buf layout=p12_1
+compute c12_1ro module=ro layout=p12_1
+compute c12_1ms module=ms layout=p12_1
+compute c12_1cube module=cube layout=p12_1
+layout l12_2 0:COMPUTE:uniform 1:COMPUTE:sampler:comparison
+pipelinelayout p12_2 l12_2
+compute c12_2samp module=samp layout=p12_2
+compute c12_2comp module=comp layout=p12_2
+compute c12_2ints module=ints layout=p12_2
+compute c12_2image module=image layout=p12_2
+compute c12_2read module=read layout=p12_2
+compute c12_2buf module=buf layout=p12_2
+compute c12_2ro module=ro layout=p12_2
+compute c12_2ms module=ms layout=p12_2
+compute c12_2cube module=cube layout=p12_2
+layout l12_3 0:COMPUTE:uniform 1:COMPUTE:uniform
+pipelinelayout p12_3 l12_3
+compute c12_3samp module=samp layout=p12_3
+compute c12_3comp module=comp layout=p12_3
+compute c12_3ints module=ints layout=p12_3
+compute c12_3image module=image layout=p12_3
+compute c12_3read module=read layout=p12_3
+compute c12_3buf module=buf layout=p12_3
+compute c12_3ro module=ro layout=p12_3
+compute c12_3ms module=ms layout=p12_3
+compute c12_3cube module=cube layout=p12_3
+layout l12_4 0:COMPUTE:uniform 1:COMPUTE:uniform:min12
+pipelinelayout p12_4 l12_4
+compute c12_4samp module=samp layout=p12_4
+compute c12_4comp module=comp layout=p12_4
+compute c12_4ints module=ints layout=p12_4
+compute c12_4image module=image layout=p12_4
+compute c12_4read module=read layout=p12_4
+compute c12_4buf module=buf layout=p12_4
+compute c12_4ro module=ro layout=p12_4
+compute c12_4ms module=ms layout=p12_4
+compute c12_4cube module=cube layout=p12_4
+layout l12_5 0:COMPUTE:uniform 1:COMPUTE:uniform:min16
+pipelinelayout p12_5 l12_5
+compute c12_5samp module=samp layout=p12_5
+compute c12_5comp module=comp layout=p12_5
+compute c12_5ints module=ints layout=p12_5
+compute c12_5image module=image layout=p12_5
+compute c12_5read module=read layout=p12_5
+compute c12_5buf module=buf layout=p12_5
+compute c12_5ro module=ro layout=p12_5
+compute c12_5ms module=ms layout=p12_5
+compute c12_5cube module=cube layout=p12_5
+layout l12_6 0:COMPUTE:uniform 1:COMPUTE:uniform:min64
+pipelinelayout p12_6 l12_6
+compute c12_6samp module=samp layout=p12_6
+compute c12_6comp module=comp layout=p12_6
+compute c12_6ints module=ints layout=p12_6
+compute c12_6image module=image layout=p12_6
+compute c12_6read module=read layout=p12_6
+compute c12_6buf module=buf layout=p12_6
+compute c12_6ro module=ro layout=p12_6
+compute c12_6ms module=ms layout=p12_6
+compute c12_6cube module=cube layout=p12_6
+layout l12_7 0:COMPUTE:uniform 1:COMPUTE:texture
+pipelinelayout p12_7 l12_7
+compute c12_7samp module=samp layout=p12_7
+compute c12_7comp module=comp layout=p12_7
+compute c12_7ints module=ints layout=p12_7
+compute c12_7image module=image layout=p12_7
+compute c12_7read module=read layout=p12_7
+compute c12_7buf module=buf layout=p12_7
+compute c12_7ro module=ro layout=p12_7
+compute c12_7ms module=ms layout=p12_7
+compute c12_7cube module=cube layout=p12_7
+layout l13_0 0:COMPUTE:storage 1:COMPUTE:sampler
+pipelinelayout p13_0 l13_0
+compute c13_0samp module=samp layout=p13_0
+compute c13_0comp module=comp layout=p13_0
+compute c13_0ints module=ints layout=p13_0
+compute c13_0image module=image layout=p13_0
+compute c13_0read module=read layout=p13_0
+compute c13_0buf module=buf layout=p13_0
+compute c13_0ro module=ro layout=p13_0
+compute c13_0ms module=ms layout=p13_0
+compute c13_0cube module=cube layout=p13_0
+layout l13_1 0:COMPUTE:storage 1:COMPUTE:sampler:nonfiltering
+pipelinelayout p13_1 l13_1
+compute c13_1samp module=samp layout=p13_1
+compute c13_1comp module=comp layout=p13_1
+compute c13_1ints module=ints layout=p13_1
+compute c13_1image module=image layout=p13_1
+compute c13_1read module=read layout=p13_1
+compute c13_1buf module=buf layout=p13_1
+compute c13_1ro module=ro layout=p13_1
+compute c13_1ms module=ms layout=p13_1
+compute c13_1cube module=cube layout=p13_1
+layout l13_2 0:COMPUTE:storage 1:COMPUTE:sampler:comparison
+pipelinelayout p13_2 l13_2
+compute c13_2samp module=samp layout=p13_2
+compute c13_2comp module=comp layout=p13_2
+compute c13_2ints module=ints layout=p13_2
+compute c13_2image module=image layout=p13_2
+compute c13_2read module=read layout=p13_2
+compute c13_2buf module=buf layout=p13_2
+compute c13_2ro module=ro layout=p13_2
+compute c13_2ms module=ms layout=p13_2
+compute c13_2cube module=cube layout=p13_2
+layout l13_3 0:COMPUTE:storage 1:COMPUTE:uniform
+pipelinelayout p13_3 l13_3
+compute c13_3samp module=samp layout=p13_3
+compute c13_3comp module=comp layout=p13_3
+compute c13_3ints module=ints layout=p13_3
+compute c13_3image module=image layout=p13_3
+compute c13_3read module=read layout=p13_3
+compute c13_3buf module=buf layout=p13_3
+compute c13_3ro module=ro layout=p13_3
+compute c13_3ms module=ms layout=p13_3
+compute c13_3cube module=cube layout=p13_3
+layout l13_4 0:COMPUTE:storage 1:COMPUTE:uniform:min12
+pipelinelayout p13_4 l13_4
+compute c13_4samp module=samp layout=p13_4
+compute c13_4comp module=comp layout=p13_4
+compute c13_4ints module=ints layout=p13_4
+compute c13_4image module=image layout=p13_4
+compute c13_4read module=read layout=p13_4
+compute c13_4buf module=buf layout=p13_4
+compute c13_4ro module=ro layout=p13_4
+compute c13_4ms module=ms layout=p13_4
+compute c13_4cube module=cube layout=p13_4
+layout l13_5 0:COMPUTE:storage 1:COMPUTE:uniform:min16
+pipelinelayout p13_5 l13_5
+compute c13_5samp module=samp layout=p13_5
+compute c13_5comp module=comp layout=p13_5
+compute c13_5ints module=ints layout=p13_5
+compute c13_5image module=image layout=p13_5
+compute c13_5read module=read layout=p13_5
+compute c13_5buf module=buf layout=p13_5
+compute c13_5ro module=ro layout=p13_5
+compute c13_5ms module=ms layout=p13_5
+compute c13_5cube module=cube layout=p13_5
+layout l13_6 0:COMPUTE:storage 1:COMPUTE:uniform:min64
+pipelinelayout p13_6 l13_6
+compute c13_6samp module=samp layout=p13_6
+compute c13_6comp module=comp layout=p13_6
+compute c13_6ints module=ints layout=p13_6
+compute c13_6image module=image layout=p13_6
+compute c13_6read module=read layout=p13_6
+compute c13_6buf module=buf layout=p13_6
+compute c13_6ro module=ro layout=p13_6
+compute c13_6ms module=ms layout=p13_6
+compute c13_6cube module=cube layout=p13_6
+layout l13_7 0:COMPUTE:storage 1:COMPUTE:texture
+pipelinelayout p13_7 l13_7
+compute c13_7samp module=samp layout=p13_7
+compute c13_7comp module=comp layout=p13_7
+compute c13_7ints module=ints layout=p13_7
+compute c13_7image module=image layout=p13_7
+compute c13_7read module=read layout=p13_7
+compute c13_7buf module=buf layout=p13_7
+compute c13_7ro module=ro layout=p13_7
+compute c13_7ms module=ms layout=p13_7
+compute c13_7cube module=cube layout=p13_7
+layout l14_0 0:COMPUTE:readonly 1:COMPUTE:sampler
+pipelinelayout p14_0 l14_0
+compute c14_0samp module=samp layout=p14_0
+compute c14_0comp module=comp layout=p14_0
+compute c14_0ints module=ints layout=p14_0
+compute c14_0image module=image layout=p14_0
+compute c14_0read module=read layout=p14_0
+compute c14_0buf module=buf layout=p14_0
+compute c14_0ro module=ro layout=p14_0
+compute c14_0ms module=ms layout=p14_0
+compute c14_0cube module=cube layout=p14_0
+layout l14_1 0:COMPUTE:readonly 1:COMPUTE:sampler:nonfiltering
+pipelinelayout p14_1 l14_1
+compute c14_1samp module=samp layout=p14_1
+compute c14_1comp module=comp layout=p14_1
+compute c14_1ints module=ints layout=p14_1
+compute c14_1image module=image layout=p14_1
+compute c14_1read module=read layout=p14_1
+compute c14_1buf module=buf layout=p14_1
+compute c14_1ro module=ro layout=p14_1
+compute c14_1ms module=ms layout=p14_1
+compute c14_1cube module=cube layout=p14_1
+layout l14_2 0:COMPUTE:readonly 1:COMPUTE:sampler:comparison
+pipelinelayout p14_2 l14_2
+compute c14_2samp module=samp layout=p14_2
+compute c14_2comp module=comp layout=p14_2
+compute c14_2ints module=ints layout=p14_2
+compute c14_2image module=image layout=p14_2
+compute c14_2read module=read layout=p14_2
+compute c14_2buf module=buf layout=p14_2
+compute c14_2ro module=ro layout=p14_2
+compute c14_2ms module=ms layout=p14_2
+compute c14_2cube module=cube layout=p14_2
+layout l14_3 0:COMPUTE:readonly 1:COMPUTE:uniform
+pipelinelayout p14_3 l14_3
+compute c14_3samp module=samp layout=p14_3
+compute c14_3comp module=comp layout=p14_3
+compute c14_3ints module=ints layout=p14_3
+compute c14_3image module=image layout=p14_3
+compute c14_3read module=read layout=p14_3
+compute c14_3buf module=buf layout=p14_3
+compute c14_3ro module=ro layout=p14_3
+compute c14_3ms module=ms layout=p14_3
+compute c14_3cube module=cube layout=p14_3
+layout l14_4 0:COMPUTE:readonly 1:COMPUTE:uniform:min12
+pipelinelayout p14_4 l14_4
+compute c14_4samp module=samp layout=p14_4
+compute c14_4comp module=comp layout=p14_4
+compute c14_4ints module=ints layout=p14_4
+compute c14_4image module=image layout=p14_4
+compute c14_4read module=read layout=p14_4
+compute c14_4buf module=buf layout=p14_4
+compute c14_4ro module=ro layout=p14_4
+compute c14_4ms module=ms layout=p14_4
+compute c14_4cube module=cube layout=p14_4
+layout l14_5 0:COMPUTE:readonly 1:COMPUTE:uniform:min16
+pipelinelayout p14_5 l14_5
+compute c14_5samp module=samp layout=p14_5
+compute c14_5comp module=comp layout=p14_5
+compute c14_5ints module=ints layout=p14_5
+compute c14_5image module=image layout=p14_5
+compute c14_5read module=read layout=p14_5
+compute c14_5buf module=buf layout=p14_5
+compute c14_5ro module=ro layout=p14_5
+compute c14_5ms module=ms layout=p14_5
+compute c14_5cube module=cube layout=p14_5
+layout l14_6 0:COMPUTE:readonly 1:COMPUTE:uniform:min64
+pipelinelayout p14_6 l14_6
+compute c14_6samp module=samp layout=p14_6
+compute c14_6comp module=comp layout=p14_6
+compute c14_6ints module=ints layout=p14_6
+compute c14_6image module=image layout=p14_6
+compute c14_6read module=read layout=p14_6
+compute c14_6buf module=buf layout=p14_6
+compute c14_6ro module=ro layout=p14_6
+compute c14_6ms module=ms layout=p14_6
+compute c14_6cube module=cube layout=p14_6
+layout l14_7 0:COMPUTE:readonly 1:COMPUTE:texture
+pipelinelayout p14_7 l14_7
+compute c14_7samp module=samp layout=p14_7
+compute c14_7comp module=comp layout=p14_7
+compute c14_7ints module=ints layout=p14_7
+compute c14_7image module=image layout=p14_7
+compute c14_7read module=read layout=p14_7
+compute c14_7buf module=buf layout=p14_7
+compute c14_7ro module=ro layout=p14_7
+compute c14_7ms module=ms layout=p14_7
+compute c14_7cube module=cube layout=p14_7
+layout l15_0 0:COMPUTE:storage:min4 1:COMPUTE:sampler
+pipelinelayout p15_0 l15_0
+compute c15_0samp module=samp layout=p15_0
+compute c15_0comp module=comp layout=p15_0
+compute c15_0ints module=ints layout=p15_0
+compute c15_0image module=image layout=p15_0
+compute c15_0read module=read layout=p15_0
+compute c15_0buf module=buf layout=p15_0
+compute c15_0ro module=ro layout=p15_0
+compute c15_0ms module=ms layout=p15_0
+compute c15_0cube module=cube layout=p15_0
+layout l15_1 0:COMPUTE:storage:min4 1:COMPUTE:sampler:nonfiltering
+pipelinelayout p15_1 l15_1
+compute c15_1samp module=samp layout=p15_1
+compute c15_1comp module=comp layout=p15_1
+compute c15_1ints module=ints layout=p15_1
+compute c15_1image module=image layout=p15_1
+compute c15_1read module=read layout=p15_1
+compute c15_1buf module=buf layout=p15_1
+compute c15_1ro module=ro layout=p15_1
+compute c15_1ms module=ms layout=p15_1
+compute c15_1cube module=cube layout=p15_1
+layout l15_2 0:COMPUTE:storage:min4 1:COMPUTE:sampler:comparison
+pipelinelayout p15_2 l15_2
+compute c15_2samp module=samp layout=p15_2
+compute c15_2comp module=comp layout=p15_2
+compute c15_2ints module=ints layout=p15_2
+compute c15_2image module=image layout=p15_2
+compute c15_2read module=read layout=p15_2
+compute c15_2buf module=buf layout=p15_2
+compute c15_2ro module=ro layout=p15_2
+compute c15_2ms module=ms layout=p15_2
+compute c15_2cube module=cube layout=p15_2
+layout l15_3 0:COMPUTE:storage:min4 1:COMPUTE:uniform
+pipelinelayout p15_3 l15_3
+compute c15_3samp module=samp layout=p15_3
+compute c15_3comp module=comp layout=p15_3
+compute c15_3ints module=ints layout=p15_3
+compute c15_3image module=image layout=p15_3
+compute c15_3read module=read layout=p15_3
+compute c15_3buf module=buf layout=p15_3
+compute c15_3ro module=ro layout=p15_3
+compute c15_3ms module=ms layout=p15_3
+compute c15_3cube module=cube layout=p15_3
+layout l15_4 0:COMPUTE:storage:min4 1:COMPUTE:uniform:min12
+pipelinelayout p15_4 l15_4
+compute c15_4samp module=samp layout=p15_4
+compute c15_4comp module=comp layout=p15_4
+compute c15_4ints module=ints layout=p15_4
+compute c15_4image module=image layout=p15_4
+compute c15_4read module=read layout=p15_4
+compute c15_4buf module=buf layout=p15_4
+compute c15_4ro module=ro layout=p15_4
+compute c15_4ms module=ms layout=p15_4
+compute c15_4cube module=cube layout=p15_4
+layout l15_5 0:COMPUTE:storage:min4 1:COMPUTE:uniform:min16
+pipelinelayout p15_5 l15_5
+compute c15_5samp module=samp layout=p15_5
+compute c15_5comp module=comp layout=p15_5
+compute c15_5ints module=ints layout=p15_5
+compute c15_5image module=image layout=p15_5
+compute c15_5read module=read layout=p15_5
+compute c15_5buf module=buf layout=p15_5
+compute c15_5ro module=ro layout=p15_5
+compute c15_5ms module=ms layout=p15_5
+compute c15_5cube module=cube layout=p15_5
+layout l15_6 0:COMPUTE:storage:min4 1:COMPUTE:uniform:min64
+pipelinelayout p15_6 l15_6
+compute c15_6samp module=samp layout=p15_6
+compute c15_6comp module=comp layout=p15_6
+compute c15_6ints module=ints layout=p15_6
+compute c15_6image module=image layout=p15_6
+compute c15_6read module=read layout=p15_6
+compute c15_6buf module=buf layout=p15_6
+compute c15_6ro module=ro layout=p15_6
+compute c15_6ms module=ms layout=p15_6
+compute c15_6cube module=cube layout=p15_6
+layout l15_7 0:COMPUTE:storage:min4 1:COMPUTE:texture
+pipelinelayout p15_7 l15_7
+compute c15_7samp module=samp layout=p15_7
+compute c15_7comp module=comp layout=p15_7
+compute c15_7ints module=ints layout=p15_7
+compute c15_7image module=image layout=p15_7
+compute c15_7read module=read layout=p15_7
+compute c15_7buf module=buf layout=p15_7
+compute c15_7ro module=ro layout=p15_7
+compute c15_7ms module=ms layout=p15_7
+compute c15_7cube module=cube layout=p15_7
+layout l16_0 0:COMPUTE:sampler 1:COMPUTE:sampler
+pipelinelayout p16_0 l16_0
+compute c16_0samp module=samp layout=p16_0
+compute c16_0comp module=comp layout=p16_0
+compute c16_0ints module=ints layout=p16_0
+compute c16_0image module=image layout=p16_0
+compute c16_0read module=read layout=p16_0
+compute c16_0buf module=buf layout=p16_0
+compute c16_0ro module=ro layout=p16_0
+compute c16_0ms module=ms layout=p16_0
+compute c16_0cube module=cube layout=p16_0
+layout l16_1 0:COMPUTE:sampler 1:COMPUTE:sampler:nonfiltering
+pipelinelayout p16_1 l16_1
+compute c16_1samp module=samp layout=p16_1
+compute c16_1comp module=comp layout=p16_1
+compute c16_1ints module=ints layout=p16_1
+compute c16_1image module=image layout=p16_1
+compute c16_1read module=read layout=p16_1
+compute c16_1buf module=buf layout=p16_1
+compute c16_1ro module=ro layout=p16_1
+compute c16_1ms module=ms layout=p16_1
+compute c16_1cube module=cube layout=p16_1
+layout l16_2 0:COMPUTE:sampler 1:COMPUTE:sampler:comparison
+pipelinelayout p16_2 l16_2
+compute c16_2samp module=samp layout=p16_2
+compute c16_2comp module=comp layout=p16_2
+compute c16_2ints module=ints layout=p16_2
+compute c16_2image module=image layout=p16_2
+compute c16_2read module=read layout=p16_2
+compute c16_2buf module=buf layout=p16_2
+compute c16_2ro module=ro layout=p16_2
+compute c16_2ms module=ms layout=p16_2
+compute c16_2cube module=cube layout=p16_2

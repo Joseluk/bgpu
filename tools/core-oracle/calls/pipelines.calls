@@ -1,0 +1,367 @@
+# Render pipelines, the layouts of pipelines, and caches. The first part is wgpu's own validation tests.
+instance flags=VALIDATION_INDIRECT_CALL
+adapter
+device d
+# reject_fragment_shader_output_over_max_color_attachments
+shader over <<
+@vertex
+fn vert(@builtin(vertex_index) vertex_index : u32) -> @builtin(position) vec4f {
+    var pos = array<vec2f, 3>(vec2(0.0, 0.5), vec2(-0.5, -0.5), vec2(0.5, -0.5));
+    return vec4f(pos[vertex_index], 0.0, 1.0);
+}
+@fragment
+fn frag() -> @location(8) vec4f { return vec4(1.0, 0.0, 0.0, 1.0); }
+.
+render r0 vmodule=over fmodule=over targets=rgba8unorm
+# reject_vertex_buffers_over_max_vertex_buffers
+shader v0 <<
+@vertex fn vert() -> @builtin(position) vec4f { return vec4f(); }
+.
+render r1 vmodule=v0 buffers=-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-
+# reject_bind_group_layouts_over_max_bind_groups
+pipelinelayout big - - - - - - - - -
+# overrides.rs
+shader size <<
+override size: u32 = 1;
+@compute @workgroup_size(size) fn main() {}
+.
+compute c0 module=size
+compute c1 module=size constants=size:64
+compute c2 module=size constants=size:1024
+shader plain <<
+@compute @workgroup_size(1) fn main() {}
+.
+compute c3 module=plain constants=nonexistent:1
+shader depth <<
+override depth: f32;
+@vertex fn vs() -> @builtin(position) vec4f { return vec4f(0.0, 0.0, depth, 1.0); }
+@fragment fn fs() -> @location(0) vec4f { return vec4f(1.0); }
+.
+render r2 vmodule=depth fmodule=depth targets=rgba8unorm vconstants=depth:0.5
+render r3 vmodule=depth fmodule=depth targets=rgba8unorm label=missing
+# inlined_size_limit
+shader deep <<
+fn level0(p: ptr<function, f32>) { *p += 1.0; }
+fn level1(p: ptr<function, f32>) { level0(p); level0(p); }
+fn level2(p: ptr<function, f32>) { level1(p); level1(p); }
+fn level3(p: ptr<function, f32>) { level2(p); level2(p); }
+fn level4(p: ptr<function, f32>) { level3(p); level3(p); }
+fn level5(p: ptr<function, f32>) { level4(p); level4(p); }
+fn level6(p: ptr<function, f32>) { level5(p); level5(p); }
+fn level7(p: ptr<function, f32>) { level6(p); level6(p); }
+fn level8(p: ptr<function, f32>) { level7(p); level7(p); }
+fn level9(p: ptr<function, f32>) { level8(p); level8(p); }
+fn level10(p: ptr<function, f32>) { level9(p); level9(p); }
+fn level11(p: ptr<function, f32>) { level10(p); level10(p); }
+fn level12(p: ptr<function, f32>) { level11(p); level11(p); }
+fn level13(p: ptr<function, f32>) { level12(p); level12(p); }
+fn level14(p: ptr<function, f32>) { level13(p); level13(p); }
+fn level15(p: ptr<function, f32>) { level14(p); level14(p); }
+fn level16(p: ptr<function, f32>) { level15(p); level15(p); }
+fn level17(p: ptr<function, f32>) { level16(p); level16(p); }
+fn level18(p: ptr<function, f32>) { level17(p); level17(p); }
+fn level19(p: ptr<function, f32>) { level18(p); level18(p); }
+fn level20(p: ptr<function, f32>) { level19(p); level19(p); }
+fn level21(p: ptr<function, f32>) { level20(p); level20(p); }
+fn level22(p: ptr<function, f32>) { level21(p); level21(p); }
+fn level23(p: ptr<function, f32>) { level22(p); level22(p); }
+fn level24(p: ptr<function, f32>) { level23(p); level23(p); }
+fn level25(p: ptr<function, f32>) { level24(p); level24(p); }
+fn level26(p: ptr<function, f32>) { level25(p); level25(p); }
+fn level27(p: ptr<function, f32>) { level26(p); level26(p); }
+fn level28(p: ptr<function, f32>) { level27(p); level27(p); }
+fn level29(p: ptr<function, f32>) { level28(p); level28(p); }
+fn level30(p: ptr<function, f32>) { level29(p); level29(p); }
+fn level31(p: ptr<function, f32>) { level30(p); level30(p); }
+fn level32(p: ptr<function, f32>) { level31(p); level31(p); }
+fn level33(p: ptr<function, f32>) { level32(p); level32(p); }
+fn level34(p: ptr<function, f32>) { level33(p); level33(p); }
+fn level35(p: ptr<function, f32>) { level34(p); level34(p); }
+fn level36(p: ptr<function, f32>) { level35(p); level35(p); }
+fn level37(p: ptr<function, f32>) { level36(p); level36(p); }
+fn level38(p: ptr<function, f32>) { level37(p); level37(p); }
+fn level39(p: ptr<function, f32>) { level38(p); level38(p); }
+fn level40(p: ptr<function, f32>) { level39(p); level39(p); }
+fn level41(p: ptr<function, f32>) { level40(p); level40(p); }
+fn level42(p: ptr<function, f32>) { level41(p); level41(p); }
+fn level43(p: ptr<function, f32>) { level42(p); level42(p); }
+fn level44(p: ptr<function, f32>) { level43(p); level43(p); }
+fn level45(p: ptr<function, f32>) { level44(p); level44(p); }
+fn level46(p: ptr<function, f32>) { level45(p); level45(p); }
+fn level47(p: ptr<function, f32>) { level46(p); level46(p); }
+fn level48(p: ptr<function, f32>) { level47(p); level47(p); }
+fn level49(p: ptr<function, f32>) { level48(p); level48(p); }
+fn level50(p: ptr<function, f32>) { level49(p); level49(p); }
+fn level51(p: ptr<function, f32>) { level50(p); level50(p); }
+fn level52(p: ptr<function, f32>) { level51(p); level51(p); }
+fn level53(p: ptr<function, f32>) { level52(p); level52(p); }
+fn level54(p: ptr<function, f32>) { level53(p); level53(p); }
+fn level55(p: ptr<function, f32>) { level54(p); level54(p); }
+fn level56(p: ptr<function, f32>) { level55(p); level55(p); }
+fn level57(p: ptr<function, f32>) { level56(p); level56(p); }
+fn level58(p: ptr<function, f32>) { level57(p); level57(p); }
+fn level59(p: ptr<function, f32>) { level58(p); level58(p); }
+fn level60(p: ptr<function, f32>) { level59(p); level59(p); }
+fn level61(p: ptr<function, f32>) { level60(p); level60(p); }
+fn level62(p: ptr<function, f32>) { level61(p); level61(p); }
+fn level63(p: ptr<function, f32>) { level62(p); level62(p); }
+@compute @workgroup_size(1) fn small() { var x = 0.0; level4(&x); }
+@compute @workgroup_size(1) fn big() { var x = 0.0; level63(&x); }
+.
+compute c4 module=deep entry=small
+compute c5 module=deep entry=big label=big
+# pipeline.rs
+shader invalid label=invalid <<
+not valid wgsl
+.
+compute c6 label=compute module=invalid entry=nothing
+getlayout g0 c6 0
+shader cs label=compute <<
+@compute @workgroup_size(1) fn main() {}
+.
+compute c7 module=cs entry=main
+getlayout g1 c7 4294967295
+getlayout g2 c7 3
+getlayout g3 c7 4
+subgroup c7
+render r4 label=render vmodule=invalid ventry=nothing
+getlayout g4 r4 0
+shader vs label=vertex <<
+@vertex fn main() -> @builtin(position) vec4<f32> { return vec4<f32>(0); }
+.
+shader fs label=fragment <<
+@fragment fn main() -> @location(0) vec4<f32> { return vec4<f32>(0); }
+.
+render r5 label=render vmodule=vs ventry=main fmodule=fs fentry=main targets=rgba8unorm
+getlayout g5 r5 4294967295
+getlayout g6 r5 0
+render t1 vmodule=vs ventry=main samples=1
+render t64 vmodule=vs ventry=main samples=64
+render r6 vmodule=vs ventry=main depth=depth32float depthwrite=true depthcompare=LessEqual bias=1 slope=1 biasclamp=0.01
+# bind_group_layout_dedup.rs: derived layouts are only for their pipeline
+shader dd <<
+@group(0) @binding(0) var<uniform> u1: vec4f;
+@group(1) @binding(0) var<uniform> u2: vec4f;
+@group(3) @binding(0) var<uniform> u3: vec4f;
+@compute @workgroup_size(1, 1, 1) fn main() { let _u1 = u1; let _u2 = u2; let _u3 = u3; }
+@compute @workgroup_size(1, 1, 1) fn none() { }
+.
+compute dc label=derived module=dd entry=main
+compute de label=empty module=dd entry=none
+buffer b size=16 usage=UNIFORM
+getlayout d0 dc 0
+getlayout d1 dc 1
+getlayout d2 dc 2
+getlayout d3 dc 3
+getlayout e0 de 0
+group bg0 d0 0:b
+group bg1 d1 0:b
+group bg2 d2
+group bg3 d3 0:b
+group bg4 e0
+pipelinelayout x0 d0
+pipelinelayout x2 d2
+pipelinelayout x3 e0
+drop dc
+pipelinelayout x4 d0
+drop d0
+drop d1
+drop d2
+drop d3
+drop bg0
+drop bg1
+drop bg2
+drop bg3
+# The layout goes on after the pipeline, and equal layouts of a user are one.
+layout u0 0:COMPUTE:uniform label=u0
+pipelinelayout pu u0
+drop u0
+layout u1 0:COMPUTE:uniform label=u1
+compute uc module=dd entry=none layout=pu
+drop pu
+drop u1
+getlayout u2 uc 0
+getlayout u3 uc 1
+layout u4 0:COMPUTE:uniform
+pipelinelayout pv u2 u4
+pipelinelayout pw u3
+drop uc
+drop u2
+drop u4
+drop pv
+# f16 from a fragment shader fits a target of 32 bits.
+device half features=SHADER_F16
+shader hv <<
+enable f16;
+@vertex fn vert() -> @builtin(position) vec4f { return vec4f(); }
+@fragment fn frag() -> @location(0) vec4h { return vec4h(1.0h, 0.0h, 0.0h, 1.0h); }
+.
+render h0 vmodule=hv fmodule=hv targets=rgba8unorm
+# Of another device
+render h1 vmodule=vs fmodule=hv targets=rgba8unorm
+render h2 vmodule=hv fmodule=fs targets=rgba8unorm
+render h3 vmodule=invalid
+render h4 vmodule=invalid depth=depth32float depthwrite=true depthcompare=Less
+compute h5 module=plain
+compute h6 module=plain layout=x4
+compute h7 module=plain layout=big
+use d
+layout mine 0:VERTEX:uniform label=mine
+pipelinelayout mine1 mine label=mine
+use half
+render h8 vmodule=hv fmodule=hv targets=rgba8unorm layout=mine1
+render h9 vmodule=hv fmodule=hv targets=rgba8unorm layout=big
+# The one that both limits count
+instance
+adapter
+device lim limits=max_storage_buffers_per_shader_stage:29,max_uniform_buffers_per_shader_stage:29,max_vertex_buffers:16,max_buffers_and_acceleration_structures_per_shader_stage:29,max_bind_groups_plus_vertex_buffers:17
+shader lv <<
+@vertex fn vs() -> @builtin(position) vec4f { return vec4f(0.0); }
+@fragment fn fs() -> @location(0) vec4f { return vec4f(0.0); }
+.
+layout l20 0:VERTEX:readonly 1:VERTEX:readonly 2:VERTEX:readonly 3:VERTEX:readonly 4:VERTEX:readonly 5:VERTEX:readonly 6:VERTEX:readonly 7:VERTEX:readonly 8:VERTEX:readonly 9:VERTEX:readonly 10:VERTEX:readonly 11:VERTEX:readonly 12:VERTEX:readonly 13:VERTEX:readonly 14:VERTEX:readonly 15:VERTEX:readonly 16:VERTEX:readonly 17:VERTEX:readonly 18:VERTEX:readonly 19:VERTEX:readonly
+layout l1 0:VERTEX:uniform
+pipelinelayout p20 l20
+pipelinelayout p21 l20 l1
+render v8 vmodule=lv fmodule=lv targets=rgba8unorm layout=p20 label=v8 buffers=16/v/Float32@0+0,16/v/Float32@1+0,16/v/Float32@2+0,16/v/Float32@3+0,16/v/Float32@4+0,16/v/Float32@5+0,16/v/Float32@6+0,16/v/Float32@7+0
+render v9 vmodule=lv fmodule=lv targets=rgba8unorm layout=p20 label=v9 buffers=16/v/Float32@0+0,16/v/Float32@1+0,16/v/Float32@2+0,16/v/Float32@3+0,16/v/Float32@4+0,16/v/Float32@5+0,16/v/Float32@6+0,16/v/Float32@7+0,16/v/Float32@8+0
+render v10 vmodule=lv fmodule=lv targets=rgba8unorm layout=p20 label=v10 buffers=16/v/Float32@0+0,16/v/Float32@1+0,16/v/Float32@2+0,16/v/Float32@3+0,16/v/Float32@4+0,16/v/Float32@5+0,16/v/Float32@6+0,16/v/Float32@7+0,16/v/Float32@8+0,16/v/Float32@9+0
+render v16 vmodule=lv fmodule=lv targets=rgba8unorm layout=p20 label=v16 buffers=16/v/Float32@0+0,16/v/Float32@1+0,16/v/Float32@2+0,16/v/Float32@3+0,16/v/Float32@4+0,16/v/Float32@5+0,16/v/Float32@6+0,16/v/Float32@7+0,16/v/Float32@8+0,16/v/Float32@9+0,16/v/Float32@10+0,16/v/Float32@11+0,16/v/Float32@12+0,16/v/Float32@13+0,16/v/Float32@14+0,16/v/Float32@15+0
+render w8 vmodule=lv fmodule=lv targets=rgba8unorm layout=p21 label=w8 buffers=-,-,-,-,-,-,-,-
+render w9 vmodule=lv fmodule=lv targets=rgba8unorm layout=p21 label=w9 buffers=-,-,-,-,-,-,-,-,-
+render w15 vmodule=lv fmodule=lv targets=rgba8unorm layout=p21 label=w15 buffers=-,-,-,-,-,-,-,-,-,-,-,-,-,-,-
+render w16 vmodule=lv fmodule=lv targets=rgba8unorm layout=p21 label=w16 buffers=-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-
+render a16 vmodule=lv fmodule=lv targets=rgba8unorm buffers=-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-
+instance flags=STRICT_WEBGPU_COMPLIANCE
+adapter
+device strict limits=max_storage_buffers_per_shader_stage:29,max_vertex_buffers:16,max_buffers_and_acceleration_structures_per_shader_stage:29
+shader lv <<
+@vertex fn vs() -> @builtin(position) vec4f { return vec4f(0.0); }
+@fragment fn fs() -> @location(0) vec4f { return vec4f(0.0); }
+.
+layout l20 0:VERTEX:readonly 1:VERTEX:readonly 2:VERTEX:readonly 3:VERTEX:readonly 4:VERTEX:readonly 5:VERTEX:readonly 6:VERTEX:readonly 7:VERTEX:readonly 8:VERTEX:readonly 9:VERTEX:readonly 10:VERTEX:readonly 11:VERTEX:readonly 12:VERTEX:readonly 13:VERTEX:readonly 14:VERTEX:readonly 15:VERTEX:readonly 16:VERTEX:readonly 17:VERTEX:readonly 18:VERTEX:readonly 19:VERTEX:readonly
+pipelinelayout p20 l20
+render s16 vmodule=lv fmodule=lv targets=rgba8unorm layout=p20 buffers=-,-,-,-,-,-,-,-,-,-,-,-,-,-,-,-
+# Mesh shaders
+instance
+adapter
+device nomesh
+shader ms0 <<
+@vertex fn vs() -> @builtin(position) vec4f { return vec4f(0.0); }
+.
+render m0 mmodule=ms0 targets=rgba8unorm depth=depth32float depthwrite=true depthcompare=Less label=nomesh
+device mesh experimental features=EXPERIMENTAL_MESH_SHADER|MULTIVIEW|SELECTIVE_MULTIVIEW|EXPERIMENTAL_MESH_SHADER_MULTIVIEW limits=max_task_workgroup_total_count:4194304,max_task_workgroups_per_dimension:256,max_mesh_output_vertices:256,max_mesh_output_primitives:256,max_mesh_output_layers:8,max_mesh_multiview_view_count:4,max_multiview_view_count:4,max_task_payload_size:16384,max_task_invocations_per_workgroup:128,max_task_invocations_per_dimension:128,max_mesh_invocations_per_workgroup:128,max_mesh_invocations_per_dimension:128,max_mesh_workgroup_total_count:4194304,max_mesh_workgroups_per_dimension:256
+shader ms label=mesh <<
+enable wgpu_mesh_shader;
+struct VertexOutput { @builtin(position) position: vec4<f32>, @location(0) color: vec4<f32>, }
+struct PrimitiveOutput { @builtin(triangle_indices) indices: vec3<u32>, @location(1) @per_primitive flat_color: vec4<f32>, }
+struct MeshOutput {
+    @builtin(vertices) vertices: array<VertexOutput, 3>,
+    @builtin(primitives) primitives: array<PrimitiveOutput, 1>,
+    @builtin(vertex_count) vertex_count: u32,
+    @builtin(primitive_count) primitive_count: u32,
+}
+struct TaskPayload { mask: vec4<f32>, visible: u32, }
+struct OtherPayload { visible: u32, }
+var<task_payload> payload: TaskPayload;
+var<task_payload> other: OtherPayload;
+var<workgroup> mesh_output: MeshOutput;
+@group(0) @binding(0) var<uniform> scale: vec4<f32>;
+@task @payload(payload) @workgroup_size(1) fn ts_main() -> @builtin(mesh_task_size) vec3<u32> { payload.visible = 1u; return vec3(1u, 1u, 1u); }
+@task @payload(other) @workgroup_size(1) fn ts_other() -> @builtin(mesh_task_size) vec3<u32> { other.visible = 1u; return vec3(1u, 1u, 1u); }
+@mesh(mesh_output) @workgroup_size(1) fn ms_main() { mesh_output.vertex_count = 3; mesh_output.primitive_count = 1; mesh_output.primitives[0].indices = vec3<u32>(0, 1, 2); }
+@mesh(mesh_output) @payload(payload) @workgroup_size(1) fn ms_task() { mesh_output.vertex_count = 3; mesh_output.primitive_count = payload.visible; mesh_output.vertices[0].color = scale; }
+@fragment fn fs_main(@location(0) color: vec4<f32>) -> @location(0) vec4<f32> { return color; }
+@fragment fn fs_flat(@location(1) @per_primitive color: vec4<f32>) -> @location(0) vec4<f32> { return color; }
+@fragment fn fs_wrong(@location(1) color: vec4<f32>) -> @location(0) vec4<f32> { return color; }
+@fragment fn fs_far(@location(5) color: vec4<f32>) -> @location(0) vec4<f32> { return color; }
+.
+render m1 mmodule=ms mentry=ms_main fmodule=ms fentry=fs_main targets=rgba8unorm
+render m2 tmodule=ms tentry=ts_main mmodule=ms mentry=ms_task fmodule=ms fentry=fs_main targets=rgba8unorm
+render m3 mmodule=ms mentry=ms_task fmodule=ms fentry=fs_main targets=rgba8unorm label=notask
+render m4 tmodule=ms tentry=ts_main mmodule=ms mentry=ms_main fmodule=ms fentry=fs_main targets=rgba8unorm label=nopayload
+render m5 tmodule=ms tentry=ts_other mmodule=ms mentry=ms_task fmodule=ms fentry=fs_main targets=rgba8unorm label=otherpayload
+render m6 mmodule=ms mentry=ms_main fmodule=ms fentry=fs_flat targets=rgba8unorm
+render m7 mmodule=ms mentry=ms_main fmodule=ms fentry=fs_wrong targets=rgba8unorm label=wrong
+render m8 mmodule=ms mentry=ms_main fmodule=ms fentry=fs_far targets=rgba8unorm label=far
+render m9 mmodule=ms mentry=ms_main depth=depth32float depthwrite=true depthcompare=Always multiview=3
+render ma mmodule=ms mentry=ms_main depth=depth32float depthwrite=true depthcompare=Always multiview=4
+render mb mmodule=ms label=two targets=rgba8unorm depth=depth32float depthwrite=true depthcompare=Always
+render mc mmodule=ms mentry=ms_main topology=PointList depth=depth32float depthwrite=true depthcompare=Always label=points
+render md mmodule=ms mentry=ms_main topology=LineList depth=depth32float depthwrite=true depthcompare=Always label=lines
+getlayout ml m2 0
+getlayout ml2 m2 1
+drop m2
+drop ml
+# Caches: of wgpu's back ends this one has no key, so that nothing is checked
+device nocache
+cache k0 label=nocache
+compute kc module=ms0 cache=k0
+device cache features=PIPELINE_CACHE
+cache k1 label=first
+cache k2 data=1,2,3
+cache k3 data=1,2,3 fallback
+shader kv <<
+@vertex fn vs() -> @builtin(position) vec4f { return vec4f(0.0); }
+@fragment fn fs() -> @location(0) vec4f { return vec4f(0.0); }
+@compute @workgroup_size(1) fn cs() { }
+.
+compute kc1 module=kv cache=k1
+render kr1 vmodule=kv fmodule=kv targets=rgba8unorm cache=k1
+compute kc2 module=kv cache=k0 label=invalid
+render kr2 vmodule=kv fmodule=kv targets=rgba8unorm cache=k0 label=invalid
+drop k1
+use nocache
+shader kw <<
+@compute @workgroup_size(1) fn cs() { }
+.
+compute kc3 module=kw cache=k2 label=other
+use cache
+drop k2
+# Passing shaders through
+passthrough s0 entries=main spirv label=nofeature <<
+.
+device through features=PASSTHROUGH_SHADERS experimental
+passthrough s1 entries=main spirv label=s1 <<
+.
+passthrough s2 entries=main,other hlsl glsl label=s2 <<
+void main() {}
+.
+passthrough s3 entries=a,b dxil label=s3 <<
+x
+.
+compute sc module=s1 entry=main
+# A device that is gone
+device gone features=PIPELINE_CACHE
+shader gv <<
+@vertex fn vs() -> @builtin(position) vec4f { return vec4f(0.0); }
+@compute @workgroup_size(1) fn cs() { }
+.
+compute gc module=gv
+cache gk
+lose
+compute gc1 module=gv
+render gr1 vmodule=gv
+cache gk1
+shader gs <<
+fn f() {}
+.
+getlayout gl gc 0
+getlayout gl1 gc 9
+getlayout gl2 gr1 0
+# Dual-source blending
+instance
+adapter
+device dual features=DUAL_SOURCE_BLENDING
+shader two label=two <<
+enable dual_source_blending;
+struct Out { @location(0) @blend_src(0) a: vec4f, @location(0) @blend_src(1) b: vec4f, }
+@vertex fn vs() -> @builtin(position) vec4f { return vec4f(0.0); }
+@fragment fn fs() -> Out { return Out(vec4f(0.0), vec4f(1.0)); }
+@fragment fn one() -> @location(0) vec4f { return vec4f(0.0); }
+.
+render u0 vmodule=two fmodule=two fentry=fs targets=rgba8unorm/ALL/Src1-Add-OneMinusSrc1/One-Add-Src1Alpha
+render u1 vmodule=two fmodule=two fentry=fs targets=rgba8unorm label=unused
+render u2 vmodule=two fmodule=two fentry=one targets=rgba8unorm/ALL/Src1-Add-OneMinusSrc1/One-Add-One label=one
+render u3 vmodule=two fmodule=two fentry=fs targets=rgba8unorm/ALL/Src1-Add-OneMinusSrc1/One-Add-One,rgba8unorm label=second
+render u4 vmodule=two fmodule=two fentry=fs targets=rgba8unorm,rgba8unorm/ALL/Src1-Add-OneMinusSrc1/One-Add-One label=wrong

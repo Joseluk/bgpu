@@ -59,32 +59,12 @@ fn Run.call_binding(mut r: Run, l: Line, body: str) -> Option<str> needs { bgpu_
             .Some(DONE)
         }
         "group" => r.make_group(l),
-        "compute" => {
-            let layout: Option<bgpu_core.PipelineLayoutId> = .None
-            if l.key("layout") is .Some(n) {
-                layout = r.names.pipeline_layouts.lookup(n)
-                if layout.is_none() { return missing(n) }
-            }
-            let n = l.key("module") ?? ""
-            let .Some(module) = r.names.shaders.lookup(n) else { return missing(n) }
-            let constants: Vec<bnaga.PipelineConstant> = []
-            for c in l.list("constants") {
-                let v = c.split(":")
-                constants.push(bnaga.PipelineConstant { key: v[0].clone(), value: std.num.parse_f64(v[1]) ?? 0.0 })
-            }
-            let entry = l.key("entry") ?? ""
-            let stage = bgpu_core.ProgrammableStage { module, constants, zero_initialize_workgroup_memory: !l.has("nozero") }
-            if !entry.is_empty() { stage.entry_point = .Some(entry) }
-            let label = l.label()
-            let _ = r.names.compute.insert(name, r.device().create_compute_pipeline(bgpu_core.ComputePipelineDescriptor { label, layout, stage }))
-            .Some(DONE)
-        }
         _ => .None,
     }
 }
 
 /// The kind, the place, and the first line that says something.
-priv fn message_text(m: bgpu_types.CompilationMessage) -> str {
+fn message_text(m: bgpu_types.CompilationMessage) -> str {
     let place = if m.location is .Some(p) {
         "Some(SourceLocation { line_number: ${p.line_number}, line_position: ${p.line_position}, offset: ${p.offset}, length: ${p.length} })"
     } else { "None" }

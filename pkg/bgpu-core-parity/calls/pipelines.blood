@@ -1,0 +1,194 @@
+/// Calls about pipelines. `run/pipelines.rs` of `core-oracle` says how they are written.
+namespace bgpu_core_parity.calls
+
+/// A stage as a line has it, which owns what a descriptor only borrows.
+struct Stage { module: bgpu_core.ShaderModuleId, entry: Option<str>, constants: Vec<bnaga.PipelineConstant>, zero: bool }
+
+priv fn Stage.desc(s: Stage) -> bgpu_core.ProgrammableStage from { s } {
+    let out = bgpu_core.ProgrammableStage { module: s.module, constants: s.constants, zero_initialize_workgroup_memory: s.zero }
+    if s.entry is .Some(_) { out.entry_point = s.entry_name() }
+    out
+}
+priv fn Stage.entry_name(s: Stage) -> Option<view str> from { s } { match s.entry { .Some(e) => .Some(e), .None => .None } }
+
+/// A name that a line uses and nothing has.
+struct Missing { name: str }
+
+priv fn Run.stage(r: Run, l: Line, prefix: str) -> Stage fails { Missing } {
+    let n = l.key("${prefix}module") ?? ""
+    let .Some(module) = r.names.shaders.lookup(n) else { fail Missing { name: n } }
+    let constants: Vec<bnaga.PipelineConstant> = []
+    for c in l.list("${prefix}constants") {
+        let v = c.split(":")
+        constants.push(bnaga.PipelineConstant { key: v[0].clone(), value: constant(v[1]) })
+    }
+    Stage { module, entry: l.key("${prefix}entry"), constants, zero: !l.has("nozero") }
+}
+
+priv fn constant(s: str) -> f64 {
+    match s {
+        "NaN" => 0.0 / 0.0,
+        "inf" => 1.0 / 0.0,
+        _ => std.num.parse_f64(s) ?? 0.0,
+    }
+}
+
+priv fn Run.layout_of(r: Run, l: Line) -> Option<bgpu_core.PipelineLayoutId> fails { Missing } {
+    let .Some(n) = l.key("layout") else { return .None }
+    let .Some(id) = r.names.pipeline_layouts.lookup(n) else { fail Missing { name: n } }
+    .Some(id)
+}
+
+priv fn Run.cache_of(r: Run, l: Line) -> Option<bgpu_core.PipelineCacheId> fails { Missing } {
+    let .Some(n) = l.key("cache") else { return .None }
+    let .Some(id) = r.names.caches.lookup(n) else { fail Missing { name: n } }
+    .Some(id)
+}
+
+fn Run.call_pipeline(mut r: Run, l: Line, body: str) -> Option<str> needs { bgpu_hal.Gpu, std.Log, std.Unsafe } {
+    try { r.try_pipeline(l, body)? } catch { e => missing(e.name) }
+}
+
+priv fn Run.try_pipeline(mut r: Run, l: Line, body: str) -> Option<str> needs { bgpu_hal.Gpu, std.Log, std.Unsafe } fails { Missing } {
+    let name = l.word(0)
+    let label = l.label()
+    match l.op {
+        "compute" => {
+            let stage = r.stage(l, "")?
+            let desc = bgpu_core.ComputePipelineDescriptor { label, layout: r.layout_of(l)?, stage: stage.desc(), cache: r.cache_of(l)? }
+            let _ = r.names.compute.insert(name, r.device().create_compute_pipeline(desc))
+        }
+        "render" => r.make_render(l)?,
+        "getlayout" => {
+            let i = number(l.word(2)).to_u32()
+            let id = if r.names.compute.lookup(l.word(1)) is .Some(p) { r.device().compute_pipeline_bind_group_layout(p, i) }
+                else if r.names.render.lookup(l.word(1)) is .Some(p) { r.device().render_pipeline_bind_group_layout(p, i) }
+                else { return missing(l.word(1)) }
+            let _ = r.names.layouts.insert(name, id)
+        }
+        "subgroup" => {
+            let .Some(p) = r.names.compute.lookup(name) else { return missing(name) }
+            return .Some(if r.device().compute_pipeline_subgroup_size(p) is .Some(n) { "Some($n)" } else { "None" })
+        }
+        "cache" => return .Some(r.make_cache(l)),
+        "passthrough" => return .Some(r.make_passthrough(l, body)),
+        _ => return .None,
+    }
+    .Some(DONE)
+}
+
+priv fn Run.make_cache(mut r: Run, l: Line) -> str needs { bgpu_hal.Gpu, std.Log, std.Unsafe } {
+    let label = l.label()
+    let data: Vec<u8> = [number(n).to_u8() for n in l.list("data")]
+    let desc = bgpu_core.PipelineCacheDescriptor { label, fallback: l.has("fallback") }
+    if l.key("data") is .Some(_) { desc.data = .Some(data) }
+    let id = r.device().create_pipeline_cache(desc)
+    let _ = r.names.caches.insert(l.word(0), id)
+    let .Some(out) = r.device().pipeline_cache_data(id) else { return "None" }
+    "Some([${std.text.join([std.text.show(b) for b in out], ", ")}])"
+}
+
+priv fn Run.make_passthrough(mut r: Run, l: Line, body: str) -> str needs { bgpu_hal.Gpu, std.Log, std.Unsafe } {
+    let desc = bgpu_types.CreateShaderModuleDescriptorPassthrough { label: l.label() }
+    for e in l.list("entries") { desc.entry_points.push(bgpu_types.PassthroughShaderEntryPoint { name: e.clone(), workgroup_size: (1, 1, 1) }) }
+    if l.has("spirv") { desc.spirv = .Some([0x07230203]) }
+    if l.has("dxil") { desc.dxil = .Some(std.bytes.of_str(body)) }
+    if l.has("metallib") { desc.metallib = .Some(std.bytes.of_str(body)) }
+    if l.has("hlsl") { desc.hlsl = .Some(body.clone()) }
+    if l.has("msl") { desc.msl = .Some(body.clone()) }
+    if l.has("glsl") { desc.glsl = .Some(body.clone()) }
+    if l.has("wgsl") { desc.wgsl = .Some(body.clone()) }
+    let id = r.device().create_shader_module_passthrough(desc)
+    let _ = r.names.shaders.insert(l.word(0), id)
+    std.text.join([message_text(m) for m in r.device().compilation_info(id).messages], "\n")
+}
+
+/// A vertex buffer, whose layout only borrows its attributes.
+struct Buffer { is_used: bool = false, stride: u64 = 0, step: bgpu_types.VertexStepMode = .Vertex, attributes: Vec<bgpu_types.VertexAttribute> = [] }
+
+priv fn Buffer.layout(b: Buffer) -> Option<bgpu_core.VertexBufferLayout> from { b } {
+    if !b.is_used { return .None }
+    .Some(bgpu_core.VertexBufferLayout { array_stride: b.stride, step_mode: b.step, attributes: b.attributes })
+}
+
+/// stride/v or i/Format@location+offset/..
+priv fn vertex_buffer(s: str) -> Buffer {
+    if s == "-" { return Buffer {} }
+    let p = s.split("/")
+    let attributes: Vec<bgpu_types.VertexAttribute> = []
+    for i in 2..p.len() {
+        let halves = p[i].split("@")
+        let at = halves[1].split("+")
+        attributes.push(bgpu_types.VertexAttribute { format: vertex_format(halves[0]), offset: number(at[1]), shader_location: number(at[0]).to_u32() })
+    }
+    Buffer { is_used: true, stride: number(p[0]), step: if p[1] == "i" { .Instance } else { .Vertex }, attributes }
+}
+
+priv fn component(s: str) -> bgpu_types.BlendComponent {
+    let c = s.split("-")
+    bgpu_types.BlendComponent { src_factor: blend_factor(c[0]), operation: blend_op(c[1]), dst_factor: blend_factor(c[2]) }
+}
+
+/// format/mask/src-op-dst/src-op-dst
+priv fn target(s: str) -> Option<bgpu_types.ColorTargetState> {
+    if s == "-" { return .None }
+    let p = s.split("/")
+    let out = bgpu_types.ColorTargetState { format: format(p[0]) }
+    if p.len() > 1 { out.write_mask = color_writes(p[1]) }
+    if p.len() > 2 { out.blend = .Some(bgpu_types.BlendState { color: component(p[2]), alpha: component(p[3]) }) }
+    .Some(out)
+}
+
+priv fn face(s: Option<str>) -> bgpu_types.StencilFaceState {
+    let .Some(all) = s else { return bgpu_types.StencilFaceState {} }
+    let p = all.split("-")
+    bgpu_types.StencilFaceState { compare: compare(p[0]), fail_op: stencil_op(p[1]), depth_fail_op: stencil_op(p[2]), pass_op: stencil_op(p[3]) }
+}
+
+priv fn depth_stencil(l: Line) -> Option<bgpu_types.DepthStencilState> {
+    let .Some(f) = l.key("depth") else { return .None }
+    let out = bgpu_types.DepthStencilState { format: format(f) }
+    if l.key("depthwrite") is .Some(s) { out.depth_write_enabled = .Some(s == "true") }
+    if l.key("depthcompare") is .Some(s) { out.depth_compare = .Some(compare(s)) }
+    out.stencil = bgpu_types.StencilState { front: face(l.key("front")), back: face(l.key("back")), read_mask: l.n32("stencilread", 255), write_mask: l.n32("stencilwrite", 255) }
+    out.bias = bgpu_types.DepthBiasState { constant: l.n32("bias", 0).to_i32(), slope_scale: float(l.key("slope") ?? "0"), clamp: float(l.key("biasclamp") ?? "0") }
+    .Some(out)
+}
+
+priv fn primitive(l: Line) -> bgpu_types.PrimitiveState {
+    let out = bgpu_types.PrimitiveState { topology: topology(l.key("topology") ?? "TriangleList"), polygon_mode: polygon(l.key("polygon") ?? "Fill") }
+    if l.key("strip") is .Some(s) { out.strip_index_format = .Some(if s == "Uint16" { .Uint16 } else { .Uint32 }) }
+    if l.has("cw") { out.front_face = .Cw }
+    if l.key("cull") is .Some(s) { out.cull_mode = .Some(if s == "Front" { .Front } else { .Back }) }
+    out.unclipped_depth = l.has("unclipped")
+    out.conservative = l.has("conservative")
+    out
+}
+
+priv fn Run.make_render(mut r: Run, l: Line) needs { bgpu_hal.Gpu, std.Log } fails { Missing } {
+    let kinds: [str; 4] = ["v", "t", "m", "f"]
+    let stages: Vec<Stage> = []
+    let place: [u64; 4] = [99, 99, 99, 99]
+    for k in 0..4 {
+        if l.key("${kinds[k]}module").is_none() { continue }
+        place[k] = stages.len()
+        stages.push(r.stage(l, kinds[k])?)
+    }
+    let owned: Vec<Buffer> = [vertex_buffer(b) for b in l.list("buffers")]
+    let buffers: Vec<Option<bgpu_core.VertexBufferLayout>> = []
+    for i in 0..owned.len() { buffers.push(owned[i].layout()) }
+    let targets: Vec<Option<bgpu_types.ColorTargetState>> = [target(t) for t in l.list("targets")]
+    let label = l.label()
+    let vertex = if place[2] != 99 {
+        bgpu_core.VertexProcessor.Mesh { task: if place[1] != 99 { .Some(stages[place[1]].desc()) } else { .None }, mesh: stages[place[2]].desc() }
+    } else {
+        bgpu_core.VertexProcessor.Vertex(bgpu_core.VertexState { stage: stages[place[0]].desc(), buffers })
+    }
+    let desc = bgpu_core.RenderPipelineDescriptor {
+        label, layout: r.layout_of(l)?, vertex, primitive: primitive(l), depth_stencil: depth_stencil(l),
+        multisample: bgpu_types.MultisampleState { count: l.n32("samples", 1), mask: l.n("mask", u64.MAX), alpha_to_coverage_enabled: l.has("alphacoverage") },
+        multiview_mask: l.opt32("multiview"), cache: r.cache_of(l)?,
+    }
+    if place[3] != 99 { desc.fragment = .Some(bgpu_core.FragmentState { stage: stages[place[3]].desc(), targets }) }
+    let _ = r.names.render.insert(l.word(0), r.device().create_render_pipeline(desc))
+}

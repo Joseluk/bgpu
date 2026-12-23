@@ -20,6 +20,8 @@ use wgpu_hal::noop::journal;
 use wgpu_types as wgt;
 use wgt::error::{ErrorFilter, WebGpuError};
 
+mod pipelines;
+
 type Status = Arc<Mutex<String>>;
 
 struct Buf {
@@ -348,9 +350,9 @@ impl Run {
                     wgc::pipeline::ShaderModuleSource::Wgsl(Cow::Owned(body.to_string()))
                 };
                 let s = self.dev().raw.create_shader_module(&desc, source);
-                let info: Vec<String> = s.compilation_info().messages.iter().map(|m| format!("{:?} {:?} {}", m.message_type, m.location, m.message.trim_start().lines().next().unwrap_or(""))).collect();
+                let info = pipelines::messages(&s);
                 self.shaders.insert(name, s);
-                Some(info.join("\n"))
+                Some(info)
             }
             "layout" => {
                 let entries: Vec<_> = l.words[1..].iter().map(|s| entry(s)).collect();
@@ -373,27 +375,7 @@ impl Run {
                 self.groups.insert(name, self.dev().raw.create_bind_group(&wgc::binding_model::BindGroupDescriptor { label, layout, entries: Cow::Owned(entries) }));
                 None
             }
-            "compute" => {
-                let layout = match l.key("layout") { Some(n) => Some(get!(self.pipeline_layouts, n)), None => None };
-                let cache = match l.key("cache") { Some(n) => Some(get!(self.caches, n)), None => None };
-                let stage = match self.stage(l, "") { Ok(s) => s, Err(n) => return Some(format!("no {n}")) };
-                self.compute.insert(name, self.dev().raw.create_compute_pipeline(wgc::pipeline::ComputePipelineDescriptor { label, layout, stage, cache }));
-                None
-            }
-            "render" => match self.render_pipeline(l) { Ok(()) => None, Err(n) => Some(format!("no {n}")) },
-            "getlayout" => {
-                let i = narrow(l.word(2));
-                let g = if let Some(p) = self.compute.get(l.word(1)) { p.get_bind_group_layout(i) } else if let Some(p) = self.render.get(l.word(1)) { p.get_bind_group_layout(i) } else { return Some(format!("no {}", l.word(1))) };
-                self.layouts.insert(name, g);
-                None
-            }
-            "cache" => {
-                let data: Option<Vec<u8>> = l.key("data").map(|s| list(s).into_iter().map(narrow).collect());
-                let (c, e) = unsafe { self.dev().raw.create_pipeline_cache(&wgc::pipeline::PipelineCacheDescriptor { label, data: data.map(Cow::Owned), fallback: l.has("fallback") }) };
-                let text = e.map(|e| e.to_string()).unwrap_or_else(|| format!("{:?}", c.get_data()));
-                self.caches.insert(name, c);
-                Some(text)
-            }
+            "compute" | "render" | "getlayout" | "subgroup" | "cache" | "passthrough" => match self.call_pipeline(l, body) { Ok(a) => a, Err(n) => Some(format!("no {n}")) },
             "encoder" => { self.encoders.insert(name, self.dev().raw.create_command_encoder(&wgt::CommandEncoderDescriptor { label })); None }
             "finish" => {
                 let e = get!(self.encoders, &name);
@@ -425,78 +407,6 @@ impl Run {
             origin: l.key(&format!("{k}at")).map_or(wgt::Origin3d::ZERO, args::origin),
             aspect: l.key(&format!("{k}aspect")).map_or(wgt::TextureAspect::All, args::aspect),
         })
-    }
-
-    fn stage(&self, l: &Line, prefix: &str) -> Result<wgc::pipeline::ProgrammableStageDescriptor<'static>, String> {
-        let n = l.key(&format!("{prefix}module")).unwrap();
-        let mut constants: naga::back::PipelineConstants = Default::default();
-        for c in l.list(&format!("{prefix}constants")) { let (k, v) = c.split_once(':').unwrap(); constants.insert(k.into(), v.parse().unwrap()); }
-        Ok(wgc::pipeline::ProgrammableStageDescriptor {
-            module: self.shaders.get(n).cloned().ok_or(n)?,
-            entry_point: l.key(&format!("{prefix}entry")).map(|s| Cow::Owned(s.into())),
-            constants,
-            zero_initialize_workgroup_memory: !l.has("nozero"),
-        })
-    }
-
-    fn render_pipeline(&mut self, l: &Line) -> Result<(), String> {
-        let find = |n: Option<&str>, m: &HashMap<String, Arc<wgc::binding_model::PipelineLayout>>| match n { Some(n) => m.get(n).cloned().map(Some).ok_or(n.to_string()), None => Ok(None) };
-        let layout = find(l.key("layout"), &self.pipeline_layouts)?;
-        let mut buffers = vec![];
-        for b in l.list("buffers") {
-            // stride/step/format@location+offset/..
-            if b == "-" { buffers.push(None); continue; }
-            let p: Vec<&str> = b.split('/').collect();
-            let mut attributes = vec![];
-            for a in &p[2..] {
-                let (f, rest) = a.split_once('@').unwrap();
-                let (at, offset) = rest.split_once('+').unwrap();
-                attributes.push(wgt::VertexAttribute { format: args::vertex_format(f), offset: number(offset), shader_location: narrow(at) });
-            }
-            buffers.push(Some(wgc::pipeline::VertexBufferLayout { array_stride: number(p[0]), step_mode: if p[1] == "i" { wgt::VertexStepMode::Instance } else { wgt::VertexStepMode::Vertex }, attributes: Cow::Owned(attributes) }));
-        }
-        let mut targets = vec![];
-        for t in l.list("targets") {
-            // format/mask/colorsrc-colorop-colordst/alphasrc-alphaop-alphadst
-            if t == "-" { targets.push(None); continue; }
-            let p: Vec<&str> = t.split('/').collect();
-            let component = |s: &str| { let c: Vec<&str> = s.split('-').collect(); wgt::BlendComponent { src_factor: args::blend_factor(c[0]), operation: args::blend_op(c[1]), dst_factor: args::blend_factor(c[2]) } };
-            targets.push(Some(wgt::ColorTargetState {
-                format: args::format(p[0]),
-                blend: if p.len() > 2 { Some(wgt::BlendState { color: component(p[2]), alpha: component(p[3]) }) } else { None },
-                write_mask: p.get(1).map_or(wgt::ColorWrites::ALL, |m| args::color_writes(m)),
-            }));
-        }
-        let depth_stencil = l.key("depth").map(|f| {
-            let face = l.key("stencil").map_or(wgt::StencilFaceState::IGNORE, |s| { let o = args::stencil_op(s); wgt::StencilFaceState { compare: wgt::CompareFunction::Always, fail_op: o, depth_fail_op: o, pass_op: o } });
-            wgt::DepthStencilState {
-                format: args::format(f),
-                depth_write_enabled: l.key("depthwrite").map(|s| s == "true"),
-                depth_compare: l.key("depthcompare").map(args::compare),
-                stencil: wgt::StencilState { front: face, back: face, read_mask: 255, write_mask: 255 },
-                bias: wgt::DepthBiasState { constant: l.n::<u32>("bias", 0) as i32, slope_scale: 0.0, clamp: l.key("biasclamp").map_or(0.0, |s| s.parse().unwrap()) },
-            }
-        });
-        let fragment = if l.key("fmodule").is_some() { Some(wgc::pipeline::FragmentState { stage: self.stage(l, "f")?, targets: Cow::Owned(targets) }) } else { None };
-        let desc = wgc::pipeline::RenderPipelineDescriptor {
-            label: l.label(),
-            layout,
-            vertex: wgc::pipeline::VertexState { stage: self.stage(l, "v")?, buffers: Cow::Owned(buffers) },
-            primitive: wgt::PrimitiveState {
-                topology: l.key("topology").map_or(Default::default(), args::topology),
-                strip_index_format: l.key("strip").map(|s| if s == "Uint16" { wgt::IndexFormat::Uint16 } else { wgt::IndexFormat::Uint32 }),
-                front_face: Default::default(), cull_mode: None, unclipped_depth: l.has("unclipped"),
-                polygon_mode: l.key("polygon").map_or(Default::default(), args::polygon), conservative: l.has("conservative"),
-            },
-            depth_stencil,
-            multisample: wgt::MultisampleState { count: l.n("samples", 1), mask: !0, alpha_to_coverage_enabled: false },
-            fragment,
-            multiview_mask: l.opt::<u32>("multiview").and_then(std::num::NonZeroU32::new),
-            cache: None,
-        };
-        let made = self.dev().raw.create_render_pipeline(desc.into());
-        self.render.insert(l.word(0).into(), made);
-        Ok(())
     }
 
     fn resource(&self, s: &str) -> Result<wgc::binding_model::BindingResource<'static>, String> {

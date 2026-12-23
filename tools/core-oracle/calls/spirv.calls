@@ -1,0 +1,49 @@
+# Shaders in SPIR-V: a header that is wrong, one without a module, and instructions that cannot be there.
+instance
+adapter
+device d
+shader sp0 spirv label=zero <<
+0 1 2 3 4
+.
+shader sp1 spirv label=short <<
+0x07230203 0x00010000 0
+.
+shader sp2 spirv label=empty <<
+0x07230203 0x00010000 0 8 0
+.
+shader sp3 spirv label=capability <<
+0x07230203 0x00010000 0 8 0 0x00020011 1 0x00020011 77777
+.
+shader sp4 spirv label=kernel <<
+0x07230203 0x00010000 0 8 0 0x00020011 6
+.
+shader sp5 spirv label=opcode <<
+0x07230203 0x00010000 0 8 0 0x0001ffff
+.
+shader sp6 spirv label=extension <<
+0x07230203 0x00010000 0 8 0 0x00020011 1 0x0003000a 0x00636261 0
+.
+shader sp7 spirv label=place <<
+0x07230203 0x00010000 0 8 0 0x00020011 1 0x0003000e 0 1 0x00020011 1
+.
+shader sp8 spirv label=width <<
+0x07230203 0x00010000 0 8 0 0x00020011 1 0x0003000e 0 1 0x00030016 1 7
+.
+shader ok spirv label=ok <<
+0x07230203 0x00010000 0 8 0 0x00020011 1 0x0003000e 0 1 0x0005000f 5 1 0x6e69616d 0 0x00060010 1 17 1 1 1 0x00020013 2 0x00030021 3 2 0x00050036 2 1 0 3 0x000200f8 4 0x000100fd 0x00010038
+.
+compute c module=ok entry=main
+render r vmodule=ok targets=rgba8unorm depth=depth32float depthwrite=true depthcompare=Less
+shader big spirv label=large <<
+0x07230203 0x00010000 0 8 0 0x00020011 1 0x0003000e 0 1 0x0005000f 5 1 0x6e69616d 0 0x00060010 1 17 512 1 1 0x00020013 2 0x00030021 3 2 0x00050036 2 1 0 3 0x000200f8 4 0x000100fd 0x00010038
+.
+compute cb module=big entry=main label=large
+shader ret spirv label=return <<
+0x07230203 0x00010000 0 8 0 0x00020011 1 0x0003000e 0 1 0x0005000f 5 1 0x6e69616d 0 0x00060010 1 17 1 1 1 0x00020013 2 0x00030021 3 2 0x00050036 2 1 0 3 0x000200f8 4 0x000200fe 2 0x00010038
+.
+shader cut spirv label=cut <<
+0x07230203 0x00010000 0 8 0 0x00020011 1 0x0003000e 0 1 0x0005000f 5 1 0x6e69616d 0 0x00060010 1 17 1 1 1 0x00020013 2 0x00030021 3 2 0x00050036 2 1 0 3 0x000200f8 4 0x000100fd
+.
+shader cut2 spirv label=cut <<
+0x07230203 0x00010000 0 8 0 0x00020011 1 0x0003000e 0 1 0x0005000f 5 1 0x6e69616d 0 0x00060010 1 17 1 1 1 0x00020013 2 0x00030021 3 2 0x00050036 2 1 0 3 0x000200f8
+.

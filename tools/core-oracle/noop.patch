@@ -259,10 +259,10 @@ index 380d3b1..f0efc26 100644
  
      unsafe fn build_acceleration_structures<'a, T>(
 diff --git a/wgpu-hal/src/noop/mod.rs b/wgpu-hal/src/noop/mod.rs
-index 6a0e5ff..cf26f8c 100644
+index 6a0e5ff..ab6d1f8 100644
 --- a/wgpu-hal/src/noop/mod.rs
 +++ b/wgpu-hal/src/noop/mod.rs
-@@ -7,6 +7,58 @@ use wgpu_sync::atomic::AtomicU64;
+@@ -7,7 +7,60 @@ use wgpu_sync::atomic::AtomicU64;
  
  use crate::TlasInstance;
  
@@ -319,9 +319,11 @@ index 6a0e5ff..cf26f8c 100644
 +use journal::{gone, name, note};
 +
  mod buffer;
++mod pipeline;
  pub use buffer::Buffer;
  mod command;
-@@ -22,7 +74,7 @@ pub struct Context {
+ pub use command::CommandBuffer;
+@@ -22,7 +75,7 @@ pub struct Context {
  #[derive(Debug)]
  pub struct Encoder;
  #[derive(Debug)]
@@ -330,7 +332,7 @@ index 6a0e5ff..cf26f8c 100644
  
  #[derive(Debug)]
  pub struct Fence {
-@@ -317,6 +369,7 @@ impl crate::Queue for Context {
+@@ -317,6 +370,7 @@ impl crate::Queue for Context {
          surface_textures: &[&Resource],
          (fence, fence_value): (&Fence, crate::FenceValue),
      ) -> DeviceResult<()> {
@@ -338,7 +340,7 @@ index 6a0e5ff..cf26f8c 100644
          // All commands are executed synchronously.
          for cb in command_buffers {
              // SAFETY: Caller is responsible for ensuring synchronization between commands and
-@@ -353,10 +406,12 @@ impl crate::Device for Context {
+@@ -353,10 +407,12 @@ impl crate::Device for Context {
          &self,
          desc: &crate::BufferDescriptor,
      ) -> DeviceResult<(Buffer, wgt::BufferAddress)> {
@@ -353,7 +355,7 @@ index 6a0e5ff..cf26f8c 100644
      unsafe fn add_raw_buffer(&self, _buffer: &Buffer) {}
  
      unsafe fn map_buffer(
-@@ -367,6 +422,7 @@ impl crate::Device for Context {
+@@ -367,6 +423,7 @@ impl crate::Device for Context {
          // Safety: the `wgpu-core` validation layer will prevent any user-accessible aliasing
          // mappings from being created, so we don’t need to perform any checks here, except for
          // bounds checks on the range which are built into `get_slice_ptr()`.
@@ -361,7 +363,7 @@ index 6a0e5ff..cf26f8c 100644
          Ok(crate::BufferMapping {
              ptr: ptr::NonNull::new(buffer.get_slice_ptr(range).cast::<u8>()).unwrap(),
              is_coherent: true,
-@@ -377,9 +433,11 @@ impl crate::Device for Context {
+@@ -377,9 +434,11 @@ impl crate::Device for Context {
      unsafe fn invalidate_mapped_ranges<I>(&self, buffer: &Buffer, ranges: I) {}
  
      unsafe fn create_texture(&self, desc: &crate::TextureDescriptor) -> DeviceResult<Resource> {
@@ -375,7 +377,7 @@ index 6a0e5ff..cf26f8c 100644
      unsafe fn add_raw_texture(&self, _texture: &Resource) {}
  
      unsafe fn create_texture_view(
-@@ -387,13 +445,17 @@ impl crate::Device for Context {
+@@ -387,13 +446,17 @@ impl crate::Device for Context {
          texture: &Resource,
          desc: &crate::TextureViewDescriptor,
      ) -> DeviceResult<Resource> {
@@ -397,7 +399,7 @@ index 6a0e5ff..cf26f8c 100644
  
      unsafe fn create_command_encoder(
          &self,
-@@ -406,51 +468,65 @@ impl crate::Device for Context {
+@@ -406,51 +469,65 @@ impl crate::Device for Context {
          &self,
          desc: &crate::BindGroupLayoutDescriptor,
      ) -> DeviceResult<Resource> {
@@ -449,7 +451,7 @@ index 6a0e5ff..cf26f8c 100644
      ) -> Result<Resource, crate::PipelineError> {
 -        Ok(Resource)
 +        let n = name('r');
-+        note(|| format!("render_pipeline r{n} {}", format!("of y{}", desc.layout.0)));
++        note(|| format!("render_pipeline r{n} {}", pipeline::render(desc)));
 +        Ok(Resource(n))
      }
 -    unsafe fn destroy_render_pipeline(&self, pipeline: Resource) {}
@@ -460,7 +462,7 @@ index 6a0e5ff..cf26f8c 100644
      ) -> Result<Resource, crate::PipelineError> {
 -        Ok(Resource)
 +        let n = name('p');
-+        note(|| format!("compute_pipeline p{n} {}", format!("of y{} m{} {} zero={}", desc.layout.0, desc.stage.module.0, desc.stage.entry_point, desc.stage.zero_initialize_workgroup_memory)));
++        note(|| format!("compute_pipeline p{n} of y{} {} cache={}", desc.layout.0, pipeline::stage(&desc.stage), pipeline::cache(desc.cache)));
 +        Ok(Resource(n))
      }
 -    unsafe fn destroy_compute_pipeline(&self, pipeline: Resource) {}
@@ -476,13 +478,13 @@ index 6a0e5ff..cf26f8c 100644
      }
      unsafe fn destroy_ray_tracing_pipeline(&self, pipeline: Resource) {}
      unsafe fn get_raytracing_pipeline_group_data(
-@@ -464,17 +540,21 @@ impl crate::Device for Context {
+@@ -464,17 +541,21 @@ impl crate::Device for Context {
          &self,
          desc: &crate::PipelineCacheDescriptor<'_>,
      ) -> Result<Resource, crate::PipelineCacheError> {
 -        Ok(Resource)
 +        let n = name('k');
-+        note(|| format!("pipeline_cache k{n} {}", ""));
++        note(|| format!("pipeline_cache k{n} data={}", pipeline::option(desc.data.map(|d| d.len()))));
 +        Ok(Resource(n))
      }
 -    unsafe fn destroy_pipeline_cache(&self, cache: Resource) {}
@@ -502,7 +504,7 @@ index 6a0e5ff..cf26f8c 100644
      unsafe fn create_fence(&self) -> DeviceResult<Fence> {
          Ok(Fence {
              value: AtomicU64::new(0),
-@@ -508,7 +588,9 @@ impl crate::Device for Context {
+@@ -508,7 +589,9 @@ impl crate::Device for Context {
          &self,
          desc: &crate::AccelerationStructureDescriptor,
      ) -> DeviceResult<Resource> {
@@ -513,3 +515,62 @@ index 6a0e5ff..cf26f8c 100644
      }
      unsafe fn get_acceleration_structure_build_sizes<'a>(
          &self,
+diff --git a/wgpu-hal/src/noop/pipeline.rs b/wgpu-hal/src/noop/pipeline.rs
+new file mode 100644
+index 0000000..303c142
+--- /dev/null
++++ b/wgpu-hal/src/noop/pipeline.rs
+@@ -0,0 +1,53 @@
++//! How the journal writes pipelines: all of their state, so that nothing is lost on the way to the back end.
++use super::Resource;
++use alloc::{format, string::{String, ToString}, vec::Vec};
++use core::fmt::Debug;
++
++pub(super) fn option<T: ToString>(v: Option<T>) -> String { v.map_or("-".into(), |v| v.to_string()) }
++fn debug<T: Debug>(v: Option<T>) -> String { v.map_or("-".into(), |v| format!("{v:?}")) }
++pub(super) fn cache(c: Option<&Resource>) -> String { c.map_or("-".into(), |c| format!("k{}", c.0)) }
++
++/// module:entry point:whether memory is zeroed. Constants are left out: bgpu puts them in before.
++pub(super) fn stage(s: &crate::ProgrammableStage<Resource>) -> String {
++    format!("m{}:{}:{}", s.module.0, s.entry_point, s.zero_initialize_workgroup_memory)
++}
++
++fn buffer(b: &Option<crate::VertexBufferLayout>) -> String {
++    let Some(b) = b else { return "-".into() };
++    let mut out = format!("{}/{:?}", b.array_stride, b.step_mode);
++    for a in b.attributes { out += &format!("/{:?}@{}+{}", a.format, a.shader_location, a.offset); }
++    out
++}
++
++fn blend(c: &wgt::BlendComponent) -> String { format!("{:?}-{:?}-{:?}", c.src_factor, c.operation, c.dst_factor) }
++
++/// In capitals, so that `r8unorm` is not taken for the name of a pipeline.
++fn format_name(f: wgt::TextureFormat) -> String { format!("{f:?}").to_uppercase() }
++
++fn target(t: &Option<wgt::ColorTargetState>) -> String {
++    let Some(t) = t else { return "-".into() };
++    let blend = t.blend.map_or("-".into(), |b| format!("{}/{}", blend(&b.color), blend(&b.alpha)));
++    format!("{}/{}/{blend}", format_name(t.format), t.write_mask.bits())
++}
++
++fn face(f: &wgt::StencilFaceState) -> String { format!("{:?}-{:?}-{:?}-{:?}", f.compare, f.fail_op, f.depth_fail_op, f.pass_op) }
++
++fn list(v: impl Iterator<Item = String>) -> String { v.collect::<Vec<_>>().join(",") }
++
++pub(super) fn render(d: &crate::RenderPipelineDescriptor<Resource, Resource, Resource>) -> String {
++    let vertex = match &d.vertex_processor {
++        crate::VertexProcessor::Standard { vertex_buffers, vertex_stage } => format!("vertex={} buffers={}", stage(vertex_stage), list(vertex_buffers.iter().map(buffer))),
++        crate::VertexProcessor::Mesh { task_stage, mesh_stage } => format!("task={} mesh={}", option(task_stage.as_ref().map(stage)), stage(mesh_stage)),
++    };
++    let p = &d.primitive;
++    let primitive = format!("{:?}/{}/{:?}/{}/{}/{:?}/{}", p.topology, debug(p.strip_index_format), p.front_face, debug(p.cull_mode), p.unclipped_depth, p.polygon_mode, p.conservative);
++    let depth = d.depth_stencil.as_ref().map(|s| format!(
++        "{}/{}/{}/{}/{}/{}/{}/{}/{}/{}", format_name(s.format), option(s.depth_write_enabled), debug(s.depth_compare), face(&s.stencil.front), face(&s.stencil.back),
++        s.stencil.read_mask, s.stencil.write_mask, s.bias.constant, s.bias.slope_scale.to_bits(), s.bias.clamp.to_bits(),
++    ));
++    let samples = format!("{}/{}/{}", d.multisample.count, d.multisample.mask, d.multisample.alpha_to_coverage_enabled);
++    format!(
++        "of y{} {vertex} primitive={primitive} depth={} samples={samples} fragment={} targets={} views={} cache={}",
++        d.layout.0, option(depth), option(d.fragment_stage.as_ref().map(stage)), list(d.color_targets.iter().map(target)), option(d.multiview_mask), cache(d.cache),
++    )
++}

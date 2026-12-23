@@ -50,6 +50,17 @@ fn normal(text: &str) -> (Vec<String>, usize) {
     (out, numbers.len())
 }
 
+/// Of several outputs of a shader that do not fit their targets wgpu names any, by the order of a hash table, and bgpu the
+/// first. So the rest of such an error is left out if they name different ones.
+fn is_other_output(a: &str, b: &str) -> bool {
+    let part = |s: &str| -> Option<(String, String)> {
+        let (before, after) = s.split_once("Color state [")?;
+        let (target, why) = after.split_once(']')?;
+        (why.contains("is incompatible with the shader") || why.contains("because the shader output")).then(|| (before.into(), target.into()))
+    };
+    matches!((part(a), part(b)), (Some(a), Some(b)) if a.0 == b.0 && a.1 != b.1)
+}
+
 /// The part of `s` around the first place where it differs from `t`.
 fn around(s: Option<&String>, t: Option<&String>) -> String {
     let Some(s) = s else { return "(nothing)".into() };
@@ -60,7 +71,7 @@ fn around(s: Option<&String>, t: Option<&String>) -> String {
 }
 
 pub fn all(from: &Path, to: &Path) {
-    let (mut files, mut calls, mut errors, mut hal, mut recordings, mut bad) = (0, 0, 0, 0, 0, 0);
+    let (mut files, mut calls, mut errors, mut hal, mut recordings, mut bad, mut other) = (0, 0, 0, 0, 0, 0, 0);
     let mut names: Vec<_> = std::fs::read_dir(from).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "calls")).collect();
     names.sort();
     for name in names {
@@ -68,8 +79,9 @@ pub fn all(from: &Path, to: &Path) {
         let read = |end: &str| std::fs::read_to_string(to.join(format!("{stem}.{end}"))).unwrap_or_default().replace('\r', "");
         let (theirs, ours) = (read("wgpu"), read("bgpu"));
         let (a, n) = normal(&theirs);
-        let (b, _) = normal(&ours);
+        let (mut b, _) = normal(&ours);
         recordings += n;
+        for (a, b) in a.iter().zip(&mut b) { if is_other_output(a, b) { other += 1; b.clone_from(a); } }
         files += 1;
         calls += a.iter().filter(|l| !l.starts_with(' ')).count();
         errors += a.iter().filter(|l| l.starts_with("  ! ")).count();
@@ -84,6 +96,7 @@ pub fn all(from: &Path, to: &Path) {
         }
     }
     println!("{files} files, {calls} calls, {errors} errors, {hal} calls to the back end, {recordings} recordings submitted: {bad} files differ");
+    if other > 0 { println!("{other} errors name another output that is wrong as well"); }
     if files == 0 || calls == 0 || bad > 0 {
         std::process::exit(1);
     }

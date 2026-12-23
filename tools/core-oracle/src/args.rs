@@ -131,18 +131,14 @@ names!(device_type, wgt::DeviceType, Other, IntegratedGpu, DiscreteGpu, VirtualG
 names!(preference, wgt::PowerPreference, None, LowPower, HighPerformance);
 names!(external_format, wgt::ExternalTextureFormat, Rgba, Nv12, Yu12);
 names!(topology, wgt::PrimitiveTopology, PointList, LineList, LineStrip, TriangleList, TriangleStrip);
+names!(vertex_format, wgt::VertexFormat, Uint8, Uint8x2, Uint8x4, Sint8, Sint8x2, Sint8x4, Unorm8, Unorm8x2, Unorm8x4, Snorm8, Snorm8x2, Snorm8x4,
+    Uint16, Uint16x2, Uint16x4, Sint16, Sint16x2, Sint16x4, Unorm16, Unorm16x2, Unorm16x4, Snorm16, Snorm16x2, Snorm16x4,
+    Float16, Float16x2, Float16x4, Float32, Float32x2, Float32x3, Float32x4, Uint32, Uint32x2, Uint32x3, Uint32x4,
+    Sint32, Sint32x2, Sint32x3, Sint32x4, Float64, Float64x2, Float64x3, Float64x4, Unorm10_10_10_2, Unorm8x4Bgra, Snorm10_10_10_2);
 names!(polygon, wgt::PolygonMode, Fill, Line, Point);
 names!(blend_factor, wgt::BlendFactor, Zero, One, Src, OneMinusSrc, SrcAlpha, OneMinusSrcAlpha, Dst, OneMinusDst, DstAlpha, OneMinusDstAlpha, SrcAlphaSaturated, Constant, OneMinusConstant, Src1, OneMinusSrc1, Src1Alpha, OneMinusSrc1Alpha);
 names!(blend_op, wgt::BlendOperation, Add, Subtract, ReverseSubtract, Min, Max);
 names!(stencil_op, wgt::StencilOperation, Keep, Zero, Replace, Invert, IncrementClamp, DecrementClamp, IncrementWrap, DecrementWrap);
-
-pub fn vertex_format(s: &str) -> wgt::VertexFormat {
-    use wgt::VertexFormat::*;
-    for f in [Uint8, Uint8x2, Uint8x4, Unorm8x4, Uint16x2, Float16, Float16x4, Float32, Float32x2, Float32x3, Float32x4, Uint32, Uint32x4, Sint32, Unorm10_10_10_2, Float64, Float64x4] {
-        if format!("{f:?}") == s { return f; }
-    }
-    panic!("no vertex format {s:?}")
-}
 
 pub fn swizzle(s: &str) -> wgt::TextureComponentSwizzle {
     let one = |c| match c {
