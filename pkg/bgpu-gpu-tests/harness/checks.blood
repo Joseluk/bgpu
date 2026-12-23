@@ -24,6 +24,12 @@ fn check_list<T: std.Eq + std.Show>(got: [T], wanted: [T], what: str) needs { Te
     if wrong > 0 { give_up("$what: $wrong of ${got.len()} values are wrong; the first is number $first, ${got[first]} and not ${wanted[first]}") }
 }
 
+/// Requires numbers to be the same, give or take `slack`.
+fn check_near(got: [f32], wanted: [f32], slack: f32, what: str) needs { Test } {
+    if got.len() != wanted.len() { give_up("$what: ${got.len()} values, not ${wanted.len()}") }
+    for i in 0..got.len() { if !((got[i] - wanted[i]).abs() <= slack) { give_up("$what: number $i is ${got[i]} and not about ${wanted[i]}") } }
+}
+
 /// Catches validation errors until [[Caught.none]] or [[Caught.one]]. wgpu's `valid` and `fail` take a closure instead.
 fn catch_errors(c: Context) -> bgpu.ErrorScope { c.device.push_error_scope(.Validation) }
 

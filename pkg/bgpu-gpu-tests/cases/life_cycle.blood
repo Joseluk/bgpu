@@ -1,0 +1,227 @@
+/// Destroying resources before and after the commands that use them are submitted.
+namespace bgpu_gpu_tests
+
+fn life_cycle(mut t: Tests) needs { Test } {
+    if t.picks("life_cycle::buffer_destroy", Params {}) { destroy_buffers(t.c()) }
+    if t.picks("life_cycle::texture_destroy", Params {}) {
+        let c = t.c()
+        let texture = plain_texture(c, 128, 128, .Rgba8Snorm, bgpu_types.TextureUsages.COPY_DST | bgpu_types.TextureUsages.TEXTURE_BINDING)
+        for times in [2u32, 1, 2] {
+            for _ in 0..times { c.device.destroy(texture) }
+            wait(c)
+        }
+    }
+    let clears = bgpu_types.Features.CLEAR_TEXTURE
+    if t.picks("life_cycle::buffer_destroy_before_submit", compute_params()) { for usage in ALL_USES { use_destroyed(t.c(), .Buffer, usage, true) } }
+    if t.picks("life_cycle::buffer_destroy_after_submit", compute_params()) { for usage in ALL_USES { use_destroyed(t.c(), .Buffer, usage, false) } }
+    if t.picks("life_cycle::texture_destroy_before_submit", with_feature(clears)) { for usage in ALL_USES { use_destroyed(t.c(), .Texture, usage, true) } }
+    if t.picks("life_cycle::texture_destroy_after_submit", with_feature(clears)) { for usage in ALL_USES { use_destroyed(t.c(), .Texture, usage, false) } }
+    if t.picks("life_cycle::external_texture_destroy_before_submit", with_feature(clears.union(bgpu_types.Features.EXTERNAL_TEXTURE))) {
+        for usage in [Use.RenderPass, .ComputePass, .RenderBundle] { use_destroyed(t.c(), .External, usage, true) }
+    }
+    let timestamps = with_feature(bgpu_types.Features.TIMESTAMP_QUERY)
+    if t.picks("life_cycle::query_set_destroy_before_submit", timestamps.clone()) { destroy_query_sets(t.c(), true) }
+    if t.picks("life_cycle::query_set_destroy_after_submit", timestamps) { destroy_query_sets(t.c(), false) }
+    if t.picks("life_cycle::replaced_bind_group", compute_params()) { for usage in [Use.RenderPass, .ComputePass, .RenderBundle] { replace_group(t.c(), usage) } }
+}
+
+/// How the commands use a resource: they copy it, or it is in a group.
+@derive(Copy, Eq) enum Use { Direct, RenderPass, ComputePass, RenderBundle }
+@derive(Copy, Eq) enum Kind { Buffer, Texture, External }
+
+priv const ALL_USES: [Use; 4] = [.Direct, .RenderPass, .ComputePass, .RenderBundle]
+
+priv fn destroy_buffers(c: Context) needs { Test } {
+    let usage = bgpu_types.BufferUsages.MAP_WRITE | bgpu_types.BufferUsages.COPY_SRC
+    let b = c.device.create_buffer(label: "buffer", size: 256, usage: usage)
+    c.device.destroy(b)
+    c.device.destroy(b)
+    wait(c)
+    let errors = catch_errors(c)
+    let _ = c.device.map_async(b, .Write)
+    expect_error(move errors, c, "buffer with 'buffer' label has been destroyed")
+    c.device.destroy(b)
+    wait(c)
+    c.device.destroy(b)
+    c.device.destroy(b)
+    // Dropped before and after the device looks at them.
+    for waits in [false, true, false, true] {
+        let first = c.device.create_buffer(size: 256, usage: usage)
+        c.device.destroy(first)
+        let second = c.device.create_buffer(size: 256, usage: usage)
+        if waits { wait(c) }
+        c.device.destroy(second)
+        c.device.drop(second)
+        c.device.drop(first)
+    }
+    wait(c)
+}
+
+priv const USES_BUFFER: str = "
+@group(0) @binding(0) var<uniform> buf: vec4<f32>;
+@vertex fn vs() -> @builtin(position) vec4<f32> { return buf; }
+@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(0); }
+@compute @workgroup_size(1) fn main() { _ = buf; }
+"
+
+priv const USES_NOTHING: str = "
+@vertex fn vs() -> @builtin(position) vec4<f32> { return vec4<f32>(0); }
+@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(0); }
+@compute @workgroup_size(1) fn main() {}
+"
+
+/// Loads a texel, of a texture of the type `ty` at the place `at`.
+priv fn uses_texture(ty: str, at: str) -> str {
+    "@group(0) @binding(0) var tex: $ty;
+@vertex fn vs() -> @builtin(position) vec4<f32> { return vec4<f32>(0); }
+@fragment fn fs() -> @location(0) vec4<f32> { return textureLoad(tex, $at); }
+@compute @workgroup_size(1) fn main() { _ = textureLoad(tex, $at); }"
+}
+
+priv fn draws_on_one_texel(c: Context, source: str) -> bgpu.RenderPipeline needs { Test } {
+    let module = c.device.create_shader_module(source: .Wgsl(source.clone()))
+    c.device.create_render_pipeline(vertex: .{ module: module }, fragment: .Some(.{ module: module, targets: [.Some(.{ format: .Rgba8Unorm })] }))
+}
+
+/// Commands that use `resources` one after another as the same group, and draw or dispatch nothing with the last.
+priv fn commands_with(c: Context, usage: Use, source: str, resources: [bgpu.BindingResource]) -> bgpu.CommandBuffer needs { Test } {
+    let e = c.device.create_command_encoder()
+    let groups: Vec<bgpu.BindGroup> = []
+    if usage == .ComputePass {
+        let pipeline = compute_pipeline(c, source)
+        for r in resources { groups.push(group_of(c, c.device.get_bind_group_layout(pipeline, 0), [r])) }
+        let pass = e.begin_compute_pass()
+        pass.set_pipeline(pipeline)
+        for g in groups { pass.set_bind_group(0, g) }
+        pass.dispatch_workgroups(0, 0, 0)
+        pass.end(mut e)
+        return e.finish()
+    }
+    let pipeline = draws_on_one_texel(c, source)
+    for r in resources { groups.push(group_of(c, c.device.get_bind_group_layout(pipeline, 0), [r])) }
+    let pass = e.begin_render_pass(color_attachments: [.Some(cleared(dummy_target(c)))])
+    if usage == .RenderPass {
+        pass.set_pipeline(pipeline)
+        for g in groups { pass.set_bind_group(0, g) }
+        pass.draw(0..0, 0..0)
+    } else {
+        let b = c.device.create_render_bundle_encoder(color_formats: [.Some(.Rgba8Unorm)])
+        b.set_pipeline(pipeline)
+        for g in groups { b.set_bind_group(0, g) }
+        b.draw(0..0, 0..0)
+        pass.execute_bundles([b.finish()])
+    }
+    pass.end(mut e)
+    e.finish()
+}
+
+/// Uses it once, so that it is not new any more.
+priv fn clear(c: Context, kind: Kind, buffer: Option<bgpu.Buffer>, texture: Option<bgpu.Texture>) needs { Test } {
+    let e = c.device.create_command_encoder()
+    if kind == .Buffer { if buffer is .Some(b) { e.clear_buffer(b) } } else if texture is .Some(x) { e.clear_texture(x) }
+    submit(c, move e)
+    wait(c)
+}
+
+/// What is destroyed around a submission.
+priv enum Victim { Buffer(bgpu.Buffer), Texture(bgpu.Texture), External(bgpu.ExternalTexture), Queries(bgpu.QuerySet) }
+
+priv fn destroy_all(c: Context, victims: [Victim]) needs { Test } {
+    for v in victims {
+        match v {
+            .Buffer(x) => c.device.destroy(x),
+            .Texture(x) => c.device.destroy(x),
+            .External(x) => c.device.destroy(x),
+            .Queries(x) => c.device.destroy(x),
+        }
+    }
+}
+
+/// Submits commands, or fails to because what they use is destroyed first.
+priv fn submit_around(c: Context, commands: bgpu.CommandBuffer, is_before: bool, message: str, victims: [Victim]) needs { Test } {
+    if is_before {
+        destroy_all(c, victims)
+        let errors = catch_errors(c)
+        let _ = c.device.submit([commands])
+        expect_error(move errors, c, message)
+    } else {
+        let _ = c.device.submit([commands])
+        destroy_all(c, victims)
+        wait(c)
+    }
+}
+
+priv fn use_destroyed(c: Context, kind: Kind, usage: Use, is_before: bool) needs { Test } {
+    let d = c.device
+    if usage == .Direct {
+        let e = d.create_command_encoder()
+        if kind == .Buffer {
+            let from_ = d.create_buffer_init(contents: [0, 0, 0, 0], usage: bgpu_types.BufferUsages.COPY_SRC | bgpu_types.BufferUsages.COPY_DST)
+            let to = d.create_buffer(size: 4, usage: bgpu_types.BufferUsages.COPY_DST)
+            if is_before { for b in [from_, to] { clear(c, kind, .Some(b), .None) } }
+            e.copy_buffer_to_buffer(from_, 0, to, 0, .Some(4))
+            submit_around(c, e.finish(), is_before, "Buffer with '' label has been destroyed", [.Buffer(from_), .Buffer(to)])
+        } else {
+            // Before, one without the usage to be copied from is enough, for the error comes first.
+            let copied = bgpu_types.TextureUsages.COPY_SRC | bgpu_types.TextureUsages.COPY_DST
+            let from_ = plain_texture(c, 128, 128, .Rgba8Snorm, copied)
+            let to = plain_texture(c, 128, 128, .Rgba8Snorm, copied)
+            if is_before { for x in [from_, to] { clear(c, kind, .None, .Some(x)) } }
+            e.copy_texture_to_texture(.{ texture: from_ }, .{ texture: to }, .{ width: 128, height: 128 })
+            submit_around(c, e.finish(), is_before, "Texture with '' label has been destroyed", [.Texture(from_), .Texture(to)])
+        }
+        return
+    }
+    if kind == .Buffer {
+        let b = d.create_buffer(size: 16, usage: bgpu_types.BufferUsages.UNIFORM | bgpu_types.BufferUsages.COPY_DST)
+        if is_before { clear(c, kind, .Some(b), .None) }
+        let commands = commands_with(c, usage, USES_BUFFER, [b.as_entire_binding()])
+        submit_around(c, commands, is_before, "Buffer with '' label has been destroyed", [.Buffer(b)])
+        return
+    }
+    let texture = plain_texture(c, 1, 1, .Rgba8Unorm, bgpu_types.TextureUsages.TEXTURE_BINDING)
+    let seen = d.create_view(texture)
+    if kind == .Texture {
+        if is_before { clear(c, kind, .None, .Some(texture)) }
+        let commands = commands_with(c, usage, uses_texture("texture_2d<f32>", "vec2(0), 0"), [.TextureView(seen)])
+        submit_around(c, commands, is_before, "Texture with '' label has been destroyed", [.Texture(texture)])
+        return
+    }
+    let external = d.create_external_texture(plain_external(1, 1), [seen])
+    clear(c, kind, .None, .Some(texture))
+    let commands = commands_with(c, usage, uses_texture("texture_external", "vec2(0)"), [.ExternalTexture(external)])
+    // It has a buffer and several textures inside, and the error may be about any of them.
+    submit_around(c, commands, is_before, "with '' label has been destroyed", [.Texture(texture), .External(external)])
+}
+
+priv fn destroy_query_sets(c: Context, is_before: bool) needs { Test } {
+    let cases: [(bgpu_types.QueryType, bool); 3] = [(.Occlusion, false), (.Timestamp, false), (.Timestamp, true)]
+    for (ty, is_compute) in cases {
+        let set = c.device.create_query_set(ty: ty, count: 2)
+        let writes: Option<bgpu.PassTimestampWrites> = if ty is .Timestamp { .Some(.{ query_set: set, beginning_of_pass_write_index: .Some(0), end_of_pass_write_index: .Some(1) }) } else { .None }
+        let e = c.device.create_command_encoder()
+        if is_compute {
+            let pipeline = compute_pipeline(c, USES_NOTHING)
+            let pass = e.begin_compute_pass(timestamp_writes: writes)
+            pass.set_pipeline(pipeline)
+            pass.dispatch_workgroups(0, 0, 0)
+            pass.end(mut e)
+        } else {
+            let pipeline = draws_on_one_texel(c, USES_NOTHING)
+            let pass = e.begin_render_pass(color_attachments: [.Some(cleared(dummy_target(c)))], occlusion_query_set: if ty is .Occlusion { .Some(set) } else { .None }, timestamp_writes: writes)
+            pass.set_pipeline(pipeline)
+            pass.draw(0..0, 0..0)
+            pass.end(mut e)
+        }
+        submit_around(c, e.finish(), is_before, "QuerySet with '' label has been destroyed", [.Queries(set)])
+    }
+}
+
+/// A group that is replaced before anything is drawn with it still has to be good when it is submitted.
+priv fn replace_group(c: Context, usage: Use) needs { Test } {
+    let buffers: Vec<bgpu.Buffer> = [c.device.create_buffer(size: 16, usage: bgpu_types.BufferUsages.UNIFORM | bgpu_types.BufferUsages.COPY_DST) for _ in 0..2]
+    for b in buffers { clear(c, .Buffer, .Some(b), .None) }
+    let first = buffers[0]
+    let commands = commands_with(c, usage, USES_BUFFER, [first.as_entire_binding(), buffers[1].as_entire_binding()])
+    submit_around(c, commands, true, "Buffer with '' label has been destroyed", [.Buffer(first)])
+}

@@ -1,0 +1,215 @@
+/// Arrays of resources, also when they are not full.
+namespace bgpu_gpu_tests
+
+fn binding_array(mut t: Tests) needs { Test } {
+    let textures = bgpu_types.Features.TEXTURE_BINDING_ARRAY
+    let indexed = textures.union(bgpu_types.Features.SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING)
+    let partial = bgpu_types.Features.PARTIALLY_BOUND_BINDING_ARRAY
+    let stored = textures.union(bgpu_types.Features.STORAGE_RESOURCE_BINDING_ARRAY).union(bgpu_types.Features.STORAGE_TEXTURE_ARRAY_NON_UNIFORM_INDEXING).union(bgpu_types.Features.TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
+    let uniform = bgpu_types.Features.BUFFER_BINDING_ARRAY.union(bgpu_types.Features.UNIFORM_BUFFER_BINDING_ARRAYS)
+    let storage = bgpu_types.Features.BUFFER_BINDING_ARRAY.union(bgpu_types.Features.STORAGE_RESOURCE_BINDING_ARRAY).union(bgpu_types.Features.SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING)
+    if t.picks("binding_array::buffers::binding_array_uniform_buffers", Params { failures: [on(VULKAN)], skips: [on_adapter(VULKAN, "llvmpipe")], ..binding_array_params(uniform, 16) }) { read_buffers(t.c(), true, false) }
+    if t.picks("binding_array::buffers::partial_binding_array_uniform_buffers", Params { failures: [on(VULKAN)], skips: [on_adapter(VULKAN, "llvmpipe")], ..binding_array_params(uniform.union(partial), 32) }) { read_buffers(t.c(), true, true) }
+    if t.picks("binding_array::buffers::binding_array_storage_buffers", binding_array_params(storage, 17)) { read_buffers(t.c(), false, false) }
+    if t.picks("binding_array::buffers::partial_binding_array_storage_buffers", binding_array_params(storage.union(partial), 33)) { read_buffers(t.c(), false, true) }
+    if t.picks("binding_array::sampled_textures::binding_array_sampled_textures", binding_array_params(indexed, 16)) { draw_textures(t.c()) }
+    if t.picks("binding_array::sampled_textures::partial_binding_array_sampled_textures", binding_array_params(indexed.union(partial), 32)) { draw_textures(t.c()) }
+    if t.picks("binding_array::sampled_textures::partial_binding_array_followed_by_storage_buffer", binding_array_params(indexed.union(partial), 32)) { find_buffer_after_array(t.c()) }
+    if t.picks("binding_array::samplers::binding_array_samplers", binding_array_params(indexed, 2, 2)) { use_samplers(t.c(), 2) }
+    if t.picks("binding_array::samplers::partial_binding_array_samplers", binding_array_params(indexed.union(partial), 4, 4)) { use_samplers(t.c(), 4) }
+    if t.picks("binding_array::storage_textures::binding_array_storage_textures", binding_array_params(stored, 17)) { copy_textures(t.c(), 17) }
+    if t.picks("binding_array::storage_textures::partial_binding_array_storage_textures", binding_array_params(stored.union(partial), 33)) { copy_textures(t.c(), 33) }
+}
+
+priv fn binding_array_params(features: bgpu_types.Features, elements: u32, samplers: u32 = 0) -> Params {
+    let p = Params { features, limits: bgpu_types.Limits.defaults(), instance_flags: bgpu_types.InstanceFlags.GPU_BASED_VALIDATION }
+    p.limits.max_binding_array_elements_per_shader_stage = elements
+    p.limits.max_binding_array_sampler_elements_per_shader_stage = samplers
+    p
+}
+
+/// Sixteen colors, all different.
+priv fn colors() -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..16 { for x in [i * 16, 255 - i * 13, (i * 71) % 256, 255] { out.push(x.to_u8()) } }
+    out
+}
+
+/// A texture of one texel for each color.
+priv fn color_views(c: Context, format: bgpu_types.TextureFormat, usage: u32) -> Vec<bgpu.TextureView> needs { Test } {
+    let all = colors()
+    let out: Vec<bgpu.TextureView> = []
+    for i in 0..16 {
+        let texture = c.device.create_texture_with_data(.{ size: .{ width: 1 }, format: format, usage: usage | bgpu_types.TextureUsages.COPY_DST }, all.view_of()[i * 4..i * 4 + 4])
+        out.push(c.device.create_view(texture))
+    }
+    out
+}
+
+/// Takes a color from each of sixteen buffers.
+priv fn read_buffers(c: Context, is_uniform: bool, is_partial: bool) needs { Test } {
+    let space = if is_uniform { "uniform" } else { "storage" }
+    let source = "enable wgpu_binding_array;
+
+struct ImAU32 {
+    value: u32,
+    _padding: u32,
+    _padding2: u32,
+    _padding3: u32,
+};
+
+@group(0) @binding(0)
+var<$space> buffers: binding_array<ImAU32>;
+
+@group(0) @binding(1)
+var<storage, read_write> output_buffer: array<u32>;
+
+@compute
+@workgroup_size(16, 1, 1)
+fn compMain(@builtin(global_invocation_id) id: vec3u) {
+    output_buffer[id.x] = buffers[id.x].value;
+}"
+    let all = colors()
+    let usage = if is_uniform { bgpu_types.BufferUsages.UNIFORM } else { bgpu_types.BufferUsages.STORAGE }
+    let bindings: Vec<bgpu.BufferBinding> = []
+    for i in 0..16 {
+        let bytes = all.view_of()[i * 4..i * 4 + 4].to_vec()
+        for _ in 0..12 { bytes.push(0) }
+        bindings.push(.{ buffer: c.device.create_buffer_init(contents: bytes, usage: usage) })
+    }
+    let stage = bgpu_types.ShaderStages.COMPUTE
+    let ty: bgpu_types.BindingType = .Buffer { ty: if is_uniform { .Uniform } else { .Storage { read_only: true } }, has_dynamic_offset: false, min_binding_size: .Some(16) }
+    let layout = c.device.create_bind_group_layout(entries: [.{ binding: 0, visibility: stage, ty: ty, count: .Some(if is_partial { 32 } else { 16 }) }, storage_entry(1, stage, false, .Some(4))])
+    let output = c.device.create_buffer(size: 64, usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)
+    dispatch_once(c, compute_pipeline(c, source, "compMain", .Some(layout_of(c, [layout]))), group_of(c, layout, [.BufferArray(bindings), output.as_entire_binding()]))
+    check_list(download(c, output), all, "the colors")
+}
+
+/// Draws over a square with the entry points `vertMain` and `fragMain`.
+priv fn draw_square(c: Context, source: str, layout: bgpu.BindGroupLayout, group: bgpu.BindGroup, format: bgpu_types.TextureFormat, side: u32, wanted: [u8]) needs { Test } {
+    let module = c.device.create_shader_module(source: .Wgsl(source.clone()))
+    let pipeline = c.device.create_render_pipeline(
+        layout: .Some(layout_of(c, [layout])),
+        vertex: .{ module: module, entry_point: "vertMain" },
+        fragment: .Some(.{ module: module, entry_point: "fragMain", targets: [.Some(.{ format: format })] }),
+    )
+    let texture = plain_texture(c, side, side, format, bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.COPY_SRC)
+    let readback = Readback.new(c, texture)
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_render_pass(color_attachments: [.Some(.{ view: c.device.create_view(texture), ops: .{ load: .Clear(bgpu_types.Color.RED) } })])
+    pass.set_pipeline(pipeline)
+    pass.set_bind_group(0, group)
+    pass.draw(0..3)
+    pass.end(mut e)
+    readback.copy_from(c, mut e, texture)
+    submit(c, move e)
+    readback.expect(c, wanted)
+}
+
+/// Each pixel takes a texture by its number, which is not the same for the pixels that are drawn together.
+priv fn draw_textures(c: Context) needs { Test } {
+    let source = "enable wgpu_binding_array;
+
+@group(0) @binding(0)
+var textures: binding_array<texture_2d<f32>>;
+
+@vertex
+fn vertMain(@builtin(vertex_index) id: u32) -> @builtin(position) vec4f {
+    var positions = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+    return vec4<f32>(positions[id], 0.0, 1.0);
+}
+
+@fragment
+fn fragMain(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    let pixel = vec2u(floor(pos.xy));
+    let index = pixel.y * 4 + pixel.x;
+    return textureLoad(textures[index], vec2u(0), 0);
+}"
+    let views = color_views(c, .Rgba8UnormSrgb, bgpu_types.TextureUsages.TEXTURE_BINDING)
+    let layout = c.device.create_bind_group_layout(entries: [.{ binding: 0, visibility: bgpu_types.ShaderStages.FRAGMENT, ty: .Texture { sample_type: .Float { filterable: false }, view_dimension: .D2, multisampled: false }, count: .Some(16) }])
+    draw_square(c, source, layout, c.device.create_bind_group(layout: layout, entries: [.{ binding: 0, resource: .TextureViewArray(views) }]), .Rgba8UnormSrgb, 4, colors())
+}
+
+/// Only one of 32 textures is given, and the buffer that comes after them must still be found.
+priv fn find_buffer_after_array(c: Context) needs { Test } {
+    let source = "enable wgpu_binding_array;
+
+@group(0) @binding(0)
+var textures: binding_array<texture_2d<f32>>;
+@group(0) @binding(1)
+var<storage, read> marker: vec4<f32>;
+
+@vertex
+fn vertMain(@builtin(vertex_index) id: u32) -> @builtin(position) vec4f {
+    var positions = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+    return vec4f(positions[id], 0.0, 1.0);
+}
+
+@fragment
+fn fragMain(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    let keep = textureLoad(textures[0], vec2u(0), 0).x * 0.0;
+    return marker + vec4f(keep);
+}"
+    let stage = bgpu_types.ShaderStages.FRAGMENT
+    let layout = c.device.create_bind_group_layout(entries: [.{ binding: 0, visibility: stage, ty: .Texture { sample_type: .Float { filterable: false }, view_dimension: .D2, multisampled: false }, count: .Some(32) }, storage_entry(1, stage, true)])
+    let seen = c.device.create_view(plain_texture(c, 1, 1, .Rgba8Unorm, bgpu_types.TextureUsages.TEXTURE_BINDING | bgpu_types.TextureUsages.COPY_DST))
+    let marker = c.device.create_buffer_init(contents: bgpu.bytes_of([0.0f32, 1.0, 0.0, 1.0]), usage: bgpu_types.BufferUsages.STORAGE)
+    draw_square(c, source, layout, group_of(c, layout, [.TextureViewArray([seen]), marker.as_entire_binding()]), .Rgba8Unorm, 1, [0, 255, 0, 255])
+}
+
+/// One sampler blends the two texels and the other takes the nearest one.
+priv fn use_samplers(c: Context, count: u32) needs { Test } {
+    let source = "enable wgpu_binding_array;
+
+@group(0) @binding(0)
+var samplers: binding_array<sampler>;
+@group(0) @binding(1)
+var texture: texture_2d<f32>;
+@group(0) @binding(2)
+var<storage, read_write> output_values: array<u32>;
+
+@compute
+@workgroup_size(2, 1, 1)
+fn compMain(@builtin(global_invocation_id) id: vec3u) {
+    output_values[id.x] = pack4x8unorm(textureSampleLevel(texture, samplers[id.x], vec2f(0.25 + (0.5 * 0.25), 0.5), 0.0));
+}"
+    let stage = bgpu_types.ShaderStages.COMPUTE
+    let layout = c.device.create_bind_group_layout(entries: [
+        .{ binding: 0, visibility: stage, ty: .Sampler(.Filtering), count: .Some(count) },
+        .{ binding: 1, visibility: stage, ty: .Texture { sample_type: .Float { filterable: true }, view_dimension: .D2, multisampled: false } },
+        storage_entry(2, stage, false, .Some(4)),
+    ])
+    let texture = c.device.create_texture_with_data(.{ size: .{ width: 2 }, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.TEXTURE_BINDING | bgpu_types.TextureUsages.COPY_DST }, [255, 0, 0, 255, 0, 255, 0, 255])
+    let samplers = [c.device.create_sampler(mag_filter: .Linear, min_filter: .Linear, mipmap_filter: .Linear, lod_max_clamp: 1000.0), c.device.create_sampler(lod_max_clamp: 1000.0)]
+    let output = c.device.create_buffer(size: 8, usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)
+    dispatch_once(c, compute_pipeline(c, source, "compMain", .Some(layout_of(c, [layout]))), group_of(c, layout, [.SamplerArray(samplers), .TextureView(c.device.create_view(texture)), output.as_entire_binding()]))
+    check_list(download(c, output), [191, 64, 0, 255, 255, 0, 0, 255], "the samples")
+}
+
+/// Copies sixteen textures of a texel to the one that comes last.
+priv fn copy_textures(c: Context, count: u32) needs { Test } {
+    let source = "enable wgpu_binding_array;
+
+@group(0) @binding(0)
+var textures: binding_array<texture_storage_2d<rgba8unorm, read_write> >;
+
+@compute
+@workgroup_size(4, 4, 1)
+fn compMain(@builtin(global_invocation_id) id: vec3u) {
+    let pixel = vec2u(id.xy);
+    let index = pixel.y * 4 + pixel.x;
+
+    let color = textureLoad(textures[index], vec2u(0));
+    textureStore(textures[16], pixel, color);
+}"
+    let views = color_views(c, .Rgba8Unorm, bgpu_types.TextureUsages.STORAGE_BINDING)
+    let output = plain_texture(c, 4, 4, .Rgba8Unorm, bgpu_types.TextureUsages.STORAGE_BINDING | bgpu_types.TextureUsages.COPY_SRC)
+    views.push(c.device.create_view(output))
+    let layout = c.device.create_bind_group_layout(entries: [.{ binding: 0, visibility: bgpu_types.ShaderStages.COMPUTE, ty: .StorageTexture { access: .ReadWrite, format: .Rgba8Unorm, view_dimension: .D2 }, count: .Some(count) }])
+    dispatch_once(c, compute_pipeline(c, source, "compMain", .Some(layout_of(c, [layout]))), group_of(c, layout, [.TextureViewArray(views)]))
+    let readback = Readback.new(c, output)
+    let e = c.device.create_command_encoder()
+    readback.copy_from(c, mut e, output)
+    submit(c, move e)
+    readback.expect(c, colors())
+}

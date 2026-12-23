@@ -1,0 +1,111 @@
+/// Waiting for the GPU.
+namespace bgpu_gpu_tests
+
+fn poll_tests(mut t: Tests) needs { Test } {
+    let second: Option<std.time.Duration> = .Some(std.time.seconds(1))
+    let forever: Option<std.time.Duration> = .Some(std.time.nanos(std.u64.MAX))
+    if t.picks("poll::wait", Params {}) { submit_and_wait(t.c(), false, .None, 1) }
+    if t.picks("poll::wait_with_timeout", Params {}) { submit_and_wait(t.c(), false, second, 1) }
+    if t.picks("poll::wait_with_timeout_max", Params {}) { submit_and_wait(t.c(), false, forever, 1) }
+    if t.picks("poll::double_wait", Params {}) { submit_and_wait(t.c(), false, .None, 2) }
+    if t.picks("poll::wait_on_submission", Params {}) { submit_and_wait(t.c(), true, .None, 1) }
+    if t.picks("poll::wait_on_submission_with_timeout", Params {}) { submit_and_wait(t.c(), true, second, 1) }
+    if t.picks("poll::wait_on_submission_with_timeout_max", Params {}) { submit_and_wait(t.c(), true, forever, 1) }
+    if t.picks("poll::double_wait_on_submission", Params {}) { submit_and_wait(t.c(), true, .None, 2) }
+    if t.picks("poll::wait_out_of_order", Params {}) {
+        let (first, second) = (some_work(t.c()), some_work(t.c()))
+        let first = t.c().device.submit([first])
+        let second = t.c().device.submit([second])
+        wait_for(t.c(), second)
+        wait_for(t.c(), first)
+    }
+    if t.picks("poll::wait_indefinitely_long_running", Params { downlevel: bgpu_types.DownlevelFlags.COMPUTE_SHADERS, limits: bgpu_types.Limits.downlevel_defaults(), skips: [on(bgpu_types.Backends.ALL_BITS & (METAL ^ std.u32.MAX))] }) { run_for_long(t.c()) }
+    if t.picks("poll::wait_after_bad_submission", Params {}) { with_another_device(t.c(), false) }
+    if t.picks("poll::wait_on_failed_submission", Params {}) { with_another_device(t.c(), true) }
+}
+
+/// A pass that has a group and does nothing with it.
+priv fn some_work(c: Context) -> bgpu.CommandBuffer needs { Test } {
+    let layout = c.device.create_bind_group_layout(entries: [uniform_entry(0, bgpu_types.ShaderStages.COMPUTE, .Some(16))])
+    let group = group_of(c, layout, [c.device.create_buffer(size: 16, usage: bgpu_types.BufferUsages.UNIFORM).as_entire_binding()])
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_compute_pass()
+    pass.set_bind_group(0, group)
+    pass.end(mut e)
+    e.finish()
+}
+
+priv fn wait_for(c: Context, submission: Option<u64>, timeout: Option<std.time.Duration> = .None) needs { Test } {
+    try { let _ = c.device.poll(.Wait { submission_index: submission, timeout: timeout })? } catch { e => give_up(e.text()) }
+}
+
+priv fn submit_and_wait(c: Context, names_it: bool, timeout: Option<std.time.Duration>, times: u32) needs { Test } {
+    let index = c.device.submit([some_work(c)])
+    for _ in 0..times { wait_for(c, if names_it { index } else { .None }, timeout) }
+}
+
+priv const SLOW: str = "
+@group(0) @binding(0) var<storage, read_write> buf: array<u32>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    var x: u32 = gid.x ^ 0xDEADBEEFu;
+    for (var i: u32 = 0u; i < 5000000u; i++) {
+        x ^= x << 13u;
+        x ^= x >> 17u;
+        x ^= x << 5u;
+    }
+    buf[gid.x] = x;
+}
+"
+
+/// The system may put an end to this one. Waiting for it must come to an end all the same.
+priv fn run_for_long(c: Context) needs { Test } {
+    let pipeline = compute_pipeline(c, SLOW, "main")
+    let group = group_of(c, c.device.get_bind_group_layout(pipeline, 0), [c.device.create_buffer(size: 65536 * 4, usage: bgpu_types.BufferUsages.STORAGE).as_entire_binding()])
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_compute_pass()
+    dispatch(mut pass, pipeline, group, 1024)
+    pass.end(mut e)
+    submit(c, move e)
+    wait(c)
+}
+
+/// Another device like the one of the test.
+fn second_device(c: Context) -> bgpu.Device needs { Test } {
+    match move try { c.adapter.request_device(required_features: c.device.features(), required_limits: c.device.limits(), experimental_features: .enabled(), memory_hints: .MemoryUsage)? } {
+        .Ok(d) => move d,
+        .Err(e) => {
+            give_up("no second device: ${e.message}")
+            c.device.share()
+        }
+    }
+}
+
+/// Submits commands to a device that is not theirs. That fails, and nobody may wait for what never ran.
+priv fn with_another_device(c: Context, has_later_work: bool) needs { Test } {
+    let other = second_device(c)
+    let nothing: [bgpu.CommandBuffer; 0] = []
+    let before = other.submit(nothing) ?? 0
+    let commands = c.device.create_command_encoder().finish()
+    let errors = other.push_error_scope(.Validation)
+    check(other.submit([commands]).is_none(), "commands of another device are not submitted")
+    check((move errors).pop(other).is_some(), "it is an error to submit the commands of another device")
+    let size: u64 = 64 * 1024 * 1024
+    let how: bgpu_types.PollType<u64> = .Wait { submission_index: .None, timeout: .None }
+    if has_later_work {
+        let src = other.create_buffer(label: "src", size: size, usage: bgpu_types.BufferUsages.COPY_SRC | bgpu_types.BufferUsages.COPY_DST)
+        let dst = other.create_buffer(label: "dst", size: size, usage: bgpu_types.BufferUsages.COPY_DST)
+        let e = other.create_command_encoder()
+        for _ in 0..16 { e.copy_buffer_to_buffer(src, 0, dst, 0, .Some(size)) }
+        let after = other.submit([e.finish()]) ?? 0
+        // The one that failed took a number between the other two.
+        check(before < after - 1, "the submission that failed took a number")
+        how = .Wait { submission_index: .Some(after - 1), timeout: .Some(std.time.seconds(5)) }
+    }
+    match try { other.poll(how)? } {
+        .Ok(_) => (),
+        .Err(e) => if !has_later_work { give_up(e.text()) },
+    }
+    other.close()
+}

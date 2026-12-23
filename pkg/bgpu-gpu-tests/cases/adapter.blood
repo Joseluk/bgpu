@@ -1,0 +1,18 @@
+/// What adapters say of themselves.
+namespace bgpu_gpu_tests
+
+fn adapter_tests(mut t: Tests) needs { Test } {
+    if t.picks("instance::initialize", Params {}) { }
+    if t.picks("adapter::strict_webgpu_compliance_adapter", Params { instance_flags: bgpu_types.InstanceFlags.STRICT_WEBGPU_COMPLIANCE }) {
+        let c = t.c()
+        check(c.adapter.get_downlevel_capabilities().is_webgpu_compliant(), "the adapter does all that WebGPU asks for")
+        let limits = bgpu_types.Limits.defaults()
+        limits.zero_native_only()
+        check(limits.check_limits(c.adapter.limits()), "the adapter has WebGPU's limits")
+    }
+    if t.picks("adapter::queue_families", Params {}) {
+        let families = t.c().info().queue_families.clone()
+        check(families[0].capabilities & bgpu_types.QueueFlags.GRAPHICS != 0, "the first family of queues draws")
+        for f in families { check(f.num_queues >= 1, "every family has queues") }
+    }
+}

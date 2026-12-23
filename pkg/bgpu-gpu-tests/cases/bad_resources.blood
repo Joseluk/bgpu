@@ -1,0 +1,51 @@
+/// Resources that could not be made can still be used and dropped, and only give errors.
+namespace bgpu_gpu_tests
+
+fn bad_resources(mut t: Tests) needs { Test } {
+    if t.picks("resource_error::bad_buffer_map", Params {}) { map_bad_buffer(t.c()) }
+    if t.picks("resource_error::bad_texture_create_view", Params {}) { see_bad_texture(t.c()) }
+    if t.picks("resource_error::bad_texture_write", Params {}) { write_bad_texture(t.c()) }
+    if t.picks("query_set::drop_failed_timestamp_query_set", Params {}) {
+        let errors = catch_errors(t.c())
+        // It takes a feature that was not asked for.
+        let set = t.c().device.create_query_set(label: "doomed query set", ty: .Timestamp, count: 1)
+        t.c().device.drop(set)
+        expect_error(move errors, t.c())
+    }
+}
+
+priv fn map_bad_buffer(c: Context) needs { Test } {
+    let errors = catch_errors(c)
+    let b = c.device.create_buffer(size: 99999999, usage: bgpu_types.BufferUsages.MAP_READ | bgpu_types.BufferUsages.STORAGE)
+    expect_error(move errors, c, "`map` usage can only be combined with the opposite `copy`")
+    let errors = catch_errors(c)
+    let _ = c.device.map_async(b, .Write)
+    expect_error(move errors, c, "Buffer with '' label is invalid")
+    let errors = catch_errors(c)
+    c.device.unmap(b)
+    c.device.destroy(b)
+    c.device.destroy(b)
+    expect_valid(move errors, c)
+}
+
+priv fn see_bad_texture(c: Context) needs { Test } {
+    let errors = catch_errors(c)
+    let t = c.device.create_texture(size: .{ width: 0, height: 12345678, depth_or_array_layers: 9001 }, mip_level_count: 2000, sample_count: 27, format: .Rgba8UnormSrgb, usage: bgpu_types.TextureUsages.ALL_BITS)
+    expect_error(move errors, c, "dimension x is zero")
+    let errors = catch_errors(c)
+    let _ = c.device.create_view(t)
+    expect_error(move errors, c, "Texture with '' label is invalid")
+    let errors = catch_errors(c)
+    c.device.destroy(t)
+    c.device.destroy(t)
+    expect_valid(move errors, c)
+}
+
+priv fn write_bad_texture(c: Context) needs { Test } {
+    let errors = catch_errors(c)
+    let t = c.device.create_texture(size: .{ width: 256, height: 256 }, mip_level_count: 5888, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.COPY_DST)
+    expect_error(move errors, c, "mip level count")
+    let errors = catch_errors(c)
+    c.device.write_texture(.{ texture: t, mip_level: 255 }, [0, 0, 0, 0], .{}, .{ width: 1 })
+    expect_error(move errors, c, "Texture with '' label is invalid")
+}

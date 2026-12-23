@@ -1,0 +1,243 @@
+/// Immediates: data that goes with the commands.
+namespace bgpu_gpu_tests
+
+fn immediates(mut t: Tests) needs { Test } {
+    if t.picks("immediates::partial_update", immediate_params(32)) { update_in_parts(t.c()) }
+    let both = immediate_params(64)
+    both.features = both.features.union(bgpu_types.Features.VERTEX_WRITABLE_STORAGE)
+    if t.picks("immediates::render_pass_test", both) { for in_bundle in [false, true] { copy_in_both_stages(t.c(), in_bundle) } }
+    if t.picks("immediates::nested_struct", immediate_params(16)) { find_nested(t.c()) }
+    if t.picks("immediates::beyond_layout_size", immediate_params(16)) { write_too_many(t.c()) }
+    if t.picks("immediates::larger_layout_after_draw", immediate_params(8)) { for in_bundle in [false, true] { grow_after_draw(t.c(), in_bundle) } }
+}
+
+priv fn immediate_params(size: u32) -> Params {
+    let p = Params { features: bgpu_types.Features.IMMEDIATES, limits: bgpu_types.Limits.defaults() }
+    p.limits.max_immediate_size = size
+    p
+}
+
+/// A buffer that a shader writes, with its group.
+priv struct Output { layout: bgpu.BindGroupLayout, group: bgpu.BindGroup, buffer: bgpu.Buffer }
+
+priv fn Output.new(c: Context, visibility: u64, size: u64) -> Output needs { Test } {
+    let layout = writable_layout(c, visibility, size)
+    let buffer = c.device.create_buffer(size: size, usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)
+    Output { layout, group: group_of(c, layout, [buffer.as_entire_binding()]), buffer }
+}
+
+/// Changes a word of a vector between two dispatches: the rest must stay.
+priv fn update_in_parts(c: Context) needs { Test } {
+    let source = "struct Pc {
+    offset: u32,
+    vector: vec4f,
+}
+var<immediate> pc: Pc;
+
+@group(0) @binding(0)
+var<storage, read_write> output: array<vec4f>;
+
+@compute @workgroup_size(1)
+fn main() {
+    output[pc.offset] = pc.vector;
+}"
+    let out = Output.new(c, bgpu_types.ShaderStages.COMPUTE, 32)
+    let pipeline = compute_pipeline(c, source, "", .Some(layout_of(c, [out.layout], 32)))
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_compute_pass()
+    pass.set_pipeline(pipeline)
+    pass.set_bind_group(0, out.group)
+    pass.set_immediates(0, bgpu.bytes_of([0u32]))
+    pass.set_immediates(16, bgpu.bytes_of([1.0f32, 2.0, 3.0, 4.0]))
+    pass.dispatch_workgroups(1)
+    pass.set_immediates(0, bgpu.bytes_of([1u32]))
+    pass.set_immediates(20, bgpu.bytes_of([5.0f32]))
+    pass.dispatch_workgroups(1)
+    pass.end(mut e)
+    submit(c, move e)
+    check_list(bgpu.to_f32s(download(c, out.buffer)), [1.0, 2.0, 3.0, 4.0, 1.0, 5.0, 3.0, 4.0], "the vectors")
+}
+
+/// `inner` comes right after `x`, though it is a structure.
+priv fn find_nested(c: Context) needs { Test } {
+    let source = "struct Inner { a: u32, b: u32 }
+struct Data { x: u32, inner: Inner, y: u32 }
+var<immediate> data: Data;
+
+@group(0) @binding(0)
+var<storage, read_write> output: array<u32, 4>;
+
+@compute @workgroup_size(1)
+fn main() {
+    output[0] = data.x;
+    output[1] = data.inner.a;
+    output[2] = data.inner.b;
+    output[3] = data.y;
+}"
+    let out = Output.new(c, bgpu_types.ShaderStages.COMPUTE, 16)
+    let pipeline = compute_pipeline(c, source, "", .Some(layout_of(c, [out.layout], 16)))
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_compute_pass()
+    pass.set_pipeline(pipeline)
+    pass.set_bind_group(0, out.group)
+    pass.set_immediates(0, bgpu.bytes_of([0u32, 1, 2, 3]))
+    pass.dispatch_workgroups(1)
+    pass.end(mut e)
+    submit(c, move e)
+    check_list(bgpu.to_u32s(download(c, out.buffer)), [0, 1, 2, 3], "the members")
+}
+
+/// Draws points with the only vertex entry point.
+priv fn point_pipeline(c: Context, source: str, layout: bgpu.PipelineLayout, fragment: str) -> bgpu.RenderPipeline needs { Test } {
+    let module = c.device.create_shader_module(source: .Wgsl(source.clone()))
+    c.device.create_render_pipeline(
+        layout: .Some(layout),
+        vertex: .{ module: module },
+        primitive: .{ topology: .PointList },
+        fragment: .Some(.{ module: module, entry_point: fragment.clone(), targets: [.Some(.{ format: .Rgba8Unorm })] }),
+    )
+}
+
+priv fn bundle_encoder(c: Context) -> bgpu.RenderBundleEncoder needs { Test } { c.device.create_render_bundle_encoder(color_formats: [.Some(.Rgba8Unorm)]) }
+
+priv const BOTH_STAGES: str = "
+const POSITION: vec4f = vec4f(0, 0, 0, 1);
+
+struct ImmediateData {
+    vertex_constants: vec4i,
+    fragment_constants: vec4i,
+}
+
+var<immediate> immediates: ImmediateData;
+
+@group(0) @binding(0) var<storage, read_write> result: array<i32>;
+
+struct VertexOutput {
+    @builtin(position) position: vec4f,
+    @location(0) @interpolate(flat) index: u32,
+}
+
+@vertex fn vertex(@builtin(vertex_index) ix: u32) -> VertexOutput {
+    result[ix] = immediates.vertex_constants[ix];
+    return VertexOutput(POSITION, ix);
+}
+
+@fragment fn fragment(@location(0) @interpolate(flat) ix: u32) -> @location(0) vec4f {
+    result[ix + 4u] = immediates.fragment_constants[ix];
+    return vec4f();
+}
+"
+
+/// Four points. The vertices copy one half of the immediates and the fragments the other.
+priv fn copy_in_both_stages(c: Context, in_bundle: bool) needs { Test } {
+    let out = Output.new(c, bgpu_types.ShaderStages.VERTEX | bgpu_types.ShaderStages.FRAGMENT, 32)
+    let pipeline = point_pipeline(c, BOTH_STAGES, layout_of(c, [out.layout], 32), "fragment")
+    let data: Vec<u32> = [std.u32.MAX, 0, 3, 8, 15, 24, 35, 48]
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_render_pass(color_attachments: [.Some(cleared(dummy_target(c)))])
+    if in_bundle {
+        let b = bundle_encoder(c)
+        b.set_pipeline(pipeline)
+        b.set_immediates(0, bgpu.bytes_of(data))
+        b.set_bind_group(0, out.group)
+        b.draw(0..4)
+        pass.execute_bundles([b.finish()])
+    } else {
+        pass.set_pipeline(pipeline)
+        pass.set_immediates(0, bgpu.bytes_of(data))
+        pass.set_bind_group(0, out.group)
+        pass.draw(0..4)
+    }
+    pass.end(mut e)
+    submit(c, move e)
+    check_list(bgpu.to_u32s(download(c, out.buffer)), data, "the immediates")
+}
+
+/// `fs_write` copies the immediates, and the others use nothing.
+priv const COPIES_TWO: str = "
+var<immediate> data: vec2u;
+
+@group(0) @binding(0)
+var<storage, read_write> output: vec2u;
+
+@compute @workgroup_size(1)
+fn cs_main() {}
+
+@vertex
+fn vs_main() -> @builtin(position) vec4f {
+    return vec4f(0.0, 0.0, 0.0, 1.0);
+}
+
+@fragment
+fn fs_empty() -> @location(0) vec4f {
+    return vec4f();
+}
+
+@fragment
+fn fs_write() -> @location(0) vec4f {
+    output = data;
+    return vec4f();
+}
+"
+
+/// More immediates than the layout has, or none, are fine: only the limit of the device counts.
+priv fn write_too_many(c: Context) needs { Test } {
+    for size in [0u32, 4] {
+        let nothing: [bgpu.BindGroupLayout; 0] = []
+        let layout = layout_of(c, nothing, size)
+        let computes = compute_pipeline(c, COPIES_TWO, "", .Some(layout))
+        let draws = point_pipeline(c, COPIES_TWO, layout, "fs_empty")
+        for count in [0u64, 16] {
+            let data = Vec.filled(count, 0u8)
+            let b = bundle_encoder(c)
+            b.set_pipeline(draws)
+            b.set_immediates(0, data)
+            b.draw(0..1)
+            let bundle = b.finish()
+            let e = c.device.create_command_encoder()
+            let first = e.begin_compute_pass()
+            first.set_pipeline(computes)
+            first.set_immediates(0, data)
+            first.dispatch_workgroups(1)
+            first.end(mut e)
+            let second = e.begin_render_pass(color_attachments: [.Some(cleared(dummy_target(c)))])
+            second.set_pipeline(draws)
+            second.set_immediates(0, data)
+            second.draw(0..1)
+            second.execute_bundles([bundle])
+            second.end(mut e)
+            submit(c, move e)
+        }
+    }
+    wait(c)
+}
+
+/// What is set while the pipeline has room for one word must reach a later one with room for two.
+priv fn grow_after_draw(c: Context, in_bundle: bool) needs { Test } {
+    let out = Output.new(c, bgpu_types.ShaderStages.FRAGMENT, 8)
+    let nothing: [bgpu.BindGroupLayout; 0] = []
+    let small = point_pipeline(c, COPIES_TWO, layout_of(c, nothing, 4), "fs_empty")
+    let large = point_pipeline(c, COPIES_TWO, layout_of(c, [out.layout], 8), "fs_write")
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_render_pass(color_attachments: [.Some(cleared(dummy_target(c)))])
+    if in_bundle {
+        let b = bundle_encoder(c)
+        b.set_pipeline(small)
+        b.set_immediates(0, bgpu.bytes_of([1u32, 2]))
+        b.draw(0..1)
+        b.set_pipeline(large)
+        b.set_bind_group(0, out.group)
+        b.draw(0..1)
+        pass.execute_bundles([b.finish()])
+    } else {
+        pass.set_pipeline(small)
+        pass.set_immediates(0, bgpu.bytes_of([1u32, 2]))
+        pass.draw(0..1)
+        pass.set_pipeline(large)
+        pass.set_bind_group(0, out.group)
+        pass.draw(0..1)
+    }
+    pass.end(mut e)
+    submit(c, move e)
+    check_list(bgpu.to_u32s(download(c, out.buffer)), [1, 2], "the immediates")
+}

@@ -1,0 +1,104 @@
+/// Samplers: many of them, and several in one shader.
+namespace bgpu_gpu_tests
+
+fn sampler_tests(mut t: Tests) needs { Test } {
+    if t.picks("samplers::sampler_deduplication", Params {}) { make_equal_samplers(t.c()) }
+    if t.picks("samplers::sampler_creation_failure", Params {}) { run_out_of_samplers(t.c()) }
+    if t.picks("samplers::sampler_anisotropy", Params { downlevel: bgpu_types.DownlevelFlags.ANISOTROPIC_FILTERING }) {
+        for clamp in [2u16, 4, 8, 16] {
+            let errors = catch_errors(t.c())
+            let _ = t.c().device.create_sampler(label: "anisotropic sampler", mag_filter: .Linear, min_filter: .Linear, mipmap_filter: .Linear, anisotropy_clamp: clamp)
+            expect_valid(move errors, t.c())
+        }
+    }
+    if t.picks("samplers::sampler_single_bind_group", Params { skips: [on(GL)], ..compute_params() }) { use_three_samplers(t.c(), false) }
+    if t.picks("samplers::sampler_multi_bind_group", Params { skips: [on(GL)], ..compute_params() }) { use_three_samplers(t.c(), true) }
+}
+
+/// More than some devices can hold.
+priv const SAMPLER_COUNT: u32 = 8192
+
+priv fn make_equal_samplers(c: Context) needs { Test } {
+    let made: Vec<bgpu.Sampler> = []
+    for i in 0..SAMPLER_COUNT {
+        let errors = catch_errors(c)
+        made.push(if i % 2 == 0 { c.device.create_sampler(label: "sampler1", lod_max_clamp: 100.0) } else { c.device.create_sampler(label: "sampler2", mag_filter: .Linear, min_filter: .Linear, mipmap_filter: .Linear, lod_max_clamp: 100.0) })
+        expect_valid(move errors, c)
+    }
+    for s in made { c.device.drop(s) }
+}
+
+/// Makes different samplers until there is no room, drops them all, and makes as many others.
+priv fn run_out_of_samplers(c: Context) needs { Test } {
+    let made: Vec<bgpu.Sampler> = []
+    for i in 0..SAMPLER_COUNT {
+        let errors = c.device.push_error_scope(.OutOfMemory)
+        let s = c.device.create_sampler(label: "sampler1", lod_min_clamp: i.to_f32() * 0.01, lod_max_clamp: 100.0)
+        if (move errors).pop(c.device).is_some() { break }
+        made.push(s)
+    }
+    let count = made.len()
+    for s in made { c.device.drop(s) }
+    wait(c)
+    for i in 0..count {
+        let errors = catch_errors(c)
+        let _ = c.device.create_sampler(label: "sampler1", lod_min_clamp: i.to_f32() * 0.01, lod_max_clamp: 200.0)
+        expect_valid(move errors, c)
+    }
+}
+
+/// Samples the corner of a texture of 2 by 2, where the address modes give different colors.
+priv fn use_three_samplers(c: Context, in_groups: bool) needs { Test } {
+    let bindings = if in_groups { "@group(0) @binding(1) var sampler0: sampler;
+@group(1) @binding(0) var sampler1: sampler;
+@group(2) @binding(0) var sampler2: sampler;
+@group(3) @binding(0) var<storage, read_write> results: array<vec4f, 3>;" } else { "@group(0) @binding(1) var sampler0: sampler;
+@group(0) @binding(2) var sampler1: sampler;
+@group(0) @binding(3) var sampler2: sampler;
+@group(1) @binding(0) var<storage, read_write> results: array<vec4f, 3>;" }
+    let source = "@group(0) @binding(0) var texture: texture_2d<f32>;
+$bindings
+
+@compute @workgroup_size(1, 1, 1)
+fn cs_main() {
+    results[0] = textureSampleLevel(texture, sampler0, vec2f(0.0, 1.0), 0.0);
+    results[1] = textureSampleLevel(texture, sampler1, vec2f(0.0, 1.0), 0.0);
+    results[2] = textureSampleLevel(texture, sampler2, vec2f(0.0, 1.0), 0.0);
+}"
+    let stage = bgpu_types.ShaderStages.COMPUTE
+    let usage = bgpu_types.TextureUsages.TEXTURE_BINDING | bgpu_types.TextureUsages.COPY_DST
+    let texture = c.device.create_texture_with_data(.{ size: .{ width: 2, height: 2 }, format: .Rgba8Unorm, usage: usage }, [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255])
+    let modes: [(bgpu_types.AddressMode, bgpu_types.AddressMode); 3] = [(.ClampToEdge, .ClampToEdge), (.Repeat, .ClampToEdge), (.ClampToEdge, .Repeat)]
+    let samplers: Vec<bgpu.Sampler> = []
+    for (u, v) in modes { samplers.push(c.device.create_sampler(address_mode_u: u, address_mode_v: v, mag_filter: .Linear, min_filter: .Linear, lod_max_clamp: 100.0)) }
+    let seen = c.device.create_view(texture)
+    let output = c.device.create_buffer(label: "output_buffer", size: 48, usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)
+    let of_texture = bgpu_types.BindGroupLayoutEntry { binding: 0, visibility: stage, ty: .Texture { sample_type: .Float { filterable: true }, view_dimension: .D2, multisampled: false } }
+    let layouts: Vec<bgpu.BindGroupLayout> = []
+    let groups: Vec<bgpu.BindGroup> = []
+    if in_groups {
+        layouts.push(c.device.create_bind_group_layout(entries: [of_texture, sampler_entry(1)]))
+        groups.push(group_of(c, layouts[0], [.TextureView(seen), .Sampler(samplers[0])]))
+        for i in 1..3 {
+            layouts.push(c.device.create_bind_group_layout(entries: [sampler_entry(0)]))
+            groups.push(group_of(c, layouts[i], [.Sampler(samplers[i])]))
+        }
+    } else {
+        layouts.push(c.device.create_bind_group_layout(entries: [of_texture, sampler_entry(1), sampler_entry(2), sampler_entry(3)]))
+        groups.push(group_of(c, layouts[0], [.TextureView(seen), .Sampler(samplers[0]), .Sampler(samplers[1]), .Sampler(samplers[2])]))
+    }
+    let last = c.device.create_bind_group_layout(entries: [storage_entry(0, stage)])
+    layouts.push(last)
+    groups.push(group_of(c, last, [output.as_entire_binding()]))
+    let pipeline = compute_pipeline(c, source, "cs_main", .Some(layout_of(c, layouts)))
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_compute_pass()
+    pass.set_pipeline(pipeline)
+    for i in 0..groups.len() { pass.set_bind_group(i.to_u32(), groups[i]) }
+    pass.dispatch_workgroups(1)
+    pass.end(mut e)
+    submit(c, move e)
+    check_near(bgpu.to_f32s(download(c, output)), [0.0, 0.0, 1.0, 1.0, 0.5, 0.5, 1.0, 1.0, 0.5, 0.0, 0.5, 1.0], 0.02, "the samples")
+}
+
+priv fn sampler_entry(binding: u32) -> bgpu_types.BindGroupLayoutEntry { bgpu_types.BindGroupLayoutEntry { binding, visibility: bgpu_types.ShaderStages.COMPUTE, ty: .Sampler(.Filtering) } }

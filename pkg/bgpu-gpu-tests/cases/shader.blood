@@ -1,0 +1,228 @@
+/// What shaders compute, and what is said of those that are wrong.
+namespace bgpu_gpu_tests
+
+fn shader_tests(mut t: Tests) needs { Test } {
+    if t.picks("shader::numeric_builtins::numeric_builtins", compute_params()) { run_shader_tests(t.c(), .Storage, clamp_tests()) }
+    if t.picks("shader::numeric_builtins::int64_literals", with_feature(bgpu_types.Features.SHADER_INT64)) { run_shader_tests(t.c(), .Storage, [long_literals()]) }
+    let int64 = bgpu_types.Features.SHADER_INT64
+    if t.picks("shader::numeric_builtins::int64_atomic_min_max", with_feature(int64.union(bgpu_types.Features.SHADER_INT64_ATOMIC_MIN_MAX))) {
+        run_shader_tests(t.c(), .Storage, [atomics("u64", "atomicMin(&output, 0lu); atomicMax(&output, 2lu);", 2), atomics("u64", "atomicMax(&output, 100lu); atomicMin(&output, 4lu);", 4)])
+    }
+    if t.picks("shader::numeric_builtins::int64_atomic_all_ops", with_feature(int64.union(bgpu_types.Features.SHADER_INT64_ATOMIC_ALL_OPS))) {
+        run_shader_tests(t.c(), .Storage, [
+            atomics("u64", "atomicStore(&output, 0lu); atomicAdd(&output, 1lu); atomicAdd(&output, 1lu);", 2),
+            atomics("u64", "atomicStore(&output, 31lu); atomicAnd(&output, 30lu); atomicAnd(&output, 3lu);", 2),
+            atomics("u64", "atomicStore(&output, 0lu); atomicOr(&output, 3lu); atomicOr(&output, 6lu);", 7),
+        ])
+    }
+    if t.picks("shader::numeric_builtins::float32_atomic", Params { failures: [on_adapter(METAL, "Apple Paravirtual device")], ..with_feature(bgpu_types.Features.SHADER_FLOAT32_ATOMIC) }) {
+        run_shader_tests(t.c(), .Storage, [
+            atomics("f32", "atomicStore(&output, 0.0); atomicAdd(&output, -0.50); atomicAdd(&output, 1.75);", (1.25f32).to_bits()),
+            atomics("f32", "atomicStore(&output, 0.0); atomicSub(&output, -2.5); atomicSub(&output, 3.0);", (-0.5f32).to_bits()),
+        ])
+    }
+    if t.picks("shader::data_builtins::unpack4xu8", compute_params()) { run_shader_tests(t.c(), .Storage, [unpacks("unpack4xU8(input.value)", 0xAABBCCDD, [0xDD, 0xCC, 0xBB, 0xAA])]) }
+    if t.picks("shader::data_builtins::unpack4xi8", compute_params()) {
+        let call = "bitcast<vec4<u32>>(unpack4xI8(input.value))"
+        run_shader_tests(t.c(), .Storage, [unpacks(call, 0x11223344, [0x44, 0x33, 0x22, 0x11]), unpacks(call, 0xFF, [std.u32.MAX, 0, 0, 0])])
+    }
+    if t.picks("shader::data_builtins::pack4xu8", compute_params()) { run_shader_tests(t.c(), .Storage, [packs("U8", "u32", [0xDD, 0xCC, 0xBB, 0xAA], 0xAABBCCDD)]) }
+    if t.picks("shader::data_builtins::pack4xi8", compute_params()) {
+        // Only the low byte of each counts.
+        run_shader_tests(t.c(), .Storage, [packs("I8", "i32", [0x44, 0x33, 0x22, 0x11], 0x11223344), packs("I8", "i32", [0xFFFFFF44, 0xFFFFFF33, 0xFFFFFF22, 0xFFFFFF11], 0x11223344)])
+    }
+    if t.picks("shader::module_label::shader_module_label_punctuation", compute_params()) { odd_labels(t.c()) }
+    if t.picks("shader::array_size_overrides::array_size_overrides", Params { limits: bgpu_types.Limits.defaults() }) {
+        run_with_n(t.c(), ARRAY_SIZE, .None, [0], [534])
+        run_with_n(t.c(), ARRAY_SIZE, .Some(14.0), [0], [286480122])
+    }
+    if t.picks("shader::workgroup_size_overrides::workgroup_size_overrides", Params { limits: bgpu_types.Limits.defaults() }) {
+        run_with_n(t.c(), WORKGROUP_SIZE, .None, [0, 0, 0], [2, 0, 0])
+        run_with_n(t.c(), WORKGROUP_SIZE, .Some(4.0), [0, 0, 0], [2, 3, 0])
+        let module = t.c().device.create_shader_module(source: .Wgsl(WORKGROUP_SIZE))
+        let errors = catch_errors(t.c())
+        let _ = t.c().device.create_compute_pipeline(module: module, entry_point: "main", constants: [.{ key: "n", value: 1.0 }])
+        expect_error(move errors, t.c())
+    }
+    if t.picks("shader::forwarded_matrix_parameters::forwarded_matrix_parameters_compute", compute_params()) { forward_matrices(t.c()) }
+    if t.picks("shader::forwarded_matrix_parameters::forwarded_matrix_parameters_fragment", Params {}) { forward_matrices_drawing(t.c()) }
+    shader_messages(mut t)
+}
+
+priv fn clamp_tests() -> Vec<ShaderTest> {
+    let cases: [(f32, f32, f32, Vec<f32>); 4] = [(20.0, 0.0, 10.0, [10.0]), (-10.0, 0.0, 10.0, [0.0]), (5.0, 0.0, 10.0, [5.0]), (3.0, 2.0, 1.0, [1.0, 2.0])]
+    let out: Vec<ShaderTest> = []
+    for (value, low, high, answers) in cases {
+        let outputs: Vec<Vec<u32>> = [[a.to_bits()] for a in answers]
+        out.push(ShaderTest {
+            name: "clamp($value, $low, $high)", members: "value: f32, low: f32, high: f32", body: "output[0] = bitcast<u32>(clamp(input.value, input.low, input.high));",
+            input: [value.to_bits(), low.to_bits(), high.to_bits()], outputs,
+        })
+    }
+    out
+}
+
+/// Literals that do not fit in 32 bits, and comparisons of a negative number with zero.
+priv fn long_literals() -> ShaderTest {
+    let calls: Vec<str> = [
+        "put_i(0u, 2147483648li);", "put_i(1u, 4294967296li);", "put_u(2u, 18446744073709551615lu);", "put_i(3u, 9223372036854775807li);", "put_i(4u, ~9223372036854775807li);",
+        "put_i(5u, -5000000000li);", "put_i(6u, select(0li, 1li, input.value < 0li));", "put_i(7u, select(0li, 1li, 0li > input.value));", "put_i(8u, select(0li, 1li, input.value <= 0li));",
+    ]
+    let answers: [u64; 9] = [2147483648, 4294967296, std.u64.MAX, 0x7FFFFFFFFFFFFFFF, 0x8000000000000000, std.u64.MAX - 5000000000 + 1, 1, 1, 1]
+    let wanted: Vec<u32> = []
+    for a in answers {
+        wanted.push((a & 0xFFFFFFFF).to_u32())
+        wanted.push((a >> 32).to_u32())
+    }
+    let functions = "fn put_i(index: u32, value: i64) { output[index] = vec2<u32>(u32(value), u32(value >> 32u)); }\nfn put_u(index: u32, value: u64) { output[index] = vec2<u32>(u32(value), u32(value >> 32u)); }"
+    ShaderTest {
+        name: "int64 literals", header: "enable wgpu_int64;\n$functions", members: "value: i64", body: std.text.join(calls, "\n"), output_type: "array<vec2<u32>>",
+        input: [std.u32.MAX, std.u32.MAX], outputs: [wanted],
+    }
+}
+
+priv fn atomics(ty: str, body: str, answer: u32) -> ShaderTest {
+    ShaderTest { name: body.clone(), header: if ty == "u64" { "enable wgpu_int64;" } else { "" }, members: "value: $ty", body: body.clone(), output_type: "atomic<$ty>", input: [0, 0], outputs: [[answer]] }
+}
+
+priv fn unpacks(call: str, value: u32, parts: [u32]) -> ShaderTest {
+    ShaderTest { name: "$call of $value", members: "value: u32", body: "let a = $call;\noutput[0] = a[0]; output[1] = a[1]; output[2] = a[2]; output[3] = a[3];", input: [value], outputs: [parts.to_vec()] }
+}
+
+priv fn packs(kind: str, ty: str, parts: [u32], value: u32) -> ShaderTest {
+    ShaderTest { name: "pack4x$kind to $value", members: "value: vec4<$ty>", body: "output[0] = pack4x$kind(input.value);", input: parts.to_vec(), outputs: [[value]] }
+}
+
+/// Compilers may take a label for a path.
+priv fn odd_labels(c: Context) needs { Test } {
+    for label in ["Renderer::shader", "Renderer:shader", "a::b::c", "renderer/shader", "C:/shader", "shader with spaces", "shader\twith\ttabs", "/foo", "-foo", ""] {
+        let module = c.device.create_shader_module(label: label.clone(), source: .Wgsl("@compute @workgroup_size(1)\nfn main() {}"))
+        let _ = c.device.create_compute_pipeline(label: label.clone(), module: module, entry_point: "main")
+    }
+}
+
+priv const ARRAY_SIZE: str = "
+const testing_shared: array<i32, 1> = array(8);
+override n = testing_shared[0u];
+override m = testing_shared[0u];
+
+var<workgroup> arr: array<u32, n - 2>;
+
+@group(0) @binding(0)
+var<storage, read_write> output: array<u32>;
+
+// The type that `arr` comes to have when `n` is 14.
+var<workgroup> testing0: array<u32, 12>;
+
+// Two overrides that start with the same expression.
+var<workgroup> testing1: array<u32, n>;
+var<workgroup> testing2: array<u32, m>;
+
+@compute @workgroup_size(1) fn main() {
+    // 1d spiral
+    for (var i = 0; i < n - 2; i++) {
+        arr[i] = u32(n - 2 - i);
+        if (i + 1 < (n + (n % 2)) / 2) {
+            arr[i] -= 1u;
+        }
+    }
+
+    var i = 0u;
+    var j = 1u;
+    while (i != j) {
+        // non-commutative
+        output[0] = output[0] * arr[i] + arr[i];
+
+        j = i;
+        i = arr[i];
+    }
+}
+"
+
+priv const WORKGROUP_SIZE: str = "
+override n = 3;
+
+@group(0) @binding(0)
+var<storage, read_write> output: array<u32>;
+
+@compute @workgroup_size(n - 2)
+fn main(@builtin(local_invocation_index) lii: u32) {
+    output[lii] = lii + 2;
+}
+"
+
+priv fn run_with_n(c: Context, source: str, n: Option<f64>, start: [u32], wanted: [u32]) needs { Test } {
+    let constants: Vec<bnaga.PipelineConstant> = []
+    if n is .Some(x) { constants.push(.{ key: "n", value: x }) }
+    let pipeline = c.device.create_compute_pipeline(module: c.device.create_shader_module(source: .Wgsl(source.clone())), entry_point: "main", constants: constants)
+    let b = c.device.create_buffer_init(contents: bgpu.bytes_of(start), usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)
+    dispatch_once(c, pipeline, group_of(c, c.device.get_bind_group_layout(pipeline, 0), [b.as_entire_binding()]))
+    check_list(bgpu.to_u32s(download(c, b)), wanted, "the output with n as $n")
+}
+
+priv const MATRICES: str = "
+@group(0) @binding(0) var<uniform> m4: mat4x4f;
+
+fn leaf(m: mat4x4f, n: mat3x3f, p: vec3f) -> vec4f {
+    return m * vec4f(n * p, 1.0);
+}
+fn middle(m: mat4x4f, n: mat3x3f, p: vec3f) -> vec4f {
+    var sum = vec4f(0.0);
+    for (var i = 0; i < 2; i++) {
+        sum += leaf(m, n, p);
+    }
+    return sum;
+}
+fn top(m: mat4x4f, n: mat3x3f, p: vec3f) -> vec4f {
+    return middle(m, n, p) + leaf(m, n, p);
+}
+fn evaluate() -> vec4f {
+    let m = m4;
+    let n = mat3x3f(m[0].xyz, m[1].xyz, m[2].xyz);
+    return top(m, n, vec3f(1.0)) / 3.0;
+}
+"
+
+/// By columns, so that each channel of the answer is a different one from 0 to 1.
+priv const MATRIX: [f32; 16] = [0.1, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0, 0.0, 0.0, 0.0, 0.3, 0.0, 0.0, 0.1, 0.2, 0.25]
+
+priv fn matrix_answer() -> Vec<f32> {
+    let v: [f32; 4] = [0.1, 0.2, 0.3, 1.0]
+    [MATRIX[row] * v[0] + MATRIX[4 + row] * v[1] + MATRIX[8 + row] * v[2] + MATRIX[12 + row] * v[3] for row in 0..4]
+}
+
+/// Functions that hand the matrices they are given on to others.
+priv fn forward_matrices(c: Context) needs { Test } {
+    let pipeline = compute_pipeline(c, "$MATRICES\n@group(0) @binding(1) var<storage, read_write> out: vec4f;\n@compute @workgroup_size(1)\nfn main() { out = evaluate(); }", "main")
+    let matrix = c.device.create_buffer_init(label: "matrix", contents: bgpu.bytes_of(MATRIX), usage: bgpu_types.BufferUsages.UNIFORM)
+    let out = c.device.create_buffer(label: "out", size: 16, usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)
+    dispatch_once(c, pipeline, group_of(c, c.device.get_bind_group_layout(pipeline, 0), [matrix.as_entire_binding(), out.as_entire_binding()]))
+    check_near(bgpu.to_f32s(download(c, out)), matrix_answer(), 0.00001, "the vector")
+}
+
+priv fn forward_matrices_drawing(c: Context) needs { Test } {
+    let triangle = "@vertex
+fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+    let uv = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+    return vec4f(uv * 2.0 - 1.0, 0.0, 1.0);
+}"
+    let source = "$MATRICES\n$triangle\n@fragment\nfn fs_main() -> @location(0) vec4f { return evaluate(); }"
+    let module = c.device.create_shader_module(source: .Wgsl(source))
+    let pipeline = c.device.create_render_pipeline(
+        vertex: .{ module: module, entry_point: "vs_main" },
+        fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: .Rgba8Unorm })] }),
+    )
+    let matrix = c.device.create_buffer_init(label: "matrix", contents: bgpu.bytes_of(MATRIX), usage: bgpu_types.BufferUsages.UNIFORM)
+    let texture = plain_texture(c, 1, 1, .Rgba8Unorm, bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.COPY_SRC)
+    let readback = Readback.new(c, texture)
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_render_pass(color_attachments: [.Some(cleared(c.device.create_view(texture)))])
+    pass.set_pipeline(pipeline)
+    pass.set_bind_group(0, group_of(c, c.device.get_bind_group_layout(pipeline, 0), [matrix.as_entire_binding()]))
+    pass.draw(0..3)
+    pass.end(mut e)
+    readback.copy_from(c, mut e, texture)
+    submit(c, move e)
+    let wanted: Vec<u8> = [(x * 255.0 + 0.5).floor().to_u8() for x in matrix_answer()]
+    readback.expect(c, wanted)
+}

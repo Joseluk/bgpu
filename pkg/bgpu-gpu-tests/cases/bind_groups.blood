@@ -1,0 +1,118 @@
+/// Bind groups, and which pipelines take them.
+namespace bgpu_gpu_tests
+
+fn bind_groups(mut t: Tests) needs { Test } {
+    if t.picks("bind_groups::multiple_bindings_with_different_sizes", plain_params()) { two_sizes(t.c()) }
+    if t.picks("bind_groups::bind_group_nonfiltering_layout_nonfiltering_sampler", Params {}) { sampler_that_does_not_filter(t.c(), .{}, true) }
+    if t.picks("bind_groups::bind_group_nonfiltering_layout_min_sampler", Params {}) { sampler_that_does_not_filter(t.c(), .{ min_filter: .Linear }, false) }
+    if t.picks("bind_groups::bind_group_nonfiltering_layout_mag_sampler", Params {}) { sampler_that_does_not_filter(t.c(), .{ mag_filter: .Linear }, false) }
+    if t.picks("bind_groups::bind_group_nonfiltering_layout_mipmap_sampler", Params {}) { sampler_that_does_not_filter(t.c(), .{ mipmap_filter: .Linear }, false) }
+    if t.picks("bind_groups::bind_group_with_max_binding_index", plain_params()) { highest_binding(t.c()) }
+    if t.picks("bind_groups::bind_group_stage_order", Params { limits: bgpu_types.Limits.downlevel_defaults(), features: bgpu_types.Features.EXPERIMENTAL_MESH_SHADER }) { every_stage(t.c()) }
+    if t.picks("bind_groups::bind_group_above_pipeline_layout_gap", compute_params()) { above_a_gap(t.c()) }
+}
+
+/// Two shaders that need 8 and 4 bytes, each with a group of that size and of the same layout.
+priv fn two_sizes(c: Context) needs { Test } {
+    let b = c.device.create_buffer(label: "buffer", size: 8, usage: bgpu_types.BufferUsages.UNIFORM | bgpu_types.BufferUsages.COPY_SRC | bgpu_types.BufferUsages.COPY_DST)
+    let entries = c.device.create_bind_group_layout(label: "bgl", entries: [.{ binding: 0, visibility: bgpu_types.ShaderStages.COMPUTE, ty: .Buffer { ty: .Uniform, has_dynamic_offset: true, min_binding_size: .None } }])
+    let layout = layout_of(c, [entries])
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_compute_pass()
+    for (ty, size) in [("vec2<f32>", 8u64), ("f32", 4)] {
+        let use_ = if size == 8 { "buffer.x" } else { "buffer" }
+        let source = "@group(0) @binding(0) var<uniform> buffer : $ty;\n@compute @workgroup_size(1, 1, 1) fn main() { let _value = $use_; }"
+        pass.set_pipeline(compute_pipeline(c, source, "main", .Some(layout)))
+        pass.set_bind_group(0, c.device.create_bind_group(layout: entries, entries: [.{ binding: 0, resource: .Buffer(.{ buffer: b, size: .Some(size) }) }]), [0])
+        pass.dispatch_workgroups(1)
+    }
+    pass.end(mut e)
+    c.device.write_buffer(b, 0, Vec.filled(8, 0u8))
+    submit(c, move e)
+    wait(c)
+}
+
+priv fn sampler_that_does_not_filter(c: Context, desc: bgpu_types.SamplerDescriptor, is_good: bool) needs { Test } {
+    let layout = c.device.create_bind_group_layout(entries: [.{ binding: 0, visibility: bgpu_types.ShaderStages.FRAGMENT, ty: .Sampler(.NonFiltering) }])
+    let sampler = c.device.create_sampler(desc)
+    let errors = catch_errors(c)
+    let _ = group_of(c, layout, [.Sampler(sampler)])
+    expect_error_if(!is_good, move errors, c, "but given a sampler with filtering")
+}
+
+/// The last two bindings that there can be.
+priv fn highest_binding(c: Context) needs { Test } {
+    let limits = bgpu_types.Limits {}
+    limits.max_bindings_per_bind_group = c.adapter.limits().max_bindings_per_bind_group
+    let opened = move try { c.adapter.request_device(required_limits: limits)? }
+    match move opened {
+        .Ok(d) => {
+            let last = d.limits().max_bindings_per_bind_group - 1
+            let layout = d.create_bind_group_layout(entries: [uniform_entry(last - 1, bgpu_types.ShaderStages.COMPUTE), storage_entry(last, bgpu_types.ShaderStages.COMPUTE)])
+            let source = "@group(0) @binding(${last - 1}) var<uniform> src: u32;\n@group(0) @binding($last) var<storage, read_write> dst: u32;\n@compute @workgroup_size(1)\nfn main() { dst = src; }"
+            let module = d.create_shader_module(source: .Wgsl(source))
+            let pipeline = d.create_compute_pipeline(layout: .Some(d.create_pipeline_layout(bind_group_layouts: [.Some(layout)])), module: module, entry_point: "main")
+            let src = d.create_buffer_init(contents: bgpu.bytes_of([123u32]), usage: bgpu_types.BufferUsages.UNIFORM)
+            let dst = d.create_buffer(size: 4, usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)
+            let group = d.create_bind_group(layout: layout, entries: [.{ binding: last - 1, resource: src.as_entire_binding() }, .{ binding: last, resource: dst.as_entire_binding() }])
+            let e = d.create_command_encoder()
+            let pass = e.begin_compute_pass()
+            dispatch(mut pass, pipeline, group)
+            pass.end(mut e)
+            let _ = d.submit([e.finish()])
+            try { check_list(bgpu.to_u32s(d.download_buffer(dst)?), [123], "what was copied") } catch { e => give_up(e.message) }
+            d.close()
+        }
+        .Err(e) => give_up(e.message),
+    }
+}
+
+priv const DOUBLES: str = "
+@group(0) @binding(3) var<storage, read_write> value: u32;
+
+@compute @workgroup_size(1)
+fn main() { value = value * 2u; }
+"
+
+/// Buffers that other stages see come before the one of the compute shader, which must still find its own.
+priv fn every_stage(c: Context) needs { Test } {
+    let stages: [u64; 4] = [bgpu_types.ShaderStages.TASK, bgpu_types.ShaderStages.MESH, bgpu_types.ShaderStages.FRAGMENT, bgpu_types.ShaderStages.COMPUTE]
+    let entries: Vec<bgpu_types.BindGroupLayoutEntry> = [storage_entry(i.to_u32(), stages[i]) for i in 0..4]
+    let layout = c.device.create_bind_group_layout(entries: entries)
+    let buffers: Vec<bgpu.Buffer> = []
+    for i in 0..4 { buffers.push(c.device.create_buffer_init(contents: bgpu.bytes_of([if i == 3 { 111u32 } else { 0xDEAD0000 }]), usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)) }
+    let pipeline = compute_pipeline(c, DOUBLES, "main", .Some(layout_of(c, [layout])))
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_compute_pass()
+    let all: Vec<bgpu.BindingResource> = [b.as_entire_binding() for b in buffers]
+    dispatch(mut pass, pipeline, group_of(c, layout, all))
+    pass.end(mut e)
+    submit(c, move e)
+    check_list(bgpu.to_u32s(download(c, buffers[3])), [222], "the value of the compute shader")
+}
+
+priv const COUNTS: str = "
+@group(1) @binding(0) var<storage, read_write> v: u32;
+
+@compute @workgroup_size(1)
+fn main() { v += 1u; }
+"
+
+/// A group that stays set when the pipeline changes to one whose layout has nothing below it.
+priv fn above_a_gap(c: Context) needs { Test } {
+    let layout = c.device.create_bind_group_layout(entries: [storage_entry(0, bgpu_types.ShaderStages.COMPUTE)])
+    let buffers: Vec<bgpu.Buffer> = [c.device.create_buffer_init(contents: Vec.filled(4, 0u8), usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC) for _ in 0..2]
+    let module = c.device.create_shader_module(source: .Wgsl(COUNTS))
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_compute_pass()
+    for i in 0..2 { pass.set_bind_group(i.to_u32(), group_of(c, layout, [buffers[i].as_entire_binding()])) }
+    for has_gap in [false, true] {
+        let pipeline_layout = c.device.create_pipeline_layout(bind_group_layouts: [if has_gap { .None } else { .Some(layout) }, .Some(layout)])
+        pass.set_pipeline(c.device.create_compute_pipeline(layout: .Some(pipeline_layout), module: module, entry_point: "main"))
+        pass.dispatch_workgroups(1)
+    }
+    pass.end(mut e)
+    submit(c, move e)
+    check_list(bgpu.to_u32s(download(c, buffers[0])), [0], "the first buffer")
+    check_list(bgpu.to_u32s(download(c, buffers[1])), [2], "the second buffer")
+}

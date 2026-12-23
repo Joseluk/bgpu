@@ -1,0 +1,254 @@
+/// Resolving queries: what was never written is 0, and what was written is not lost.
+namespace bgpu_gpu_tests
+
+fn query_tests(mut t: Tests) needs { Test } {
+    if t.picks("resolve_query_set_init::unwritten_occlusion_resolves_to_zero", Params {}) {
+        let q = Resolved.new(t.c(), .Occlusion, 4)
+        check_list(q.resolve(t.c(), t.c().device.create_command_encoder()), [0, 0, 0, 0], "queries that were never written")
+    }
+    if t.picks("resolve_query_set_init::used_empty_occlusion_resolves_to_zero", Params {}) {
+        let q = Resolved.new(t.c(), .Occlusion, 1)
+        let e = t.c().device.create_command_encoder()
+        let pass = e.begin_render_pass(color_attachments: [.Some(cleared(dummy_target(t.c())))], occlusion_query_set: .Some(q.set))
+        pass.begin_occlusion_query(0)
+        pass.end_occlusion_query()
+        pass.end(mut e)
+        check_list(q.resolve(t.c(), move e), [0], "a query without draws")
+    }
+    if t.picks("resolve_query_set_init::same_encoder_resolves_correctly", Params {}) { resolve_between_writes(t.c()) }
+    if t.picks("resolve_query_set_init::written_in_prior_submit_resolves_correctly", Params {}) {
+        let q = Resolved.new(t.c(), .Occlusion, 2)
+        let e = t.c().device.create_command_encoder()
+        for i in 0u32..2 { q.write(t.c(), mut e, i) }
+        submit(t.c(), move e)
+        wait(t.c())
+        expect_written(q.resolve(t.c(), t.c().device.create_command_encoder()), [true, true])
+    }
+    if t.picks("resolve_query_set_init::written_in_prior_submit_and_same_encoder_resolves_correctly", Params {}) {
+        let q = Resolved.new(t.c(), .Occlusion, 3)
+        let first = t.c().device.create_command_encoder()
+        q.write(t.c(), mut first, 0)
+        submit(t.c(), move first)
+        wait(t.c())
+        let e = t.c().device.create_command_encoder()
+        q.write(t.c(), mut e, 1)
+        expect_written(q.resolve(t.c(), move e), [true, true, false])
+    }
+    if t.picks("resolve_query_set_init::written_in_failed_submit_occlusion_resolves_to_zero", Params {}) {
+        let q = Resolved.new(t.c(), .Occlusion, 2)
+        let e = t.c().device.create_command_encoder()
+        for i in 0u32..2 { q.write(t.c(), mut e, i) }
+        fail_to_submit(t.c(), e.finish())
+        check_list(q.resolve(t.c(), t.c().device.create_command_encoder()), [0, 0], "queries that were never submitted")
+    }
+    let timestamps = bgpu_types.Features.TIMESTAMP_QUERY
+    if t.picks("resolve_query_set_init::unwritten_timestamp_resolves_to_zero", Params { features: timestamps }) {
+        let q = Resolved.new(t.c(), .Timestamp, 1)
+        check_list(q.resolve(t.c(), t.c().device.create_command_encoder()), [0], "a timestamp that was never written")
+    }
+    if t.picks("resolve_query_set_init::written_timestamp_resolves_to_nonzero", with_feature(timestamps)) {
+        let q = Resolved.new(t.c(), .Timestamp, 2)
+        let pipeline = compute_pipeline(t.c(), DOES_NOTHING)
+        let e = t.c().device.create_command_encoder()
+        let pass = e.begin_compute_pass(timestamp_writes: .Some(.{ query_set: q.set, beginning_of_pass_write_index: .Some(0), end_of_pass_write_index: .Some(1) }))
+        pass.set_pipeline(pipeline)
+        pass.dispatch_workgroups(1)
+        pass.end(mut e)
+        expect_written(q.resolve(t.c(), move e), [true, true])
+    }
+    if t.picks("resolve_query_set_init::written_in_failed_submit_timestamp_resolves_to_zero", Params { features: timestamps }) {
+        let q = Resolved.new(t.c(), .Timestamp, 2)
+        let e = t.c().device.create_command_encoder()
+        e.begin_compute_pass(timestamp_writes: .Some(.{ query_set: q.set, beginning_of_pass_write_index: .Some(0), end_of_pass_write_index: .Some(1) })).end(mut e)
+        fail_to_submit(t.c(), e.finish())
+        check_list(q.resolve(t.c(), t.c().device.create_command_encoder()), [0, 0], "timestamps that were never submitted")
+    }
+    if t.picks("resolve_query_set_init::inside_pass_written_timestamp_resolves_to_nonzero", with_feature(timestamps.union(bgpu_types.Features.TIMESTAMP_QUERY_INSIDE_PASSES))) {
+        let q = Resolved.new(t.c(), .Timestamp, 2)
+        let pipeline = compute_pipeline(t.c(), DOES_NOTHING)
+        let e = t.c().device.create_command_encoder()
+        let pass = e.begin_compute_pass()
+        pass.set_pipeline(pipeline)
+        pass.write_timestamp(q.set, 0)
+        pass.dispatch_workgroups(1)
+        pass.end(mut e)
+        expect_written(q.resolve(t.c(), move e), [true, false])
+    }
+    if t.picks("resolve_query_set_init::encoder_written_timestamp_resolves_to_nonzero", with_feature(timestamps.union(bgpu_types.Features.TIMESTAMP_QUERY_INSIDE_ENCODERS))) {
+        let q = Resolved.new(t.c(), .Timestamp, 2)
+        let e = t.c().device.create_command_encoder()
+        e.write_timestamp(q.set, 0)
+        expect_written(q.resolve(t.c(), move e), [true, false])
+    }
+    let statistics = bgpu_types.Features.PIPELINE_STATISTICS_QUERY
+    let invocations = bgpu_types.QueryType.PipelineStatistics(bgpu_types.PipelineStatisticsTypes.COMPUTE_SHADER_INVOCATIONS)
+    if t.picks("resolve_query_set_init::unwritten_pipeline_statistics_resolves_to_zero", with_feature(statistics)) {
+        let q = Resolved.new(t.c(), invocations, 1)
+        check_list(q.resolve(t.c(), t.c().device.create_command_encoder()), [0], "statistics that were never written")
+    }
+    if t.picks("resolve_query_set_init::written_pipeline_statistics_resolves_to_nonzero", with_feature(statistics)) {
+        let q = Resolved.new(t.c(), invocations, 1)
+        let pipeline = compute_pipeline(t.c(), DOES_NOTHING)
+        let e = t.c().device.create_command_encoder()
+        let pass = e.begin_compute_pass()
+        pass.set_pipeline(pipeline)
+        pass.begin_pipeline_statistics_query(q.set, 0)
+        pass.dispatch_workgroups(4)
+        pass.end_pipeline_statistics_query()
+        pass.end(mut e)
+        check_list(q.resolve(t.c(), move e), [4], "the invocations")
+    }
+    if t.picks("timestamp_query::timestamp_query", Params { features: timestamps, instance_flags: bgpu_types.InstanceFlags.AUTOMATIC_TIMESTAMP_NORMALIZATION, ..compute_params() }) { resolve_apart(t.c()) }
+    let long = compute_params()
+    long.limits.max_storage_buffer_binding_size = 256 * 1024 * 1024
+    if t.picks("timestamp_normalization::utils::u64_mul_u32", long.clone()) { multiply_long(t.c()) }
+    if t.picks("timestamp_normalization::utils::shift_right_u96", long) { shift_long(t.c()) }
+}
+
+const DOES_NOTHING: str = "@compute @workgroup_size(1) fn cs_main() {}"
+
+/// Queries, and a buffer full of other bytes to resolve them to.
+priv struct Resolved { set: bgpu.QuerySet, buffer: bgpu.Buffer }
+
+priv fn Resolved.new(c: Context, ty: bgpu_types.QueryType, count: u32) -> Resolved needs { Test } {
+    let usage = bgpu_types.BufferUsages.QUERY_RESOLVE | bgpu_types.BufferUsages.COPY_SRC | bgpu_types.BufferUsages.COPY_DST
+    Resolved { set: c.device.create_query_set(ty: ty, count: count), buffer: c.device.create_buffer_init(contents: Vec.filled(count.to_u64() * 8, 0xAAu8), usage: usage) }
+}
+
+/// Adds the resolve to `e`, submits it and reads the numbers.
+priv fn Resolved.resolve(q: Resolved, c: Context, move e: bgpu.CommandEncoder) -> Vec<u64> needs { Test } {
+    e.resolve_query_set(q.set, 0..q.set.count().to_u64(), q.buffer, 0)
+    submit(c, move e)
+    bgpu.to_u64s(download(c, q.buffer))
+}
+
+/// Counts the samples of a triangle that covers all.
+priv fn Resolved.write(q: Resolved, c: Context, mut e: bgpu.CommandEncoder, index: u32) needs { Test } {
+    let module = c.device.create_shader_module(source: .Wgsl("
+@vertex fn vs(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
+    var pos = array<vec2<f32>, 3>(vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
+    return vec4(pos[vi], 0.0, 1.0);
+}
+@fragment fn fs() -> @location(0) vec4<f32> { return vec4(1.0); }"))
+    let pipeline = c.device.create_render_pipeline(vertex: .{ module: module }, fragment: .Some(.{ module: module, targets: [.Some(.{ format: .Rgba8Unorm })] }))
+    let pass = e.begin_render_pass(color_attachments: [.Some(.{ view: dummy_target(c), ops: .{ load: .Clear(bgpu_types.Color.BLACK), store: .Discard } })], occlusion_query_set: .Some(q.set))
+    pass.set_pipeline(pipeline)
+    pass.begin_occlusion_query(index)
+    pass.draw(0..3)
+    pass.end_occlusion_query()
+    pass.end(mut e)
+}
+
+priv fn expect_written(got: [u64], wanted: [bool]) needs { Test } {
+    for i in 0..wanted.len() { if (got[i] != 0) != wanted[i] { give_up("query $i is ${got[i]}, though it was ${if wanted[i] { "" } else { "not " }}written") } }
+}
+
+/// The first and the last are written before they are resolved, the second one after, and the third one never.
+priv fn resolve_between_writes(c: Context) needs { Test } {
+    let q = Resolved.new(c, .Occlusion, 4)
+    let e = c.device.create_command_encoder()
+    q.write(c, mut e, 0)
+    q.write(c, mut e, 3)
+    e.resolve_query_set(q.set, 0..4, q.buffer, 0)
+    q.write(c, mut e, 1)
+    submit(c, move e)
+    expect_written(bgpu.to_u64s(download(c, q.buffer)), [true, false, false, true])
+}
+
+/// Submits these commands together with some that are not valid, so that none of them run.
+priv fn fail_to_submit(c: Context, commands: bgpu.CommandBuffer) needs { Test } {
+    let b = c.device.create_buffer(label: "destroyed", size: 4, usage: bgpu_types.BufferUsages.COPY_DST)
+    let e = c.device.create_command_encoder()
+    e.clear_buffer(b)
+    let bad = e.finish()
+    c.device.destroy(b)
+    let errors = catch_errors(c)
+    let _ = c.device.submit([commands, bad])
+    expect_error(move errors, c, "has been destroyed")
+}
+
+/// Ten passes, whose two timestamps go to places that are 256 bytes apart. Nothing in between may change.
+priv fn resolve_apart(c: Context) needs { Test } {
+    let pipeline = compute_pipeline(c, DOES_NOTHING)
+    let set = c.device.create_query_set(ty: .Timestamp, count: 20)
+    let e = c.device.create_command_encoder()
+    for i in 0u32..10 {
+        let pass = e.begin_compute_pass(timestamp_writes: .Some(.{ query_set: set, beginning_of_pass_write_index: .Some(2 * i), end_of_pass_write_index: .Some(2 * i + 1) }))
+        pass.set_pipeline(pipeline)
+        pass.dispatch_workgroups(1)
+        pass.end(mut e)
+    }
+    let before: u64 = 0x0123456789ABCDEF
+    let b = c.device.create_buffer_init(contents: bgpu.bytes_of(Vec.filled(20 * 32, before)), usage: bgpu_types.BufferUsages.QUERY_RESOLVE | bgpu_types.BufferUsages.COPY_SRC)
+    for i in 0..10 { e.resolve_query_set(set, 2 * i..2 * i + 2, b, i * 256) }
+    submit(c, move e)
+    let got = bgpu.to_u64s(download(c, b))
+    for i in 0..got.len() {
+        let is_written = i < 320 && i % 32 < 2
+        if (got[i] != before) != is_written { give_up("number $i is ${got[i]}, though it was ${if is_written { "" } else { "not " }}resolved") }
+    }
+}
+
+/// The next of a row of numbers that look random.
+priv fn next_random(mut state: u64) -> u64 {
+    state = state.wrapping_add(0x9E3779B97F4A7C15)
+    let z = (state ^ (state >> 30)).wrapping_mul(0xBF58476D1CE4E5B9)
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB)
+    z ^ (z >> 31)
+}
+
+/// Runs a shader over inputs of 16 bytes, which gives 12 bytes for each.
+priv fn run_over(c: Context, source: str, inputs: [u32]) -> Vec<u32> needs { Test } {
+    let pipeline = compute_pipeline(c, "$TIMESTAMP_COMMON\n$source")
+    let from_ = c.device.create_buffer_init(contents: bgpu.bytes_of(inputs), usage: bgpu_types.BufferUsages.STORAGE)
+    let count = inputs.len() / 4
+    let to = c.device.create_buffer(size: count * 12, usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_compute_pass()
+    dispatch(mut pass, pipeline, group_of(c, c.device.get_bind_group_layout(pipeline, 0), [from_.as_entire_binding(), to.as_entire_binding()]), ((count + 255) / 256).to_u32())
+    pass.end(mut e)
+    submit(c, move e)
+    bgpu.to_u32s(download(c, to))
+}
+
+priv fn low(x: u64) -> u32 { (x & 0xFFFFFFFF).to_u32() }
+
+priv fn check_words(got: [u32], wanted: [u32], inputs: [u32]) needs { Test } {
+    for i in 0..wanted.len() {
+        if got[i] != wanted[i] {
+            let at = i / 3 * 4
+            give_up("word ${i % 3} of the result of ${inputs[at]}, ${inputs[at + 1]}, ${inputs[at + 2]}, ${inputs[at + 3]} is ${got[i]} and not ${wanted[i]}")
+        }
+    }
+}
+
+/// A million products of 64 bits by 32.
+priv fn multiply_long(c: Context) needs { Test } {
+    let inputs: Vec<u32> = []
+    let wanted: Vec<u32> = []
+    let state: u64 = 0xDEADBEEF
+    for i in 0..1000002 {
+        let (left, right) = if i == 0 { (2u64, 2u64) } else if i == 1 { (std.u64.MAX, 0xFFFFFFFFu64) } else { (next_random(mut state), next_random(mut state) >> 32) }
+        for x in [low(left), low(left >> 32), low(right), 0] { inputs.push(x) }
+        let first = (left & 0xFFFFFFFF) * right
+        let second = (left >> 32) * right + (first >> 32)
+        for x in [low(first), low(second), low(second >> 32)] { wanted.push(x) }
+    }
+    check_words(run_over(c, U64_MUL_U32, inputs), wanted, inputs)
+}
+
+/// A million numbers of 96 bits, shifted by 0 to 32.
+priv fn shift_long(c: Context) needs { Test } {
+    let inputs: Vec<u32> = []
+    let wanted: Vec<u32> = []
+    let state: u64 = 0xDEADBEEF
+    for i in 0..1000034 {
+        let (value, shift): ((u32, u32, u32), u64) = if i == 0 { ((1, 0, 0), 1) } else if i < 34 { ((0x12345678, 0x9ABCDEF0, 0x12345678), i - 1) } else { ((low(next_random(mut state)), low(next_random(mut state)), low(next_random(mut state))), next_random(mut state) % 33) }
+        let (a, b, top) = value
+        for x in [a, b, top, shift.to_u32()] { inputs.push(x) }
+        let bottom_pair = a.to_u64() | (b.to_u64() << 32)
+        let top_pair = b.to_u64() | (top.to_u64() << 32)
+        for x in [low(bottom_pair >> shift), low(top_pair >> shift), low(top.to_u64() >> shift)] { wanted.push(x) }
+    }
+    check_words(run_over(c, SHIFT_RIGHT_U96, inputs), wanted, inputs)
+}

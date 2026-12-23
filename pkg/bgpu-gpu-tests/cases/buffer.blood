@@ -1,0 +1,190 @@
+/// Mapping, binding and clearing buffers, and losing them while they are mapped.
+namespace bgpu_gpu_tests
+
+fn buffer_tests(mut t: Tests) needs { Test } {
+    let read = bgpu_types.BufferUsages.MAP_READ
+    if t.picks("buffer::empty_buffer_read", Params {}) { for size in [2048u64, 0] { map_nothing(t.c(), size, read) } }
+    if t.picks("buffer::empty_buffer_read_write", Params { failures: [everywhere()] }) { for size in [2048u64, 0] { map_nothing(t.c(), size, read | bgpu_types.BufferUsages.MAP_WRITE) } }
+    if t.picks("buffer::map_offset", Params {}) { write_with_offset(t.c()) }
+    if t.picks("buffer::map_without_submit", Params {}) { map_again(t.c()) }
+    if t.picks("buffer::minimum_buffer_binding_size_layout", compute_params()) { too_small_a_layout(t.c()) }
+    if t.picks("buffer::minimum_buffer_binding_size_dispatch", compute_params()) { too_small_a_buffer(t.c()) }
+    if t.picks("buffer::clear_offset_outside_resource_bounds", Params {}) { clear_outside(t.c(), 20, .None, "Clear of 20..20 would end up overrunning the bounds of the buffer of size 16") }
+    if t.picks("buffer::clear_offset_plus_size_outside_u64_bounds", Params {}) {
+        clear_outside(t.c(), std.u64.MAX - 3, .Some(4), "Clear starts at offset 18446744073709551612 with size of 4, but these added together exceed `u64::MAX`")
+    }
+    if t.picks("buffer::device_destroy_while_writing_mapped_buffer", Params {}) { lose_while_mapped(t.c(), .Write, true) }
+    if t.picks("buffer::device_destroy_while_reading_mapped_buffer", Params {}) { lose_while_mapped(t.c(), .Read, true) }
+    if t.picks("buffer::buffer_destroy_while_writing_mapped_buffer", Params {}) { lose_while_mapped(t.c(), .Write, false) }
+    if t.picks("buffer::buffer_destroy_while_reading_mapped_buffer", Params {}) { lose_while_mapped(t.c(), .Read, false) }
+    if t.picks("buffer_copy::copy_alignment", Params {}) { copy_alignment(t.c()) }
+    if t.picks("cloneable_types::cloneable_buffers", Params {}) { read_what_was_written(t.c()) }
+    if t.picks("resource_descriptor_accessor::buffer_size_and_usage", Params {}) {
+        let usage = bgpu_types.BufferUsages.COPY_SRC | bgpu_types.BufferUsages.COPY_DST
+        let b = t.c().device.create_buffer(size: 1234, usage: usage)
+        check_same(b.size(), 1234, "the size")
+        check_same(b.usage(), usage, "the usage")
+    }
+}
+
+/// Asks for the empty range at the start, waits for it, and looks at it.
+priv fn map_empty_range(c: Context, b: bgpu.Buffer, mode: bgpu_types.MapMode) needs { Test } {
+    let _ = c.device.map_async(b, mode, 0, .Some(0))
+    wait(c)
+    check(c.device.map_status(b) == .Mapped(mode), "the empty range is mapped")
+    look_at_nothing(c, b, mode)
+    c.device.unmap(b)
+}
+
+priv fn look_at_nothing(c: Context, b: bgpu.Buffer, mode: bgpu_types.MapMode) needs { Test } {
+    let nothing: [u8; 0] = []
+    try { if mode is .Read { check(c.device.read_mapped(b, 0, .Some(0))?.is_empty(), "there is nothing to read") } else { c.device.write_mapped(b, 0, nothing)? } } catch { e => give_up(e.message) }
+}
+
+priv fn map_nothing(c: Context, size: u64, usage: u64) needs { Test } {
+    let b = c.device.create_buffer(size: size, usage: usage)
+    map_empty_range(c, b, .Read)
+    // Mapped and taken back at once.
+    let _ = c.device.map_async(b, .Read, 0, .Some(0))
+    c.device.unmap(b)
+    // Several times before it is taken back.
+    let _ = c.device.map_async(b, .Read, 0, .Some(0))
+    for _ in 0..3 {
+        let errors = catch_errors(c)
+        check(c.device.map_async(b, .Read, 0, .Some(0)).is_none(), "it is already being mapped")
+        expect_error(move errors, c)
+    }
+    c.device.unmap(b)
+    // None of that broke it.
+    map_empty_range(c, b, .Read)
+    let can_write = usage & bgpu_types.BufferUsages.MAP_WRITE != 0
+    if can_write {
+        map_empty_range(c, b, .Write)
+        let _ = c.device.map_async(b, .Write, 0, .Some(0))
+        c.device.unmap(b)
+    }
+    let mapped = c.device.create_buffer(size: size, usage: usage, mapped_at_creation: true)
+    if can_write { look_at_nothing(c, mapped, .Write) }
+    c.device.unmap(mapped)
+    wait(c)
+}
+
+/// What is written to part of a buffer of which a part is mapped must be where it belongs in the buffer.
+priv fn write_with_offset(c: Context) needs { Test } {
+    let from_ = c.device.create_buffer(size: 256, usage: bgpu_types.BufferUsages.MAP_WRITE | bgpu_types.BufferUsages.COPY_SRC)
+    let to = readable(c, 256)
+    let _ = c.device.map_async(from_, .Write, 32)
+    wait(c)
+    try { c.device.write_mapped(from_, 32, Vec.filled(16, 2u8))? } catch { e => give_up(e.message) }
+    c.device.unmap(from_)
+    let e = c.device.create_command_encoder()
+    e.copy_buffer_to_buffer(from_, 0, to, 0, .Some(256))
+    submit(c, move e)
+    let wanted: Vec<u8> = [if i >= 32 && i < 48 { 2u8 } else { 0 } for i in 0..256]
+    check_list(bytes_in(c, to), wanted, "the copy")
+}
+
+/// What was written to a buffer when it was made can be read without a submission in between.
+priv fn map_again(c: Context) needs { Test } {
+    let b = c.device.create_buffer(size: 12, usage: bgpu_types.BufferUsages.MAP_READ | bgpu_types.BufferUsages.COPY_DST, mapped_at_creation: true)
+    let data: Vec<u8> = [i.to_u8() for i in 0..12]
+    try { c.device.write_mapped(b, 0, data)? } catch { e => give_up(e.message) }
+    c.device.unmap(b)
+    check_list(bytes_in(c, b), data, "the buffer")
+}
+
+priv fn read_what_was_written(c: Context) needs { Test } {
+    let b = c.device.create_buffer(size: 32, usage: bgpu_types.BufferUsages.MAP_READ | bgpu_types.BufferUsages.COPY_DST, mapped_at_creation: true)
+    let data: Vec<u8> = [i.to_u8() for i in 0..32]
+    try { c.device.write_mapped(b, 0, data)? } catch { e => give_up(e.message) }
+    c.device.unmap(b)
+    let nothing: [bgpu.CommandBuffer; 0] = []
+    let _ = c.device.submit(nothing)
+    let same = b
+    check_list(bytes_in(c, same), data, "the buffer through another handle")
+    check_list(bytes_in(c, b), data, "the buffer")
+}
+
+priv const USES_32_BYTES: str = "
+@group(0) @binding(0)
+var<storage, read_write> a: array<u32, 8>;
+@compute @workgroup_size(1)
+fn main() {
+    a[0] = a[1];
+}
+"
+
+/// The layout promises 16 bytes and the shader needs 32.
+priv fn too_small_a_layout(c: Context) needs { Test } {
+    let module = c.device.create_shader_module(source: .Wgsl(USES_32_BYTES))
+    let layout = layout_of(c, [writable_layout(c, bgpu_types.ShaderStages.COMPUTE, 16)])
+    let errors = catch_errors(c)
+    let _ = c.device.create_compute_pipeline(layout: .Some(layout), module: module, entry_point: "main")
+    expect_error(move errors, c, "shader global resourcebinding { group: 0, binding: 0 } is not available in the pipeline layout")
+}
+
+/// The layout promises nothing, so it is found out when it is dispatched.
+priv fn too_small_a_buffer(c: Context) needs { Test } {
+    let entries = c.device.create_bind_group_layout(entries: [storage_entry(0, bgpu_types.ShaderStages.COMPUTE)])
+    let pipeline = compute_pipeline(c, USES_32_BYTES, "main", .Some(layout_of(c, [entries])))
+    let group = group_of(c, entries, [c.device.create_buffer(size: 16, usage: bgpu_types.BufferUsages.STORAGE).as_entire_binding()])
+    let errors = catch_errors(c)
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_compute_pass()
+    dispatch(mut pass, pipeline, group)
+    pass.end(mut e)
+    let _ = e.finish()
+    expect_error(move errors, c, "In bind group index 0, the buffer bound at binding index 0 is bound with size 16 where the shader expects 32")
+}
+
+priv fn clear_outside(c: Context, offset: u64, size: Option<u64>, message: str) needs { Test } {
+    let b = c.device.create_buffer(size: 16, usage: bgpu_types.BufferUsages.COPY_DST)
+    let e = c.device.create_command_encoder()
+    e.clear_buffer(b, offset, size)
+    let errors = catch_errors(c)
+    let _ = e.finish()
+    expect_error(move errors, c, message)
+}
+
+/// One thread goes over the mapped memory again and again while another takes the buffer or the whole device away. What is
+/// asked for afterwards may be refused, but nothing may break.
+priv fn lose_while_mapped(c: Context, mode: bgpu_types.MapMode, whole_device: bool) needs { Test } {
+    let size: u64 = 64 * 1024 * 1024
+    let b = c.device.create_buffer(label: "big buffer", size: size, usage: if mode is .Read { bgpu_types.BufferUsages.MAP_READ } else { bgpu_types.BufferUsages.MAP_WRITE })
+    let _ = c.device.map_async(b, mode)
+    wait(c)
+    let has_started = std.sync.Atomic.new(false)
+    let is_done = std.sync.Atomic.new(false)
+    let is_read = mode is .Read
+    let d = c.device.share()
+    let _ = std.tasks.par_map([0u32, 1], |thread: u32| -> bool {
+        if thread == 0 {
+            while !has_started.load(.Acquire) { }
+            if whole_device { d.destroy_device() } else { d.destroy(b) }
+            while !is_done.load(.Relaxed) { let _ = Result.err(try { d.poll(.Poll)? }) }
+        } else {
+            let data = Vec.filled(size, 0x55u8)
+            has_started.store(true, .Release)
+            for _ in 0..20 { if is_read { let _ = Result.err(try { d.read_mapped(b)? }) } else { let _ = Result.err(try { d.write_mapped(b, 0, data)? }) } }
+            is_done.store(true, .Relaxed)
+        }
+        true
+    })
+    d.close()
+}
+
+/// Offsets and sizes of what is written are multiples of 4.
+priv fn copy_alignment(c: Context) needs { Test } {
+    let cases: [(u64, u64, str); 11] = [
+        (0, 0, ""), (4, 17, "copy size 17 does not respect `copy_buffer_alignment`"), (64, 22, "copy size 22 does not respect `copy_buffer_alignment`"),
+        (256, 47, "copy size 47 does not respect `copy_buffer_alignment`"), (1024, 12, ""), (0, 4, ""),
+        (5, 8, "buffer offset 5 is not aligned to block size or `copy_buffer_alignment`"), (66, 12, "buffer offset 66 is not aligned to block size or `copy_buffer_alignment`"),
+        (259, 16, "buffer offset 259 is not aligned to block size or `copy_buffer_alignment`"), (1028, 4, ""), (1024, 12, ""),
+    ]
+    for (offset, size, message) in cases {
+        let b = c.device.create_buffer(size: 1234, usage: bgpu_types.BufferUsages.COPY_SRC | bgpu_types.BufferUsages.COPY_DST)
+        let errors = catch_errors(c)
+        c.device.write_buffer(b, offset, Vec.filled(size, 255u8))
+        expect_error_if(!message.is_empty(), move errors, c, message)
+    }
+}

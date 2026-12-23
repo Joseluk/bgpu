@@ -1,0 +1,147 @@
+/// Compute passes: what they keep, dispatches whose size is in a buffer, and immediates.
+namespace bgpu_gpu_tests
+
+fn compute_pass(mut t: Tests) needs { Test } {
+    if t.picks("compute_pass_ownership::compute_pass_resource_ownership", Params { skips: [on_adapter(GL, "AMD Radeon Pro WX 3200")], ..compute_params() }) { drop_while_recording(t.c(), .Resources) }
+    if t.picks("compute_pass_ownership::compute_pass_query_set_ownership_pipeline_statistics", with_feature(bgpu_types.Features.PIPELINE_STATISTICS_QUERY)) { drop_while_recording(t.c(), .Statistics) }
+    if t.picks("compute_pass_ownership::compute_pass_query_set_ownership_timestamps", with_feature(bgpu_types.Features.TIMESTAMP_QUERY.union(bgpu_types.Features.TIMESTAMP_QUERY_INSIDE_PASSES))) { drop_while_recording(t.c(), .Timestamps) }
+    let indirect = compute_params()
+    indirect.features = bgpu_types.Features.IMMEDIATES
+    indirect.downlevel = indirect.downlevel | bgpu_types.DownlevelFlags.INDIRECT_EXECUTION
+    indirect.limits.max_immediate_size = 4
+    if t.picks("dispatch_workgroups_indirect::num_workgroups_builtin", indirect.clone()) { check_list(dispatch_from_buffers(t.c(), [1, 2, 3]), [1, 2, 3], "the number of workgroups") }
+    if t.picks("dispatch_workgroups_indirect::reset_bind_groups", indirect.clone()) { refuse_dispatch(t.c(), false, 12, "The current set ComputePipeline with '' label expects a BindGroup to be set at index 0") }
+    if t.picks("dispatch_workgroups_indirect::zero_sized_buffer", indirect.clone()) { refuse_dispatch(t.c(), true, 0, "Indirect buffer of 12 bytes starting at offset 0 would overrun buffer of size 0") }
+    indirect.limits.max_compute_workgroups_per_dimension = 10
+    if t.picks("dispatch_workgroups_indirect::discard_dispatch", indirect) {
+        let max = t.c().device.limits().max_compute_workgroups_per_dimension
+        check_list(dispatch_from_buffers(t.c(), [max, max, max]), [max, max, max], "as many workgroups as there may be")
+        for sizes in [[max + 1, 1, 1], [1, max + 1, 1], [1, 1, max + 1]] { check_list(dispatch_from_buffers(t.c(), sizes), [0, 0, 0], "too many workgroups") }
+    }
+}
+
+@derive(Copy, Eq) enum Dropped { Resources, Statistics, Timestamps }
+
+/// Drops what a pass uses while it is being recorded. It must run all the same.
+priv fn drop_while_recording(c: Context, what: Dropped) needs { Test } {
+    let d = c.device
+    let source = "@group(0) @binding(0)
+var<storage, read_write> buffer: array<vec4f>;
+
+@compute @workgroup_size(1, 1, 1) fn main() {
+    buffer[0] *= 2.0;
+}"
+    let layout = writable_layout(c, bgpu_types.ShaderStages.COMPUTE, 16)
+    let b = d.create_buffer_init(label: "gpu_buffer", contents: bgpu.bytes_of([1.0f32, 2.0, 3.0, 4.0]), usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)
+    let indirect = d.create_buffer_init(label: "indirect_buffer", contents: bgpu.bytes_of([1u32, 1, 1]), usage: bgpu_types.BufferUsages.INDIRECT)
+    let group = group_of(c, layout, [b.as_entire_binding()])
+    let pipeline = compute_pipeline(c, source, "main", .Some(layout_of(c, [layout])))
+    let e = d.create_command_encoder()
+    match what {
+        .Resources => {
+            let pass = e.begin_compute_pass()
+            pass.set_pipeline(pipeline)
+            pass.set_bind_group(0, group)
+            pass.dispatch_workgroups_indirect(indirect)
+            d.drop(pipeline)
+            d.drop(group)
+            d.drop(indirect)
+            wait(c)
+            pass.end(mut e)
+        }
+        .Statistics => {
+            let set = d.create_query_set(label: "query_set", ty: .PipelineStatistics(bgpu_types.PipelineStatisticsTypes.COMPUTE_SHADER_INVOCATIONS), count: 1)
+            let pass = e.begin_compute_pass()
+            pass.set_pipeline(pipeline)
+            pass.set_bind_group(0, group)
+            pass.begin_pipeline_statistics_query(set, 0)
+            pass.dispatch_workgroups(1)
+            pass.end_pipeline_statistics_query()
+            d.drop(set)
+            wait(c)
+            pass.end(mut e)
+        }
+        .Timestamps => {
+            let of_pass = d.create_query_set(label: "query_set_timestamp_writes", ty: .Timestamp, count: 2)
+            let inside = d.create_query_set(label: "query_set_write_timestamp", ty: .Timestamp, count: 1)
+            let pass = e.begin_compute_pass(label: "compute_pass", timestamp_writes: .Some(.{ query_set: of_pass, beginning_of_pass_write_index: .Some(0), end_of_pass_write_index: .Some(1) }))
+            pass.set_pipeline(pipeline)
+            pass.set_bind_group(0, group)
+            pass.write_timestamp(inside, 0)
+            pass.dispatch_workgroups(1)
+            d.drop(of_pass)
+            d.drop(inside)
+            wait(c)
+            pass.end(mut e)
+        }
+    }
+    submit(c, move e)
+    check_list(bgpu.to_f32s(download(c, b)), [2.0, 4.0, 6.0, 8.0], "the buffer")
+}
+
+/// The first workgroup writes how many there are. What is added to it is always 0, unless something else is left in the
+/// immediates.
+priv const COUNTS_GROUPS: str = "
+struct TestOffsetPc {
+    inner: u32,
+}
+var<immediate> test_offset: TestOffsetPc;
+
+@group(0) @binding(0)
+var<storage, read_write> out: array<u32, 3>;
+
+@compute @workgroup_size(1)
+fn main(@builtin(num_workgroups) num_workgroups: vec3u, @builtin(workgroup_id) workgroup_id: vec3u) {
+    if (all(workgroup_id == vec3u())) {
+        out[0] = num_workgroups.x + test_offset.inner;
+        out[1] = num_workgroups.y + test_offset.inner;
+        out[2] = num_workgroups.z + test_offset.inner;
+    }
+}
+"
+
+/// The pipeline, and the layout of its group.
+priv fn group_counter(c: Context) -> (bgpu.ComputePipeline, bgpu.BindGroupLayout) needs { Test } {
+    let layout = c.device.create_bind_group_layout(entries: [storage_entry(0, bgpu_types.ShaderStages.COMPUTE)])
+    (compute_pipeline(c, COUNTS_GROUPS, "main", .Some(layout_of(c, [layout], 4))), layout)
+}
+
+/// Takes the numbers from many places of buffers of many sizes. The answers must all be the same.
+priv fn dispatch_from_buffers(c: Context, numbers: [u32]) -> Vec<u32> needs { Test } {
+    let (pipeline, layout) = group_counter(c)
+    let out = c.device.create_buffer(size: 12, usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)
+    let group = group_of(c, layout, [out.as_entire_binding()])
+    let places: [(u64, u64); 10] = [(0, 12), (4, 16), (4, 20), (496, 508), (0, 1028), (256, 1032), (260, 1036), (528, 1040), (1024, 1056), (268, 1088)]
+    let first: Vec<u32> = []
+    for (offset, size) in places {
+        let indirect = c.device.create_buffer(size: size, usage: bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.INDIRECT)
+        c.device.write_buffer(indirect, offset, bgpu.bytes_of(numbers))
+        let e = c.device.create_command_encoder()
+        let pass = e.begin_compute_pass()
+        pass.set_pipeline(pipeline)
+        pass.set_immediates(0, [0, 0, 0, 0])
+        pass.set_bind_group(0, group)
+        pass.dispatch_workgroups_indirect(indirect, offset)
+        pass.end(mut e)
+        submit(c, move e)
+        let got = bgpu.to_u32s(download(c, out))
+        if first.is_empty() { first = got } else { check_list(got, first, "the answer with the numbers at $offset of $size") }
+    }
+    first
+}
+
+priv fn refuse_dispatch(c: Context, has_group: bool, size: u64, message: str) needs { Test } {
+    let (pipeline, layout) = group_counter(c)
+    let out = c.device.create_buffer(size: 12, usage: bgpu_types.BufferUsages.STORAGE)
+    let indirect = c.device.create_buffer(size: size, usage: bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.INDIRECT)
+    let errors = catch_errors(c)
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_compute_pass()
+    pass.set_pipeline(pipeline)
+    pass.set_immediates(0, [0, 0, 0, 0])
+    if has_group { pass.set_bind_group(0, group_of(c, layout, [out.as_entire_binding()])) }
+    pass.dispatch_workgroups_indirect(indirect)
+    pass.end(mut e)
+    submit(c, move e)
+    expect_error(move errors, c, message)
+}

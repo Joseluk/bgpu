@@ -1,0 +1,176 @@
+/// Layouts that are the same, those that come from a shader, and how pipelines take them.
+namespace bgpu_gpu_tests
+
+fn layout_tests_of_groups(mut t: Tests) needs { Test } {
+    if t.picks("bind_group_layout_dedup::bind_group_layout_deduplication", compute_params()) { use_equal_layouts(t.c()) }
+    if t.picks("bind_group_layout_dedup::bind_group_layout_deduplication_with_dropped_user_handle", compute_params()) { drop_first_layout(t.c()) }
+    if t.picks("bind_group_layout_dedup::get_derived_bgl", compute_params()) { ask_twice_for_layout(t.c()) }
+    if t.picks("bind_group_layout_dedup::separate_pipelines_have_incompatible_derived_bgls", compute_params()) { use_group_of(t.c(), true) }
+    if t.picks("bind_group_layout_dedup::derived_bgls_incompatible_with_regular_bgls", compute_params()) { use_group_of(t.c(), false) }
+    if t.picks("bind_group_layout_dedup::bind_group_layout_deduplication_derived", compute_params()) { swap_derived(t.c()) }
+    if t.picks("float32_filterable::float32_filterable_without_feature", Params {}) {
+        for format in [bgpu_types.TextureFormat.R8Unorm, .R16Float] { for filters in [true, false] { bind_float(t.c(), format, filters) } }
+        bind_float(t.c(), .R32Float, false)
+        let errors = catch_errors(t.c())
+        bind_float(t.c(), .R32Float, true)
+        expect_error(move errors, t.c(), "texture binding 0 expects sample type float { filterable: true }, but was given a view with format r32float (sample type float { filterable: false })")
+    }
+    if t.picks("float32_filterable::float32_filterable_with_feature", Params { features: bgpu_types.Features.FLOAT32_FILTERABLE }) {
+        for format in [bgpu_types.TextureFormat.R32Float, .Rg32Float, .Rgba32Float] { bind_float(t.c(), format, true) }
+    }
+    if t.picks("device::different_bgl_order_bw_shader_and_api", Params {}) { bind_in_reverse(t.c()) }
+    // Only Metal has a limit for all of these together. Elsewhere others would come first.
+    let slots = Params { limits: bgpu_types.Limits.defaults(), skips: [on(bgpu_types.Backends.ALL_BITS & (METAL ^ std.u32.MAX))] }
+    slots.limits.max_storage_buffers_per_shader_stage = 29
+    slots.limits.max_uniform_buffers_per_shader_stage = 29
+    slots.limits.max_vertex_buffers = 16
+    slots.limits.max_buffers_and_acceleration_structures_per_shader_stage = 29
+    let limit = "max_buffers_and_acceleration_structures_per_shader_stage"
+    let stage = bgpu_types.ShaderStages.COMPUTE
+    if t.picks("buffer_resource_limits::buffers_and_accel_structs_valid_within_limit", slots.clone()) {
+        let errors = catch_errors(t.c())
+        let _ = layout_of(t.c(), [layout_with(t.c(), 14, 14, stage)])
+        expect_valid(move errors, t.c())
+    }
+    if t.picks("buffer_resource_limits::buffers_and_accel_structs_exceeds_single_bgl", slots.clone()) {
+        let errors = catch_errors(t.c())
+        let _ = layout_with(t.c(), 15, 15, stage)
+        expect_error(move errors, t.c(), limit)
+    }
+    if t.picks("buffer_resource_limits::buffers_and_accel_structs_exceeds_across_bgls", slots.clone()) {
+        let (first, second) = (layout_with(t.c(), 15, 0, stage), layout_with(t.c(), 0, 15, stage))
+        let errors = catch_errors(t.c())
+        let _ = layout_of(t.c(), [first, second])
+        expect_error(move errors, t.c(), limit)
+    }
+    if t.picks("buffer_resource_limits::buffers_and_accel_structs_valid_vertex_stage_at_limit", slots.clone()) { with_vertex_buffers(t.c(), 9, "") }
+    if t.picks("buffer_resource_limits::buffers_and_accel_structs_vertex_stage_exceeds_with_vertex_buffers", slots) { with_vertex_buffers(t.c(), 10, "vertex-stage buffers and acceleration structures") }
+}
+
+priv const USES_UNIFORM: str = "
+@group(0) @binding(0)
+var<uniform> buffer : f32;
+
+@compute @workgroup_size(1, 1, 1) fn no_resources() {}
+@compute @workgroup_size(1, 1, 1) fn resources() {
+    // Just need a static use.
+    let _value = buffer;
+}
+"
+
+priv fn uniform_layout(c: Context) -> bgpu.BindGroupLayout needs { Test } { c.device.create_bind_group_layout(entries: [uniform_entry(0, bgpu_types.ShaderStages.COMPUTE, .Some(4))]) }
+priv fn uniform_buffer(c: Context) -> bgpu.BindingResource needs { Test } { c.device.create_buffer(size: 16, usage: bgpu_types.BufferUsages.UNIFORM).as_entire_binding() }
+
+/// Dispatches once with each of these as the first group.
+priv fn dispatch_with(c: Context, pipeline: bgpu.ComputePipeline, groups: [bgpu.BindGroup]) -> bgpu.CommandEncoder needs { Test } {
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_compute_pass()
+    for g in groups { dispatch(mut pass, pipeline, g) }
+    pass.end(mut e)
+    e
+}
+
+priv fn use_equal_layouts(c: Context) needs { Test } {
+    let nothing: [bgpu_types.BindGroupLayoutEntry; 0] = []
+    let first = c.device.create_bind_group_layout(entries: nothing)
+    let second = c.device.create_bind_group_layout(entries: nothing)
+    let groups: Vec<bgpu.BindGroup> = [group_of(c, second, []), group_of(c, first, [])]
+    submit(c, dispatch_with(c, compute_pipeline(c, USES_UNIFORM, "no_resources", .Some(layout_of(c, [second]))), groups))
+}
+
+/// The pipeline layout keeps the first one, so that the second is still the same.
+priv fn drop_first_layout(c: Context) needs { Test } {
+    let first = uniform_layout(c)
+    let layout = layout_of(c, [first])
+    c.device.drop(first)
+    let group = group_of(c, uniform_layout(c), [uniform_buffer(c)])
+    submit(c, dispatch_with(c, compute_pipeline(c, USES_UNIFORM, "no_resources", .Some(layout)), [group]))
+}
+
+priv fn ask_twice_for_layout(c: Context) needs { Test } {
+    let pipeline = compute_pipeline(c, USES_UNIFORM, "resources")
+    let groups: Vec<bgpu.BindGroup> = [group_of(c, c.device.get_bind_group_layout(pipeline, 0), [uniform_buffer(c)]) for _ in 0..2]
+    submit(c, dispatch_with(c, pipeline, groups))
+}
+
+/// The layout that a pipeline takes from its shader is only its own: neither one of another pipeline nor an equal one will do.
+priv fn use_group_of(c: Context, of_pipeline: bool) needs { Test } {
+    let pipeline = compute_pipeline(c, USES_UNIFORM, "resources")
+    let layout = if of_pipeline { c.device.get_bind_group_layout(compute_pipeline(c, USES_UNIFORM, "resources"), 0) } else { uniform_layout(c) }
+    let e = dispatch_with(c, pipeline, [group_of(c, layout, [uniform_buffer(c)])])
+    let errors = catch_errors(c)
+    let _ = e.finish()
+    expect_error(move errors, c, "label at index 0 is not compatible with the corresponding bindgrouplayout")
+}
+
+/// Two groups of a shader that look the same are the same.
+priv fn swap_derived(c: Context) needs { Test } {
+    let source = "@group(0) @binding(0) var<uniform> u1: vec4f;
+@group(1) @binding(0) var<uniform> u2: vec4f;
+
+@compute @workgroup_size(1, 1, 1)
+fn main() {
+    // Just need a static use.
+    let _u1 = u1;
+    let _u2 = u2;
+}"
+    let pipeline = compute_pipeline(c, source)
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_compute_pass()
+    pass.set_pipeline(pipeline)
+    for i in 0u32..2 { pass.set_bind_group(i, group_of(c, c.device.get_bind_group_layout(pipeline, 1 - i), [uniform_buffer(c)])) }
+    pass.dispatch_workgroups(1)
+    pass.end(mut e)
+    submit(c, move e)
+}
+
+priv fn bind_float(c: Context, format: bgpu_types.TextureFormat, filters: bool) needs { Test } {
+    let texture = plain_texture(c, 256, 256, format, bgpu_types.TextureUsages.TEXTURE_BINDING | bgpu_types.TextureUsages.COPY_DST)
+    let layout = c.device.create_bind_group_layout(entries: [.{ binding: 0, visibility: bgpu_types.ShaderStages.FRAGMENT, ty: .Texture { sample_type: .Float { filterable: filters }, view_dimension: .D2, multisampled: false } }])
+    let _ = group_of(c, layout, [.TextureView(c.device.create_view(texture))])
+}
+
+/// The shader names its bindings backwards, and there are more textures than samplers.
+priv fn bind_in_reverse(c: Context) needs { Test } {
+    let source = "@group(0) @binding(3) var myTexture2: texture_2d<f32>;
+@group(0) @binding(2) var myTexture1: texture_2d<f32>;
+@group(0) @binding(1) var mySampler: sampler;
+
+@fragment
+fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4f {
+  return textureSample(myTexture1, mySampler, pos.xy)
+    + textureSample(myTexture2, mySampler, pos.xy);
+}
+
+@vertex
+fn vs_main() -> @builtin(position) vec4<f32> {
+  return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+}"
+    let module = c.device.create_shader_module(source: .Wgsl(source))
+    let seen = c.device.create_view(plain_texture(c, 1024, 512, .Rgba8Unorm, bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.TEXTURE_BINDING))
+    let pipeline = c.device.create_render_pipeline(vertex: .{ module: module, entry_point: "vs_main" }, fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: .Bgra8Unorm })] }))
+    let _ = c.device.create_bind_group(layout: c.device.get_bind_group_layout(pipeline, 0), entries: [
+        .{ binding: 1, resource: .Sampler(c.device.create_sampler()) },
+        .{ binding: 2, resource: .TextureView(seen) },
+        .{ binding: 3, resource: .TextureView(seen) },
+    ])
+}
+
+/// Storage buffers that are only read, and after them uniform ones.
+priv fn layout_with(c: Context, storages: u32, uniforms: u32, visibility: u64) -> bgpu.BindGroupLayout needs { Test } {
+    let entries: Vec<bgpu_types.BindGroupLayoutEntry> = []
+    for i in 0..storages { entries.push(storage_entry(i, visibility, true)) }
+    for i in 0..uniforms { entries.push(uniform_entry(storages + i, visibility)) }
+    c.device.create_bind_group_layout(entries: entries)
+}
+
+/// The vertex stage has 20 storage buffers, and these besides.
+priv fn with_vertex_buffers(c: Context, count: u64, message: str) needs { Test } {
+    let layout = layout_of(c, [layout_with(c, 20, 0, bgpu_types.ShaderStages.VERTEX)])
+    let module = c.device.create_shader_module(source: .Wgsl("@vertex fn vs() -> @builtin(position) vec4f { return vec4f(0.0); }\n@fragment fn fs() -> @location(0) vec4f { return vec4f(0.0); }"))
+    let nothing: Vec<bgpu_types.VertexAttribute> = []
+    let buffers: Vec<Option<bgpu_core.VertexBufferLayout>> = [.Some(.{ array_stride: 4, step_mode: .Vertex, attributes: nothing }) for _ in 0..count]
+    let errors = catch_errors(c)
+    let _ = c.device.create_render_pipeline(layout: .Some(layout), vertex: .{ module: module, buffers: buffers }, fragment: .Some(.{ module: module, targets: [.Some(.{ format: .Rgba8Unorm })] }))
+    expect_error_if(!message.is_empty(), move errors, c, message)
+}

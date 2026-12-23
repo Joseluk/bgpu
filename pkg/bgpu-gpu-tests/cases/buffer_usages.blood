@@ -1,0 +1,56 @@
+/// Which usages of buffers go together, and mapping in every order.
+namespace bgpu_gpu_tests
+
+fn buffer_usages(mut t: Tests) needs { Test } {
+    let mappable = bgpu_types.Features.MAPPABLE_PRIMARY_BUFFERS
+    if t.picks("buffer_usages::buffer_usage", Params {}) { create_with_each(t.c(), false) }
+    if t.picks("buffer_usages::buffer_usage_mappable_primary_buffers", Params { features: mappable }) { create_with_each(t.c(), true) }
+    if t.picks("buffer_usages::buffer_map_async_map_state", Params { features: mappable }) {
+        for usage in [0u64, bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.MAP_READ, bgpu_types.BufferUsages.COPY_SRC | bgpu_types.BufferUsages.MAP_WRITE] {
+            for mode in [bgpu_types.MapMode.Read, bgpu_types.MapMode.Write] { for order in 0u32..16 { map_in_order(t.c(), usage, mode, order) } }
+        }
+    }
+}
+
+priv const READ: u64 = bgpu_types.BufferUsages.MAP_READ
+priv const WRITE: u64 = bgpu_types.BufferUsages.MAP_WRITE
+priv const SRC: u64 = bgpu_types.BufferUsages.COPY_SRC
+priv const DST: u64 = bgpu_types.BufferUsages.COPY_DST
+priv const STORAGE: u64 = bgpu_types.BufferUsages.STORAGE
+
+priv fn create_with(c: Context, usages: [u64], should_fail: bool) needs { Test } {
+    for usage in usages {
+        let errors = catch_errors(c)
+        let _ = c.device.create_buffer(size: 1234, usage: usage)
+        expect_error_if(should_fail, move errors, c)
+    }
+}
+
+/// Without `MAPPABLE_PRIMARY_BUFFERS` what is read can only be copied to, and what is written can only be copied from.
+priv fn create_with_each(c: Context, is_mappable: bool) needs { Test } {
+    create_with(c, [READ, WRITE, READ | DST, WRITE | SRC], false)
+    // Acceleration structures take a feature of their own.
+    let all = bgpu_types.BufferUsages.ALL_BITS & ((bgpu_types.BufferUsages.BLAS_INPUT | bgpu_types.BufferUsages.TLAS_INPUT) ^ std.u64.MAX)
+    create_with(c, [READ | DST | SRC, WRITE | SRC | DST, READ | WRITE, WRITE | READ, READ | DST | STORAGE, WRITE | SRC | STORAGE, all], !is_mappable)
+    create_with(c, [0, std.u64.MAX], true)
+}
+
+/// The bits of `order`: to unmap and to destroy it before it is mapped, and the same after.
+priv fn map_in_order(c: Context, usage: u64, mode: bgpu_types.MapMode, order: u32) needs { Test } {
+    let errors = catch_errors(c)
+    let b = c.device.create_buffer(size: 8, usage: usage)
+    expect_error_if(usage == 0, move errors, c)
+    if usage == 0 { return }
+    let fits = usage & (if mode is .Read { READ } else { WRITE }) != 0
+    let errors = catch_errors(c)
+    let _ = c.device.map_async(b, mode, 0, .Some(8))
+    expect_error_if(!fits, move errors, c)
+    if !fits { return }
+    if order & 1 != 0 { c.device.unmap(b) }
+    if order & 2 != 0 { c.device.destroy(b) }
+    wait(c)
+    if order & 3 != 0 { return }
+    try { if mode is .Read { check_same(c.device.read_mapped(b, 0, .Some(8))?.len(), 8, "the bytes that are mapped") } else { c.device.write_mapped(b, 0, Vec.filled(8, 0u8))? } } catch { e => give_up(e.message) }
+    if order & 4 != 0 { c.device.unmap(b) }
+    if order & 8 != 0 { c.device.destroy(b) }
+}

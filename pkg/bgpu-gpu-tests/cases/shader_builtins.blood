@@ -1,0 +1,264 @@
+/// What shaders are told of the triangle they are in, clipping, and atomics on textures.
+namespace bgpu_gpu_tests
+
+fn shader_builtins(mut t: Tests) needs { Test } {
+    let bgra = Params { features: bgpu_types.Features.BGRA8UNORM_STORAGE, limits: bgpu_types.Limits.defaults() }
+    bgra.limits.max_storage_textures_per_shader_stage = 1
+    if t.picks("bgra8unorm_storage::bgra8_unorm_storage", bgra) { store_bgra(t.c()) }
+    if t.picks("clip_distances::clip_distances", Params { features: bgpu_types.Features.CLIP_DISTANCES }) { clip_by_distance(t.c()) }
+    let atomic = Params { features: bgpu_types.Features.TEXTURE_ATOMIC }
+    atomic.limits.max_storage_textures_per_shader_stage = 1
+    atomic.limits.max_compute_invocations_per_workgroup = 64
+    atomic.limits.max_compute_workgroup_size_x = 4
+    atomic.limits.max_compute_workgroup_size_y = 4
+    atomic.limits.max_compute_workgroup_size_z = 4
+    atomic.limits.max_compute_workgroups_per_dimension = 256
+    if t.picks("image_atomics::image_32_atomics", atomic.clone()) { min_and_max(t.c(), .R32Uint, atomic_shader("u32")) }
+    atomic.features = atomic.features.union(bgpu_types.Features.TEXTURE_INT64_ATOMIC).union(bgpu_types.Features.SHADER_INT64)
+    if t.picks("image_atomics::image_64_atomics", atomic) { min_and_max(t.c(), .R64Uint, atomic_shader("u64")) }
+    if t.picks("image_atomics::image_atomics_not_enabled", Params {}) { refuse_atomics(t.c(), .R32Uint) }
+    if t.picks("image_atomics::image_atomics_not_supported", Params { features: bgpu_types.Features.TEXTURE_ATOMIC }) { refuse_atomics(t.c(), .R8Uint) }
+    if t.picks("per_vertex::per_vertex", with_feature(bgpu_types.Features.SHADER_PER_VERTEX)) { see_each_vertex(t.c()) }
+    let bary = bgpu_types.Features.SHADER_BARYCENTRICS
+    // Blue at the top left, nothing at the top right, red and green below.
+    let colors: [u8; 16] = [0, 0, 255, 255, 255, 255, 255, 255, 255, 0, 0, 255, 0, 255, 0, 255]
+    if t.picks("shader_barycentric::barycentric", with_feature(bary)) { draw_corners(t.c(), "barycentric", colors) }
+    if t.picks("shader_barycentric::barycentric_no_perspective", with_feature(bary)) { draw_corners(t.c(), "barycentric_no_perspective", colors) }
+    let index = bgpu_types.Features.PRIMITIVE_INDEX
+    if t.picks("shader_primitive_index::draw", with_feature(index)) { number_triangles(t.c(), false) }
+    if t.picks("shader_primitive_index::draw_indexed", with_feature(index)) { number_triangles(t.c(), true) }
+    if t.picks("primitive_index::primitive_index", Params { features: index }) {
+        let source = "enable primitive_index;
+@vertex
+fn vertex() -> @builtin(position) vec4<f32> { return vec4<f32>(1.0, 1.0, 1.0, 1.0); }
+@fragment
+fn fragment(@builtin(primitive_index) index: u32) -> @location(0) vec4<f32> { return vec4<f32>(f32(index), 1.0, 1.0, 1.0); }"
+        let module = t.c().device.create_shader_module(source: .Wgsl(source))
+        let _ = t.c().device.create_render_pipeline(vertex: .{ module: module }, fragment: .Some(.{ module: module, targets: [.Some(.{ format: .Rgba8Unorm })] }))
+    }
+    let mesh = Params { features: index.union(bgpu_types.Features.EXPERIMENTAL_MESH_SHADER), limits: bgpu_types.Limits.defaults().using_recommended_minimum_mesh_shader_values(), skips: [on(METAL | DX12)] }
+    if t.picks("primitive_index::primitive_index_mesh_fragment", mesh.clone()) { number_mesh_triangles(t.c(), true, true) }
+    mesh.failures = [everywhere()]
+    if t.picks("primitive_index::primitive_index_mesh_not_fragment", mesh.clone()) { number_mesh_triangles(t.c(), true, false) }
+    if t.picks("primitive_index::primitive_index_fragment_not_mesh", mesh) { number_mesh_triangles(t.c(), false, true) }
+}
+
+priv fn store_bgra(c: Context) needs { Test } {
+    let source = "@group(0) @binding(0) var tex: texture_storage_2d<bgra8unorm, write>;
+
+@compute @workgroup_size(256)
+fn main(@builtin(workgroup_id) wgid: vec3<u32>) {
+    var texel = vec4f(0.0, 0.0, 1.0, 1.0);
+    textureStore(tex, wgid.xy, texel);
+}"
+    let texture = plain_texture(c, 256, 256, .Bgra8Unorm, bgpu_types.TextureUsages.STORAGE_BINDING | bgpu_types.TextureUsages.COPY_SRC)
+    let seen = c.device.create_view(texture, .{ mip_level_count: .Some(1), array_layer_count: .Some(1) })
+    let layout = c.device.create_bind_group_layout(entries: [.{ binding: 0, visibility: bgpu_types.ShaderStages.COMPUTE, ty: .StorageTexture { access: .WriteOnly, format: .Bgra8Unorm, view_dimension: .D2 } }])
+    let pipeline = compute_pipeline(c, source, "main", .Some(layout_of(c, [layout])))
+    let to = readable(c, 256 * 256 * 4)
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_compute_pass()
+    pass.set_bind_group(0, group_of(c, layout, [.TextureView(seen)]))
+    pass.set_pipeline(pipeline)
+    pass.dispatch_workgroups(256, 256)
+    pass.end(mut e)
+    e.copy_texture_to_buffer(.{ texture: texture }, .{ buffer: to, layout: .{ bytes_per_row: .Some(1024), rows_per_image: .Some(256) } }, texture.size())
+    submit(c, move e)
+    // Blue comes first.
+    check_list(read_u32s(c, to), Vec.filled(256 * 256, 0xFF0000FFu32), "the texels")
+}
+
+priv const CLIPS: str = "
+enable clip_distances;
+struct VertexOutput {
+    @builtin(position) pos: vec4f,
+    @builtin(clip_distances) clip_distances: array<f32, 2>,
+}
+@vertex
+fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
+    var out: VertexOutput;
+    let x = f32(i32(vertex_index) / 2) * 4.0 - 1.0;
+    let y = f32(i32(vertex_index) & 1) * 4.0 - 1.0;
+    out.pos = vec4f(x, y, 0.5, 1.0);
+    out.clip_distances[0] = x + y;
+    out.clip_distances[1] = y - x;
+    return out;
+}
+@fragment
+fn fs_main() -> @location(0) vec4f {
+    return vec4f(1.0);
+}
+"
+
+/// Draws with the entry points `vs_main` and `fs_main`, or another for fragments, and gives the texels.
+priv fn draw_and_read(c: Context, source: str, width: u32, height: u32, format: bgpu_types.TextureFormat, corners: [f32], per_vertex: u64, topology: bgpu_types.PrimitiveTopology, indices: [u32], fragment: str = "fs_main") -> Readback needs { Test } {
+    let module = c.device.create_shader_module(source: .Wgsl(source.clone()))
+    let attributes: Vec<bgpu_types.VertexAttribute> = [.{ format: if per_vertex == 3 { .Float32x3 } else { .Float32x2 }, offset: 0, shader_location: 0 }]
+    let buffers: Vec<Option<bgpu_core.VertexBufferLayout>> = if per_vertex == 0 { [] } else { [.Some(.{ array_stride: per_vertex * 4, step_mode: .Vertex, attributes: attributes })] }
+    let pipeline = c.device.create_render_pipeline(
+        vertex: .{ module: module, entry_point: "vs_main", buffers: buffers },
+        primitive: .{ topology: topology, strip_index_format: if topology is .TriangleStrip { .Some(.Uint32) } else { .None } },
+        fragment: .Some(.{ module: module, entry_point: fragment.clone(), targets: [.Some(.{ format: format })] }),
+    )
+    let texture = plain_texture(c, width, height, format, bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.COPY_SRC)
+    let readback = Readback.new(c, texture)
+    let e = c.device.create_command_encoder()
+    let clear = if per_vertex == 0 { bgpu_types.Color.TRANSPARENT } else { bgpu_types.Color.WHITE }
+    let pass = e.begin_render_pass(color_attachments: [.Some(.{ view: c.device.create_view(texture), ops: .{ load: .Clear(clear) } })])
+    pass.set_pipeline(pipeline)
+    if per_vertex != 0 { pass.set_vertex_buffer(0, c.device.create_buffer_init(contents: bgpu.bytes_of(corners), usage: bgpu_types.BufferUsages.VERTEX)) }
+    if indices.is_empty() { pass.draw(0..if per_vertex == 0 { 3 } else { corners.len() / per_vertex }) } else {
+        pass.set_index_buffer(c.device.create_buffer_init(contents: bgpu.bytes_of(indices), usage: bgpu_types.BufferUsages.INDEX), .Uint32)
+        pass.draw_indexed(0..indices.len())
+    }
+    pass.end(mut e)
+    readback.copy_from(c, mut e, texture)
+    submit(c, move e)
+    readback
+}
+
+priv const NO_CORNERS: [f32; 0] = []
+priv const NO_INDICES: [u32; 0] = []
+
+/// Only what is above both diagonals is left.
+priv fn clip_by_distance(c: Context) needs { Test } {
+    let got = draw_and_read(c, CLIPS, 256, 192, .R8Unorm, NO_CORNERS, 0, .TriangleList, NO_INDICES).read(c)
+    let points: [(u64, u64, u8); 4] = [(144, 48, 255), (32, 96, 0), (224, 96, 0), (128, 160, 0)]
+    for (x, y, wanted) in points { check_same(got[x + y * 256], wanted, "the texel at $x, $y") }
+}
+
+priv fn atomic_shader(ty: str) -> str {
+    "${if ty == "u64" { "enable wgpu_int64;" } else { "" }}
+@group(0) @binding(0)
+var image: texture_storage_2d<${if ty == "u64" { "r64uint" } else { "r32uint" }}, atomic>;
+
+@compute
+@workgroup_size(4, 4, 1)
+fn cs_main(@builtin(local_invocation_id) id: vec3<u32>, @builtin(workgroup_id) group_id: vec3<u32>) {
+    let pixel = id + group_id * 4;
+    textureAtomicMax(image, pixel.xy, $ty(pixel.x));
+
+    storageBarrier();
+
+    textureAtomicMin(image, pixel.xy, $ty(pixel.y));
+}
+"
+}
+
+/// Each texel becomes the least of its x and its y.
+priv fn min_and_max(c: Context, format: bgpu_types.TextureFormat, source: str) needs { Test } {
+    let layout = c.device.create_bind_group_layout(entries: [.{ binding: 0, visibility: bgpu_types.ShaderStages.COMPUTE, ty: .StorageTexture { access: .Atomic, format: format, view_dimension: .D2 } }])
+    let pipeline = compute_pipeline(c, source, "cs_main", .Some(layout_of(c, [layout])))
+    let texture = plain_texture(c, 256, 256, format, bgpu_types.TextureUsages.STORAGE_BINDING | bgpu_types.TextureUsages.STORAGE_ATOMIC | bgpu_types.TextureUsages.COPY_SRC)
+    let readback = Readback.new(c, texture)
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_compute_pass()
+    pass.set_pipeline(pipeline)
+    pass.set_bind_group(0, group_of(c, layout, [.TextureView(c.device.create_view(texture, .{ format: .Some(format) }))]))
+    pass.dispatch_workgroups(256, 256)
+    pass.end(mut e)
+    readback.copy_from(c, mut e, texture)
+    submit(c, move e)
+    let wanted: Vec<u32> = []
+    for y in 0u32..256 { for x in 0u32..256 {
+        wanted.push(std.num.min(x, y))
+        if format is .R64Uint { wanted.push(0) }
+    } }
+    check_list(bgpu.to_u32s(readback.read(c)), wanted, "the words")
+}
+
+priv fn refuse_atomics(c: Context, format: bgpu_types.TextureFormat) needs { Test } {
+    let errors = catch_errors(c)
+    let _ = plain_texture(c, 256, 256, format, bgpu_types.TextureUsages.STORAGE_ATOMIC)
+    expect_error(move errors, c, "Texture usages TextureUsages(STORAGE_ATOMIC) are not allowed on a texture of type ${format.name()}")
+}
+
+/// A strip of three triangles. Each fragment shows the depth that each corner of its triangle has.
+priv fn see_each_vertex(c: Context) needs { Test } {
+    let source = "enable wgpu_per_vertex;
+
+struct VertexOutput {
+    @builtin(position) clip: vec4<f32>,
+    @interpolate(flat) @location(0) z: f32,
+}
+
+@vertex
+fn vs_main(@location(0) xyz: vec3<f32>) -> VertexOutput {
+    return VertexOutput(vec4<f32>(xyz.xy, 0.0, 1.0), xyz.z);
+}
+
+@fragment
+fn fs_main(@interpolate(per_vertex) @location(0) z: array<f32, 3>) -> @location(0) vec4<f32> {
+    return vec4(z[0], z[1], z[2], 1.0);
+}"
+    let corners: [f32; 15] = [-0.9, 0.9, 0.0, -0.9, -0.9, 0.25, 0.0, 0.9, 0.5, 0.9, -0.9, 0.75, 0.9, 0.9, 1.0]
+    draw_and_read(c, source, 2, 2, .Rgba8Unorm, corners, 3, .TriangleStrip, NO_INDICES).expect(c, [0, 64, 127, 255, 127, 191, 255, 255, 64, 191, 127, 255, 64, 191, 127, 255], 1)
+}
+
+priv fn draw_corners(c: Context, builtin: str, wanted: [u8]) needs { Test } {
+    let source = "@vertex
+fn vs_main(@location(0) xy: vec2<f32>) -> @builtin(position) vec4<f32> {
+    return vec4<f32>(xy, 0.0, 1.0);
+}
+
+@fragment
+fn fs_main(@builtin($builtin) bary: vec3<f32>) -> @location(0) vec4<f32> {
+    return vec4<f32>(bary * 1.1 - 0.05, 1.0);
+}"
+    draw_and_read(c, source, 2, 2, .Rgba8Unorm, [-0.505, -0.505, 0.51, -0.505, -0.505, 0.51], 2, .TriangleList, NO_INDICES).expect(c, wanted)
+}
+
+/// Two triangles, the even one red and the odd one blue. The indices take them the other way round.
+priv fn number_triangles(c: Context, is_indexed: bool) needs { Test } {
+    let source = "enable primitive_index;
+
+@vertex
+fn vs_main(@location(0) xy: vec2<f32>) -> @builtin(position) vec4<f32> {
+    return vec4<f32>(xy, 0.0, 1.0);
+}
+
+@fragment
+fn fs_main(@builtin(primitive_index) index: u32) -> @location(0) vec4<f32> {
+    if ((index % 2u) == 0u) {
+        return vec4<f32>(1.0, 0.0, 0.0, 1.0);
+    } else {
+        return vec4<f32>(0.0, 0.0, 1.0, 1.0);
+    }
+}"
+    let corners: [f32; 12] = [-1.0, -1.0, 0.0, -1.0, -0.5, 0.0, 0.0, 0.0, 1.0, 0.0, 0.5, 1.0]
+    let indices: Vec<u32> = if is_indexed { [3, 4, 5, 0, 1, 2] } else { [] }
+    let (red, blue) = (if is_indexed { 255u8 } else { 0 }, if is_indexed { 0u8 } else { 255 })
+    let wanted: [u8; 16] = [255, 255, 255, 255, red, 0, blue, 255, blue, 0, red, 255, 255, 255, 255, 255]
+    draw_and_read(c, source, 2, 2, .Rgba8Unorm, corners, 2, .TriangleList, indices).expect(c, wanted)
+}
+
+/// If only one of the two stages has the number, the pipeline is not valid.
+priv fn number_mesh_triangles(c: Context, in_mesh: bool, in_fragment: bool) needs { Test } {
+    let source = "enable primitive_index;
+enable wgpu_mesh_shader;
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+}
+struct PrimitiveOutput {
+    @builtin(triangle_indices) indices: vec3<u32>,${if in_mesh { "\n@builtin(primitive_index) index: u32," } else { "" }}
+}
+struct MeshOutput {
+    @builtin(vertices) vertices: array<VertexOutput, 3>,
+    @builtin(vertex_count) vertex_count: u32,
+    @builtin(primitives) primitives: array<PrimitiveOutput, 3>,
+    @builtin(primitive_count) primitive_count: u32,
+}
+var<workgroup> mesh_output: MeshOutput;
+@mesh(mesh_output)
+@workgroup_size(1)
+fn mesh() {
+    mesh_output.vertex_count = 0;
+    mesh_output.primitive_count = 0;
+}
+@fragment
+fn fragment(${if in_fragment { "@builtin(primitive_index) index: u32" } else { "" }}) -> @location(0) vec4<f32> {
+    return vec4<f32>(f32(index), 1.0, 1.0, 1.0);
+}"
+    let module = c.device.create_shader_module(source: .Wgsl(source))
+    let _ = c.device.create_mesh_pipeline(mesh: .{ module: module }, fragment: .Some(.{ module: module, targets: [.Some(.{ format: .Rgba8Unorm })] }))
+}

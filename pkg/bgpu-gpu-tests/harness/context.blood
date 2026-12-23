@@ -2,7 +2,7 @@
 namespace bgpu_gpu_tests
 
 /// What it takes to run a test.
-bundle Test = { bgpu.Gpu, std.Log, std.sys.Stdio, std.sys.Env, std.sys.Clock }
+bundle Test = { bgpu.Gpu, std.Log, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.tasks.Tasks }
 
 linear struct Context {
     instance: bgpu.Instance

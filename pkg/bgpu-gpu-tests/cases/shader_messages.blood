@@ -1,0 +1,108 @@
+/// What is said of shaders that do not compile, and workgroup memory that starts as zeros.
+namespace bgpu_gpu_tests
+
+fn shader_messages(mut t: Tests) needs { Test } {
+    if t.picks("shader::compilation_messages::shader_compile_success", Params {}) {
+        let module = t.c().device.create_shader_module(label: "successful_shader.wgsl", source: .Wgsl(SUCCESSFUL_SHADER))
+        for m in t.c().device.get_compilation_info(module).messages { check(m.message_type != .Error, "there is no error: ${m.message}") }
+    }
+    if t.picks("shader::compilation_messages::shader_compile_error", Params {}) { tell_of_error(t.c()) }
+    if t.picks("shader::compilation_messages::enable_extension_available", with_feature(bgpu_types.Features.SHADER_F16)) {
+        let errors = catch_errors(t.c())
+        let _ = t.c().device.create_shader_module(label: "shader declaring enable extension", source: .Wgsl(ENABLES))
+        expect_valid(move errors, t.c())
+    }
+    if t.picks("shader::compilation_messages::enable_extension_unavailable", compute_params()) {
+        let errors = catch_errors(t.c())
+        let module = t.c().device.create_shader_module(label: "shader declaring enable extension", source: .Wgsl(ENABLES))
+        let m = t.c().device.get_compilation_info(module).messages[0].clone()
+        check(m.message_type == .Error, "the first message is an error")
+        check(m.location == .Some(.{ line_number: 2, line_position: 12, offset: 12, length: 3 }), "it is about f16")
+        check(m.message.contains("the `f16` extension is not supported in the current environment"), "it says what is missing: ${m.message}")
+        expect_error(move errors, t.c(), "Shader 'shader declaring enable extension' parsing error")
+    }
+    if t.picks("shader::zero_init_workgroup_mem::zero_init_workgroup_memory", compute_params()) { zero_much_memory(t.c()) }
+    let full = Params { limits: bgpu_types.Limits.defaults() }
+    if t.picks("shader::zero_init_workgroup_mem::zero_init_workgroup_memory_parallel", full.clone()) { zero_many_kinds(t.c(), WORKGROUP_INIT_COMPUTE) }
+    if t.picks("shader::zero_init_workgroup_mem::zero_init_workgroup_memory_parallel_f16", Params { features: bgpu_types.Features.SHADER_F16, ..full }) {
+        zero_many_kinds(t.c(), "enable f16;\n${WORKGROUP_INIT_COMPUTE.replace("alias T = f32;", "alias T = f16;")}")
+    }
+}
+
+priv const ENABLES: str = "
+    enable f16;
+
+    @compute @workgroup_size(1)
+    fn main() {}
+"
+
+/// The error says little, and the messages of the module say where it is, in bytes.
+priv fn tell_of_error(c: Context) needs { Test } {
+    let errors = catch_errors(c)
+    // The constant begins with a line of its own.
+    let module = c.device.create_shader_module(label: "error_shader.wgsl", source: .Wgsl(ERROR_SHADER[1..ERROR_SHADER.len()].clone()))
+    match (move errors).pop(c.device) {
+        .Some(e) => {
+            for part in ["In Device::create_shader_module, label = 'error_shader.wgsl'", "Shader 'error_shader.wgsl' parsing error. Concrete error is available via `get_compilation_info`"] {
+                if !has(e.message, part) { give_up("the error should say `$part`:\n${e.message}") }
+            }
+            check(!e.message.contains("🐈"), "the error does not show the source")
+        }
+        .None => give_up("there should be an error"),
+    }
+    let messages = c.device.get_compilation_info(module).messages
+    let .Some(at) = messages.find_index(|m: bgpu_types.CompilationMessage| m.message_type == .Error) else {
+        give_up("no message is an error")
+        return
+    }
+    check(messages[at].message.contains("/*🐈🐈🐈🐈🐈🐈🐈*/?\n"), "the message shows the source:\n${messages[at].message}")
+    check(messages[at].location == .Some(.{ line_number: 1, line_position: 33, offset: 32, length: 1 }), "it is at byte 32 of line 1")
+}
+
+/// Fills all the workgroup memory there may be, and then looks for what is left of it.
+priv fn zero_much_memory(c: Context) needs { Test } {
+    let groups: u32 = 64 * 64 * 64
+    let dispatches: u32 = 0x7FFFFFFF / ((512 * 4 + 4) * groups) + 1
+    let binding_size = groups * 4
+    let size = binding_size.to_u64() * dispatches.to_u64()
+    let layout = c.device.create_bind_group_layout(entries: [.{ binding: 0, visibility: bgpu_types.ShaderStages.COMPUTE, ty: .Buffer { ty: .Storage { read_only: false }, has_dynamic_offset: true, min_binding_size: .None } }])
+    let output = c.device.create_buffer(label: "output buffer", size: size, usage: bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.COPY_SRC | bgpu_types.BufferUsages.STORAGE)
+    let group = c.device.create_bind_group(layout: layout, entries: [.{ binding: 0, resource: .Buffer(.{ buffer: output, size: .Some(binding_size.to_u64()) }) }])
+    let module = c.device.create_shader_module(source: .Wgsl(ZERO_INIT_WORKGROUP_MEM))
+    let read = c.device.create_compute_pipeline(label: "pipeline read", layout: .Some(layout_of(c, [layout])), module: module, entry_point: "read")
+    let write = c.device.create_compute_pipeline(label: "pipeline write", module: module, entry_point: "write")
+    c.device.write_buffer(output, 0, bgpu.bytes_of(Vec.filled(size / 4, 1u32)))
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_compute_pass()
+    pass.set_pipeline(write)
+    for _ in 0..dispatches { pass.dispatch_workgroups(64, 64, 64) }
+    pass.set_pipeline(read)
+    for i in 0..dispatches {
+        pass.set_bind_group(0, group, [i * binding_size])
+        pass.dispatch_workgroups(64, 64, 64)
+    }
+    pass.end(mut e)
+    submit(c, move e)
+    let failed: u64 = 0
+    for x in bgpu.to_u32s(download(c, output)) { if x != 0 { failed += 1 } }
+    check_same(failed, 0, "the workgroups with memory that was not zero")
+}
+
+/// Memory of every kind and of sizes that are only known with the pipeline.
+priv fn zero_many_kinds(c: Context, source: str) needs { Test } {
+    let module = c.device.create_shader_module(source: .Wgsl(source.clone()))
+    let sizes: [(u64, u64, u64); 3] = [(1, 1, 1), (8, 2, 37), (32, 2, 67)]
+    for (width, height, count) in sizes {
+        let constants: Vec<bnaga.PipelineConstant> = [.{ key: "width", value: width.to_f64() }, .{ key: "height", value: height.to_f64() }, .{ key: "count", value: count.to_f64() }]
+        let pipeline = c.device.create_compute_pipeline(module: module, entry_point: "main", constants: constants)
+        let output = c.device.create_buffer(size: 32 * width * height * 4, usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)
+        let e = c.device.create_command_encoder()
+        let pass = e.begin_compute_pass()
+        pass.set_pipeline(pipeline)
+        pass.set_bind_group(0, group_of(c, c.device.get_bind_group_layout(pipeline, 0), [output.as_entire_binding()]))
+        for _ in 0..32 { pass.dispatch_workgroups(32) }
+        pass.end(mut e)
+        submit(c, move e)
+        check_list(bgpu.to_u32s(download(c, output)), Vec.filled(32 * width * height, 2u32), "a workgroup of $width by $height with $count")
+    }
+}

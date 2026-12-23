@@ -1,0 +1,214 @@
+/// Where the members of structures are in each address space.
+namespace bgpu_gpu_tests
+
+fn struct_layout(mut t: Tests) needs { Test } {
+    let immediate = compute_params()
+    immediate.features = bgpu_types.Features.IMMEDIATES
+    immediate.limits.max_immediate_size = IO_SIZE.to_u32()
+    if t.picks("shader::struct_layout::uniform_input", compute_params()) { run_shader_tests(t.c(), .Uniform, layout_tests(.Uniform)) }
+    if t.picks("shader::struct_layout::storage_input", compute_params()) { run_shader_tests(t.c(), .Storage, layout_tests(.Storage)) }
+    if t.picks("shader::struct_layout::immediates_input", immediate.clone()) { run_shader_tests(t.c(), .Immediate, layout_tests(.Immediate)) }
+    let int64 = bgpu_types.Features.SHADER_INT64
+    // The ones named after uniforms are of storage in wgpu too.
+    if t.picks("shader::struct_layout::uniform_input_int64", with_feature(int64)) { run_shader_tests(t.c(), .Storage, layout_tests_64(true)) }
+    if t.picks("shader::struct_layout::storage_input_int64", with_feature(int64)) { run_shader_tests(t.c(), .Storage, layout_tests_64(true)) }
+    immediate.features = immediate.features.union(int64)
+    if t.picks("shader::struct_layout::immediates_input_int64", immediate) { run_shader_tests(t.c(), .Immediate, layout_tests_64(false)) }
+    if t.picks("shader::struct_layout::uniform_input_f16", with_feature(bgpu_types.Features.SHADER_F16)) { run_shader_tests(t.c(), .Storage, layout_tests_f16()) }
+    if t.picks("shader::struct_layout::storage_input_f16", with_feature(bgpu_types.Features.SHADER_F16)) { run_shader_tests(t.c(), .Storage, layout_tests_f16()) }
+    if t.picks("shader::struct_layout::uniform_input_i16", with_feature(bgpu_types.Features.SHADER_I16)) { run_shader_tests(t.c(), .Uniform, layout_tests_i16()) }
+    if t.picks("shader::struct_layout::storage_input_i16", with_feature(bgpu_types.Features.SHADER_I16)) { run_shader_tests(t.c(), .Storage, layout_tests_i16()) }
+}
+
+/// Those of [[compute_params]] with a feature.
+fn with_feature(f: bgpu_types.Features) -> Params { Params { features: f, ..compute_params() } }
+
+priv const PARTS: [str; 4] = ["x", "y", "z", "w"]
+priv const INDICES: [str; 4] = ["zero", "one", "two", "three"]
+priv const WORDS: [str; 3] = ["f32", "u32", "i32"]
+/// What the shader does not write.
+priv const UNWRITTEN: u32 = std.u32.MAX
+
+/// Copies expressions of 32 bits, in order.
+priv fn copies(expressions: [str]) -> str {
+    let out = ""
+    for i in 0..expressions.len() { out = "${out}output[$i] = bitcast<u32>(${expressions[i]});\n" }
+    out
+}
+
+priv fn layout_tests(kind: InputKind) -> Vec<ShaderTest> {
+    // Immediates have no arrays.
+    let has_arrays = kind != .Immediate
+    let out: Vec<ShaderTest> = []
+    for size in 2..5 { for ty in WORDS {
+        let wanted: Vec<u32> = [i.to_u32() for i in 0..size]
+        for is_loaded in [false, true] {
+            let parts: Vec<str> = [if is_loaded { "loaded.${PARTS[i]}" } else { "input.member.${PARTS[i]}" } for i in 0..size]
+            let body = copies(parts)
+            if is_loaded { body = "let loaded = input.member;\n$body" }
+            out.push(ShaderTest { name: "vec$size<$ty> ${if is_loaded { "loaded" } else { "direct" }}", members: "member: vec$size<$ty>,", body, input: counting(), outputs: [wanted.clone()] })
+        }
+    } }
+    // The columns of a matrix may be members of their own, which must not move what comes after.
+    let gl_with_two_rows = if kind == .Uniform { GL } else { 0 }
+    for columns in 2..5 { for rows in 2..5 { matrix_tests(mut out, columns, rows, 0, if rows == 2 { gl_with_two_rows } else { 0 }) } }
+    if has_arrays { for columns in [2u64, 4] { for rows in 2..5 { matrix_tests(mut out, columns, rows, 2, if rows == 2 { gl_with_two_rows } else { 0 }) } } }
+    out.push(ShaderTest {
+        name: "MatCx2 followed by other members", members: "m: mat3x2<f32>,\nf: f32,",
+        body: copies(["input.m[0].x", "input.m[0].y", "input.m[1].x", "input.m[1].y", "input.m[2].x", "input.m[2].y", "input.f"]),
+        input: counting(), outputs: [[0, 1, 2, 3, 4, 5, 6]], fails_on: gl_with_two_rows,
+    })
+    for ty in WORDS {
+        out.push(ShaderTest { name: "vec3<$ty>, $ty alignment", members: "_vec: vec3<$ty>,\nscalar: $ty,", body: copies(["input.scalar"]), input: counting(), outputs: [[3]] })
+        for columns in 2u32..5 {
+            out.push(ShaderTest { name: "mat${columns}x3<f32>, $ty alignment", members: "_mat: mat${columns}x3<f32>,\nscalar: $ty,", body: copies(["input.scalar"]), input: counting(), outputs: [[columns * 4]] })
+        }
+        if !has_arrays { continue }
+        // It takes 32 bytes, in steps of 16.
+        let parts: Vec<str> = []
+        for i in 0..2 { for p in ["vec.x", "vec.y", "vec.z", "scalar1", "scalar2"] { parts.push("input.arr[$i].$p") } }
+        out.push(ShaderTest {
+            name: "Alignment of 24 byte struct with a vec3<$ty>", header: "struct Inner { vec: vec3<$ty>, scalar1: u32, scalar2: u32 }", members: "arr: array<Inner, 2>",
+            body: copies(parts), input: counting(), outputs: [[0, 1, 2, 3, 4, 8, 9, 10, 11, 12]],
+        })
+    }
+    out.push(nested(has_arrays))
+    if kind != .Uniform {
+        // Constant buffers of HLSL begin each structure at a multiple of 16, unlike WGSL.
+        let header = "struct Inner { a: u32, b: u32 }"
+        out.push(ShaderTest { name: "nested struct after scalar", header: header.clone(), members: "x: u32, inner: Inner, y: u32", body: copies(["input.x", "input.inner.a", "input.inner.b", "input.y"]), input: counting(), outputs: [[0, 1, 2, 3]] })
+        out.push(ShaderTest {
+            name: "nested struct after vec3", header, members: "v: vec3<u32>, inner: Inner, y: u32", body: copies(["input.v.x", "input.v.y", "input.v.z", "input.inner.a", "input.inner.b", "input.y"]),
+            input: counting(), outputs: [[0, 1, 2, 3, 4, 5]],
+        })
+    }
+    out
+}
+
+/// Reads a matrix, or an array of them, by columns: directly, through a variable with the column, and through one with the
+/// matrix. The columns are numbers or variables.
+priv fn matrix_tests(mut out: Vec<ShaderTest>, columns: u64, rows: u64, elements: u64, fails_on: u32) {
+    let ty = "mat${columns}x$rows<f32>"
+    for way in ["direct", "vector loaded", "matrix loaded"] { for is_dynamic in [false, true] {
+        let body = ""
+        if is_dynamic { for i in 0..columns { body = "${body}var ${INDICES[i]} = $i;\n" } }
+        let parts: Vec<str> = []
+        let wanted: Vec<u32> = []
+        let at: u32 = 0
+        for e in 0..std.num.max(elements, 1) {
+            let matrix = if elements == 0 { "input.member" } else { "input.members[$e]" }
+            if way == "matrix loaded" {
+                body = "${body}let mat_$e = $matrix;\n"
+                matrix = "mat_$e"
+            }
+            for i in 0..columns {
+                let column = if is_dynamic { "${matrix}[${INDICES[i]}]" } else { "${matrix}[$i]" }
+                if way == "vector loaded" {
+                    body = "${body}let mat_${e}_vec_$i = $column;\n"
+                    column = "mat_${e}_vec_$i"
+                }
+                for row in 0..rows {
+                    parts.push("$column.${PARTS[row]}")
+                    wanted.push(at)
+                    at += 1
+                }
+                if rows == 3 { at += 1 }
+            }
+        }
+        let members = if elements == 0 { "member: $ty," } else { "members: array<$ty, $elements>" }
+        out.push(ShaderTest { name: "$ty $elements $way, dynamic: $is_dynamic", members, body: "$body${copies(parts)}", input: counting(), outputs: [wanted], fails_on })
+    } }
+}
+
+/// A structure in another, with all that makes its layout hard.
+priv fn nested(has_arrays: bool) -> ShaderTest {
+    let array_member = if has_arrays { "member: array<vec3<f32>, 2>, " } else { "" }
+    let body = "output[0] = bitcast<u32>(input.inner.scalar);\n"
+    if has_arrays { for i in 0..2 { for j in 0..3 { body = "${body}output[${1 + i * 3 + j}] = bitcast<u32>(input.inner.member[$i].${PARTS[j]});\n" } } }
+    let rest: [str; 6] = ["inner.scalar2", "scalar3", "vector.x", "vector.y", "vector.z", "scalar4"]
+    for i in 0..6 { body = "${body}output[${7 + i}] = bitcast<u32>(input.${rest[i]});\n" }
+    let none = UNWRITTEN
+    let wanted: Vec<u32> = if has_arrays { [0, 4, 5, 6, 8, 9, 10, 12, 16, 20, 21, 22, 23] } else { [0, none, none, none, none, none, none, 1, 2, 4, 5, 6, 7] }
+    ShaderTest {
+        name: "nested struct and array", header: "struct Inner { scalar: f32, ${array_member}scalar2: f32 }", members: "inner: Inner, scalar3: f32, vector: vec3<f32>, scalar4: f32",
+        body, input: counting(), outputs: [wanted],
+    }
+}
+
+/// Copies both halves of a number of 64 bits.
+priv fn copy_64(to: str, from_: str) -> str { "output[$to] = u32(bitcast<u64>($from_) & 0xFFFFFFFF);\noutput[$to + 1] = u32((bitcast<u64>($from_) >> 32) & 0xFFFFFFFF);\n" }
+
+priv fn layout_tests_64(has_arrays: bool) -> Vec<ShaderTest> {
+    let enable = "enable wgpu_int64;\n"
+    let out: Vec<ShaderTest> = []
+    for ty in ["u64", "i64"] { out.push(ShaderTest { name: "$ty alignment", header: enable.clone(), members: "scalar: $ty,", body: copy_64("0", "input.scalar"), input: counting(), outputs: [[0, 1]] }) }
+    let body = "${copy_64("0", "input.inner.scalar")}output[2] = bitcast<u32>(input.inner.scalar32);\n"
+    let wanted: Vec<u32> = [0, 1, 2]
+    if has_arrays {
+        let part = copy_64("3 + index * 6 + component * 2", "input.inner.member[index][component]")
+        body = "${body}for (var index = 0u; index < 2u; index += 1u) { for (var component = 0u; component < 3u; component += 1u) {\n$part} }\n"
+        wanted = [0, 1, 2, 8, 9, 10, 11, 12, 13, 16, 17, 18, 19, 20, 21]
+    } else { for _ in 0..12 { wanted.push(UNWRITTEN) } }
+    out.push(ShaderTest {
+        name: "nested struct and array", header: "${enable}struct Inner { scalar: u64, scalar32: u32${if has_arrays { ", member: array<vec3<u64>, 2>" } else { "" }} }", members: "inner: Inner",
+        body, input: counting(), outputs: [wanted],
+    })
+    let words = "output[0] = bitcast<u32>(input.inner.scalar32);\noutput[3] = bitcast<u32>(input.inner.scalar32_2);\n"
+    out.push(ShaderTest {
+        name: "nested struct and vector", header: "${enable}struct Inner { scalar32: u32, scalar: u64, scalar32_2: u32 }", members: "inner: Inner, vector: vec3<i64>",
+        body: "$words${copy_64("1", "input.inner.scalar")}${copy_64("4", "input.vector.x")}${copy_64("6", "input.vector.y")}${copy_64("8", "input.vector.z")}",
+        input: counting(), outputs: [[0, 2, 3, 4, 8, 9, 10, 11, 12, 13]],
+    })
+    out
+}
+
+/// Two in each word, the first one in the low half.
+priv fn in_pairs(xs: [u16]) -> Vec<u32> { [xs[2 * i].to_u32() | (if 2 * i + 1 < xs.len() { xs[2 * i + 1].to_u32() << 16 } else { 0 }) for i in 0..(xs.len() + 1) / 2] }
+priv fn half(x: u64) -> u16 { x.to_f32().to_f16().to_bits() }
+
+/// Copies numbers of 16 bits as whole ones, and after them both halves of a word.
+priv fn copies_16(expressions: [str], word: str = "") -> str {
+    let out = ""
+    let n = expressions.len()
+    for i in 0..n { out = "${out}output[$i] = u32(input.${expressions[i]});\n" }
+    if word.is_empty() { out } else { "${out}output[$n] = u32(extractBits(input.$word, 0u, 16u));\noutput[${n + 1}] = u32(extractBits(input.$word, 16u, 16u));\n" }
+}
+
+priv fn layout_tests_f16() -> Vec<ShaderTest> {
+    let enable = "enable f16;"
+    let numbers: Vec<u16> = [if i < 10 { half(i) } else { i.to_u16() } for i in 0..21]
+    let parts: Vec<str> = []
+    let wanted: Vec<u32> = []
+    let at: u32 = 0
+    for size in 2..5 { for column in 0..size {
+        for row in 0..size {
+            parts.push("m$size[$column].${PARTS[row]}")
+            wanted.push(at)
+            at += 1
+        }
+        if size == 3 { at += 1 }
+    } }
+    let halves: Vec<u16> = [half(i) for i in 0..32]
+    [
+        ShaderTest {
+            name: "f16 alignment", header: enable.clone(), members: "scalar1: f16, scalar2: f16, v3: vec3<f16>, tuck_in: f16, scalar4: f16, larger: u32",
+            body: copies_16(["scalar1", "scalar2", "v3.x", "v3.y", "v3.z", "tuck_in", "scalar4"], "larger"), input: in_pairs(numbers), outputs: [[0, 1, 4, 5, 6, 7, 8, 10, 11]],
+        },
+        ShaderTest { name: "f16 matrix alignment", header: enable, members: "m2: mat2x2h, m3: mat3x3h, m4: mat4x4h", body: copies_16(parts), input: in_pairs(halves), outputs: [wanted] },
+    ]
+}
+
+priv fn layout_tests_i16() -> Vec<ShaderTest> {
+    let enable = "enable wgpu_int16;"
+    let numbers: Vec<u16> = [i.to_u16() for i in 0..21]
+    [
+        ShaderTest {
+            name: "i16/u16 alignment", header: enable.clone(), members: "scalar1: u16, scalar2: i16, v3: vec3<u16>, tuck_in: i16, scalar4: u16, larger: u32",
+            body: copies_16(["scalar1", "scalar2", "v3.x", "v3.y", "v3.z", "tuck_in", "scalar4"], "larger"), input: in_pairs(numbers), outputs: [[0, 1, 4, 5, 6, 7, 8, 10, 11]],
+        },
+        ShaderTest {
+            name: "i16/u16 vector alignment", header: enable, members: "v2: vec2<u16>, v3: vec3<i16>, v4: vec4<u16>",
+            body: copies_16(["v2.x", "v2.y", "v3.x", "v3.y", "v3.z", "v4.x", "v4.y", "v4.z", "v4.w"]), input: in_pairs(numbers), outputs: [[0, 1, 4, 5, 6, 8, 9, 10, 11]],
+        },
+    ]
+}

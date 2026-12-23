@@ -74,4 +74,49 @@ fn dispatch(mut p: bgpu.ComputePass, pipeline: bgpu.ComputePipeline, group: bgpu
     p.dispatch_workgroups(count)
 }
 
+/// Dispatches one workgroup and submits it.
+fn dispatch_once(c: Context, pipeline: bgpu.ComputePipeline, group: bgpu.BindGroup) needs { Test } {
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_compute_pass()
+    dispatch(mut pass, pipeline, group)
+    pass.end(mut e)
+    submit(c, move e)
+}
+
 fn submit(c: Context, move e: bgpu.CommandEncoder) needs { Test } { let _ = c.device.submit([e.finish()]) }
+
+/// A binding that is a whole storage or uniform buffer.
+fn storage_entry(binding: u32, visibility: u64, read_only: bool = false, min_size: Option<u64> = .None) -> bgpu_types.BindGroupLayoutEntry {
+    bgpu_types.BindGroupLayoutEntry { binding, visibility, ty: .Buffer { ty: .Storage { read_only }, has_dynamic_offset: false, min_binding_size: min_size } }
+}
+fn uniform_entry(binding: u32, visibility: u64, min_size: Option<u64> = .None) -> bgpu_types.BindGroupLayoutEntry {
+    bgpu_types.BindGroupLayoutEntry { binding, visibility, ty: .Buffer { ty: .Uniform, has_dynamic_offset: false, min_binding_size: min_size } }
+}
+
+/// A group with these at bindings 0, 1 and so on.
+fn group_of(c: Context, layout: bgpu.BindGroupLayout, resources: [bgpu.BindingResource]) -> bgpu.BindGroup needs { Test } {
+    let entries: Vec<bgpu.BindGroupEntry> = []
+    for i in 0..resources.len() { entries.push(bgpu.BindGroupEntry { binding: i.to_u32(), resource: resources[i] }) }
+    c.device.create_bind_group(layout: layout, entries: entries)
+}
+
+fn layout_of(c: Context, groups: [bgpu.BindGroupLayout], immediate_size: u32 = 0) -> bgpu.PipelineLayout needs { Test } {
+    let all: Vec<Option<bgpu.BindGroupLayout>> = [Option.Some(g) for g in groups]
+    c.device.create_pipeline_layout(bind_group_layouts: all, immediate_size: immediate_size)
+}
+
+/// A texture of one level in two dimensions.
+fn plain_texture(c: Context, width: u32, height: u32, format: bgpu_types.TextureFormat, usage: u32) -> bgpu.Texture needs { Test } {
+    c.device.create_texture(size: .{ width: width, height: height }, format: format, usage: usage)
+}
+
+/// An external texture of one plane that is shown as it is.
+fn plain_external(width: u32, height: u32) -> bgpu_types.ExternalTextureDescriptor {
+    bgpu_types.ExternalTextureDescriptor {
+        width, height, format: .Rgba,
+        yuv_conversion_matrix: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+        gamut_conversion_matrix: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+        src_transfer_function: .{}, dst_transfer_function: .{},
+        sample_transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], load_transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+    }
+}

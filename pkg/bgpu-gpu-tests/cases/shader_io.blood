@@ -1,0 +1,86 @@
+/// Shaders that copy what they are given word by word, to see where they find it.
+namespace bgpu_gpu_tests
+
+/// The bytes of each buffer.
+const IO_SIZE: u64 = 128
+
+@derive(Copy, Eq) enum InputKind { Uniform, Storage, Immediate }
+
+/// A compute shader made of parts, what it is given, and what it may answer.
+struct ShaderTest {
+    name: str
+    header: str = ""
+    /// The members of `CustomStruct`, the type of `input`.
+    members: str
+    body: str
+    output_type: str = "array<u32>"
+    input: Vec<u32>
+    /// The first words of the output. Any of them will do.
+    outputs: Vec<Vec<u32>>
+    /// `Backends` where the answer is known to be another.
+    fails_on: u32 = 0
+}
+
+/// The numbers from 0.
+fn counting() -> Vec<u32> { [i.to_u32() for i in 0..IO_SIZE / 4] }
+
+priv fn ShaderTest.source(t: ShaderTest, kind: InputKind) -> str {
+    let space = match kind { .Uniform => "uniform", .Storage => "storage", .Immediate => "immediate" }
+    let binding = if kind == .Immediate { "" } else { "@group(0) @binding(0)" }
+    "${t.header}
+
+struct CustomStruct {
+    ${t.members}
+}
+
+$binding
+var<$space> input: CustomStruct;
+
+@group(0) @binding(1)
+var<storage, read_write> output: ${t.output_type};
+
+@compute @workgroup_size(1)
+fn cs_main() {
+    ${t.body}
+}
+"
+}
+
+/// Runs each, and tells of all that go wrong.
+fn run_shader_tests(c: Context, kind: InputKind, tests: [ShaderTest]) needs { Test } {
+    let stage = bgpu_types.ShaderStages.COMPUTE
+    let layout = c.device.create_bind_group_layout(entries: [if kind == .Uniform { uniform_entry(0, stage) } else { storage_entry(0, stage, true) }, storage_entry(1, stage)])
+    let copied = bgpu_types.BufferUsages.COPY_DST
+    let input = c.device.create_buffer(label: "input buffer", size: IO_SIZE, usage: copied | bgpu_types.BufferUsages.UNIFORM | bgpu_types.BufferUsages.STORAGE)
+    let output = c.device.create_buffer(label: "output buffer", size: IO_SIZE, usage: copied | bgpu_types.BufferUsages.COPY_SRC | bgpu_types.BufferUsages.STORAGE)
+    let group = group_of(c, layout, [input.as_entire_binding(), output.as_entire_binding()])
+    let pipeline_layout = layout_of(c, [layout], if kind == .Immediate { IO_SIZE.to_u32() } else { 0 })
+    let backend = bgpu_types.Backends.from_backend(c.info().backend)
+    let wrong: u64 = 0
+    for t in tests {
+        let pipeline = compute_pipeline(c, t.source(kind), "cs_main", .Some(pipeline_layout))
+        // What is not written stands out from zeros.
+        c.device.write_buffer(output, 0, Vec.filled(IO_SIZE, 255u8))
+        if kind != .Immediate { c.device.write_buffer(input, 0, bgpu.bytes_of(t.input)) }
+        let e = c.device.create_command_encoder()
+        let pass = e.begin_compute_pass()
+        pass.set_pipeline(pipeline)
+        pass.set_bind_group(0, group)
+        if kind == .Immediate { pass.set_immediates(0, bgpu.bytes_of(t.input)) }
+        pass.dispatch_workgroups(1)
+        pass.end(mut e)
+        submit(c, move e)
+        let got = bgpu.to_u32s(download(c, output))
+        let is_right = false
+        for wanted in t.outputs { if starts_with(got, wanted) { is_right = true } }
+        if is_right != (t.fails_on & backend != 0) { continue }
+        wrong += 1
+        std.sys.Stdio.eprintln(if is_right { "${t.name}: it should not work here" } else { "${t.name}: $got and not ${t.outputs}" })
+    }
+    if wrong > 0 { give_up("$wrong of ${tests.len()} shaders are wrong") }
+}
+
+priv fn starts_with(all: [u32], start: [u32]) -> bool {
+    for i in 0..start.len() { if all[i] != start[i] { return false } }
+    true
+}

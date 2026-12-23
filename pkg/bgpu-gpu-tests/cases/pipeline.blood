@@ -1,0 +1,49 @@
+/// Pipelines that cannot be made, and what those that can say of themselves.
+namespace bgpu_gpu_tests
+
+fn pipeline_tests(mut t: Tests) needs { Test } {
+    if t.picks("pipeline::compute_pipeline_default_layout_bad_module", Params {}) {
+        let errors = catch_errors(t.c())
+        let pipeline = compute_pipeline_labelled(t.c(), "not valid wgsl", "doesn't exist")
+        let _ = t.c().device.get_bind_group_layout(pipeline, 0)
+        expect_error(move errors, t.c(), "Shader 'invalid shader' parsing error")
+    }
+    let too_far = "Bind group layout index 4294967295 is greater than the device's configured `max_bind_groups` limit"
+    if t.picks("pipeline::compute_pipeline_default_layout_bad_bgl_index", compute_params()) {
+        let errors = catch_errors(t.c())
+        let pipeline = compute_pipeline_labelled(t.c(), "@compute @workgroup_size(1) fn main() {}", "main")
+        let _ = t.c().device.get_bind_group_layout(pipeline, std.u32.MAX)
+        expect_error(move errors, t.c(), too_far)
+    }
+    if t.picks("pipeline::render_pipeline_default_layout_bad_module", Params {}) {
+        let errors = catch_errors(t.c())
+        let module = t.c().device.create_shader_module(label: "invalid shader", source: .Wgsl("not valid wgsl"))
+        let pipeline = t.c().device.create_render_pipeline(label: "render pipeline", vertex: .{ module: module, entry_point: "doesn't exist" })
+        let _ = t.c().device.get_bind_group_layout(pipeline, 0)
+        expect_error(move errors, t.c(), "Shader 'invalid shader' parsing error")
+    }
+    if t.picks("pipeline::render_pipeline_default_layout_bad_bgl_index", compute_params()) {
+        let errors = catch_errors(t.c())
+        let fragment = t.c().device.create_shader_module(source: .Wgsl("@fragment fn main() -> @location(0) vec4<f32> { return vec4<f32>(0); }"))
+        let pipeline = t.c().device.create_render_pipeline(vertex: .{ module: trivial_vertex(t.c()) }, fragment: .Some(.{ module: fragment, targets: [.Some(.{ format: .Rgba8Unorm })] }))
+        let _ = t.c().device.get_bind_group_layout(pipeline, std.u32.MAX)
+        expect_error(move errors, t.c(), too_far)
+    }
+    if t.picks("pipeline::no_targetless_render", Params {}) {
+        for count in [1u32, 2, 4, 8, 16, 32, 64] {
+            let errors = catch_errors(t.c())
+            let _ = t.c().device.create_render_pipeline(vertex: .{ module: trivial_vertex(t.c()) }, multisample: .{ count: count })
+            expect_error(move errors, t.c(), "At least one color attachment or depth-stencil attachment was expected, but no render target for the pipeline was specified.")
+        }
+    }
+    if t.picks("pipeline::depth_bias_clamp", Params { downlevel: bgpu_types.DownlevelFlags.DEPTH_BIAS_CLAMP }) {
+        let depth = bgpu_types.DepthStencilState { format: .Depth32Float, depth_write_enabled: .Some(true), depth_compare: .Some(.LessEqual), bias: .{ constant: 1, slope_scale: 1.0, clamp: 0.01 } }
+        let _ = t.c().device.create_render_pipeline(vertex: .{ module: trivial_vertex(t.c()) }, depth_stencil: .Some(depth))
+    }
+}
+
+priv fn compute_pipeline_labelled(c: Context, source: str, entry_point: str) -> bgpu.ComputePipeline needs { Test } {
+    c.device.create_compute_pipeline(label: "compute pipeline", module: c.device.create_shader_module(label: "invalid shader", source: .Wgsl(source.clone())), entry_point: entry_point.clone())
+}
+
+priv fn trivial_vertex(c: Context) -> bgpu.ShaderModule needs { Test } { c.device.create_shader_module(source: .Wgsl("@vertex fn main() -> @builtin(position) vec4<f32> { return vec4<f32>(0); }")) }

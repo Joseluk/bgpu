@@ -22,6 +22,9 @@ struct Params {
 /// The limits and flags of most tests that compute.
 fn compute_params() -> Params { Params { downlevel: bgpu_types.DownlevelFlags.COMPUTE_SHADERS, limits: bgpu_types.Limits.downlevel_defaults() } }
 
+/// The same limits, without asking for compute shaders.
+fn plain_params() -> Params { Params { limits: bgpu_types.Limits.downlevel_defaults() } }
+
 /// Which adapters, and how the test fails there. Texts are looked for inside others, whatever their case, and what is left
 /// out does not matter. Without reasons any failure will do.
 struct Case {
