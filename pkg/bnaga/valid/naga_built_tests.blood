@@ -190,3 +190,28 @@ test "arity_check" {
     assert naga_arity(.Pow, true, false) == ""
     assert naga_arity(.Pow, false, true) != ""
 }
+
+/// A module with one constant, or one function, that is the `f64` literal.
+priv fn naga_f64_literal(constant: bool) -> Module {
+    let m = Module {}
+    let x: Expr = .Literal(.F64(0.5772156649))
+    if constant {
+        let ty = m.types.insert(.None, .Scalar(F64), Span {})
+        let init = m.global_exprs.push(x, Span {})
+        m.constants.push(Constant { name: .Some("c"), ty, init })
+    } else {
+        let f = Function {}
+        let _ = f.exprs.push(x, Span {})
+        m.functions.push(move f)
+    }
+    m
+}
+
+/// naga's tests in `src/valid/expression.rs`.
+test "f64_literals_need_float64" {
+    for constant in [false, true] {
+        let m = naga_f64_literal(constant)
+        assert naga_said(m, 0).contains("FLOAT64")
+        assert naga_said(m, CAP_FLOAT64) == ""
+    }
+}
