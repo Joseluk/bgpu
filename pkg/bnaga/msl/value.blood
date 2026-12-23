@@ -49,8 +49,7 @@ priv fn put_const(mut w: Writer, c: Ctx, e: bnaga.ExprId) fails { Error } {
 /// An expression that may be constant, of module scope if `global` and of the function otherwise.
 @inline(never)
 priv fn put_value(mut w: Writer, c: Ctx, e: bnaga.ExprId, global: bool) fails { Error } {
-    let exprs = if global { c.m.global_exprs } else { c.f.exprs }
-    match exprs.get(e) {
+    match if global { c.m.global_exprs.get(e) } else { c.f.exprs.get(e) } {
         .Literal(l) => put_literal(mut w.out, l)?
         .Constant(k) => {
             let i = k.ix.to_u64()

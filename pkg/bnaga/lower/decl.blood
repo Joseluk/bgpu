@@ -178,11 +178,21 @@ priv fn lower_struct(mut l: Lower, s: bnaga.wgsl.Struct, span: Span) -> TypeId f
 
 priv fn lower_function(mut l: Lower, index: u64, span: Span) fails { bnaga.wgsl.Error } {
     let f = l.a.functions[index].clone()
-    l.b.f = Function { name: .Some(word_text(l, f.name)), filter: f.filter, span }
-    l.b.local = Facts {}
+    // A guess at how many expressions it has: as many as the others.
+    let room = l.a.exprs.len() / l.a.functions.len() + 16
+    let exprs = Exprs { items: Vec.with_capacity(room), spans: Vec.with_capacity(room) }
+    l.b.f = Function { name: .Some(word_text(l, f.name)), exprs, filter: f.filter, span }
+    l.b.local.known.clear()
+    l.b.local.types.clear()
+    l.b.local.known.reserve(room)
+    l.b.local.types.reserve(room)
+    let statements = l.a.stmts.len() / l.a.functions.len() + 4
+    l.b.f.body.stmts.reserve(statements)
+    l.b.f.body.spans.reserve(statements)
+    l.b.f.body.lists.reserve(statements)
     l.b.scratch.clear()
     l.named_at.clear()
-    l.named_ix = Map.new()
+    l.named_ix.clear()
     for i in 0..f.params.len {
         let p = l.a.params[(f.params.start + i).to_u64()]
         let local = l.a.locals[p.local.ix.to_u64()]

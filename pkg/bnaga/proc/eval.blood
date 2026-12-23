@@ -76,8 +76,8 @@ priv fn constant(mut b: Builder, x: Expr, span: Span) -> ExprId fails { EvalErro
         .Constant(c) if !in_function(b) => b.m.constants[c.ix.to_u64()].init
         .Literal(_) | .ZeroValue(_) | .Constant(_) => value(mut b, x, span)?
         .Compose { ty, components } => {
-            let items: Vec<ExprId> = []
-            for c in parts(b, components) { items.push(operand(mut b, c)?) }
+            let items = parts(b, components)
+            for i in 0..items.len() { items[i] = operand(mut b, items[i])? }
             let whole = compose(mut b, ty, items)
             value(mut b, whole, span)?
         }
@@ -145,7 +145,8 @@ priv fn not_implemented(what: str) -> EvalError {
 
 /// The scalar literal `id` amounts to.
 priv fn scalar_value(b: Builder, id: ExprId) -> Option<Literal> {
-    constant_literal(b.m, if in_function(b) { b.f.exprs } else { b.m.global_exprs }, id)
+    // Choosing between the two lists with an `if` would copy one.
+    if in_function(b) { constant_literal(b.m, b.f.exprs, id) } else { constant_literal(b.m, b.m.global_exprs, id) }
 }
 
 /// An operand's value, with a named constant replaced by what it stands for.

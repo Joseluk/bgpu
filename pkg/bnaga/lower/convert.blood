@@ -63,10 +63,12 @@ priv fn concretize(mut l: Lower, id: ExprId) -> ExprId fails { bnaga.wgsl.Error 
     let r = resolution(mut l, id)?
     let .Some(s) = convertible_scalar(l.b.m.types, l.b.m.types.resolve(r)) else { return id }
     if !s.is_abstract() { return id }
-    let goals: Vec<Scalar> = if s.kind is .AbstractInt { [I32, U32, F32] } else { [F32] }
+    let goals: [Scalar; 3] = [I32, U32, F32]
     let span = expr_span(l.b, id)
     let notes: Vec<str> = []
-    for goal in goals {
+    let first: u64 = if s.kind is .AbstractInt { 0 } else { 2 }
+    for k in first..3 {
+        let goal = goals[k]
         let done: Option<ExprId> = try { .Some(cast_array(mut l.b, id, goal, span)?) } catch {
             e => {
                 if e.fault is .TooLarge(ty) { fail type_too_large(l.b.m.types.spans[ty.ix.to_u64()]) }
@@ -82,7 +84,7 @@ priv fn concretize(mut l: Lower, id: ExprId) -> ExprId fails { bnaga.wgsl.Error 
 }
 
 /// The scalar all of `ids` convert to, starting from `base`; or the first that does not fit.
-priv fn consensus(mut l: Lower, base: Option<Scalar>, ids: Vec<ExprId>) -> Result<Scalar, u64> fails { bnaga.wgsl.Error } {
+priv fn consensus(mut l: Lower, base: Option<Scalar>, ids: [ExprId]) -> Result<Scalar, u64> fails { bnaga.wgsl.Error } {
     let best = base
     for i in 0..ids.len() {
         let .Some(s) = inner(mut l, ids[i])?.scalar() else { return .Err(i) }

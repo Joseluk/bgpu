@@ -7,7 +7,7 @@ namespace bnaga.wgsl
 pub fn lex(src: str, docs: bool) -> Tokens requires src.len() < 0xFFFF_FFFF {
     let b: [u8] = src
     let n = b.len()
-    let out = Tokens { toks: Vec.with_capacity<Token>(n / 4 + 1), numbers: [], symbols: new_symbols(), docs: [] }
+    let out = Tokens { toks: Vec.with_capacity<Token>(n / 3 + 8), numbers: [], symbols: new_symbols(n / 32), docs: [] }
     let tl = Templates { pending: [] }
     let at: u64 = 0
     while at < n {

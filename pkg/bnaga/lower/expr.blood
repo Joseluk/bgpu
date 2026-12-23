@@ -238,7 +238,8 @@ priv fn lower_member(mut l: Lower, base: bnaga.wgsl.ExprId, field: bnaga.wgsl.Wo
         fail bad_accessor(l, field)
     }
     let .Vector { size, .. } = i else { fail bad_accessor(l, field) }
-    let letters: Vec<Component> = []
+    let letters: [Component; 4] = [.X, .X, .X, .X]
+    let n: u64 = 0
     let xyzw = true
     let rgba = true
     for c in name.chars() {
@@ -253,13 +254,13 @@ priv fn lower_member(mut l: Lower, base: bnaga.wgsl.ExprId, field: bnaga.wgsl.Wo
             }
             _ => fail bad_accessor(l, field)
         }
-        if at >= size.count() { fail bad_accessor(l, field) }
-        letters.push(match at { 0 => .X, 1 => .Y, 2 => .Z, _ => .W })
+        if at >= size.count() || n == 4 { fail bad_accessor(l, field) }
+        letters[n] = match at { 0 => .X, 1 => .Y, 2 => .Z, _ => .W }
+        n += 1
     }
-    let n = letters.len()
-    if n == 0 || n > 4 || !(xyzw || rgba) { fail bad_accessor(l, field) }
+    if n == 0 || !(xyzw || rgba) { fail bad_accessor(l, field) }
     if n == 1 { return Place { expr: add(mut l, .AccessIndex { base: p.expr, index: letters[0].index() }, span)?, reference: p.reference } }
-    let pattern = Pattern { x: letters[0], y: letters[1], z: if n > 2 { letters[2] } else { .X }, w: if n > 3 { letters[3] } else { .X } }
+    let pattern = Pattern { x: letters[0], y: letters[1], z: letters[2], w: letters[3] }
     let vector = load(mut l, p)?
     Place { expr: add(mut l, .Swizzle { size: VectorSize.from_count(n.to_u32()), vector, pattern }, span)? }
 }

@@ -457,7 +457,10 @@ priv fn trace_global_exprs(mut c: Compactor, m: Module, from: u64, to: u64) {
 
 /// `e` without the expressions `c.exprs` lacks.
 priv fn compact_exprs(mut c: Compactor, m: Module, e: Exprs) -> Exprs {
-    let out = Exprs {}
+    // The last one kept has the greatest number.
+    let count: u32 = 0
+    for i in 0..c.exprs.len() { count = std.num.max(count, c.exprs[i]) }
+    let out = Exprs { items: Vec.with_capacity(count.to_u64()), spans: Vec.with_capacity(count.to_u64()), lists: Vec.with_capacity(e.lists.len()) }
     for i in 0..e.items.len() {
         if !kept(c.exprs, i) { continue }
         let x = use_operands(mut c, m, e.items[i])

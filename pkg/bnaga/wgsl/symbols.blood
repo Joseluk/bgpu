@@ -74,11 +74,33 @@ priv fn hash_bytes(b: [u8]) -> u32 {
     h
 }
 
-/// A table holding only the reserved words.
-priv fn new_symbols() -> Symbols {
-    let s = Symbols { first: [], hashes: [], slots: Vec.filled(1024, 0) }
-    for word in RESERVED {
-        let _ = intern(mut s, word, 0, word.len(), hash_bytes(word))
+priv const RESERVED_HASHES: [u32; 172] = reserved_hashes()
+/// What `slots` is when only the reserved words are there.
+priv const RESERVED_SLOTS: [u32; 1024] = reserved_slots()
+
+priv fn reserved_hashes() -> [u32; 172] {
+    let out: [u32; 172] = [0; 172]
+    for i in 0..out.len() { out[i] = hash_bytes(RESERVED[i]) }
+    out
+}
+
+priv fn reserved_slots() -> [u32; 1024] {
+    let out: [u32; 1024] = [0; 1024]
+    for k in 0..RESERVED_HASHES.len() {
+        let i = RESERVED_HASHES[k].to_u64() & 1023
+        while out[i] != 0 { i = (i + 1) & 1023 }
+        out[i] = k.to_u32() + 1
+    }
+    out
+}
+
+/// A table holding only the reserved words, with room for `more`.
+priv fn new_symbols(more: u64) -> Symbols {
+    let room = RESERVED.len() + more
+    let s = Symbols { first: Vec.with_capacity(room), hashes: Vec.with_capacity(room), slots: RESERVED_SLOTS.to_vec() }
+    for h in RESERVED_HASHES {
+        s.first.push(bnaga.Span {})
+        s.hashes.push(h)
     }
     s
 }

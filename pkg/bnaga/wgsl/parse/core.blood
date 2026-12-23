@@ -15,8 +15,15 @@ pub struct Options {
 pub fn parse(src: str, o: Options) -> Ast fails { Error } {
     let t = lex(src, o.docs)
     let words = t.symbols.len()
+    // Room for what most shaders have for each token.
+    let n = t.toks.len()
+    let ast = Ast {
+        src: src.clone(), symbols: t.symbols, numbers: t.numbers, exprs: Vec.with_capacity(n / 3), expr_spans: Vec.with_capacity(n / 3),
+        names: Vec.with_capacity(n / 4), stmts: Vec.with_capacity(n / 12), locals: Vec.with_capacity(n / 20), lists: Vec.with_capacity(n / 5),
+        deps: Vec.with_capacity(n / 9),
+    }
     let p = Parser {
-        ast: Ast { src: src.clone(), symbols: t.symbols, numbers: t.numbers },
+        ast,
         toks: t.toks,
         docs: t.docs,
         scratch: [],
