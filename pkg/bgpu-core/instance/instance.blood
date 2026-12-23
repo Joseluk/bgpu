@@ -71,16 +71,18 @@ pub fn Instance.enumerate_adapters(i: Instance, backends: u32, apply_limit_bucke
     try { i.request_adapters(AdapterRequest { apply_limit_buckets }, backends)? } catch { bgpu_types.RequestAdapterError.NotFound { .. } | bgpu_types.RequestAdapterError.EnvNotSet => Vec.new_linear() }
 }
 
-/// What an adapter must be like. Surfaces are not here yet.
+/// What an adapter must be like.
 @derive(Copy) pub struct AdapterRequest {
     pub power_preference: bgpu_types.PowerPreference = bgpu_types.PowerPreference.None
     pub force_fallback_adapter: bool = false
     pub apply_limit_buckets: bool = false
+    /// Only those that can show something on it.
+    pub compatible_surface: Option<view Surface> = .None
 }
 
 /// The adapters that will do, the best one first. There is at least one.
 pub fn Instance.request_adapters(i: Instance, request: AdapterRequest, backends: u32) -> Vec<Adapter> needs { bgpu_hal.Gpu, std.Log } fails { bgpu_types.RequestAdapterError } {
-    let found = std.sync.Shared.with_mutex(i.link, |mut s: InstanceState| -> Vec<bgpu_hal.ExposedAdapter> { s.find_adapters(request, backends)? })
+    let found = i.find_adapters(request, backends)?
     let out: Vec<Adapter> = Vec.new_linear()
     for exposed in move found {
         out.push_linear(move Adapter { exposed: move exposed, instance: i.link.share(), consumed: std.sync.Atomic.new(false) })
@@ -90,7 +92,7 @@ pub fn Instance.request_adapters(i: Instance, request: AdapterRequest, backends:
 
 /// The best adapter that will do.
 pub fn Instance.request_adapter(i: Instance, request: AdapterRequest, backends: u32) -> Adapter needs { bgpu_hal.Gpu, std.Log } fails { bgpu_types.RequestAdapterError } {
-    let found = std.sync.Shared.with_mutex(i.link, |mut s: InstanceState| -> Vec<bgpu_hal.ExposedAdapter> { s.find_adapters(request, backends)? })
+    let found = i.find_adapters(request, backends)?
     found.truncate(1)
     let .Some(first) = found.try_pop() else {
         // `find_adapters` fails when there are none.
@@ -100,10 +102,20 @@ pub fn Instance.request_adapter(i: Instance, request: AdapterRequest, backends: 
     Adapter { exposed: move first, instance: i.link.share(), consumed: std.sync.Atomic.new(false) }
 }
 
-fn InstanceState.find_adapters(s: InstanceState, request: AdapterRequest, backends: u32) -> Vec<bgpu_hal.ExposedAdapter> needs { bgpu_hal.Gpu, std.Log } fails { bgpu_types.RequestAdapterError } {
+priv fn Instance.find_adapters(i: Instance, request: AdapterRequest, backends: u32) -> Vec<bgpu_hal.ExposedAdapter> needs { bgpu_hal.Gpu, std.Log } fails { bgpu_types.RequestAdapterError } {
+    let .Some(surface) = request.compatible_surface else {
+        return std.sync.Shared.with_mutex(i.link, |mut s: InstanceState| -> Vec<bgpu_hal.ExposedAdapter> { s.find_adapters(request, .None, backends)? })
+    }
+    std.sync.Shared.with_mutex(surface.locked, |mut x: SurfaceState| -> Vec<bgpu_hal.ExposedAdapter> {
+        std.sync.Shared.with_mutex(i.link, |mut s: InstanceState| -> Vec<bgpu_hal.ExposedAdapter> { s.find_adapters(request, .Some(x), backends)? })
+    })
+}
+
+fn InstanceState.find_adapters(s: InstanceState, request: AdapterRequest, surface: Option<view SurfaceState>, backends: u32) -> Vec<bgpu_hal.ExposedAdapter> needs { bgpu_hal.Gpu, std.Log } fails { bgpu_types.RequestAdapterError } {
     let active: u32 = 0
     let no_fallback: u32 = 0
     let no_adapter: u32 = 0
+    let no_surface: u32 = 0
     let found: Vec<bgpu_hal.ExposedAdapter> = []
     for i in 0..s.backends.len() {
         let bit = bgpu_types.Backends.from_backend(s.backends[i].backend().to_types())
@@ -118,6 +130,10 @@ fn InstanceState.find_adapters(s: InstanceState, request: AdapterRequest, backen
         for a in move exposed {
             if request.force_fallback_adapter && a.info.device_type != bgpu_types.DeviceType.Cpu { continue }
             kept += 1
+            if surface is .Some(x) && x.capabilities(a.adapter) is .None {
+                no_surface = no_surface | bit
+                continue
+            }
             adjust_limits_for_indirect_validation(mut a.capabilities.limits, s.flags)
             filter_features_and_limits(mut a.features, mut a.capabilities.limits, s.flags)
             if !adapter_allowed(a, s.flags) { continue }
@@ -133,7 +149,7 @@ fn InstanceState.find_adapters(s: InstanceState, request: AdapterRequest, backen
             supported_backends: s.supported,
             no_fallback_backends: no_fallback,
             no_adapter_backends: no_adapter,
-            incompatible_surface_backends: 0,
+            incompatible_surface_backends: no_surface,
         }
     }
     match request.power_preference {

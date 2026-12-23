@@ -65,11 +65,7 @@ priv fn put_texture(
     flush_device_barriers(mut s, mut g, e)
     g.encoders[e].copy_buffer_to_texture(staging.raw, s.textures.items[i.to_u64()].raw, regions)
     s.pending.staging.push(staging.raw)
-    if !s.textures.items[i.to_u64()].is_pending {
-        s.textures.items[i.to_u64()].is_pending = true
-        s.textures.hold(i)
-        s.pending.textures.push(i)
-    }
+    s.note_pending_texture(i)
 }
 
 priv fn check_texture_write(s: State, i: u32, place: TexturePlace, bytes: u64, layout: bgpu_types.TexelCopyBufferLayout, size: bgpu_types.Extent3d) -> (CopyRange, LinearCopy) fails { TransferError } {

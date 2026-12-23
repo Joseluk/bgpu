@@ -164,7 +164,7 @@ fn Device.drop_resource(d: Device, kind: ResourceKind, at: Ref) needs { bgpu_hal
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| { drop_user(mut l.state.slot[0], mut l.gear, kind, at) })
 }
 
-priv fn drop_user(mut s: State, mut g: Gear, kind: ResourceKind, at: Ref) needs { bgpu_hal.Gpu } {
+fn drop_user(mut s: State, mut g: Gear, kind: ResourceKind, at: Ref) needs { bgpu_hal.Gpu } {
     let .Some(i) = s.find(kind, at) else {
         s.report_bad_id(g, kind, at, "drop")
         return

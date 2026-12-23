@@ -3,6 +3,8 @@ namespace bgpu_core
 
 struct Texture {
     raw: bgpu_hal.Texture = bgpu_hal.Texture {}
+    /// Set if it belongs to a surface: it is only shown or given back, never destroyed.
+    surface: Option<bgpu_hal.SurfaceTexture> = .None
     desc: bgpu_types.TextureDescriptor
     features: bgpu_types.TextureFormatFeatures = bgpu_types.TextureFormatFeatures { allowed_usages: 0, flags: 0 }
     init: TextureInitTracker = TextureInitTracker.new(0, 0)
@@ -176,6 +178,7 @@ priv fn take_texture(mut s: State, i: u32) -> Temp {
     let mode = std.mem.replace(mut s.textures.items[i.to_u64()].clear, move no_clear)
     let clear_views: Vec<bgpu_hal.TextureView> = match move mode { .RenderPass { views, .. } => move views, .BufferCopy | .None => [] }
     Temp.Texture {
+        is_ours: s.textures.items[i.to_u64()].surface is .None,
         raw: s.textures.items[i.to_u64()].raw,
         clear_views: move clear_views,
         views: std.mem.take(mut s.textures.items[i.to_u64()].views),

@@ -6,7 +6,7 @@ enum Temp {
     Staging(bgpu_hal.Buffer),
     /// A destroyed buffer. The bind groups go with it, since no one can use them.
     Buffer { raw: bgpu_hal.Buffer, normalization: Option<bgpu_hal.BindGroup>, validation: Option<ValidationGroups>, groups: Vec<WeakRef> },
-    Texture { raw: bgpu_hal.Texture, clear_views: Vec<bgpu_hal.TextureView>, views: Vec<WeakRef>, groups: Vec<WeakRef> },
+    Texture { is_ours: bool, raw: bgpu_hal.Texture, clear_views: Vec<bgpu_hal.TextureView>, views: Vec<WeakRef>, groups: Vec<WeakRef> },
     QuerySet(bgpu_hal.QuerySet),
     /// It goes back to the device.
     Draws(DrawBuffer),
@@ -96,11 +96,11 @@ fn Temp.destroy(move t: Temp, mut s: State, mut g: Gear) needs { bgpu_hal.Gpu } 
             }
             g.hal.destroy_buffer(raw)
         }
-        .Texture { raw, clear_views, views, groups } => {
+        .Texture { is_ours, raw, clear_views, views, groups } => {
             for w in groups { destroy_raw_group(mut s, g, w) }
             for w in views { destroy_raw_view(mut s, g, w) }
             for v in clear_views { g.hal.destroy_texture_view(v) }
-            g.hal.destroy_texture(raw)
+            if is_ours { g.hal.destroy_texture(raw) }
         }
         .QuerySet(q) => g.hal.destroy_query_set(q),
         .Draws(b) => s.keep_draw_buffer(b),

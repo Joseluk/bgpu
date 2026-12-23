@@ -46,6 +46,8 @@ struct State {
     errors: ErrorSink = ErrorSink {}
     clock: Clock = Clock {}
     fence: bgpu_hal.Fence
+    /// Textures of surfaces that the next submission draws on, each once.
+    drawn_surfaces: Vec<bgpu_hal.SurfaceTexture> = []
     /// The number of the last submission that was tried, and of the last that succeeded.
     active_submission: u64 = 0
     last_submission: u64 = 0

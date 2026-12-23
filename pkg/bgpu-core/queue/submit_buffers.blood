@@ -20,6 +20,7 @@ priv fn submit_all(mut s: State, mut g: Gear, commands: [CommandBufferId]) -> Op
 
 priv fn submit_checked(mut s: State, mut g: Gear, commands: [CommandBufferId], mut submitted: Option<u64>) needs { bgpu_hal.Gpu, std.Log } fails { QueueSubmitError } {
     let index = try { s.next_submission()? } catch { e => fail QueueSubmitError.Queue(move e) }
+    s.drawn_surfaces.clear()
     let works = take_works(mut s, mut g, commands)?
     let runs: Vec<Run> = Vec.with_capacity(works.len())
     let failed: Option<QueueSubmitError> = .None
@@ -129,11 +130,17 @@ priv fn prepare_work(mut s: State, mut g: Gear, mut w: Work) needs { bgpu_hal.Gp
         let i = d.index.to_u64()
         if s.textures.items[i].desc.dimension is .D3 { slices.push(d) } else { s.textures.items[i].init.discard(d.mip, d.layer_or_depth_slice) }
     }
-    if slices.is_empty() { return }
+    let shows = false
+    for i in w.held.textures { if s.note_surface(i) { shows = true } }
+    if slices.is_empty() && !shows { return }
     try { w.open_new(mut s, mut g, "(wgpu internal) Finalize")? } catch { x => fail QueueSubmitError.Queue(move x) }
     for d in slices {
         let range = TextureInitRange { mips: bgpu_hal.IndexRange { start: d.mip, end: d.mip + 1 }, layers: bgpu_hal.IndexRange { start: 0, end: 1 } }
         try { clear_on_device(mut s, mut g, e, d.index, range, .Some(d.layer_or_depth_slice))? } catch { x => fail QueueSubmitError.CommandEncoder(.Clear(move x)) }
+    }
+    if shows {
+        for i in w.held.textures { if s.textures.items[i.to_u64()].surface is .Some && !s.textures.is_destroyed(i) { s.texture_uses.set_single(s.shown_use(i)) } }
+        flush_device_barriers(mut s, mut g, e)
     }
     try { w.close(mut s, mut g)? } catch { x => fail QueueSubmitError.Queue(move x) }
 }

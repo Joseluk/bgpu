@@ -11,6 +11,7 @@ fn State.next_submission(mut s: State) -> u64 fails { DeviceError } {
 /// Submits the queue's own writes and `runs`, in that order, as `index`.
 fn submit_runs(mut s: State, mut g: Gear, move runs: Vec<Run>, index: u64) needs { bgpu_hal.Gpu, std.Log } fails { DeviceError } {
     let all: Vec<Run> = Vec.with_capacity(runs.len() + 1)
+    s.show_written_surfaces(mut g)
     match move try { take_pending(mut s, mut g)? } {
         .Ok(own) => if move own is .Some(r) { all.push(move r) },
         .Err(e) => {
@@ -23,13 +24,31 @@ fn submit_runs(mut s: State, mut g: Gear, move runs: Vec<Run>, index: u64) needs
     for r in all { count += r.list.len() }
     let list: Vec<bgpu_hal.CommandBuffer> = Vec.with_capacity(count)
     for r in all { list.append_copy(r.list) }
-    try { g.queue.submit(list, [], s.fence, index)? } catch { e => {
+    let surfaces = std.mem.take(mut s.drawn_surfaces)
+    try { g.queue.submit(list, surfaces, s.fence, index)? } catch { e => {
         for r in move all { r.abandon(mut s, mut g) }
         fail s.hal_error(e)
     } }
     s.last_submission = std.num.max(s.last_submission, index)
     for r in all { r.held.note_use(mut s, index) }
     s.life.active.push(Submission { index, runs: move all })
+}
+
+/// Notes that the next submission draws on a texture, if it is a surface's.
+fn State.note_surface(mut s: State, i: u32) -> bool {
+    let .Some(t) = s.textures.items[i.to_u64()].surface else { return false }
+    if s.textures.is_destroyed(i) { return false }
+    if !s.drawn_surfaces.contains(t) { s.drawn_surfaces.push(t) }
+    true
+}
+
+/// Makes the textures of surfaces that the queue wrote to on its own ready to be shown.
+priv fn State.show_written_surfaces(mut s: State, mut g: Gear) needs { bgpu_hal.Gpu } {
+    if !s.pending.is_recording { return }
+    let written = std.mem.take(mut s.pending.textures)
+    for i in written { if s.note_surface(i) { s.texture_uses.set_single(s.shown_use(i)) } }
+    s.pending.textures = move written
+    if !s.texture_uses.barriers.is_empty() { flush_device_barriers(mut s, mut g, s.pending.encoder.to_u64()) }
 }
 
 /// Submits the queue's own writes if any is to buffer `i`.

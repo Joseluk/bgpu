@@ -32,6 +32,14 @@ fn State.note_pending_buffer(mut s: State, i: u32) {
     s.pending.buffers.push(i)
 }
 
+/// The same for a texture.
+fn State.note_pending_texture(mut s: State, i: u32) {
+    if s.textures.items[i.to_u64()].is_pending { return }
+    s.textures.items[i.to_u64()].is_pending = true
+    s.textures.hold(i)
+    s.pending.textures.push(i)
+}
+
 /// Puts a buffer in `COPY_DST` before a write. The barrier waits with others, unless there is a write to the buffer
 /// already: then it has to be recorded here.
 fn transition_pending_buffer(mut s: State, mut g: Gear, i: u32, e: u64) needs { bgpu_hal.Gpu } {
