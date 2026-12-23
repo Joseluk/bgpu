@@ -16,8 +16,8 @@ bgpu is a port of [wgpu](https://github.com/gfx-rs/wgpu) from Rust to
 at every step. Only the packages that call a graphics driver use `unsafe`.
 
 > [!WARNING]
-> bgpu is at an early stage. The shader compiler and two back ends work, but the API that programs would
-> use is not there yet.
+> bgpu is at an early stage. It draws on Windows, with Vulkan and Direct3D 12, but it has run on few machines
+> and its API may still change.
 
 ## Status
 
@@ -32,7 +32,8 @@ those comparisons, except the ones that need a GPU.
   give the same errors as wgpu's and make the same calls on the back end. Ray tracing is next.
 - **Back ends, in progress:** Vulkan and Direct3D 12 report what wgpu's do and draw the same pixels, with ray
   tracing and mesh shaders too. OpenGL ES and Metal come later.
-- **API, in progress:** what wgpu's users know, with windows and wgpu's examples.
+- **API, in progress:** what wgpu's users know, and windows. The first of wgpu's examples draw the same
+  pixels as in Rust.
 
 ## Getting started
 
@@ -43,6 +44,15 @@ git clone https://github.com/Joseluk/bgpu && cd bgpu
 blood test --release
 blood build bnaga_cli.main -o bnaga
 ```
+
+To see it draw, run one of the examples, such as `cube`. Without a name it lists them:
+
+```sh
+blood build bgpu_examples.main -o examples
+./examples cube
+```
+
+[`pkg/bgpu`](pkg/bgpu/) shows how to write a program of your own.
 
 `bnaga` takes the same arguments as naga's command line. It translates the first file to the others, or
 only validates it:
@@ -58,6 +68,8 @@ triangle.wgsl:3:23: error: expected `;`, found "}"
 
 ## Packages
 
+- [`bgpu`](pkg/bgpu/) is what programs use, the counterpart of the wgpu crate.
+- [`bgpu-window`](pkg/bgpu-window/) opens windows, and [`bgpu-examples`](pkg/bgpu-examples/) are wgpu's examples.
 - [`bnaga`](pkg/bnaga/) is the shader compiler, the counterpart of naga, and [`bnaga-cli`](pkg/bnaga-cli/)
   its command line.
 - [`bgpu-types`](pkg/bgpu-types/) has the types that every layer shares, the counterpart of wgpu-types.
