@@ -43,7 +43,7 @@ fn State.view_for_hal(s: State, id: TextureViewId) -> Option<bgpu_hal.TextureVie
 
 pub fn Device.create_view(d: Device, texture: TextureId, desc: bgpu_types.TextureViewDescriptor) -> TextureViewId needs { bgpu_hal.Gpu, std.Log } {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> TextureViewId {
-        let i = add_view(mut l.state.slot[0], l.gear, texture, desc)
+        let i = add_view(mut l.state.slot[0], l.gear[0], texture, desc)
         TextureViewId { at: l.state.slot[0].views.ref_to(i, l.state.slot[0].facts.tag) }
     })
 }

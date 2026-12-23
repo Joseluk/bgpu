@@ -45,7 +45,7 @@ priv fn pick_by_luid(c: Context) needs { Test } {
     }
 }
 
-priv fn native_device(d: bgpu.Device) -> bgpu_d3d12.ID3D12Device needs { Test } { d.with_hal(|mut x: bgpu_core.Locked| -> bgpu_d3d12.ID3D12Device { bgpu_hal.dx12.raw_device(x.gear.hal) }) }
+priv fn native_device(d: bgpu.Device) -> bgpu_d3d12.ID3D12Device needs { Test } { d.with_hal(|mut x: bgpu_core.Locked| -> bgpu_d3d12.ID3D12Device { bgpu_hal.dx12.raw_device(x.gear[0].hal) }) }
 
 priv fn native_queue(d: bgpu_d3d12.ID3D12Device, ty: bgpu_d3d12.D3D12_COMMAND_LIST_TYPE) -> bgpu_d3d12.ID3D12CommandQueue needs { Test } {
     try { d.create_command_queue(bgpu_d3d12.D3D12_COMMAND_QUEUE_DESC { r#type: ty })? } catch { e => {
@@ -91,7 +91,7 @@ priv fn device_from_native(c: Context) needs { Test } {
     match move made {
         .Ok(d) => {
             check(native_device(d).raw == device.raw, "it is the same device")
-            let raw = d.with_hal(|mut x: bgpu_core.Locked| -> bgpu_d3d12.ID3D12CommandQueue { bgpu_hal.dx12.raw_queue(x.gear.queue) })
+            let raw = d.with_hal(|mut x: bgpu_core.Locked| -> bgpu_d3d12.ID3D12CommandQueue { bgpu_hal.dx12.raw_queue(x.gear[0].queue) })
             check(raw.raw == queue.raw, "it is the same queue")
             let _ = d.submit([d.create_command_encoder().finish()])
             try { let _ = d.poll()? } catch { e => give_up("the device cannot be waited for: ${e.text()}") }
@@ -139,12 +139,12 @@ priv fn refuse_other_adapter(c: Context, device: bgpu_d3d12.ID3D12Device) needs 
 
 priv fn hal_buffer(c: Context, size: u64, flags: u32) -> bgpu_hal.Buffer needs { Test } {
     let desc = bgpu_hal.BufferDescriptor { size, usage: bgpu_types.BufferUses.MAP_WRITE | bgpu_types.BufferUses.COPY_SRC, memory_flags: flags }
-    let made = c.device.with_hal(|mut x: bgpu_core.Locked| -> Option<bgpu_hal.Buffer> { try { (x.gear.hal.create_buffer(desc)?).0 } })
+    let made = c.device.with_hal(|mut x: bgpu_core.Locked| -> Option<bgpu_hal.Buffer> { try { (x.gear[0].hal.create_buffer(desc)?).0 } })
     if made is .None { give_up("the hal cannot make a buffer") }
     made ?? bgpu_hal.Buffer {}
 }
 
-priv fn destroy_hal_buffer(c: Context, b: bgpu_hal.Buffer) needs { Test } { c.device.with_hal(|mut x: bgpu_core.Locked| { x.gear.hal.destroy_buffer(b) }) }
+priv fn destroy_hal_buffer(c: Context, b: bgpu_hal.Buffer) needs { Test } { c.device.with_hal(|mut x: bgpu_core.Locked| { x.gear[0].hal.destroy_buffer(b) }) }
 
 priv const MB: u64 = 1 << 20
 
@@ -188,11 +188,11 @@ priv fn write_from_outside(c: Context, marks: bool) needs { Test } {
     let staging = hal_buffer(c, bytes, bgpu_hal.MemoryFlags.TRANSIENT | bgpu_hal.MemoryFlags.PREFER_COHERENT)
     let range = bgpu_hal.MemoryRange { start: 0, end: bytes }
     let is_filled = c.device.with_hal(|mut x: bgpu_core.Locked| -> bool {
-        let mapping: Option<bgpu_hal.BufferMapping> = try { x.gear.hal.map_buffer(staging, range)? }
+        let mapping: Option<bgpu_hal.BufferMapping> = try { x.gear[0].hal.map_buffer(staging, range)? }
         let .Some(m) = mapping else { return false }
         m.write(0, Vec.filled(bytes, 0xABu8))
-        if !m.is_coherent { x.gear.hal.flush_mapped_ranges(staging, [range]) }
-        x.gear.hal.unmap_buffer(staging)
+        if !m.is_coherent { x.gear[0].hal.flush_mapped_ranges(staging, [range]) }
+        x.gear[0].hal.unmap_buffer(staging)
         true
     })
     check(is_filled, "the buffer can be mapped")
@@ -207,13 +207,13 @@ priv fn write_from_outside(c: Context, marks: bool) needs { Test } {
     let (new, written, read) = (bgpu_types.TextureUses.UNINITIALIZED, bgpu_types.TextureUses.COPY_DST, bgpu_types.TextureUses.COPY_SRC)
     c.device.with_hal(|mut x: bgpu_core.Locked| {
         let whole = bgpu_types.ImageSubresourceRange {}
-        x.gear.encoders[at].transition_textures([bgpu_hal.TextureBarrier { texture: to, range: whole, usage: bgpu_hal.StateTransition { from: new, to: written } }])
-        x.gear.encoders[at].copy_buffer_to_texture(staging, to, [bgpu_hal.BufferTextureCopy {
+        x.gear[0].encoders[at].transition_textures([bgpu_hal.TextureBarrier { texture: to, range: whole, usage: bgpu_hal.StateTransition { from: new, to: written } }])
+        x.gear[0].encoders[at].copy_buffer_to_texture(staging, to, [bgpu_hal.BufferTextureCopy {
             buffer_layout: bgpu_types.TexelCopyBufferLayout { bytes_per_row: .Some(256) },
             texture_base: bgpu_hal.TextureCopyBase { aspect: bgpu_hal.FormatAspects.COLOR },
             size: bgpu_hal.CopyExtent.from_extent(size),
         }])
-        x.gear.encoders[at].transition_textures([bgpu_hal.TextureBarrier { texture: to, range: whole, usage: bgpu_hal.StateTransition { from: written, to: read } }])
+        x.gear[0].encoders[at].transition_textures([bgpu_hal.TextureBarrier { texture: to, range: whole, usage: bgpu_hal.StateTransition { from: written, to: read } }])
     })
     submit(c, move e)
     wait(c)

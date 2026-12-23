@@ -62,7 +62,7 @@ fn flush_writes_to(mut s: State, mut g: Gear, i: u32) needs { bgpu_hal.Gpu, std.
 pub fn Device.on_submitted_work_done(d: Device) -> Option<u64> needs { bgpu_hal.Gpu, std.Log } {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> Option<u64> {
         // If the device is lost there is nothing to submit, and what was submitted still counts.
-        try { flush_all_writes(mut l.state.slot[0], mut l.gear)? } catch { e => std.Log.warn("The queue's writes were not submitted: ${e.text()}") }
+        try { flush_all_writes(mut l.state.slot[0], mut l.gear[0])? } catch { e => std.Log.warn("The queue's writes were not submitted: ${e.text()}") }
         let n = l.state.slot[0].life.active.len()
         if n == 0 { .None } else { .Some(l.state.slot[0].life.active[n - 1].index) }
     })
@@ -83,5 +83,5 @@ pub fn Device.is_done(d: Device, index: u64) -> bool {
 
 /// The nanoseconds in one unit of a timestamp query.
 pub fn Device.get_timestamp_period(d: Device) -> f32 {
-    std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> f32 { if l.state.slot[0].internals.normalizer is .Some { 1.0 } else { l.gear.queue.get_timestamp_period() } })
+    std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> f32 { if l.state.slot[0].internals.normalizer is .Some { 1.0 } else { l.gear[0].queue.get_timestamp_period() } })
 }

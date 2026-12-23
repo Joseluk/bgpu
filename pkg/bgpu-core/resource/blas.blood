@@ -65,7 +65,7 @@ fn State.blas_ident(s: State, i: u32) -> ResourceIdent { ResourceIdent { kind: .
 /// `sizes` has the most that it will ever be built with. It has nothing in it until it is built.
 pub fn Device.create_blas(d: Device, desc: bgpu_types.CreateBlasDescriptor, sizes: bgpu_types.BlasGeometrySizeDescriptors) -> BlasId needs { bgpu_hal.Gpu, std.Log } {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> BlasId {
-        let i = add_blas(mut l.state.slot[0], l.gear, desc, sizes)
+        let i = add_blas(mut l.state.slot[0], l.gear[0], desc, sizes)
         BlasId { at: l.state.slot[0].blases.ref_to(i, l.state.slot[0].facts.tag) }
     })
 }

@@ -25,8 +25,8 @@ struct Facts {
     needs_structure_dependencies: bool
 }
 
-/// What the lock guards. The state is in a box because the lock moves what it guards.
-pub linear struct Locked { pub gear: Gear, state: Box<State> }
+/// What the lock guards. Both are kept apart because the lock moves what it guards: `gear` always has one.
+pub linear struct Locked { pub gear: Vec<Gear>, state: Box<State> }
 
 /// The parts of the hal that calls are made on.
 pub linear struct Gear {

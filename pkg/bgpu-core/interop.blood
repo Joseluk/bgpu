@@ -97,7 +97,7 @@ pub fn CommandEncoder.open_hal(mut e: CommandEncoder) -> Option<u64> needs { bgp
         let label = e.label.clone()
         e.is_native = std.sync.Shared.with_mutex(e.link.locked, |mut l: Locked| -> bool {
             try {
-                l.gear.encoders[raw.to_u64()].begin_encoding(l.state.slot[0].label(label))?
+                l.gear[0].encoders[raw.to_u64()].begin_encoding(l.state.slot[0].label(label))?
                 true
             } catch { x => {
                 let _ = l.state.slot[0].hal_error(x)
@@ -117,7 +117,7 @@ fn stop_mixing() needs { std.Log } {
 /// Makes a buffer of one that the hal has, of `desc.size` bytes, a multiple of 4 and not 0. All of it must have been written.
 pub fn Device.create_buffer_from_hal(d: Device, raw: bgpu_hal.Buffer, desc: bgpu_types.BufferDescriptor) -> BufferId needs { bgpu_hal.Gpu, std.Log, std.Unsafe } {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> BufferId {
-        let i = adopt_buffer(mut l.state.slot[0], l.gear, raw, desc)
+        let i = adopt_buffer(mut l.state.slot[0], l.gear[0], raw, desc)
         BufferId { at: l.state.slot[0].buffers.ref_to(i, l.state.slot[0].facts.tag) }
     })
 }
@@ -126,7 +126,7 @@ pub fn Device.create_buffer_from_hal(d: Device, raw: bgpu_hal.Buffer, desc: bgpu
 /// `is_written`, it counts as never written, and cannot be read before all of it is.
 pub fn Device.create_texture_from_hal(d: Device, raw: bgpu_hal.Texture, desc: bgpu_types.TextureDescriptor, initial_state: u32, is_written: bool) -> TextureId needs { bgpu_hal.Gpu, std.Unsafe } {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> TextureId {
-        let i = adopt_texture(mut l.state.slot[0], l.gear, raw, desc, initial_state, is_written)
+        let i = adopt_texture(mut l.state.slot[0], l.gear[0], raw, desc, initial_state, is_written)
         TextureId { at: l.state.slot[0].textures.ref_to(i, l.state.slot[0].facts.tag) }
     })
 }
@@ -135,7 +135,7 @@ pub fn Device.create_texture_from_hal(d: Device, raw: bgpu_hal.Texture, desc: bg
 pub fn Device.mark_texture_externally_initialized(d: Device, id: TextureId) needs { std.Unsafe } {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| {
         let .Some(i) = l.state.slot[0].texture_at(id) else {
-            l.state.slot[0].report_bad_id(l.gear, .Texture, id.at, "Texture::mark_externally_initialized")
+            l.state.slot[0].report_bad_id(l.gear[0], .Texture, id.at, "Texture::mark_externally_initialized")
             return
         }
         l.state.slot[0].textures.items[i.to_u64()].mark_written()

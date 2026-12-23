@@ -96,7 +96,7 @@ fn SurfaceState.configure(mut x: SurfaceState, d: Device, config: bgpu_types.Sur
     std.mem.replace(mut x.device, Vec.new_linear()).drain_with(|move old: DeviceLink| { DeviceLink.close(move old) })
     let failed: Option<ConfigureSurfaceError> = std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> Option<ConfigureSurfaceError> {
         try {
-            x.raws[raw].configure(l.gear.hal, hal_config)?
+            x.raws[raw].configure(l.gear[0].hal, hal_config)?
             .None
         } catch { e => match e {
             .Outdated | .Lost | .Occluded | .Timeout => .Some(.InvalidSurface),
@@ -115,10 +115,10 @@ fn SurfaceState.configure(mut x: SurfaceState, d: Device, config: bgpu_types.Sur
 /// Waits for the device it is configured for, and takes the surface away from it. The device is still there to be closed.
 fn SurfaceState.unconfigure(mut x: SurfaceState) needs { bgpu_hal.Gpu, std.Log } {
     if x.device.len_linear() == 0 { return }
-    if x.acquired is .Some(i) { std.sync.Shared.with_mutex(x.device[0].locked, |mut l: Locked| { let _ = take_surface_texture(mut l.state.slot[0], mut l.gear, i) }) }
+    if x.acquired is .Some(i) { std.sync.Shared.with_mutex(x.device[0].locked, |mut l: Locked| { let _ = take_surface_texture(mut l.state.slot[0], mut l.gear[0], i) }) }
     x.acquired = .None
     x.config = .None
     // If the device is lost, there is nothing to wait for.
     let _ = try { poll_locked(x.device[0].locked, bgpu_types.PollType.wait_indefinitely())? } catch { WaitIdleError.Device(_) | WaitIdleError.Timeout | WaitIdleError.WrongSubmissionIndex { .. } => bgpu_types.PollStatus.Poll }
-    std.sync.Shared.with_mutex(x.device[0].locked, |mut l: Locked| { if x.raw_of(l.gear.hal.backend()) is .Some(raw) { x.raws[raw].unconfigure(l.gear.hal) } })
+    std.sync.Shared.with_mutex(x.device[0].locked, |mut l: Locked| { if x.raw_of(l.gear[0].hal.backend()) is .Some(raw) { x.raws[raw].unconfigure(l.gear[0].hal) } })
 }

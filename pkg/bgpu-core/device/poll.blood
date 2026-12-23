@@ -40,13 +40,13 @@ fn poll_locked(locked: std.sync.Shared<std.sync.Mutex<Locked>>, how: bgpu_types.
         while !reached {
             let spent = std.perf.now_ns() - start
             let slice = std.num.min(WAIT_SLICE_NS, left.saturating_sub(spent))
-            reached = std.sync.Shared.with_mutex(locked, |mut l: Locked| -> bool { wait_for(mut l.state.slot[0], mut l.gear, index, slice)? })
+            reached = std.sync.Shared.with_mutex(locked, |mut l: Locked| -> bool { wait_for(mut l.state.slot[0], mut l.gear[0], index, slice)? })
             if !reached && spent >= left { break }
         }
     }
     std.sync.Shared.with_mutex(locked, |mut l: Locked| -> bgpu_types.PollStatus {
-        let status = maintain(mut l.state.slot[0], mut l.gear, target, reached)?
-        lose_if_oom(mut l.state.slot[0], mut l.gear)
+        let status = maintain(mut l.state.slot[0], mut l.gear[0], target, reached)?
+        lose_if_oom(mut l.state.slot[0], mut l.gear[0])
         status
     })
 }

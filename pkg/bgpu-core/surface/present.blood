@@ -30,7 +30,7 @@ priv fn SurfaceState.report(x: SurfaceState, move e: SurfaceError, fn_ident: str
 priv fn SurfaceState.acquire(mut x: SurfaceState) -> SurfaceOutput needs { bgpu_hal.Gpu, std.Log } fails { SurfaceError } {
     let (fence, backend) = std.sync.Shared.with_mutex(x.device[0].locked, |mut l: Locked| -> (bgpu_hal.Fence, bgpu_hal.Backend) {
         if !l.state.slot[0].valid { fail SurfaceError.Device(.Lost) }
-        (l.state.slot[0].fence, l.gear.hal.backend())
+        (l.state.slot[0].fence, l.gear[0].hal.backend())
     })
     // Told before the system is asked, which has nothing to say about it.
     if x.acquired is .Some { fail SurfaceError.AlreadyAcquired }
@@ -52,7 +52,7 @@ priv fn SurfaceState.acquire(mut x: SurfaceState) -> SurfaceOutput needs { bgpu_
     } }
     let .Some(config) = x.config.clone() else { fail SurfaceError.NotConfigured }
     let (i, id) = std.sync.Shared.with_mutex(x.device[0].locked, |mut l: Locked| -> (u32, TextureId) {
-        let i = add_surface_texture(mut l.state.slot[0], l.gear, got.texture, config)?
+        let i = add_surface_texture(mut l.state.slot[0], l.gear[0], got.texture, config)?
         (i, TextureId { at: l.state.slot[0].textures.ref_to(i, l.state.slot[0].facts.tag) })
     })
     x.acquired = .Some(i)
@@ -115,13 +115,13 @@ priv fn SurfaceState.present(mut x: SurfaceState, d: Device, damage_rects: [bgpu
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> bgpu_types.SurfaceStatus {
         if !l.state.slot[0].valid { fail SurfaceError.Device(.Lost) }
         x.acquired = .None
-        let ready = try { make_presentable(mut l.state.slot[0], mut l.gear, i)? }
-        let texture = take_surface_texture(mut l.state.slot[0], mut l.gear, i)
+        let ready = try { make_presentable(mut l.state.slot[0], mut l.gear[0], i)? }
+        let texture = take_surface_texture(mut l.state.slot[0], mut l.gear[0], i)
         if move ready is .Err(e) { fail SurfaceError.Device(move e) }
         let .Some(raw) = texture else { fail SurfaceError.TextureDestroyed }
-        let .Some(at) = x.raw_of(l.gear.hal.backend()) else { fail SurfaceError.Invalid }
+        let .Some(at) = x.raw_of(l.gear[0].hal.backend()) else { fail SurfaceError.Invalid }
         try {
-            l.gear.queue.present(x.raws[at], raw, damaged)?
+            l.gear[0].queue.present(x.raws[at], raw, damaged)?
             .Good
         } catch { e => match e {
             .Timeout => .Timeout,
@@ -179,7 +179,7 @@ priv fn SurfaceState.discard(mut x: SurfaceState) needs { bgpu_hal.Gpu, std.Log 
         if !l.state.slot[0].valid { fail SurfaceError.Device(.Lost) }
         let .Some(i) = x.acquired else { fail SurfaceError.NothingToPresent }
         x.acquired = .None
-        (take_surface_texture(mut l.state.slot[0], mut l.gear, i), l.gear.hal.backend())
+        (take_surface_texture(mut l.state.slot[0], mut l.gear[0], i), l.gear[0].hal.backend())
     })
     let (texture, backend) = taken
     let .Some(raw) = texture else { fail SurfaceError.TextureDestroyed }
@@ -194,8 +194,8 @@ pub fn Device.drop_texture_and_views(d: Device, id: TextureId) needs { bgpu_hal.
         for v in views {
             if !l.state.slot[0].views.is_there(v) { continue }
             let at = Ref { index: v.index, epoch: v.epoch, device: l.state.slot[0].facts.tag }
-            if l.state.slot[0].views.slots[v.index.to_u64()].users > 0 { drop_user(mut l.state.slot[0], mut l.gear, .TextureView, at) }
+            if l.state.slot[0].views.slots[v.index.to_u64()].users > 0 { drop_user(mut l.state.slot[0], mut l.gear[0], .TextureView, at) }
         }
-        drop_user(mut l.state.slot[0], mut l.gear, .Texture, id.at)
+        drop_user(mut l.state.slot[0], mut l.gear[0], .Texture, id.at)
     })
 }

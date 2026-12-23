@@ -48,7 +48,7 @@ fn Run.call_encoder(mut r: Run, l: Line) -> Option<str> needs { bgpu_hal.Gpu, st
             let raw = r.device().buffer_as_hal(b)
             let .Some(at) = r.encoders[i].open_hal() else { return .Some("no encoder") }
             let .Some(to) = raw else { return .Some("no buffer") }
-            r.device().with_hal(|mut x: bgpu_core.Locked| { x.gear.encoders[at].clear_buffer(to, bgpu_hal.MemoryRange { start: 0, end: 4 }) })
+            r.device().with_hal(|mut x: bgpu_core.Locked| { x.gear[0].encoders[at].clear_buffer(to, bgpu_hal.MemoryRange { start: 0, end: 4 }) })
             return .Some("recorded")
         }
         "finish" => {

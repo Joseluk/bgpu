@@ -36,7 +36,7 @@ fn State.check_buffer_usage(s: State, i: u32, expected: u64) fails { MissingBuff
 
 pub fn Device.create_buffer(d: Device, desc: bgpu_types.BufferDescriptor) -> BufferId needs { bgpu_hal.Gpu, std.Log } {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> BufferId {
-        let i = add_buffer(mut l.state.slot[0], mut l.gear, desc)
+        let i = add_buffer(mut l.state.slot[0], mut l.gear[0], desc)
         BufferId { at: l.state.slot[0].buffers.ref_to(i, l.state.slot[0].facts.tag) }
     })
 }
@@ -216,10 +216,10 @@ pub fn Device.drop_buffer(d: Device, id: BufferId) needs { bgpu_hal.Gpu } { d.dr
 pub fn Device.destroy_buffer(d: Device, id: BufferId) needs { bgpu_hal.Gpu, std.Log } {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| {
         let .Some(i) = l.state.slot[0].buffer_at(id) else {
-            l.state.slot[0].report_bad_id(l.gear, .Buffer, id.at, "Buffer::destroy")
+            l.state.slot[0].report_bad_id(l.gear[0], .Buffer, id.at, "Buffer::destroy")
             return
         }
-        discard_buffer(mut l.state.slot[0], mut l.gear, i)
+        discard_buffer(mut l.state.slot[0], mut l.gear[0], i)
     })
 }
 

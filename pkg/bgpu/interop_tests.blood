@@ -9,7 +9,7 @@ test "a buffer of the hal is a buffer like any other" {
         defer i.close()
         defer d.close()
         let made = d.with_hal(|mut x: bgpu_core.Locked| -> Option<bgpu_hal.Buffer> {
-            try { (x.gear.hal.create_buffer(bgpu_hal.BufferDescriptor { size: 16, usage: bgpu_types.BufferUses.COPY_SRC | bgpu_types.BufferUses.COPY_DST })?).0 }
+            try { (x.gear[0].hal.create_buffer(bgpu_hal.BufferDescriptor { size: 16, usage: bgpu_types.BufferUses.COPY_SRC | bgpu_types.BufferUses.COPY_DST })?).0 }
         })
         let .Some(raw) = made else {
             assert false
@@ -38,7 +38,7 @@ test "an encoder takes native commands" {
                 e.discard()
                 return
             }
-            d.with_hal(|mut x: bgpu_core.Locked| { x.gear.encoders[at].clear_buffer(raw, bgpu_hal.MemoryRange { start: 0, end: 16 }) })
+            d.with_hal(|mut x: bgpu_core.Locked| { x.gear[0].encoders[at].clear_buffer(raw, bgpu_hal.MemoryRange { start: 0, end: 16 }) })
             if is_kept { assert d.submit([e.finish()]) is .Some } else { e.discard() }
         }
     } }

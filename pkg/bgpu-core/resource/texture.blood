@@ -62,7 +62,7 @@ fn State.sample_counts(s: State, format: bgpu_types.TextureFormat) -> (Vec<u32>,
 
 pub fn Device.create_texture(d: Device, desc: bgpu_types.TextureDescriptor) -> TextureId needs { bgpu_hal.Gpu, std.Log } {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> TextureId {
-        let i = add_texture(mut l.state.slot[0], mut l.gear, desc)
+        let i = add_texture(mut l.state.slot[0], mut l.gear[0], desc)
         TextureId { at: l.state.slot[0].textures.ref_to(i, l.state.slot[0].facts.tag) }
     })
 }
@@ -190,10 +190,10 @@ pub fn Device.drop_texture(d: Device, id: TextureId) needs { bgpu_hal.Gpu } { d.
 pub fn Device.destroy_texture(d: Device, id: TextureId) needs { bgpu_hal.Gpu } {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| {
         let .Some(i) = l.state.slot[0].texture_at(id) else {
-            l.state.slot[0].report_bad_id(l.gear, .Texture, id.at, "Texture::destroy")
+            l.state.slot[0].report_bad_id(l.gear[0], .Texture, id.at, "Texture::destroy")
             return
         }
-        discard_texture(mut l.state.slot[0], mut l.gear, i)
+        discard_texture(mut l.state.slot[0], mut l.gear[0], i)
     })
 }
 
@@ -201,7 +201,7 @@ pub fn Device.destroy_texture(d: Device, id: TextureId) needs { bgpu_hal.Gpu } {
 pub fn Device.mark_texture_uninitialized(d: Device, id: TextureId) needs { bgpu_hal.Gpu } {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| {
         let .Some(i) = l.state.slot[0].texture_at(id) else {
-            l.state.slot[0].report_bad_id(l.gear, .Texture, id.at, "Texture::mark_uninitialized")
+            l.state.slot[0].report_bad_id(l.gear[0], .Texture, id.at, "Texture::mark_uninitialized")
             return
         }
         let extent = l.state.slot[0].textures.items[i.to_u64()].extent()

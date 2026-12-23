@@ -18,7 +18,7 @@ fn State.compute_pipeline_ident(s: State, i: u32) -> ResourceIdent { ResourceIde
 
 pub fn Device.create_compute_pipeline(d: Device, desc: ComputePipelineDescriptor) -> ComputePipelineId needs { bgpu_hal.Gpu, std.Log } {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> ComputePipelineId {
-        let i = add_compute_pipeline(mut l.state.slot[0], mut l.gear, desc)
+        let i = add_compute_pipeline(mut l.state.slot[0], mut l.gear[0], desc)
         ComputePipelineId { at: l.state.slot[0].compute_pipelines.ref_to(i, l.state.slot[0].facts.tag) }
     })
 }

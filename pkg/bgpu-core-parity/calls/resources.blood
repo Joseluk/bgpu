@@ -149,7 +149,7 @@ priv fn use_range(d: bgpu_core.Device, l: Line, b: bgpu_core.BufferId, offset: u
 /// Has the back end make a buffer, and the device take it.
 priv fn Run.adopt_buffer(mut r: Run, desc: bgpu_types.BufferDescriptor, l: Line) -> bgpu_core.BufferId needs { bgpu_hal.Gpu, std.Log, std.Unsafe } {
     let hal_desc = bgpu_hal.BufferDescriptor { size: desc.size, usage: l.n("uses", 0).to_u16() }
-    let raw = r.device().with_hal(|mut x: bgpu_core.Locked| -> Option<bgpu_hal.Buffer> { try { (x.gear.hal.create_buffer(hal_desc)?).0 } })
+    let raw = r.device().with_hal(|mut x: bgpu_core.Locked| -> Option<bgpu_hal.Buffer> { try { (x.gear[0].hal.create_buffer(hal_desc)?).0 } })
     assert raw is .Some
     r.device().create_buffer_from_hal(raw ?? bgpu_hal.Buffer {}, desc)
 }
@@ -159,7 +159,7 @@ priv fn Run.adopt_texture(mut r: Run, desc: bgpu_types.TextureDescriptor, l: Lin
         label: .None, size: desc.size, mip_level_count: desc.mip_level_count, sample_count: desc.sample_count, dimension: desc.dimension, format: desc.format, usage: l.n32("uses", 0),
         texture_binding_view_dimension: .None, view_formats: [],
     }
-    let raw = r.device().with_hal(|mut x: bgpu_core.Locked| -> Option<bgpu_hal.Texture> { try { x.gear.hal.create_texture(hal_desc)? } })
+    let raw = r.device().with_hal(|mut x: bgpu_core.Locked| -> Option<bgpu_hal.Texture> { try { x.gear[0].hal.create_texture(hal_desc)? } })
     assert raw is .Some
     r.device().create_texture_from_hal(raw ?? bgpu_hal.Texture {}, desc, l.n32("state", 1), l.has("whole"))
 }

@@ -187,7 +187,7 @@ fn State.find_at(s: State, kind: ResourceKind, at: Ref, now: u64) -> Option<u32>
 
 /// Gives up one hold of whoever made a resource.
 fn Device.drop_resource(d: Device, kind: ResourceKind, at: Ref) needs { bgpu_hal.Gpu } {
-    std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| { drop_user(mut l.state.slot[0], mut l.gear, kind, at) })
+    std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| { drop_user(mut l.state.slot[0], mut l.gear[0], kind, at) })
 }
 
 fn drop_user(mut s: State, mut g: Gear, kind: ResourceKind, at: Ref) needs { bgpu_hal.Gpu } {
