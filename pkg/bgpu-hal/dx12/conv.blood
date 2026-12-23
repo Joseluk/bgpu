@@ -85,7 +85,8 @@ fn map_visibility(stages: u64) -> bgpu_d3d12.D3D12_SHADER_VISIBILITY {
 fn map_buffer_usage_to_state(usage: u16) -> bgpu_d3d12.D3D12_RESOURCE_STATES {
     let s = bgpu_d3d12.D3D12_RESOURCE_STATE_COMMON
     if usage & bgpu_types.BufferUses.COPY_SRC != 0 { s = s.or(bgpu_d3d12.D3D12_RESOURCE_STATE_COPY_SOURCE) }
-    if usage & bgpu_types.BufferUses.COPY_DST != 0 { s = s.or(bgpu_d3d12.D3D12_RESOURCE_STATE_COPY_DEST) }
+    // wgpu-hal gives a buffer that queries are written to no state, which the debug layer objects to when it changes.
+    if usage & (bgpu_types.BufferUses.COPY_DST | bgpu_types.BufferUses.QUERY_RESOLVE) != 0 { s = s.or(bgpu_d3d12.D3D12_RESOURCE_STATE_COPY_DEST) }
     if usage & bgpu_types.BufferUses.INDEX != 0 { s = s.or(bgpu_d3d12.D3D12_RESOURCE_STATE_INDEX_BUFFER) }
     if usage & (bgpu_types.BufferUses.VERTEX | bgpu_types.BufferUses.UNIFORM) != 0 { s = s.or(bgpu_d3d12.D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER) }
     if buffer_usage_needs_uav(usage) {

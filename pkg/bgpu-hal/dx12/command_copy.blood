@@ -50,8 +50,8 @@ priv fn CommandEncoder.intermediate(mut e: CommandEncoder, r: bgpu_hal.BufferTex
     let usage = bgpu_types.BufferUses.COPY_SRC | bgpu_types.BufferUses.COPY_DST
     let made: Option<Placed> = match e.refs {
         .Some(shared) => {
-            let r = try e.c.create_raw_buffer(shared, info.bytes_in_copy, usage, "Unlabeled buffer")
-            if r is .Ok(p) { .Some(p) } else { .None }
+            let made = try e.c.create_raw_buffer(shared, info.bytes_in_copy, usage, "Unlabeled buffer")
+            if made is .Ok(p) { .Some(p) } else { .None }
         },
         .None => .None,
     }

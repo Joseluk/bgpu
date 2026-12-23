@@ -347,6 +347,13 @@ fn CommandEncoder.draw_mesh_tasks(mut e: CommandEncoder, x: u32, y: u32, z: u32)
     e.list.execute_indirect(bgpu_d3d12.ID3D12CommandSignature { raw: signature }, count, resource(buffer.raw), offset, resource(count_buffer), count_offset)
 }
 
+/// Runs calls whose signature may set the special constants. If it does, nobody knows what they are afterwards, so the next
+/// draw sets them again. wgpu-hal does not, and there a direct call with the constants of the last one sees others.
+priv fn CommandEncoder.execute_special(mut e: CommandEncoder, signature: u64, special: u64, buffer: bgpu_hal.Buffer, offset: u64, count: u32) needs { bgpu_hal.Gpu } {
+    e.execute(signature, buffer, offset, count, 0, 0)
+    if special != 0 { e.pass.dirty = e.pass.dirty | (1u64 << e.pass.layout.special_constants) }
+}
+
 /// Gets ready for indirect draws. `special` is the layout's own signature, which sets the special constants from the
 /// buffer, and otherwise they are zeros. Gives the signature to use.
 priv fn CommandEncoder.prepare_indirect(mut e: CommandEncoder, special: u64, otherwise: u64) -> u64 needs { bgpu_hal.Gpu } {
@@ -361,12 +368,12 @@ priv fn CommandEncoder.prepare_indirect(mut e: CommandEncoder, special: u64, oth
 
 fn CommandEncoder.draw_indirect(mut e: CommandEncoder, buffer: bgpu_hal.Buffer, offset: u64, draw_count: u32) needs { bgpu_hal.Gpu } {
     let signature = e.prepare_indirect(e.pass.layout.draw, e.c.draw.raw)
-    e.execute(signature, buffer, offset, draw_count, 0, 0)
+    e.execute_special(signature, e.pass.layout.draw, buffer, offset, draw_count)
 }
 
 fn CommandEncoder.draw_indexed_indirect(mut e: CommandEncoder, buffer: bgpu_hal.Buffer, offset: u64, draw_count: u32) needs { bgpu_hal.Gpu } {
     let signature = e.prepare_indirect(e.pass.layout.draw_indexed, e.c.draw_indexed.raw)
-    e.execute(signature, buffer, offset, draw_count, 0, 0)
+    e.execute_special(signature, e.pass.layout.draw_indexed, buffer, offset, draw_count)
 }
 
 fn CommandEncoder.draw_mesh_tasks_indirect(mut e: CommandEncoder, buffer: bgpu_hal.Buffer, offset: u64, draw_count: u32) needs { bgpu_hal.Gpu } {
@@ -406,5 +413,5 @@ fn CommandEncoder.dispatch_workgroups_indirect(mut e: CommandEncoder, buffer: bg
     } else {
         e.update_root_elements()
     }
-    e.execute(signature, buffer, offset, 1, 0, 0)
+    e.execute_special(signature, e.pass.layout.dispatch, buffer, offset, 1)
 }

@@ -2,7 +2,7 @@
 namespace bgpu_hal.dx12
 
 /// A lookup costs as much as a third of what Direct3D takes to record a draw. A command list keeps its table of functions
-/// while it records, which `tables stay put` checks. Those for root parameters are the graphics or the compute ones.
+/// while it records, which a test checks. Those for root parameters are the graphics or the compute ones.
 @derive(Copy) struct Calls {
     draw: u64 = 0
     draw_indexed: u64 = 0
