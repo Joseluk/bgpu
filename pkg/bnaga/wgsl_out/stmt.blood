@@ -80,7 +80,7 @@ priv fn write_switch(mut w: Writer, fx: Context, selector: bnaga.ExprId, cases: 
             if !(case.value is .Default) || case.fall_through { put(mut w, "case ") }
         }
         match case.value {
-            .I32(v) => w.out.push_i64(v.to_i64())
+            .I32(v) => std.text.push_i64(mut w.out, v.to_i64())
             .U32(v) => {
                 put_u32(mut w, v)
                 put(mut w, "u")
@@ -196,7 +196,7 @@ priv fn write_simple(mut w: Writer, fx: Context, s: bnaga.Stmt, level: u32) fail
         }
         .Call { function, arguments, result } => {
             if result is .Some(r) { bind_result(mut w, fx, r)? }
-            w.out.push_str(w.names.functions[function.ix.to_u64()].name)
+            w.out.push(w.names.functions[function.ix.to_u64()].name)
             let ids = Vec.with_capacity<bnaga.ExprId>(arguments.len.to_u64())
             for i in arguments.start..arguments.start + arguments.len { ids.push(bnaga.ExprId { ix: fx.f.body.lists[i.to_u64()] }) }
             write_statement_call(mut w, fx, "", ids)?
@@ -257,7 +257,7 @@ priv fn write_simple(mut w: Writer, fx: Context, s: bnaga.Stmt, level: u32) fail
         .HitObject { hit_object, fun } => write_hit_object(mut w, fx, hit_object, fun)?
         .DebugPrintf { format, arguments } => {
             put(mut w, "debugPrintf(\"")
-            w.out.push_str(fx.f.body.formats[format.to_u64()])
+            w.out.push(fx.f.body.formats[format.to_u64()])
             put(mut w, "\"")
             for i in arguments.start..arguments.start + arguments.len { write_argument(mut w, fx, bnaga.ExprId { ix: fx.f.body.lists[i.to_u64()] })? }
             put(mut w, ");\n")

@@ -10,7 +10,7 @@ priv fn put_two(mut w: Writer, c: Ctx, text: str, a: bnaga.ExprId, b: bnaga.Expr
     let from: u64 = 0
     loop {
         let i = bytes.find_byte2(from, bytes.len(), '@', '#')
-        w.out.push_str(text[from..i])
+        w.out.push(text[from..i])
         if i == bytes.len() { return }
         put_expr(mut w, c, if bytes[i] == '@' { a } else { b })?
         from = i + 1

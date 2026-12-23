@@ -31,7 +31,7 @@ priv fn cast_text_16(kind: bnaga.ScalarKind) -> str fails { Error } {
     }
 }
 
-priv fn put_scalar(mut w: Writer, s: bnaga.Scalar) fails { Error } { w.out.push_str(scalar_text(s)?) }
+priv fn put_scalar(mut w: Writer, s: bnaga.Scalar) fails { Error } { w.out.push(scalar_text(s)?) }
 
 priv fn put_vector(mut w: Writer, size: bnaga.VectorSize, s: bnaga.Scalar) fails { Error } {
     put_scalar(mut w, s)?
@@ -240,7 +240,7 @@ priv fn put_literal(mut w: Writer, l: bnaga.Literal) fails { Error } {
         }
         .I16(v) => {
             put(mut w, "int16_t(")
-            w.out.push_i64(v.to_i64())
+            std.text.push_i64(mut w.out, v.to_i64())
             put(mut w, ")")
         }
         .U32(v) => {
@@ -251,16 +251,16 @@ priv fn put_literal(mut w: Writer, l: bnaga.Literal) fails { Error } {
             // There are no negative literals, and the opposite of this one does not fit.
             if v == -2147483648 { return put(mut w, "int(-2147483647 - 1)") }
             put(mut w, "int(")
-            w.out.push_i64(v.to_i64())
+            std.text.push_i64(mut w.out, v.to_i64())
             put(mut w, ")")
         }
         .U64(v) => {
-            w.out.push_u64(v)
+            std.text.push_u64(mut w.out, v)
             put(mut w, "ULL")
         }
         .I64(v) => {
             if v == -9223372036854775808 { return put(mut w, "(-9223372036854775807LL - 1LL)") }
-            w.out.push_i64(v)
+            std.text.push_i64(mut w.out, v)
             put(mut w, "LL")
         }
         .Bool(v) => put(mut w, if v { "true" } else { "false" })

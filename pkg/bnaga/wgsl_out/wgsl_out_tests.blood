@@ -2,15 +2,15 @@
 namespace bnaga.wgsl_out
 
 priv fn f32_text(v: f32) -> str {
-    let out = std.text.Builder.new()
+    let out = ""
     bnaga.back.push_f32(mut out, v)
-    out.finish()
+    out
 }
 
 priv fn f64_text(v: f64) -> str {
-    let out = std.text.Builder.new()
+    let out = ""
     bnaga.back.push_f64_debug(mut out, v)
-    out.finish()
+    out
 }
 
 test "f32 literals never have an exponent" {

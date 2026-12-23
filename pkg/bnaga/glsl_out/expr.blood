@@ -4,10 +4,10 @@ namespace bnaga.glsl_out
 priv fn put_literal(mut out: str, l: bnaga.Literal) fails { Error } {
     match l {
         .F64(v) => {
-            out.push(bnaga.back.f64_debug(v))
+            bnaga.back.push_f64_debug(mut out, v)
             out.push("LF")
         }
-        .F32(v) => out.push(bnaga.back.f32_debug(v))
+        .F32(v) => bnaga.back.push_f32_debug(mut out, v)
         .F16(_) => fail custom("GLSL has no 16-bit float type")
         .U16(v) => out.push("uint16_t($v)")
         .I16(v) => out.push("int16_t($v)")

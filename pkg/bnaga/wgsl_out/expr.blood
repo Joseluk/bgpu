@@ -14,9 +14,7 @@ priv struct Context {
 @derive(Copy, Eq)
 priv enum Indirection { Ordinary, Reference }
 
-priv fn component_byte(i: u32) -> u8 {
-    match i { 0 => 'x', 1 => 'y', 2 => 'z', _ => 'w' }
-}
+priv fn put_component(mut w: Writer, i: u32) { w.out.push_byte(match i { 0 => 'x', 1 => 'y', 2 => 'z', _ => 'w' }) }
 
 priv fn inner_of(fx: Context, e: bnaga.ExprId) -> bnaga.TypeInner { fx.m.types.resolve(fx.info.types[e.ix.to_u64()]) }
 
@@ -39,7 +37,7 @@ priv fn write_literal(mut w: Writer, l: bnaga.Literal) fails { Error } {
         }
         .I16(v) => {
             put(mut w, "i16(")
-            w.out.push_i64(v.to_i64())
+            std.text.push_i64(mut w.out, v.to_i64())
             put(mut w, ")")
         }
         .U32(v) => {
@@ -50,7 +48,7 @@ priv fn write_literal(mut w: Writer, l: bnaga.Literal) fails { Error } {
         .I32(v) => if v == std.i32.MIN {
             put(mut w, "i32(-2147483648)")
         } else {
-            w.out.push_i64(v.to_i64())
+            std.text.push_i64(mut w.out, v.to_i64())
             put(mut w, "i")
         }
         .Bool(v) => put(mut w, if v { "true" } else { "false" })
@@ -61,11 +59,11 @@ priv fn write_literal(mut w: Writer, l: bnaga.Literal) fails { Error } {
         .I64(v) => if v == std.i64.MIN {
             put(mut w, "i64(-9223372036854775807 - 1)")
         } else {
-            w.out.push_i64(v)
+            std.text.push_i64(mut w.out, v)
             put(mut w, "li")
         }
         .U64(v) => {
-            w.out.push_u64(v)
+            std.text.push_u64(mut w.out, v)
             put(mut w, "lu")
         }
         .AbstractInt(_) | .AbstractFloat(_) => fail .Custom("Abstract types should not appear in IR presented to backends")
@@ -77,7 +75,7 @@ priv fn write_const(mut w: Writer, m: bnaga.Module, exprs: bnaga.Exprs, id: bnag
     match exprs.get(id) {
         .Literal(l) => write_literal(mut w, l)?
         .Constant(c) => if m.constants[c.ix.to_u64()].name.is_some() {
-            w.out.push_str(w.names.constants[c.ix.to_u64()])
+            w.out.push(w.names.constants[c.ix.to_u64()])
         } else {
             write_const(mut w, m, m.global_exprs, m.constants[c.ix.to_u64()].init)?
         }
@@ -101,7 +99,7 @@ priv fn write_const(mut w: Writer, m: bnaga.Module, exprs: bnaga.Exprs, id: bnag
             write_const(mut w, m, exprs, value)?
             put(mut w, ")")
         }
-        .Override(o) => w.out.push_str(w.names.overrides[o.ix.to_u64()])
+        .Override(o) => w.out.push(w.names.overrides[o.ix.to_u64()])
         _ => fail .Custom("not a constant expression")
     }
 }
@@ -156,7 +154,7 @@ priv fn is_atomic_pointer(fx: Context, pointer: bnaga.ExprId) -> bool {
 
 priv fn write_plain(mut w: Writer, fx: Context, id: bnaga.ExprId, indirection: Indirection) fails { Error } {
     if is_named(w, id) {
-        w.out.push_str(w.named[id.ix.to_u64()])
+        w.out.push(w.named[id.ix.to_u64()])
         return
     }
     let x = fx.f.exprs.get(id)
@@ -176,7 +174,7 @@ priv fn write_plain(mut w: Writer, fx: Context, id: bnaga.ExprId, indirection: I
             put(mut w, size_text(size))
             write_call(mut w, fx, "", value)?
         }
-        .FunctionArgument(i) => w.out.push_str(w.names.of(fx.o).arguments[i.to_u64()])
+        .FunctionArgument(i) => w.out.push(w.names.of(fx.o).arguments[i.to_u64()])
         .Binary { op, left, right } => {
             put(mut w, "(")
             write_expr(mut w, fx, left)?
@@ -219,7 +217,7 @@ priv fn write_plain(mut w: Writer, fx: Context, id: bnaga.ExprId, indirection: I
             if sample is .Some(s) { write_argument(mut w, fx, s)? } else if level is .Some(l) { write_argument(mut w, fx, l)? }
             put(mut w, ")")
         }
-        .GlobalVariable(g) => w.out.push_str(w.names.globals[g.ix.to_u64()])
+        .GlobalVariable(g) => w.out.push(w.names.globals[g.ix.to_u64()])
         .As { expr, target } => write_conversion(mut w, fx, expr, target)?
         .Bitcast { expr, ty } => {
             put(mut w, "bitcast<")
@@ -231,14 +229,14 @@ priv fn write_plain(mut w: Writer, fx: Context, id: bnaga.ExprId, indirection: I
         } else {
             write_indirected(mut w, fx, pointer, .Reference)?
         }
-        .LocalVariable(l) => w.out.push_str(w.names.of(fx.o).locals[l.ix.to_u64()])
+        .LocalVariable(l) => w.out.push(w.names.of(fx.o).locals[l.ix.to_u64()])
         .ArrayLength(a) => write_call(mut w, fx, "arrayLength", a)?
         .Math { .. } => write_math(mut w, fx, x)?
         .Swizzle { size, vector, pattern } => {
             write_expr(mut w, fx, vector)?
             put(mut w, ".")
             let parts = [pattern.x, pattern.y, pattern.z, pattern.w]
-            for i in 0..size.count().to_u64() { w.out.push_byte(component_byte(parts[i].index())) }
+            for i in 0..size.count().to_u64() { put_component(mut w, parts[i].index()) }
         }
         .Unary { op, expr } => {
             let text: str = match op { .Negate => "-", .LogicalNot => "!", .BitwiseNot => "~" }
@@ -315,7 +313,7 @@ priv fn write_member(mut w: Writer, fx: Context, base: bnaga.ExprId, index: u32)
     match inner {
         .Vector { .. } => {
             put(mut w, ".")
-            w.out.push_byte(component_byte(index))
+            put_component(mut w, index)
         }
         .Matrix { .. } | .Array { .. } | .BindingArray { .. } | .ValuePointer { .. } => {
             put(mut w, "[")
@@ -324,7 +322,7 @@ priv fn write_member(mut w: Writer, fx: Context, base: bnaga.ExprId, index: u32)
         }
         .Struct { members, .. } => {
             put(mut w, ".")
-            w.out.push_str(w.names.member(members, index))
+            w.out.push(w.names.member(members, index))
         }
         other => fail .Custom("Cannot index $other")
     }

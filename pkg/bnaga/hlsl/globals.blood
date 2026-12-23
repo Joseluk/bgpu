@@ -229,8 +229,8 @@ priv fn put_external_texture(mut w: Writer, c: Ctx, id: bnaga.GlobalId, place: P
 
 /// Writes `: register(b0, space1)`.
 priv fn put_tight_register(mut w: Writer, kind: str, target: BindTarget) {
-    let at = w.out.len()
+    let outer = std.mem.take(mut w.out)
     register(mut w, kind, target)
-    let text = taken(mut w, at)
+    let text = std.mem.replace(mut w.out, outer)
     put(mut w, text[1..text.len()])
 }

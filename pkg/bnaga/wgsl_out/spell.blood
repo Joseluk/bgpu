@@ -156,22 +156,22 @@ priv fn format_text(f: bnaga.StorageFormat) -> str {
     }
 }
 
-priv fn write_scalar(mut out: std.text.Builder, s: bnaga.Scalar) fails { Error } {
+priv fn write_scalar(mut out: str, s: bnaga.Scalar) fails { Error } {
     let .Some(text) = scalar_text(s) else { fail .Custom("WGSL cannot name the scalar type $s") }
-    out.push_str(text)
+    out.push(text)
 }
 
 /// A stored type: a struct by its name, anything else spelled out.
-priv fn write_type(mut out: std.text.Builder, m: bnaga.Module, names: bnaga.back.Names, ty: bnaga.TypeId) fails { Error } {
+priv fn write_type(mut out: str, m: bnaga.Module, names: bnaga.back.Names, ty: bnaga.TypeId) fails { Error } {
     let inner = m.types.inner(ty)
     if inner is .Struct { .. } {
-        out.push_str(names.ty(ty))
+        out.push(names.ty(ty))
     } else {
         write_inner(mut out, m, names, inner)?
     }
 }
 
-priv fn write_resolution(mut out: std.text.Builder, m: bnaga.Module, names: bnaga.back.Names, r: bnaga.Resolution) fails { Error } {
+priv fn write_resolution(mut out: str, m: bnaga.Module, names: bnaga.back.Names, r: bnaga.Resolution) fails { Error } {
     match r {
         .Stored(id) => write_type(mut out, m, names, id)?
         .Value(inner) => write_inner(mut out, m, names, inner)?
@@ -179,59 +179,59 @@ priv fn write_resolution(mut out: std.text.Builder, m: bnaga.Module, names: bnag
 }
 
 /// An array's element type and length. naga leaves the element out when an override sets the length.
-priv fn write_elements(mut out: std.text.Builder, m: bnaga.Module, names: bnaga.back.Names, base: bnaga.TypeId, size: bnaga.ArraySize) fails { Error } {
+priv fn write_elements(mut out: str, m: bnaga.Module, names: bnaga.back.Names, base: bnaga.TypeId, size: bnaga.ArraySize) fails { Error } {
     match size {
         .Constant(n) => {
             write_type(mut out, m, names, base)?
-            out.push_str(", ")
-            out.push_u64(n.to_u64())
+            out.push(", ")
+            std.text.push_u64(mut out, n.to_u64())
         }
-        .Pending(o) => out.push_str(names.overrides[o.ix.to_u64()])
+        .Pending(o) => out.push(names.overrides[o.ix.to_u64()])
         .Dynamic => write_type(mut out, m, names, base)?
     }
     out.push_byte('>')
 }
 
-priv fn write_space_open(mut out: std.text.Builder, space: str) {
-    out.push_str("ptr<")
-    out.push_str(space)
-    out.push_str(", ")
+priv fn write_space_open(mut out: str, space: str) {
+    out.push("ptr<")
+    out.push(space)
+    out.push(", ")
 }
 
-priv fn write_access_close(mut out: std.text.Builder, access: Option<str>) {
+priv fn write_access_close(mut out: str, access: Option<str>) {
     if access is .Some(a) {
-        out.push_str(", ")
-        out.push_str(a)
+        out.push(", ")
+        out.push(a)
     }
     out.push_byte('>')
 }
 
-priv fn write_vector(mut out: std.text.Builder, size: bnaga.VectorSize, scalar: bnaga.Scalar) fails { Error } {
-    out.push_str("vec")
-    out.push_str(size_text(size))
+priv fn write_vector(mut out: str, size: bnaga.VectorSize, scalar: bnaga.Scalar) fails { Error } {
+    out.push("vec")
+    out.push(size_text(size))
     out.push_byte('<')
     write_scalar(mut out, scalar)?
     out.push_byte('>')
 }
 
-priv fn write_image(mut out: std.text.Builder, dim: bnaga.ImageDimension, arrayed: bool, class: bnaga.ImageClass) fails { Error } {
+priv fn write_image(mut out: str, dim: bnaga.ImageDimension, arrayed: bool, class: bnaga.ImageClass) fails { Error } {
     let dimension = dimension_text(dim)
     let array: str = if arrayed { "_array" } else { "" }
     match class {
         .Sampled { kind, multi } => {
-            out.push_str("texture_")
-            if multi { out.push_str("multisampled_") }
-            out.push_str(dimension)
-            out.push_str(array)
+            out.push("texture_")
+            if multi { out.push("multisampled_") }
+            out.push(dimension)
+            out.push(array)
             out.push_byte('<')
             write_scalar(mut out, bnaga.Scalar { kind, width: 4 })?
             out.push_byte('>')
         }
         .Depth { multi } => {
-            out.push_str("texture_depth_")
-            if multi { out.push_str("multisampled_") }
-            out.push_str(dimension)
-            out.push_str(array)
+            out.push("texture_depth_")
+            if multi { out.push("multisampled_") }
+            out.push(dimension)
+            out.push(array)
         }
         .Storage { format, access } => {
             let mode: str = if access & bnaga.ACCESS_ATOMIC != 0 {
@@ -243,56 +243,56 @@ priv fn write_image(mut out: std.text.Builder, dim: bnaga.ImageDimension, arraye
             } else {
                 ",write"
             }
-            out.push_str("texture_storage_")
-            out.push_str(dimension)
-            out.push_str(array)
+            out.push("texture_storage_")
+            out.push(dimension)
+            out.push(array)
             out.push_byte('<')
-            out.push_str(format_text(format))
-            out.push_str(mode)
+            out.push(format_text(format))
+            out.push(mode)
             out.push_byte('>')
         }
-        .External => out.push_str("texture_external")
+        .External => out.push("texture_external")
     }
 }
 
 /// A type that is not a struct.
-priv fn write_inner(mut out: std.text.Builder, m: bnaga.Module, names: bnaga.back.Names, inner: bnaga.TypeInner) fails { Error } {
+priv fn write_inner(mut out: str, m: bnaga.Module, names: bnaga.back.Names, inner: bnaga.TypeInner) fails { Error } {
     match inner {
         .Vector { size, scalar } => write_vector(mut out, size, scalar)?
-        .Sampler { comparison } => out.push_str(if comparison { "sampler_comparison" } else { "sampler" })
+        .Sampler { comparison } => out.push(if comparison { "sampler_comparison" } else { "sampler" })
         .Image { dim, arrayed, class } => write_image(mut out, dim, arrayed, class)?
         .Scalar(s) => write_scalar(mut out, s)?
         .Atomic(s) => {
-            out.push_str("atomic<")
+            out.push("atomic<")
             write_scalar(mut out, s)?
             out.push_byte('>')
         }
         .Array { base, size, .. } => {
-            out.push_str("array<")
+            out.push("array<")
             write_elements(mut out, m, names, base, size)?
         }
         .BindingArray { base, size } => {
-            out.push_str("binding_array<")
+            out.push("binding_array<")
             write_elements(mut out, m, names, base, size)?
         }
         .Matrix { columns, rows, scalar } => {
-            out.push_str("mat")
-            out.push_str(size_text(columns))
+            out.push("mat")
+            out.push(size_text(columns))
             out.push_byte('x')
-            out.push_str(size_text(rows))
+            out.push(size_text(rows))
             out.push_byte('<')
             write_scalar(mut out, scalar)?
             out.push_byte('>')
         }
         .CooperativeMatrix { columns, rows, scalar, role } => {
-            out.push_str("coop_mat")
-            out.push_u64(columns.count().to_u64())
+            out.push("coop_mat")
+            std.text.push_u64(mut out, columns.count().to_u64())
             out.push_byte('x')
-            out.push_u64(rows.count().to_u64())
+            std.text.push_u64(mut out, rows.count().to_u64())
             out.push_byte('<')
-            out.push_str(scalar_text(scalar) ?? "")
+            out.push(scalar_text(scalar) ?? "")
             out.push_byte(',')
-            out.push_str(role_text(role))
+            out.push(role_text(role))
             out.push_byte('>')
         }
         .Pointer { base, space } => {
@@ -315,9 +315,9 @@ priv fn write_inner(mut out: std.text.Builder, m: bnaga.Module, names: bnaga.bac
                 write_access_close(mut out, s.access)
             }
         }
-        .AccelerationStructure { vertex_return } => out.push_str(if vertex_return { "acceleration_structure<vertex_return>" } else { "acceleration_structure" })
-        .RayQuery { vertex_return } => out.push_str(if vertex_return { "ray_query<vertex_return>" } else { "ray_query" })
-        .HitObject => out.push_str("hit_object")
+        .AccelerationStructure { vertex_return } => out.push(if vertex_return { "acceleration_structure<vertex_return>" } else { "acceleration_structure" })
+        .RayQuery { vertex_return } => out.push(if vertex_return { "ray_query<vertex_return>" } else { "ray_query" })
+        .HitObject => out.push("hit_object")
         .Struct { .. } => fail .Custom("a struct type without a name")
     }
 }

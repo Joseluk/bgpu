@@ -50,8 +50,36 @@ pub fn Names.of(n: Names, o: Owner) -> view FunctionNames {
     }
 }
 
-/// Whether `list`, which is in the order of `<`, has `word`.
-priv fn has_word(list: [str], word: str) -> bool {
+// Hardly any name is a reserved word, so a small filter answers for most: a word is not in the list if
+// its bit is not set.
+priv const GLSL_FILTER: [u64; 256] = filter_of(bnaga.glsl_out.RESERVED)
+priv const HLSL_FILTER: [u64; 256] = filter_of(bnaga.hlsl.RESERVED)
+priv const METAL_FILTER: [u64; 256] = filter_of(bnaga.msl.RESERVED)
+priv const WGSL_FILTER: [u64; 256] = filter_of(bnaga.wgsl_out.RESERVED)
+priv const WGSL_BUILTIN_FILTER: [u64; 256] = filter_of(bnaga.wgsl_out.BUILTIN_IDENTIFIERS)
+
+priv fn filter_of(list: [str]) -> [u64; 256] {
+    let out: [u64; 256] = [0; 256]
+    for word in list {
+        let bit = filter_bit(word)
+        out[bit / 64] |= 1u64 << (bit % 64)
+    }
+    out
+}
+
+/// Where a word goes in a filter, which depends on some of its bytes and its length.
+@inline
+priv fn filter_bit(word: str) -> u64 {
+    let n = word.len()
+    if n == 0 { return 0 }
+    let seen = word.byte(0).to_u64() | word.byte(n / 2).to_u64() << 8 | word.byte(n - 1).to_u64() << 16 | n << 24
+    seen.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 50
+}
+
+/// Whether `list`, which is in the order of `<` and whose filter is `filter`, has `word`.
+priv fn has_word(list: [str], filter: [u64], word: str) -> bool {
+    let bit = filter_bit(word)
+    if filter[bit / 64] >> (bit % 64) & 1 == 0 { return false }
     let low: u64 = 0
     let high = list.len()
     while low < high {
@@ -90,7 +118,7 @@ priv fn sanitize(label: str, prefixes: [str]) -> str {
     }
     let rest: view str = label[start..end]
     let made = if clean { rest.to_owned() } else { spell(rest) }
-    for p in prefixes { if made.starts_with(p) { return "gen_$made" } }
+    for p in prefixes { if p.byte(0) == made.byte(0) && made.starts_with(p) { return "gen_$made" } }
     made
 }
 
@@ -131,18 +159,24 @@ pub fn Namer.call(mut n: Namer, label: str) -> str {
     name
 }
 
+priv fn in_any_case(list: [str], name: str) -> bool {
+    for word in list { if word.len() == name.len() && std.text.eq_ignore_ascii_case(word, name) { return true } }
+    false
+}
+
 /// Whether `name` cannot be used as it is.
 priv fn Namer.taken(n: Namer, name: str) -> bool {
     // A number at the end could be mistaken for one of ours.
     if is_digit(name.byte(name.len() - 1)) { return true }
     let .Some(language) = n.language else { return false }
     match language {
-        .Glsl => has_word(bnaga.glsl_out.RESERVED, name)
+        .Glsl => has_word(bnaga.glsl_out.RESERVED, GLSL_FILTER, name)
         // FXC reserves some words however they are capitalized.
-        .Hlsl => has_word(bnaga.hlsl.RESERVED, name) || has_word(bnaga.hlsl.RESERVED_IN_ANY_CASE, std.text.ascii_lower_str(name))
-        .Metal => has_word(bnaga.msl.RESERVED, name)
+        .Hlsl => has_word(bnaga.hlsl.RESERVED, HLSL_FILTER, name) || in_any_case(bnaga.hlsl.RESERVED_IN_ANY_CASE, name)
+        .Metal => has_word(bnaga.msl.RESERVED, METAL_FILTER, name)
         // Members of a struct may be called what WGSL predeclares.
-        .Wgsl => has_word(bnaga.wgsl_out.RESERVED, name) || !n.in_struct && has_word(bnaga.wgsl_out.BUILTIN_IDENTIFIERS, name)
+        .Wgsl => has_word(bnaga.wgsl_out.RESERVED, WGSL_FILTER, name)
+            || !n.in_struct && has_word(bnaga.wgsl_out.BUILTIN_IDENTIFIERS, WGSL_BUILTIN_FILTER, name)
     }
 }
 
@@ -235,8 +269,15 @@ test "names are unique and valid" {
     assert plain.call("float") == "float" && plain.call("float") == "float_1"
 }
 
-test "reserved words are in order" {
-    for list in [bnaga.glsl_out.RESERVED[..], bnaga.hlsl.RESERVED[..], bnaga.hlsl.RESERVED_IN_ANY_CASE[..], bnaga.msl.RESERVED[..], bnaga.wgsl_out.RESERVED[..], bnaga.wgsl_out.BUILTIN_IDENTIFIERS[..]] {
-        for i in 1..list.len() { assert list[i - 1] < list[i] }
-    }
+priv fn finds_all(list: [str], filter: [u64]) -> bool {
+    for i in 0..list.len() { if !has_word(list, filter, list[i]) || i > 0 && !(list[i - 1] < list[i]) { return false } }
+    !has_word(list, filter, "Zorblax")
+}
+
+test "every reserved word is found" {
+    assert finds_all(bnaga.glsl_out.RESERVED, GLSL_FILTER)
+    assert finds_all(bnaga.hlsl.RESERVED, HLSL_FILTER)
+    assert finds_all(bnaga.msl.RESERVED, METAL_FILTER)
+    assert finds_all(bnaga.wgsl_out.RESERVED, WGSL_FILTER)
+    assert finds_all(bnaga.wgsl_out.BUILTIN_IDENTIFIERS, WGSL_BUILTIN_FILTER)
 }

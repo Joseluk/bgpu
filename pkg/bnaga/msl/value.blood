@@ -3,9 +3,7 @@ namespace bnaga.msl
 
 /// `v`, which never gets an exponent. With `point`, whole numbers end in `.0`.
 priv fn put_float(mut out: str, v: f32, point: bool) {
-    let b = std.text.Builder.new()
-    bnaga.back.push_f32(mut b, v)
-    out.push(b.finish())
+    bnaga.back.push_f32(mut out, v)
     if point && v.fract() == 0.0 { out.push(".0") }
 }
 

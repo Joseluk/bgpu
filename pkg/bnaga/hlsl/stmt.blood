@@ -266,7 +266,7 @@ priv fn put_case(mut w: Writer, c: Ctx, cases: bnaga.Run, i: u32, level: u32) fa
     match k.value {
         .I32(v) => {
             put_at(mut w, level, "case ")
-            w.out.push_i64(v.to_i64())
+            std.text.push_i64(mut w.out, v.to_i64())
             put(mut w, ":")
         }
         .U32(v) => {

@@ -5,7 +5,7 @@ namespace bnaga.wgsl_out
 pub const EXPLICIT_TYPES: u32 = 0x1
 
 priv struct Writer {
-    out: std.text.Builder
+    out: str
     flags: u32
     names: bnaga.back.Names
     namer: bnaga.back.Namer
@@ -21,17 +21,17 @@ priv struct Writer {
 pub fn write(m: bnaga.Module, info: bnaga.ModuleInfo, flags: u32) -> str fails { Error } {
     let namer = bnaga.back.Namer.new(.Wgsl, ["__", "_naga"])
     let names = namer.name_module(m)
-    let w = Writer { out: std.text.Builder.with_capacity(4096), flags, names, namer }
+    let w = Writer { out: std.text.with_capacity(4096), flags, names, namer }
     write_module(mut w, m, info)?
     let Writer { out, .. } = move w
-    out.finish()
+    out
 }
 
-priv fn put(mut w: Writer, text: str) { w.out.push_str(text) }
-priv fn put_u32(mut w: Writer, n: u32) { w.out.push_u64(n.to_u64()) }
+priv fn put(mut w: Writer, text: str) { w.out.push(text) }
+priv fn put_u32(mut w: Writer, n: u32) { std.text.push_u64(mut w.out, n.to_u64()) }
 
 priv fn put_indent(mut w: Writer, level: u32) {
-    for _ in 0..level { w.out.push_str("    ") }
+    for _ in 0..level { w.out.push("    ") }
 }
 
 priv fn put_type(mut w: Writer, m: bnaga.Module, ty: bnaga.TypeId) fails { Error } {
@@ -69,7 +69,7 @@ priv fn write_module(mut w: Writer, m: bnaga.Module, info: bnaga.ModuleInfo) fai
 
     for which in w.polyfills {
         put(mut w, "\n")
-        w.out.push_str(polyfill_text(which))
+        w.out.push(polyfill_text(which))
         put(mut w, "\n")
     }
 }
@@ -87,13 +87,13 @@ priv fn write_structs(mut w: Writer, m: bnaga.Module) fails { Error } {
         let .Struct { members, .. } = m.types.inner(ty) else { continue }
         if is_predeclared(m, ty) { continue }
         put(mut w, "struct ")
-        w.out.push_str(w.names.types[i])
+        w.out.push(w.names.types[i])
         put(mut w, " {\n")
         for k in 0..members.len {
             let member = m.types.member(members, k)
             put(mut w, "    ")
             if member.binding is .Some(b) { write_binding(mut w, b)? }
-            w.out.push_str(w.names.member(members, k))
+            w.out.push(w.names.member(members, k))
             put(mut w, ": ")
             put_type(mut w, m, member.ty)?
             put(mut w, ",\n")
@@ -104,7 +104,7 @@ priv fn write_structs(mut w: Writer, m: bnaga.Module) fails { Error } {
 
 priv fn write_constant(mut w: Writer, m: bnaga.Module, i: u64) fails { Error } {
     put(mut w, "const ")
-    w.out.push_str(w.names.constants[i])
+    w.out.push(w.names.constants[i])
     put(mut w, ": ")
     put_type(mut w, m, m.constants[i].ty)?
     put(mut w, " = ")
@@ -119,7 +119,7 @@ priv fn write_override(mut w: Writer, m: bnaga.Module, i: u64) fails { Error } {
         put(mut w, ") ")
     }
     put(mut w, "override ")
-    w.out.push_str(w.names.overrides[i])
+    w.out.push(w.names.overrides[i])
     put(mut w, ": ")
     put_type(mut w, m, m.overrides[i].ty)?
     if m.overrides[i].init is .Some(init) {
@@ -147,7 +147,7 @@ priv fn write_global(mut w: Writer, m: bnaga.Module, i: u64) fails { Error } {
         write_access_close(mut w.out, space.access)
     }
     put(mut w, " ")
-    w.out.push_str(w.names.globals[i])
+    w.out.push(w.names.globals[i])
     put(mut w, ": ")
     put_type(mut w, m, m.globals[i].ty)?
     if m.globals[i].init is .Some(init) {
@@ -169,13 +169,13 @@ priv fn write_stage(mut w: Writer, e: bnaga.EntryPoint) {
         .Mesh => {
             if e.mesh_info is .Some(mesh) {
                 put(mut w, "@mesh(")
-                w.out.push_str(w.names.globals[mesh.output_variable.ix.to_u64()])
+                w.out.push(w.names.globals[mesh.output_variable.ix.to_u64()])
                 put(mut w, ") ")
             }
             write_workgroup_size(mut w, e.workgroup_size)
             if e.task_payload is .Some(p) {
                 put(mut w, " @payload(")
-                w.out.push_str(w.names.globals[p.ix.to_u64()])
+                w.out.push(w.names.globals[p.ix.to_u64()])
                 put(mut w, ")")
             }
         }
@@ -183,7 +183,7 @@ priv fn write_stage(mut w: Writer, e: bnaga.EntryPoint) {
             put(mut w, "@task ")
             if e.task_payload is .Some(p) {
                 put(mut w, "@payload(")
-                w.out.push_str(w.names.globals[p.ix.to_u64()])
+                w.out.push(w.names.globals[p.ix.to_u64()])
                 put(mut w, ") ")
             }
             write_workgroup_size(mut w, e.workgroup_size)
@@ -193,7 +193,7 @@ priv fn write_stage(mut w: Writer, e: bnaga.EntryPoint) {
             put(mut w, if e.stage is .AnyHit { "@any_hit" } else if e.stage is .ClosestHit { "@closest_hit" } else { "@miss" })
             if e.incoming_ray_payload is .Some(p) {
                 put(mut w, " @incoming_payload(")
-                w.out.push_str(w.names.globals[p.ix.to_u64()])
+                w.out.push(w.names.globals[p.ix.to_u64()])
                 put(mut w, ")")
             }
         }
@@ -258,12 +258,12 @@ priv fn write_function(mut w: Writer, m: bnaga.Module, f: bnaga.Function, info: 
     for i in 0..f.named.len() { w.given[f.named[i].expr.ix.to_u64()] = i.to_u32() + 1 }
 
     put(mut w, "fn ")
-    w.out.push_str(w.names.of(o).name)
+    w.out.push(w.names.of(o).name)
     put(mut w, "(")
     for i in 0..f.arguments.len() {
         if i != 0 { put(mut w, ", ") }
         if f.arguments[i].binding is .Some(b) { write_binding(mut w, b)? }
-        w.out.push_str(w.names.of(o).arguments[i])
+        w.out.push(w.names.of(o).arguments[i])
         put(mut w, ": ")
         put_type(mut w, m, f.arguments[i].ty)?
     }
@@ -278,7 +278,7 @@ priv fn write_function(mut w: Writer, m: bnaga.Module, f: bnaga.Function, info: 
     let fx = Context { m, f, info, o }
     for i in 0..f.locals.len() {
         put(mut w, "    var ")
-        w.out.push_str(w.names.of(o).locals[i])
+        w.out.push(w.names.of(o).locals[i])
         put(mut w, ": ")
         put_type(mut w, m, f.locals[i].ty)?
         if f.locals[i].init is .Some(init) {

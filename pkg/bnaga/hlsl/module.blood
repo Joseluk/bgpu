@@ -42,7 +42,7 @@ pub fn write(
         if from == to { fail .EntryPointNotFound { stage: p.stage, name: p.name.clone() } }
         to = from + 1
     }
-    let w = Writer { out: std.text.Builder.with_capacity(16 * 1024), namer, payloads: Vec.filled(m.functions.len(), .None) }
+    let w = Writer { out: std.text.with_capacity(16 * 1024), namer, payloads: Vec.filled(m.functions.len(), .None) }
     let places = resolve_places(m, o)
     let shared = Shared {}
     let nothing = Shared {}
@@ -115,7 +115,7 @@ pub fn write(
         if i + 1 < m.entry_points.len() { put(mut w, "\n") }
         entry_points.push(.Ok(names.entry_points[i].name.clone()))
     }
-    Output { text: w.out.finish(), entry_points }
+    Output { text: w.out, entry_points }
 }
 
 /// Writes the buffers of constants that the caller sets, which have no variable in the module.

@@ -44,7 +44,7 @@ priv enum SubAccess {
 }
 
 priv struct Writer {
-    out: std.text.Builder
+    out: str
     namer: bnaga.back.Namer
     /// The helpers written so far, by [[key]].
     helpers: Set<u64> = Set.new()
@@ -72,10 +72,10 @@ priv const TRACKER: str = "naga_query_init_tracker_for_"
 
 // ---------------------------------------------------------------- text
 
-@inline priv fn put(mut w: Writer, text: str) { w.out.push_str(text) }
-@inline priv fn number(mut w: Writer, n: u32) { w.out.push_u64(n.to_u64()) }
+@inline priv fn put(mut w: Writer, text: str) { w.out.push(text) }
+@inline priv fn number(mut w: Writer, n: u32) { std.text.push_u64(mut w.out, n.to_u64()) }
 
-priv fn indent(mut w: Writer, level: u32) { for _ in 0..level { w.out.push_str("    ") } }
+priv fn indent(mut w: Writer, level: u32) { for _ in 0..level { w.out.push("    ") } }
 
 priv fn put_at(mut w: Writer, level: u32, text: str) {
     indent(mut w, level)
@@ -89,10 +89,10 @@ priv fn fill(mut w: Writer, text: str, parts: [view str]) {
     let from: u64 = 0
     loop {
         let i = bytes.find_byte3(from, bytes.len(), '@', '#', '`')
-        w.out.push_str(text[from..i])
+        w.out.push(text[from..i])
         if i == bytes.len() { return }
         let which: u64 = if bytes[i] == '@' { 0 } else if bytes[i] == '#' { 1 } else { 2 }
-        w.out.push_str(parts[which])
+        w.out.push(parts[which])
         from = i + 1
     }
 }
@@ -104,17 +104,10 @@ priv fn lines(mut w: Writer, level: u32, text: str) {
     while from < bytes.len() {
         let end = bytes.find_byte(from, bytes.len(), '\n')
         indent(mut w, level)
-        w.out.push_str(text[from..end])
+        w.out.push(text[from..end])
         w.out.push_byte('\n')
         from = end + 1
     }
-}
-
-/// Takes back what has been written since `at`.
-priv fn taken(mut w: Writer, at: u64) -> str {
-    let text = std.text.from_utf8_slice(w.out.view_of()[at..]) ?? ""
-    w.out.truncate(at)
-    text
 }
 
 /// Writes ` : register(b0, space1)`.
@@ -153,7 +146,7 @@ priv fn put_name(mut w: Writer, e: bnaga.ExprId, code: u32) {
         put(mut w, "_e")
         number(mut w, e.ix)
     } else {
-        w.out.push_str(w.value_names[(code - FIRST_NAME).to_u64()])
+        w.out.push(w.value_names[(code - FIRST_NAME).to_u64()])
     }
 }
 
