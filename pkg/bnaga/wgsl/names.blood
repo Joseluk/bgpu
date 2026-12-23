@@ -53,9 +53,25 @@ pub struct Extensions {
 
 /// Where `e` sits in [[EXTENSIONS]].
 priv fn extension_index(e: Extension) -> u32 {
-    let i: u32 = 0
-    while EXTENSIONS[i.to_u64()].ext != e { i += 1 }
-    i
+    match e {
+        .F16 => 0
+        .DualSourceBlending => 1
+        .ClipDistances => 2
+        .MeshShader => 3
+        .RayQuery => 4
+        .RayQueryVertexReturn => 5
+        .RayTracingPipeline => 6
+        .RayTracingInvocationReorder => 7
+        .CooperativeMatrix => 8
+        .DrawIndex => 9
+        .PrimitiveIndex => 10
+        .PerVertex => 11
+        .BindingArray => 12
+        .F64 => 13
+        .Int16 => 14
+        .Int64 => 15
+        .DebugPrintf => 16
+    }
 }
 
 pub fn Extensions.has(s: Extensions, e: Extension) -> bool { (s.bits >> extension_index(e)) & 1 == 1 }
@@ -68,6 +84,13 @@ pub fn Extension.from_name(name: str) -> Option<Extension> {
         if x.name == name { return .Some(x.ext) }
     }
     .None
+}
+
+test "each extension is where its index says" {
+    for i in 0..EXTENSIONS.len() {
+        let x = EXTENSIONS[i]
+        assert extension_index(x.ext) == i.to_u32()
+    }
 }
 
 priv struct BuiltInName { value: bnaga.BuiltIn, name: str, needs: Option<Extension> = .None }

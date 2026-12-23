@@ -69,7 +69,9 @@ priv struct Code {
     params: Vec<Param> = []
     /// Where in `params` each IR argument begins.
     offsets: Vec<u32> = []
-    /// Finished blocks.
+    /// The label of the first block, which variables come right after.
+    first_label: u32 = 0
+    /// Finished blocks, without that label.
     blocks: Vec<u32> = []
     /// Variables, which go at the start of the first block. Each kind stays together.
     variables: Vec<u32> = []
@@ -101,7 +103,7 @@ priv struct Code {
 
 /// Ends `b` with `op` and starts the block `next` in its place.
 priv fn end_block(mut c: Code, mut b: Block, next: u32, op: u32, words: [u32]) {
-    put(mut c.blocks, OP_LABEL, [b.label])
+    if c.first_label == 0 { c.first_label = b.label } else { put(mut c.blocks, OP_LABEL, [b.label]) }
     c.blocks.append_copy(b.body)
     put(mut c.blocks, op, words)
     b.label = next
@@ -111,14 +113,14 @@ priv fn end_block(mut c: Code, mut b: Block, next: u32, op: u32, words: [u32]) {
 /// The whole function.
 priv fn put_function(mut out: Vec<u32>, c: Code) {
     out.append_copy(c.signature)
-    add(mut out, c.blocks[0..2])
+    put(mut out, OP_LABEL, [c.first_label])
     out.append_copy(c.variables)
     out.append_copy(c.query_states)
     out.append_copy(c.query_t_max)
     out.append_copy(c.loop_counters)
     out.append_copy(c.parameter_copies)
     out.append_copy(c.spills)
-    add(mut out, c.blocks[2..])
+    out.append_copy(c.blocks)
     put(mut out, OP_FUNCTION_END, [])
 }
 
