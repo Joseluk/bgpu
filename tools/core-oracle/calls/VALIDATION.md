@@ -26,7 +26,8 @@ is there has no other. The rest are unit tests: `V` is `pkg/bgpu/validation_test
 | `api/cooperative_matrix.rs` | `shader_configuration_must_be_reported` | V |
 | `api/device.rs` | `recursive_uncaptured_error` | none: 4 |
 | `api/encoding.rs` | `encoding_error_contains_label_of_encoder` | `encoder.calls` |
-| | `as_hal`, `mix_apis_wgpu_then_hal`, `mix_apis_hal_then_wgpu` | none: 5 |
+| | `as_hal` | `interop.calls` |
+| | `mix_apis_wgpu_then_hal`, `mix_apis_hal_then_wgpu` | none: 5 |
 | `api/error_scopes.rs` | `basic` | B, and every line of every `.calls` file |
 | | `multi_threaded_scopes` | V |
 | | `pop_out_of_order` | D |
@@ -50,11 +51,11 @@ is there has no other. The rest are unit tests: `V` is `pkg/bgpu/validation_test
 | | the other 23 | `planar.calls` |
 | `api/trace_rays_indirect.rs` | all 7 | `rays.calls` |
 
-What has no test, because in `bgpu` it cannot happen:
+What has no test, because in `bgpu` it cannot happen or ends the program:
 
 1. `read_mapped` and `write_mapped` copy, so nobody is left with a view of memory that is no longer mapped.
 2. A call that maps or unmaps has the lock of the device from its start to its end.
 3. There are no slices of buffers: calls take an offset and a size.
 4. There are no callbacks. `map_status`, `is_done` and `take_errors` are asked instead.
-5. Encoders do not give out the encoder of the back end.
+5. To mix native commands with others stops the program, as wgpu's panic does, and a test cannot go on after that.
 6. A scope is `linear`: a program that does not end it does not compile, and there is no unwinding.
