@@ -22,6 +22,8 @@
 //!
 //! `naga-oracle handles DIR`: see `handles.rs`.
 //!
+//! `naga-oracle dot SHADERS WRITTEN`: see `dot.rs`.
+//!
 //! `naga-oracle wgsl-out SHADERS WRITTEN`: requires the WGSL bnaga wrote for each `.wgsl`, in WRITTEN,
 //! to be naga's.
 //!
@@ -48,6 +50,7 @@
 //! implementation of WebGPU has.
 
 mod bench;
+mod dot;
 mod errors;
 mod hlsl;
 mod msl;
@@ -84,6 +87,7 @@ fn main() -> ExitCode {
         }
         ["glsl-in", list, out] => glsl_in::compare(Path::new(list), Path::new(out)),
         ["handles", dir] => handles::compare(Path::new(dir)),
+        ["dot", shaders, written] => dot::compare(Path::new(shaders), Path::new(written)),
         ["spv", shaders, written] => spv::compare(Path::new(shaders), Path::new(written)),
         ["wgsl-out", shaders, written] => wgsl_out::compare(Path::new(shaders), Path::new(written)),
         ["glsl-options", shaders, dir] => glsl::write_options(Path::new(shaders), Path::new(dir)),
@@ -126,6 +130,7 @@ fn main() -> ExitCode {
        naga-oracle glsl-cases NAGA DIR MUTANTS
        naga-oracle glsl-in LIST OUT
        naga-oracle handles DIR
+       naga-oracle dot SHADERS WRITTEN
        naga-oracle bench ROUNDS FILE...
        naga-oracle spv-in-bench ROUNDS CASES"
             );

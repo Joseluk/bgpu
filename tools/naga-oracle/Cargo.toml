@@ -18,7 +18,7 @@ toml = "1"
 git = "https://github.com/gfx-rs/wgpu"
 rev = "33b2d00cee3e58fe2b210d24bb84b57aae3c8036"
 features = [
-    "wgsl-in", "spv-in", "glsl-in", "wgsl-out", "spv-out", "msl-out", "hlsl-out", "glsl-out", "serialize", "deserialize",
+    "wgsl-in", "spv-in", "glsl-in", "dot-out", "wgsl-out", "spv-out", "msl-out", "hlsl-out", "glsl-out", "serialize", "deserialize",
 ]
 
 # Reads the options in the `.toml` next to each of naga's tests.

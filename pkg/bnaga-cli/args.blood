@@ -62,7 +62,8 @@ priv struct Args {
     @cli.Command(long: "override", value_name: "NAME=N,...", help: "set overrides, by name or by id") priv overrides: Vec<str>
     @cli.Command(value_name: "NAMES", help: "what the module may use: names such as shader_float16,subgroup, a number, none or all (default: all)") priv capabilities: Option<str>
     @cli.Command(value_name: "PER_DIM,TOTAL", help: "how many workgroups a task shader may dispatch") priv task_limits: Option<str>
-    @cli.Command(positional: true, value_name: "FILE", help: "the input, and then the outputs: .spv, .metal, .hlsl, .vert, .frag, .comp or .wgsl") priv files: Vec<str>
+    @cli.Command(help: "leave the expressions out of .dot output, keeping the control flow") priv dot_cfg_only: bool
+    @cli.Command(positional: true, value_name: "FILE", help: "the input, and then the outputs: .spv, .metal, .hlsl, .vert, .frag, .comp, .wgsl or .dot") priv files: Vec<str>
 }
 
 /// Something is wrong with what was asked for.

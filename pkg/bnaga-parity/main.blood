@@ -24,6 +24,8 @@
 /// `bnaga-parity spv-in RESULTS CASES` reads SPIR-V: see [[read_cases]].
 ///
 /// `bnaga-parity handles OUT_DIR MUTANTS FILE...` writes modules with a broken id: see [[write_all_handles]].
+///
+/// `bnaga-parity dot OUT_DIR FILE...` writes their graphs: see [[write_all_dot]].
 namespace bnaga_parity
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
@@ -40,6 +42,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         "spv-in" => read_cases(args)
         "glsl-in" => write_all_glsl_in(args)
         "handles" => write_all_handles(args)
+        "dot" => write_all_dot(args)
         _ => {
             std.sys.Stdio.eprintln("""
 usage: bnaga-parity ir|syntax OUT_DIR FILE...
@@ -49,6 +52,7 @@ usage: bnaga-parity ir|syntax OUT_DIR FILE...
        bnaga-parity spv-in RESULTS CASES
        bnaga-parity glsl-in OUT_DIR LIST
        bnaga-parity handles OUT_DIR MUTANTS FILE...
+       bnaga-parity dot OUT_DIR FILE...
 """)
             2
         }

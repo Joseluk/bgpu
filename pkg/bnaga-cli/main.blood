@@ -174,26 +174,40 @@ priv fn translate(a: Args, s: Settings, path: str, outputs: Vec<str>) -> bool ne
             "hlsl" => bnaga.hlsl.SUPPORTED_CAPABILITIES
             "spv" => bnaga.spv.SUPPORTED_CAPABILITIES
             "vert" | "frag" | "comp" => bnaga.glsl_out.SUPPORTED_CAPABILITIES
-            _ => return complain(o, "not a format that can be written: .spv, .metal, .hlsl, .vert, .frag, .comp and .wgsl are")
+            "dot" => bnaga.CAP_ALL & ~bnaga.CAP_TEXTURE_EXTERNAL
+            _ => return complain(o, "not a format that can be written: .spv, .metal, .hlsl, .vert, .frag, .comp, .wgsl and .dot are")
         }
     }
-    let info = validated(i, s, allowed, path) ?? { return false }
+    // As with naga, a module that is not valid can still be drawn.
+    let info = validated(i, s, allowed, path)
     if a.compact || a.before_compaction.is_some() {
-        if a.before_compaction is .Some(to) {
-            if !write(a, s, i, info, path, to) { return false }
+        if info.is_some() {
+            if a.before_compaction is .Some(to) {
+                if !write(a, s, i, info, path, to) { return false }
+            }
+            bnaga.compact(mut i.module, false)
+            info = validated(i, s, allowed, path)
+            if info.is_none() { std.sys.Stdio.eprintln("$path: error: the compacted module is not valid") }
+        } else {
+            std.sys.Stdio.eprintln("Skipping compaction due to validation failure.")
         }
-        bnaga.compact(mut i.module, false)
-        info = validated(i, s, allowed, path) ?? { return complain(path, "the compacted module is not valid") }
     }
-    let ok = sizes_fit(i.module, info, a.entry_point, path)
+    let ok = if info is .Some(found) { sizes_fit(i.module, found, a.entry_point, path) } else { false }
     if outputs.is_empty() { return ok && say("Validation successful\n") }
     for o in outputs { if !write(a, s, i, info, path, o) { return false } }
     true
 }
 
 /// Writes the module to `out`, in the format its extension asks for.
-priv fn write(a: Args, s: Settings, i: Input, info: bnaga.ModuleInfo, path: str, out: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
-    let bytes = try { translated(a, s, i, info, path, extension(out))? } catch { e => return complain(path, e.why) }
+priv fn write(a: Args, s: Settings, i: Input, info: Option<bnaga.ModuleInfo>, path: str, out: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let format = extension(out)
+    let bytes = if format == "dot" {
+        std.bytes.of_str(bnaga.dot.write(i.module, info, bnaga.dot.Options { cfg_only: a.dot_cfg_only }))
+    } else if info is .Some(found) {
+        try { translated(a, s, i, found, path, format)? } catch { e => return complain(path, e.why) }
+    } else {
+        return complain(path, "Generating .$format output requires validation to succeed, and it failed in a previous step")
+    }
     try {
         std.sys.Fs.write(out, bytes)?
         true
