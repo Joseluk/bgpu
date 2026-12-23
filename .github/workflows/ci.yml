@@ -23,20 +23,26 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Blood
-        run: |
-          archive="blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
-          cd "$RUNNER_TEMP"
-          curl -fsSLO --retry 5 --retry-all-errors "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/$archive"
-          echo "$BLOOD_SHA256  $archive" | sha256sum -c -
-          mkdir blood && tar -xzf "$archive" -C blood
-          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+        run: sh tools/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
       - run: blood check
       - run: blood lint
       - run: blood test --release
+
+  compare:
+    name: compare ${{ matrix.part }} with wgpu
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [core, shaders]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Blood
+        run: sh tools/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: gfx-rs/wgpu
           ref: ${{ env.WGPU_REV }}
           path: target/wgpu
-      - name: Compare with naga
-        run: sh tools/parity.sh target/wgpu
+      - name: Compare
+        run: sh tools/parity.sh target/wgpu ${{ matrix.part }}

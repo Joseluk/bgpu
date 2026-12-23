@@ -1,8 +1,13 @@
 #!/bin/sh
 # Checks bgpu against wgpu, and bnaga against naga over naga's own WGSL tests:
-# sh tools/parity.sh WGPU_CHECKOUT
+# sh tools/parity.sh WGPU_CHECKOUT [core|shaders]
 set -eu
-[ $# -eq 1 ] || { echo "usage: sh tools/parity.sh WGPU_CHECKOUT" >&2; exit 2; }
+part=${2:-all}
+case $#:$part in 1:all | 2:core | 2:shaders) ;; *)
+    echo "usage: sh tools/parity.sh WGPU_CHECKOUT [core|shaders]" >&2
+    exit 2
+    ;;
+esac
 wgpu=$(cd "$1" && pwd -P)
 case $(uname -s) in MINGW* | MSYS*) wgpu=$(cygpath -m "$wgpu") ;; esac
 cd "$(dirname "$0")/.."
@@ -18,8 +23,7 @@ oracle() {
 }
 shaders=$wgpu/naga/tests/in/wgsl
 
-blood build bnaga_cli.main -o "$out/bnaga"
-blood build bnaga_parity.main -o "$out/bnaga-parity"
+if [ "$part" != shaders ]; then
 
 echo "Types: bgpu-types answers what wgpu-types does."
 blood build bgpu_types_parity.main -o "$out/types-parity"
@@ -36,9 +40,9 @@ core() {
         --config "patch.\"https://github.com/gfx-rs/wgpu\".wgpu-types.path=\"$wgpu/wgpu-types\"" -- "$@"
 }
 blood build bgpu_core_parity.main -o "$out/core-parity"
-for part in track init rest; do
-    "$out/core-parity" $part 1 20000 "$out/$part.txt"
-    core $part "$out/$part.txt" 1 20000
+for what in track init rest; do
+    "$out/core-parity" $what 1 20000 "$out/$what.txt"
+    core $what "$out/$what.txt" 1 20000
 done
 mkdir -p "$out/internal"
 "$out/core-parity" internal "$out/internal"
@@ -51,6 +55,36 @@ for from in "$shaders" "$own"; do
     "$out/core-parity" validation "$from" "$out/pipelines"
     core validation "$out/pipelines"
 done
+
+echo "Calls: bgpu-core answers each call as wgpu-core does, and makes the same calls on the back end."
+# wgpu's back end that does nothing, changed to write down its calls.
+noop=$out/wgpu-noop
+mkdir -p "$noop"
+git -C "$wgpu" archive HEAD | tar -xf - -C "$noop"
+patch -d "$noop" -p1 --quiet < tools/core-oracle/noop.patch
+noop=$(cd "$noop" && pwd -P)
+case $(uname -s) in MINGW* | MSYS*) noop=$(cygpath -m "$noop") ;; esac
+calls() {
+    cargo run --release --quiet --manifest-path tools/core-oracle/Cargo.toml \
+        --config "patch.\"https://github.com/gfx-rs/wgpu\".naga.path=\"$noop/naga\"" \
+        --config "patch.\"https://github.com/gfx-rs/wgpu\".wgpu-core.path=\"$noop/wgpu-core\"" \
+        --config "patch.\"https://github.com/gfx-rs/wgpu\".wgpu-hal.path=\"$noop/wgpu-hal\"" \
+        --config "patch.\"https://github.com/gfx-rs/wgpu\".wgpu-types.path=\"$noop/wgpu-types\"" -- "$@"
+}
+calls make pipelines "$out/made" 1 100
+for from in tools/core-oracle/calls "$out/made"; do
+    rm -rf "$out/calls"
+    mkdir -p "$out/calls"
+    calls run "$from" "$out/calls"
+    "$out/core-parity" calls "$from" "$out/calls"
+    calls compare "$from" "$out/calls"
+done
+
+fi
+if [ "$part" != core ]; then
+
+blood build bnaga_cli.main -o "$out/bnaga"
+blood build bnaga_parity.main -o "$out/bnaga-parity"
 
 echo "Syntax trees: naga builds the same IR from each shader and from bnaga's reconstruction of it."
 "$out/bnaga-parity" syntax "$out/rebuilt" "$shaders"/*.wgsl
@@ -130,3 +164,5 @@ oracle cases "$wgpu/naga/tests/naga/wgsl_errors.rs" "$out/errors"
 oracle errors "$out/errors" all "$out/all.txt"
 "$out/bnaga" --bulk-validate --capabilities multisampled_shading,cube_array_textures "$out"/errors/*.wgsl 2> "$out/core.txt" || true
 oracle errors "$out/errors" core "$out/core.txt"
+
+fi

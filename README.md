@@ -39,7 +39,9 @@ The shader compiler comes first, because its output can be compared with naga's 
 - **Done:** the command line, which takes naga's options.
 - **Done:** the rules of wgpu's core: which barriers a command needs, what memory to clear before it is
   read, and whether shaders fit their pipeline. They agree with wgpu's in millions of random steps.
-- **In progress:** resources and commands on top of those rules, and Vulkan and Direct3D 12 back ends.
+- **Done:** the core's devices, resources, pipelines, copies and compute passes. Given the same calls, it
+  gives the same errors as wgpu's and makes the same calls on the back end.
+- **In progress:** render passes, and Vulkan and Direct3D 12 back ends.
 - **After that:** wgpu's API on top, and windows.
 
 ## Getting started

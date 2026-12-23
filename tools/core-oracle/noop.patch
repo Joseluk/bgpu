@@ -259,15 +259,18 @@ index 380d3b1..f0efc26 100644
  
      unsafe fn build_acceleration_structures<'a, T>(
 diff --git a/wgpu-hal/src/noop/mod.rs b/wgpu-hal/src/noop/mod.rs
-index 6a0e5ff..ab6d1f8 100644
+index 6a0e5ff..fe344d4 100644
 --- a/wgpu-hal/src/noop/mod.rs
 +++ b/wgpu-hal/src/noop/mod.rs
-@@ -7,7 +7,60 @@ use wgpu_sync::atomic::AtomicU64;
+@@ -7,7 +7,63 @@ use wgpu_sync::atomic::AtomicU64;
  
  use crate::TlasInstance;
  
 +/// Writes down the calls that are made, for `core-oracle` of bgpu to compare.
 +pub mod journal {
++    // The crate only links it for the other back ends.
++    extern crate std;
++
 +    use alloc::{collections::BTreeMap, string::String, vec::Vec};
 +    use std::sync::Mutex;
 +
@@ -323,7 +326,7 @@ index 6a0e5ff..ab6d1f8 100644
  pub use buffer::Buffer;
  mod command;
  pub use command::CommandBuffer;
-@@ -22,7 +75,7 @@ pub struct Context {
+@@ -22,7 +78,7 @@ pub struct Context {
  #[derive(Debug)]
  pub struct Encoder;
  #[derive(Debug)]
@@ -332,7 +335,7 @@ index 6a0e5ff..ab6d1f8 100644
  
  #[derive(Debug)]
  pub struct Fence {
-@@ -317,6 +370,7 @@ impl crate::Queue for Context {
+@@ -317,6 +373,7 @@ impl crate::Queue for Context {
          surface_textures: &[&Resource],
          (fence, fence_value): (&Fence, crate::FenceValue),
      ) -> DeviceResult<()> {
@@ -340,7 +343,7 @@ index 6a0e5ff..ab6d1f8 100644
          // All commands are executed synchronously.
          for cb in command_buffers {
              // SAFETY: Caller is responsible for ensuring synchronization between commands and
-@@ -353,10 +407,12 @@ impl crate::Device for Context {
+@@ -353,10 +410,12 @@ impl crate::Device for Context {
          &self,
          desc: &crate::BufferDescriptor,
      ) -> DeviceResult<(Buffer, wgt::BufferAddress)> {
@@ -355,7 +358,7 @@ index 6a0e5ff..ab6d1f8 100644
      unsafe fn add_raw_buffer(&self, _buffer: &Buffer) {}
  
      unsafe fn map_buffer(
-@@ -367,6 +423,7 @@ impl crate::Device for Context {
+@@ -367,6 +426,7 @@ impl crate::Device for Context {
          // Safety: the `wgpu-core` validation layer will prevent any user-accessible aliasing
          // mappings from being created, so we don’t need to perform any checks here, except for
          // bounds checks on the range which are built into `get_slice_ptr()`.
@@ -363,7 +366,7 @@ index 6a0e5ff..ab6d1f8 100644
          Ok(crate::BufferMapping {
              ptr: ptr::NonNull::new(buffer.get_slice_ptr(range).cast::<u8>()).unwrap(),
              is_coherent: true,
-@@ -377,9 +434,11 @@ impl crate::Device for Context {
+@@ -377,9 +437,11 @@ impl crate::Device for Context {
      unsafe fn invalidate_mapped_ranges<I>(&self, buffer: &Buffer, ranges: I) {}
  
      unsafe fn create_texture(&self, desc: &crate::TextureDescriptor) -> DeviceResult<Resource> {
@@ -377,7 +380,7 @@ index 6a0e5ff..ab6d1f8 100644
      unsafe fn add_raw_texture(&self, _texture: &Resource) {}
  
      unsafe fn create_texture_view(
-@@ -387,13 +446,17 @@ impl crate::Device for Context {
+@@ -387,13 +449,17 @@ impl crate::Device for Context {
          texture: &Resource,
          desc: &crate::TextureViewDescriptor,
      ) -> DeviceResult<Resource> {
@@ -399,7 +402,7 @@ index 6a0e5ff..ab6d1f8 100644
  
      unsafe fn create_command_encoder(
          &self,
-@@ -406,51 +469,65 @@ impl crate::Device for Context {
+@@ -406,51 +472,65 @@ impl crate::Device for Context {
          &self,
          desc: &crate::BindGroupLayoutDescriptor,
      ) -> DeviceResult<Resource> {
@@ -478,7 +481,7 @@ index 6a0e5ff..ab6d1f8 100644
      }
      unsafe fn destroy_ray_tracing_pipeline(&self, pipeline: Resource) {}
      unsafe fn get_raytracing_pipeline_group_data(
-@@ -464,17 +541,21 @@ impl crate::Device for Context {
+@@ -464,17 +544,21 @@ impl crate::Device for Context {
          &self,
          desc: &crate::PipelineCacheDescriptor<'_>,
      ) -> Result<Resource, crate::PipelineCacheError> {
@@ -504,7 +507,7 @@ index 6a0e5ff..ab6d1f8 100644
      unsafe fn create_fence(&self) -> DeviceResult<Fence> {
          Ok(Fence {
              value: AtomicU64::new(0),
-@@ -508,7 +589,9 @@ impl crate::Device for Context {
+@@ -508,7 +592,9 @@ impl crate::Device for Context {
          &self,
          desc: &crate::AccelerationStructureDescriptor,
      ) -> DeviceResult<Resource> {
