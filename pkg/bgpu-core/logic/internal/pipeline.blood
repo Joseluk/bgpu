@@ -26,7 +26,7 @@ priv fn storage_group(label: str, read_only: bool, has_dynamic_offset: bool, siz
 
 /// The shader of `p`, specialized, ready for a back end. A failure is a bug here.
 pub fn InternalPipeline.compile(p: InternalPipeline) -> bnaga.Specialized fails { bnaga.wgsl.Error, bnaga.ValidationError, bnaga.PipelineConstantError } {
-    let m = bnaga.lower(bnaga.wgsl.parse(p.wgsl, false)?)?
+    let m = bnaga.lower(bnaga.wgsl.parse(p.wgsl, bnaga.wgsl.Options { capabilities: INTERNAL_CAPABILITIES })?)?
     let info = bnaga.validate(m, bnaga.ValidationOptions { capabilities: INTERNAL_CAPABILITIES })?
     let entry = bnaga.EntryPointName { stage: .Compute, name: "main" }
     if bnaga.specialize(m, .Some(entry), p.constants)? is .Some(s) { return s }

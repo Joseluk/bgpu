@@ -172,13 +172,23 @@ priv fn step_word32(mut state: [u32], mut barriers: Vec<TextureBarrier>, ordered
 pub fn TextureTracker.set_and_remove_from_scope(mut t: TextureTracker, mut scope: TextureScope, uses: [TextureUse]) {
     t.reserve((scope.owned.len() * 64).to_u32())
     for u in uses {
-        if !scope.contains(u.index) { continue }
         let i = u.index.to_u64()
+        if i >= scope.set.state.len() { continue }
+        let w = i / 64
         let bit = 1u64 << (u.index % 64)
-        t.advance_one(i, t.owned[i / 64] & bit == 0, u.extent, scope.set, scope.set, true)
+        if scope.owned[w] & bit == 0 { continue }
+        scope.owned[w] &= ~bit
+        let state = scope.set.state[i]
+        let from = t.end.state[i]
+        if t.owned[w] & bit != 0 && (state | from) & SPLIT == 0 {
+            if needs_barrier32(from, state, t.ordered) { t.barriers.push(TextureBarrier { index: u.index, selector: u.extent.selector(), from, to: state }) }
+            t.end.state[i] = state
+            scope.set.state[i] = 0
+            continue
+        }
+        t.advance_one(i, t.owned[w] & bit == 0, u.extent, scope.set, scope.set, true)
         t.extents[i] = u.extent
-        t.owned[i / 64] |= bit
-        scope.owned[i / 64] &= ~bit
+        t.owned[w] |= bit
         scope.set.release(i, u.extent)
     }
 }

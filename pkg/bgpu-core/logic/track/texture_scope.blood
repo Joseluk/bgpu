@@ -62,18 +62,20 @@ pub fn TextureScope.indices(s: TextureScope) -> Vec<u32> {
 pub fn TextureScope.merge_single(mut s: TextureScope, use_: TextureUse) fails { UsageConflict } {
     let i = use_.index.to_u64()
     if i >= s.set.state.len() { s.reserve(use_.index + 1) }
-    let bit = 1u64 << (use_.index % 64)
     let old = s.set.state[i]
+    let merged = old | use_.state
+    // Using only a part splits the texture even if the state is the same, as in wgpu.
+    let whole = use_.selector == use_.extent.selector()
+    // Most uses are of a kind that all of the texture has. A state that is not 0 is of a texture in use.
+    if whole && merged == old && old & SPLIT == 0 && old != 0 { return }
+    let bit = 1u64 << (use_.index % 64)
     let new = s.owned[i / 64] & bit == 0
-    if old & SPLIT == 0 && use_.selector == use_.extent.selector() && (new || !texture_state_is_invalid(old | use_.state)) {
-        s.set.state[i] = old | use_.state
-        if new {
-            s.owned[i / 64] |= bit
-            s.extents[i] = use_.extent
-        }
-        return
+    if !whole || old & SPLIT != 0 || (!new && texture_state_is_invalid(merged)) { return s.merge_part(use_, new)? }
+    s.set.state[i] = merged
+    if new {
+        s.owned[i / 64] |= bit
+        s.extents[i] = use_.extent
     }
-    s.merge_part(use_, new)?
 }
 
 priv fn TextureScope.merge_part(mut s: TextureScope, use_: TextureUse, new: bool) fails { UsageConflict } {

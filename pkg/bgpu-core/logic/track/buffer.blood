@@ -90,11 +90,14 @@ pub fn BufferScope.indices(s: BufferScope) -> Vec<u32> {
 pub fn BufferScope.merge_single(mut s: BufferScope, index: u32, state: u16) fails { UsageConflict } {
     let i = index.to_u64()
     if i >= s.state.len() { s.reserve(index + 1) }
-    let bit = 1u64 << (index % 64)
     let old = s.state[i]
-    if s.owned[i / 64] & bit != 0 && buffer_state_is_invalid(old | state) { fail .Buffer { index, current: old, new: state } }
+    let merged = old | state
+    // Most uses are of a kind that was there. A state that is not 0 is of a buffer in use.
+    if merged == old && old != 0 { return }
+    let bit = 1u64 << (index % 64)
+    if buffer_state_is_invalid(merged) && s.owned[i / 64] & bit != 0 { fail .Buffer { index, current: old, new: state } }
     s.owned[i / 64] |= bit
-    s.state[i] = old | state
+    s.state[i] = merged
 }
 
 /// Adds what a bind group uses.
@@ -262,12 +265,22 @@ priv fn step_word16(mut state: [u16], mut barriers: Vec<BufferBarrier>, ordered:
 /// Puts each of `indices` that is still in `scope` in its state there, and takes it out of the scope: the barriers
 /// before a dispatch, without going through the whole scope.
 pub fn BufferTracker.set_and_remove_from_scope(mut t: BufferTracker, mut scope: BufferScope, indices: [BufferUse]) {
+    t.reserve((scope.owned.len() * 64).to_u32())
     for u in indices {
-        if !scope.contains(u.index) { continue }
         let i = u.index.to_u64()
-        if t.set_single(u.index, scope.state[i]) is .Some(b) { t.barriers.push(b) }
-        scope.owned[i / 64] &= ~(1u64 << (u.index % 64))
+        if i >= scope.state.len() { continue }
+        let w = i / 64
+        let bit = 1u64 << (u.index % 64)
+        if scope.owned[w] & bit == 0 { continue }
+        let state = scope.state[i]
+        scope.owned[w] &= ~bit
         scope.state[i] = 0
+        let from = t.end[i]
+        if t.owned[w] & bit == 0 {
+            t.owned[w] |= bit
+            t.start[i] = state
+        } else if needs_barrier16(from, state, t.ordered) { t.barriers.push(BufferBarrier { index: u.index, from, to: state }) }
+        t.end[i] = state
     }
 }
 
