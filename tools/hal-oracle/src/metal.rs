@@ -28,9 +28,13 @@ fn extensions(_: &vk::Adapter, _: wgpu_types::Features) -> Vec<String> {
 
 /// This back end's adapters have no `Debug`.
 #[cfg(target_os = "macos")]
-fn debug(_: &vk::Adapter) -> Option<String> {
+fn private(_: &vk::Adapter) -> Option<String> {
     None
 }
+
+/// Only OpenGL can be told to do nothing.
+#[cfg(target_os = "macos")]
+fn with_idle(_: impl Fn(&dyn Fn() -> setup::Session)) {}
 
 fn main() {
     #[cfg(target_os = "macos")]

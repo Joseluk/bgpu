@@ -78,7 +78,9 @@ priv fn put_subscript(mut w: Writer, c: Ctx, base: bnaga.ExprId, inner: bnaga.Ty
     put_chain(mut w, c, base, policy)?
     let wrapped = inner is .Array { size: .Constant(_) | .Pending(_), .. }
     w.out.push(if wrapped { ".inner[" } else { "[" })
-    let check: Option<Length> = if policy is .Restrict { needed_check(c, base, i) } else { .None }
+    // The size of a buffer says nothing of how many there are in its array, unless it ends in an array itself.
+    let is_unknown = inner is .BindingArray { base: element, .. } && !needs_size(c.m.types, element)
+    let check: Option<Length> = if policy is .Restrict && !is_unknown { needed_check(c, base, i) } else { .None }
     if check is .Some(length) {
         w.out.push("metal::min(unsigned(")
         put_index(mut w, c, i)?

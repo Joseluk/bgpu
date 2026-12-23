@@ -12,6 +12,8 @@ linear struct Device {
     group_layouts: std.sync.Mutex<bgpu_hal.dx12.SharedTable<Vec<bgpu_types.BindGroupLayoutEntry>>>
     pipeline_layouts: std.sync.Mutex<bgpu_hal.dx12.SharedTable<ShaderLayout>>
     shaders: std.sync.Mutex<bgpu_hal.dx12.SharedTable<ShaderModule>>
+    /// How many buffers and textures there are. Metal does not say.
+    counts: std.sync.Mutex<bgpu_hal.MemoryCount>
 }
 
 fn Adapter.open(a: Adapter, features: bgpu_types.Features, limits: bgpu_types.Limits) -> bgpu_hal.OpenDevice needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
@@ -35,13 +37,14 @@ fn Adapter.open(a: Adapter, features: bgpu_types.Features, limits: bgpu_types.Li
         c: c.share(), limits: limits.clone(), queue, line: move line, icb,
         group_layouts: std.sync.Mutex.new(bgpu_hal.dx12.SharedTable.new<Vec<bgpu_types.BindGroupLayoutEntry>>()),
         pipeline_layouts: std.sync.Mutex.new(bgpu_hal.dx12.SharedTable.new<ShaderLayout>()),
-        shaders: std.sync.Mutex.new(bgpu_hal.dx12.SharedTable.new<ShaderModule>()),
+        shaders: std.sync.Mutex.new(bgpu_hal.dx12.SharedTable.new<ShaderModule>()), counts: std.sync.Mutex.new(bgpu_hal.MemoryCount {}),
     }
     bgpu_hal.OpenDevice.new(bgpu_hal.Device.from_metal(move d), bgpu_hal.Queue.from_metal(move q))
 }
 
 fn Device.close(move d: Device) needs { bgpu_hal.Gpu } {
-    let Device { c, queue, line, group_layouts, pipeline_layouts, shaders, .. } = move d
+    let Device { c, queue, line, group_layouts, pipeline_layouts, shaders, counts, .. } = move d
+    let _ = std.sync.Mutex.into_inner(move counts)
     bgpu_hal.dx12.SharedTable.close(std.sync.Mutex.into_inner(move group_layouts))
     bgpu_hal.dx12.SharedTable.close(std.sync.Mutex.into_inner(move pipeline_layouts))
     bgpu_hal.dx12.SharedTable.close(std.sync.Mutex.into_inner(move shaders))
@@ -59,10 +62,19 @@ fn Device.create_buffer(d: Device, desc: bgpu_hal.BufferDescriptor) -> (bgpu_hal
     if !raw.is_null() { d.c.with_label(desc.label, |s: bgpu_metal.NSString| { raw.set_label(d.c.objc, s) }) }
     d.c.objc.close_pool(move pool)
     if raw.is_null() { fail bgpu_hal.DeviceError.OutOfMemory }
+    d.count(false, 1)
     (bgpu_hal.Buffer { raw: raw.raw }, desc.size)
 }
 
-fn Device.destroy_buffer(d: Device, buffer: bgpu_hal.Buffer) needs { bgpu_hal.Gpu } { d.c.objc.release(buffer.raw) }
+fn Device.destroy_buffer(d: Device, buffer: bgpu_hal.Buffer) needs { bgpu_hal.Gpu } {
+    d.c.objc.release(buffer.raw)
+    d.count(false, -1)
+}
+
+fn Device.count_memory(d: Device) -> bgpu_hal.MemoryCount { std.sync.Mutex.with(d.counts, |mut m: bgpu_hal.MemoryCount| -> bgpu_hal.MemoryCount { m }) }
+priv fn Device.count(d: Device, is_image: bool, change: i64) {
+    std.sync.Mutex.with(d.counts, |mut m: bgpu_hal.MemoryCount| { if is_image { m.images = (m.images.to_i64() + change).to_u64() } else { m.buffers = (m.buffers.to_i64() + change).to_u64() } })
+}
 
 /// Shared memory is always mapped, and coherent.
 fn Device.map_buffer(d: Device, buffer: bgpu_hal.Buffer, range: bgpu_hal.MemoryRange) -> bgpu_hal.BufferMapping needs { bgpu_hal.Gpu } fails { bgpu_hal.DeviceError } {
@@ -114,12 +126,14 @@ fn Device.create_texture(d: Device, desc: bgpu_hal.TextureDescriptor) -> bgpu_ha
     } else {
         t.raw = d.make_texture(desc, desc.format, width, height)?.raw
     }
+    d.count(true, 1)
     t
 }
 
 fn Device.destroy_texture(d: Device, texture: bgpu_hal.Texture) needs { bgpu_hal.Gpu } {
     d.c.objc.release(texture.raw)
     d.c.objc.release(texture.id)
+    d.count(true, -1)
 }
 
 /// The texture that has the plane `aspect`.
