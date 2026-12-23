@@ -2,3 +2,5 @@
 target/
 tools/naga-oracle/target/
 *.exe
+__pycache__/
+pkg/bgpu-vk-layout/
