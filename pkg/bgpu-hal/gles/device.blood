@@ -15,7 +15,6 @@ linear struct Device {
     programs: std.sync.Mutex<ProgramCache>
     fences: std.sync.Shared<std.sync.Mutex<bgpu_hal.Slab<FenceState>>>
     recorded: std.sync.Shared<std.sync.Mutex<bgpu_hal.Slab<Recorded>>>
-    render_doc: RenderDoc
     counts: std.sync.Mutex<bgpu_hal.MemoryCount>
 }
 
@@ -66,7 +65,7 @@ fn Adapter.open(a: Adapter, features: bgpu_types.Features) -> bgpu_hal.OpenDevic
         shaders: std.sync.Mutex.new(bgpu_hal.dx12.SharedTable.new<ShaderModule>()),
         next_shader_id: std.sync.Mutex.new(0u32),
         programs: std.sync.Mutex.new(ProgramCache.new()),
-        fences: move fences, recorded: move recorded, render_doc: RenderDoc.find(), counts: std.sync.Mutex.new(bgpu_hal.MemoryCount {}),
+        fences: move fences, recorded: move recorded, counts: std.sync.Mutex.new(bgpu_hal.MemoryCount {}),
     }
     bgpu_hal.OpenDevice.new(bgpu_hal.Device.from_gles(move device), bgpu_hal.Queue.from_gles(move queue))
 }

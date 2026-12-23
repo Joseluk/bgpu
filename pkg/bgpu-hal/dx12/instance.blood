@@ -228,6 +228,16 @@ priv fn should_keep_adapter(a: bgpu_d3d12.IDXGIAdapter1) -> bool needs { bgpu_ha
 
 fn Instance.enumerate_adapters(i: Instance, luid: Option<u64>) -> Vec<bgpu_hal.ExposedAdapter> needs { bgpu_hal.Gpu, std.Log } {
     let out: Vec<bgpu_hal.ExposedAdapter> = []
+    for a in i.find_adapters(luid) {
+        let outcome = AdapterOutcome.ShaderModel6Requirement
+        if i.expose(a, mut outcome) is .Some(x) { out.push(move x) }
+    }
+    out
+}
+
+/// Those of DXGI that are worth a look. The instance keeps them.
+fn Instance.find_adapters(i: Instance, luid: Option<u64>) -> Vec<bgpu_d3d12.IDXGIAdapter3> needs { bgpu_hal.Gpu, std.Log } {
+    let out: Vec<bgpu_d3d12.IDXGIAdapter3> = []
     let n: u32 = 0
     loop {
         let adapter1 = try { i.factory.as_factory1().enum_adapters1(n)? } catch {
@@ -244,7 +254,7 @@ fn Instance.enumerate_adapters(i: Instance, luid: Option<u64>) -> Vec<bgpu_hal.E
             let adapter: bgpu_d3d12.IDXGIAdapter3 = adapter1.cast() ?? bgpu_d3d12.IDXGIAdapter3 {}
             if !adapter.is_null() {
                 i.own(adapter.raw)
-                if i.expose(adapter) is .Some(x) { out.push(move x) }
+                out.push(adapter)
             }
         }
         release(adapter1.raw)

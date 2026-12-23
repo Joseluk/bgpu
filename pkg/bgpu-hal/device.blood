@@ -477,18 +477,19 @@ pub fn Device.wait(d: Device, fence: Fence, value: u64, timeout: Option<std.time
 }
 
 /// Tells a graphics debugger, if one is attached, to record from here. Whether one was.
-pub fn Device.start_graphics_debugger_capture(d: Device) -> bool needs { Gpu } {
+/// Tells a graphics debugger to record from here, and says whether there is one: Xcode for Metal, and RenderDoc for the rest.
+pub fn Device.start_graphics_debugger_capture(d: Device) -> bool needs { Gpu, std.Log } {
     match d.backend {
-        .Gles => d.gles[0].start_capture(),
+        .Vulkan | .Dx12 | .Gles => d.start_renderdoc(),
         .Metal => d.metal[0].start_graphics_debugger_capture(),
-        _ => false,
+        .Noop => false,
     }
 }
 pub fn Device.stop_graphics_debugger_capture(d: Device) needs { Gpu } {
     match d.backend {
-        .Gles => d.gles[0].stop_capture(),
+        .Vulkan | .Dx12 | .Gles => d.stop_renderdoc(),
         .Metal => d.metal[0].stop_graphics_debugger_capture(),
-        _ => (),
+        .Noop => (),
     }
 }
 

@@ -167,7 +167,7 @@ pub fn Device.destroy(d: Device) {
 }
 
 /// Tells a graphics debugger to record from here.
-pub fn Device.start_graphics_debugger_capture(d: Device) needs { bgpu_hal.Gpu } {
+pub fn Device.start_graphics_debugger_capture(d: Device) needs { bgpu_hal.Gpu, std.Log } {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| {
         if l.state[0].valid { let _ = l.gear[0].hal.start_graphics_debugger_capture() }
     })

@@ -103,7 +103,15 @@ priv fn Instance.create_raw_surface(i: Instance, display: bgpu_types.RawDisplayH
             return try { table.create_surface(info)? } catch { e => fail surface_failed("OhosSurface", e) }
         }
         .Drm { plane } => if std.os.target() is std.os.Os.Linux { if display is .Drm { fd } { return i.create_surface_from_drm_plane(fd, plane)? } }
-        .AppKit { .. } | .UiKit { .. } => ()
+        .AppKit { ns_view } => if i.extensions.contains(bgpu_vk.EXT_METAL_SURFACE_NAME) {
+            let o = try { bgpu_metal.Objc.load()? } catch { bgpu_metal.LoadError { .. } => fail bgpu_hal.InstanceError { message: "Metal is not on this system" } }
+            let found = bgpu_hal.metal.layer_on_view(o, ns_view)?
+            // The surface has a reference of its own.
+            defer o.release(found.layer_.raw)
+            let info = bgpu_vk.MetalSurfaceCreateInfoEXT { p_layer: bgpu_vk.Ptr { addr: found.layer_.raw } }
+            return try { bgpu_vk.ExtMetalSurfaceInstance.load_partial(vk).create_metal_surface(info)? } catch { e => fail surface_failed("MetalSurface::create_metal_surface()", e) }
+        }
+        .UiKit { .. } => ()
     }
     fail bgpu_hal.InstanceError { message: "window handle is not a Vulkan-compatible handle" }
 }
