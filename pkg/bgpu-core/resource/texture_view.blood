@@ -54,10 +54,17 @@ fn add_view(mut s: State, g: Gear, texture: TextureId, desc: bgpu_types.TextureV
         return make_view(mut s, g, t, desc)?
     } catch { e => e }
     s.handle_error(ErrorSource.CreateTextureView(move error), desc.label, "Texture::create_view failed")
-    let v = TextureView { texture: parent, label: desc.label.clone(), usage: desc.usage ?? 0 }
+    let v = TextureView { texture: parent, label: desc.label.clone(), swizzle: desc.swizzle }
     if parent is .Some(t) {
+        // An external texture looks at all this even so.
         let from_ = s.textures.items[t.to_u64()].desc
         v.texture_format = from_.format
+        v.format = desc.format ?? from_.format
+        v.dimension = desc.dimension ?? match from_.dimension { .D1 => .D1, .D2 => .D2, .D3 => .D3 }
+        v.usage = desc.usage ?? from_.usage
+        v.range = bgpu_types.ImageSubresourceRange {
+            aspect: desc.aspect, base_mip_level: desc.base_mip_level, mip_level_count: desc.mip_level_count, base_array_layer: desc.base_array_layer, array_layer_count: desc.array_layer_count,
+        }
         v.samples = from_.sample_count
         s.textures.hold(t)
     }

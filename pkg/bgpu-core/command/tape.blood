@@ -94,7 +94,8 @@ fn Tape.clear(mut t: Tape) {
     copies: Vec<TextureCopyCommand> = []
     clears: Vec<(Name, bgpu_types.ImageSubresourceRange)> = []
     compute_passes: Vec<ComputeRun> = []
-    compute: ComputeTape = ComputeTape {}
+    /// Tapes of passes of earlier encoders, for their memory.
+    spare_compute: Vec<ComputeTape> = []
 }
 
 fn EncoderTape.clear(mut t: EncoderTape) {
@@ -102,8 +103,12 @@ fn EncoderTape.clear(mut t: EncoderTape) {
     t.more.clear()
     t.copies.clear()
     t.clears.clear()
-    t.compute_passes.clear()
-    t.compute.clear()
+    let runs = std.mem.take(mut t.compute_passes)
+    for r in move runs {
+        let ComputeRun { tape, .. } = move r
+        tape.clear()
+        t.spare_compute.push(move tape)
+    }
 }
 
 @derive(Copy) enum ComputeCommand {
@@ -126,7 +131,7 @@ fn EncoderTape.clear(mut t: EncoderTape) {
     Transition { buffers: Span, textures: Span },
 }
 
-/// The commands of all the compute passes of an encoder. While a pass is open it has it.
+/// The commands of a compute pass.
 @derive(std.Default) struct ComputeTape {
     commands: Vec<ComputeCommand> = []
     more: Tape = Tape {}
@@ -144,13 +149,10 @@ fn ComputeTape.clear(mut t: ComputeTape) {
 /// Queries that get the time when a pass begins and ends.
 @derive(Copy) struct NamedTimestamps { set: Name, begin: Option<u32>, end: Option<u32> }
 
-/// A compute pass that has ended. The positions are where its things begin in each list of the tape.
+/// A compute pass that has ended.
 struct ComputeRun {
     label: str
-    commands: Span
-    offsets: u32
-    words: u32
-    text: u32
+    tape: ComputeTape
     /// The time when it began.
     clock: u64
     timestamps: Option<NamedTimestamps>

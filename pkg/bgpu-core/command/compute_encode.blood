@@ -12,20 +12,20 @@ struct ComputeProgress {
     query: Option<(u32, u32)> = .None
     debug_depth: u32 = 0
     /// How much of these lists of the tape has gone by.
-    offsets: u64
-    words: u64
-    text: u64
+    offsets: u64 = 0
+    words: u64 = 0
+    text: u64 = 0
 }
 
 /// Fails if something that a pass names, from the command `from_` on, is not valid, or with the error it was ended with.
-fn check_pass_names(s: State, g: Gear, t: ComputeTape, run: ComputeRun, from_: u32, clock: u64) fails { ComputePassError } {
-    if from_ == run.commands.first && run.timestamps is .Some(ts) {
-        try { check_timestamps(s, g, t.more, ts, run.clock)? } catch { inner => fail ComputePassError { scope: .Pass, inner: move inner } }
+fn check_pass_names(s: State, g: Gear, run: ComputeRun, from_: u64, clock: u64) fails { ComputePassError } {
+    if from_ == 0 && run.timestamps is .Some(ts) {
+        try { check_timestamps(s, g, run.tape.more, ts, run.clock)? } catch { inner => fail ComputePassError { scope: .Pass, inner: move inner } }
     }
     let now = clock
-    for k in from_..run.commands.end() {
-        let c = t.commands[k.to_u64()]
-        if c is .Clock(n) { now = n } else { check_compute_names(s, g, t.more, c, now)? }
+    for k in from_..run.tape.commands.len() {
+        let c = run.tape.commands[k]
+        if c is .Clock(n) { now = n } else { check_compute_names(s, g, run.tape.more, c, now)? }
     }
     if run.error is .Some(e) { fail e.clone() }
 }
@@ -61,17 +61,18 @@ priv fn check_timestamps(s: State, g: Gear, m: Tape, ts: NamedTimestamps, clock:
     set
 }
 
-fn encode_compute_pass(mut s: State, mut g: Gear, mut w: Work, t: ComputeTape, run: ComputeRun) needs { bgpu_hal.Gpu, std.Log } fails { PassFailure } {
+fn encode_compute_pass(mut s: State, mut g: Gear, mut w: Work, run: ComputeRun) needs { bgpu_hal.Gpu, std.Log } fails { PassFailure } {
+    let t = run.tape
     let set: Option<u32> = .None
     if run.timestamps is .Some(ts) { set = .Some(try { check_timestamps(s, g, t.more, ts, run.clock)? } catch { inner => fail PassFailure { error: ComputePassError { scope: .Pass, inner: move inner }, is_first: true } }) }
-    let p = ComputeProgress { state: s.new_pass(), offsets: run.offsets.to_u64(), words: run.words.to_u64(), text: run.text.to_u64() }
+    let p = ComputeProgress { state: s.new_pass() }
     let clock = run.clock
-    let next = run.commands.first
+    let next: u64 = 0
     let failed: Option<PassFailure> = .None
     try {
         begin(mut s, mut g, mut w, run, set)?
-        while next < run.commands.end() {
-            let c = t.commands[next.to_u64()]
+        while next < t.commands.len() {
+            let c = t.commands[next]
             next += 1
             if c is .Clock(now) {
                 clock = now
@@ -89,7 +90,7 @@ fn encode_compute_pass(mut s: State, mut g: Gear, mut w: Work, t: ComputeTape, r
     let ComputeProgress { state, .. } = move p
     s.recycle_pass(move state)
     if move failed is .Some(f) {
-        if !f.is_first { try { check_pass_names(s, g, t, run, std.num.max(next, run.commands.first + 1), clock)? } catch { e => fail PassFailure { error: move e, is_first: true } } }
+        if !f.is_first { try { check_pass_names(s, g, run, next, clock)? } catch { e => fail PassFailure { error: move e, is_first: true } } }
         fail f
     }
 }
@@ -279,9 +280,9 @@ priv fn dispatch_indirect(s: State, mut g: Gear, mut w: Work, mut p: ComputeProg
             try { s.check_group_whole(group)? } catch { x => fail ComputePassErrorInner.DestroyedResource(move x) }
             g.encoders[e].set_bind_group(s.pipeline_layouts.items[layout.to_u64()].raw, k, s.groups.items[group.to_u64()].raw, p.state.binder.dynamic_offsets(k))
         }
-        g.encoders[e].transition_buffers([barrier_of(v.dispatch_buffer, bgpu_types.BufferUses.STORAGE_READ_WRITE, bgpu_types.BufferUses.INDIRECT)])
+        g.encoders[e].transition_buffers([barrier_of(v.dispatch.buffer, bgpu_types.BufferUses.STORAGE_READ_WRITE, bgpu_types.BufferUses.INDIRECT)])
         flush_dispatch(s, mut g, mut w, mut p.state, layout, .Some(b), false)?
-        g.encoders[e].dispatch_workgroups_indirect(v.dispatch_buffer, 0)
+        g.encoders[e].dispatch_workgroups_indirect(v.dispatch.buffer, 0)
         return
     }
     flush_dispatch(s, mut g, mut w, mut p.state, layout, .Some(b), true)?
@@ -293,12 +294,12 @@ priv fn dispatch_indirect(s: State, mut g: Gear, mut w: Work, mut p: ComputeProg
 priv fn record_dispatch_check(s: State, mut g: Gear, w: Work, mut p: PassState, v: IndirectValidation, groups: ValidationGroups, b: u32, offset: u64) needs { bgpu_hal.Gpu } {
     let e = w.encoder.to_u64()
     let at = IndirectDispatchOffsets.new(s.facts.limits, offset, s.buffers.items[b.to_u64()].size)
-    g.encoders[e].set_compute_pipeline(v.dispatch.pipeline)
-    g.encoders[e].set_immediates(v.dispatch.layout, 0, [(at.offset_remainder / 4).to_u32()])
-    g.encoders[e].set_bind_group(v.dispatch.layout, 0, v.dispatch_group, [])
-    g.encoders[e].set_bind_group(v.dispatch.layout, 1, groups.dispatch, [at.aligned_offset.to_u32()])
+    g.encoders[e].set_compute_pipeline(v.dispatch.shader.pipeline)
+    g.encoders[e].set_immediates(v.dispatch.shader.layout, 0, [(at.offset_remainder / 4).to_u32()])
+    g.encoders[e].set_bind_group(v.dispatch.shader.layout, 0, v.dispatch.group, [])
+    g.encoders[e].set_bind_group(v.dispatch.shader.layout, 1, groups.dispatch, [at.aligned_offset.to_u32()])
     if p.inner_buffers.set_single(b, bgpu_types.BufferUses.STORAGE_READ_ONLY) is .Some(x) { g.encoders[e].transition_buffers([s.hal_buffer_barrier(x)]) }
-    g.encoders[e].transition_buffers([barrier_of(v.dispatch_buffer, bgpu_types.BufferUses.INDIRECT, bgpu_types.BufferUses.STORAGE_READ_WRITE)])
+    g.encoders[e].transition_buffers([barrier_of(v.dispatch.buffer, bgpu_types.BufferUses.INDIRECT, bgpu_types.BufferUses.STORAGE_READ_WRITE)])
     g.encoders[e].dispatch_workgroups(1, 1, 1)
 }
 

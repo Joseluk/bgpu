@@ -275,6 +275,7 @@ priv fn State.view_to_bind(s: State, g: Gear, id: TextureViewId, valid_first: bo
 
 /// A view for the hal, or that its texture is no more.
 priv fn State.raw_view(s: State, i: u32) -> bgpu_hal.TextureView fails { CreateBindGroupError } {
+    if !s.views.is_valid(i) { fail CreateBindGroupError.InvalidResource(InvalidResource { res: s.view_ident(i) }) }
     if s.views.items[i.to_u64()].texture is .Some(t) && s.textures.is_destroyed(t) { fail CreateBindGroupError.DestroyedResource(DestroyedResource { res: s.texture_ident(t) }) }
     s.views.items[i.to_u64()].raw
 }
@@ -326,8 +327,8 @@ priv fn bind_external(s: State, g: Gear, id: ExternalTextureId, decl: bgpu_types
     for n in 0u64..3 {
         // Planes that there are not are the first once more.
         let v = own[if n < own.len() { n } else { 0 }]
-        s.use_view(v, usage, mut out)
         planes.push(bgpu_hal.TextureBinding { view: s.raw_view(v)?, usage })
+        s.use_view(v, usage, mut out)
     }
     for v in own { s.init_view(v, mut out) }
     let p = s.external_textures.items[i.to_u64()].params

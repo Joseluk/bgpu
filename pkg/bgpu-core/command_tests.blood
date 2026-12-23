@@ -82,6 +82,23 @@ test "the ids of a device that is gone are not good" {
     } }
 }
 
+/// wgpu lets this through, and it corrupts its memory.
+test "a clear cannot begin after the last mip level" {
+    provide { std.Unsafe } { provide { bgpu_hal.Gpu, std.Log.Null } {
+        let (i, d) = open_noop(bgpu_types.DeviceDescriptor { required_features: bgpu_types.Features.CLEAR_TEXTURE })?
+        let size = bgpu_types.Extent3d { width: 4, height: 4 }
+        let t = d.create_texture(bgpu_types.TextureDescriptor { size, mip_level_count: 1, sample_count: 1, dimension: .D2, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.COPY_DST })
+        let e = d.create_command_encoder("e")
+        e.clear_texture(t, bgpu_types.ImageSubresourceRange { base_mip_level: 4 })
+        let _ = e.finish("")
+        CommandEncoder.close(move e)
+        let why = all_errors(d)
+        Device.close(move d)
+        Instance.close(move i)
+        assert why.contains("texture range is 0..1") && why.contains("specified start 4 and count None")
+    } }
+}
+
 /// A number that looks random, below `n`.
 priv fn roll(mut seed: u64, n: u64) -> u64 {
     seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)

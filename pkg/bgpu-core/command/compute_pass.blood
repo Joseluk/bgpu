@@ -19,16 +19,14 @@ pub linear struct ComputePass {
     priv is_open: bool = true
     priv error: Option<ComputePassError> = .None
     priv timestamps: Option<NamedTimestamps> = .None
+    /// The time when it began, and of its last command.
+    priv start: u64
     priv seen: u64
     priv tape: ComputeTape
-    /// Where its commands begin in the tape.
-    priv start: ComputeStart
     /// What was set last, to leave out what changes nothing.
     priv pipeline: Option<ComputePipelineId> = .None
     priv groups: [LastGroup; 8] = [LastGroup {}, LastGroup {}, LastGroup {}, LastGroup {}, LastGroup {}, LastGroup {}, LastGroup {}, LastGroup {}]
 }
-
-@derive(Copy) struct ComputeStart { command: u32 = 0, offset: u32 = 0, word: u32 = 0, text: u32 = 0, clock: u64 = 0 }
 
 /// Not known after a group with dynamic offsets, which may have changed.
 @derive(Copy) struct LastGroup { is_known: bool = false, group: Option<BindGroupId> = .None }
@@ -36,10 +34,7 @@ pub linear struct ComputePass {
 pub fn CommandEncoder.begin_compute_pass(mut e: CommandEncoder, desc: ComputePassDescriptor) -> ComputePass {
     let why: Option<EncoderStateError> = match e.state {
         .Recording => .None,
-        .Locked => {
-            e.invalidate(.State(.Locked))
-            .Some(.Locked)
-        }
+        .Locked => if e.fail_locked() { .Some(.Locked) } else { .Some(.Invalid) },
         .Consumed => {
             let label = desc.label.to_owned()
             std.sync.Shared.with_mutex(e.link.locked, |mut l: Locked| { l.state.slot[0].handle_error(.CommandEncoder(.State(.Ended)), label, "CommandEncoder::begin_compute_pass") })
@@ -49,19 +44,18 @@ pub fn CommandEncoder.begin_compute_pass(mut e: CommandEncoder, desc: ComputePas
     }
     if why is .Some(state) {
         let error: Option<ComputePassError> = .Some(ComputePassError { scope: .Pass, inner: .EncoderState(state) })
-        return ComputePass { link: e.link.share(), label: desc.label.to_owned(), encoder: e.number, error: move error, seen: e.seen, tape: ComputeTape {}, start: ComputeStart {} }
+        return ComputePass { link: e.link.share(), label: desc.label.to_owned(), encoder: e.number, error: move error, start: e.seen, seen: e.seen, tape: ComputeTape {} }
     }
     e.state = .Locked
     let _ = e.link.new_time(mut e.seen)
     // The encoder says it again, as it did not take this down.
     e.tape.commands.push(.Clock(e.seen))
-    let tape = std.mem.take(mut e.tape.compute)
+    let tape = e.tape.spare_compute.try_pop() ?? ComputeTape {}
     let timestamps: Option<NamedTimestamps> = .None
     if desc.timestamp_writes is .Some(t) {
         timestamps = .Some(NamedTimestamps { set: tape.more.name(t.query_set.at, e.link.tag), begin: t.beginning_of_pass_write_index, end: t.end_of_pass_write_index })
     }
-    let start = ComputeStart { command: tape.commands.len().to_u32(), offset: tape.offsets.len().to_u32(), word: tape.words.len().to_u32(), text: tape.more.text.len().to_u32(), clock: e.seen }
-    ComputePass { link: e.link.share(), label: desc.label.to_owned(), encoder: e.number, timestamps, seen: e.seen, tape: move tape, start }
+    ComputePass { link: e.link.share(), label: desc.label.to_owned(), encoder: e.number, timestamps, start: e.seen, seen: e.seen, tape: move tape }
 }
 
 pub fn ComputePass.close(move p: ComputePass) needs { bgpu_hal.Gpu, std.Log } {
@@ -223,11 +217,7 @@ pub fn ComputePass.end(mut p: ComputePass, mut e: CommandEncoder) {
         return
     }
     if !(e.state is .Recording) { return }
-    e.tape.compute = std.mem.take(mut p.tape)
-    let count = e.tape.compute.commands.len().to_u32() - p.start.command
-    e.tape.compute_passes.push(ComputeRun {
-        label: p.label.clone(), commands: Span { first: p.start.command, count }, offsets: p.start.offset, words: p.start.word, text: p.start.text,
-        clock: p.start.clock, timestamps: p.timestamps, error: move error,
-    })
+    let tape = std.mem.take(mut p.tape)
+    e.tape.compute_passes.push(ComputeRun { label: p.label.clone(), tape: move tape, clock: p.start, timestamps: p.timestamps, error: move error })
     e.tape.commands.push(.Compute((e.tape.compute_passes.len() - 1).to_u32()))
 }

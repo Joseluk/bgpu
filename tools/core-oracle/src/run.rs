@@ -65,15 +65,51 @@ fn escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('\n', "\\n")
 }
 
-pub fn all(from: &Path, to: &Path) {
+/// Answers each file of `from`. One that makes wgpu itself panic, or worse, says nothing about how things ought to be. If
+/// the files are only made for this (`made`), it is taken away, so that the other side does not get it. Otherwise it is an
+/// error.
+///
+/// The work is done by another process, which is started again after the file that ended it.
+pub fn all(from: &Path, to: &Path, made: bool) {
     std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(to).unwrap() {
+        let path = e.unwrap().path();
+        if path.extension().is_some_and(|e| e == "wgpu") { std::fs::remove_file(path).unwrap(); }
+    }
+    let at = to.join("running.txt");
+    loop {
+        let _ = std::fs::remove_file(&at);
+        let me = std::env::current_exe().unwrap();
+        let status = std::process::Command::new(me).arg(if made { "answer-made" } else { "answer" }).arg(from).arg(to).stderr(std::process::Stdio::null()).status().unwrap();
+        if status.success() { break; }
+        let path = std::path::PathBuf::from(std::fs::read_to_string(&at).expect("it must have begun a file"));
+        println!("wgpu dies of {}", path.file_name().unwrap().to_string_lossy());
+        if !made { std::process::exit(1); }
+        std::fs::rename(&path, path.with_extension("panics")).unwrap();
+    }
+    let _ = std::fs::remove_file(&at);
+}
+
+/// Answers the files that have no answer yet.
+pub fn answer(from: &Path, to: &Path, made: bool) {
+    let mut panics: std::collections::BTreeMap<String, usize> = Default::default();
     for e in std::fs::read_dir(from).unwrap() {
         let path = e.unwrap().path();
-        if path.extension().is_none_or(|e| e != "calls") { continue; }
+        let out = to.join(path.file_name().unwrap()).with_extension("wgpu");
+        if path.extension().is_none_or(|e| e != "calls") || out.exists() { continue; }
+        std::fs::write(to.join("running.txt"), path.to_str().unwrap()).unwrap();
         let text = std::fs::read_to_string(&path).unwrap().replace('\r', "");
-        let out = file(&text);
-        std::fs::write(to.join(path.file_name().unwrap()).with_extension("wgpu"), out).unwrap();
+        match std::panic::catch_unwind(|| file(&text)) {
+            Ok(answers) => std::fs::write(out, answers).unwrap(),
+            Err(e) => {
+                let why = e.downcast_ref::<String>().cloned().or(e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+                *panics.entry(why.chars().take(120).collect()).or_default() += 1;
+                if !made { println!("wgpu panics in {}: {}", path.display(), escape(&why)); std::process::exit(1); }
+                std::fs::rename(&path, path.with_extension("panics")).unwrap();
+            }
+        }
     }
+    for (why, n) in panics { println!("wgpu panics in {n} files: {}", escape(&why)); }
 }
 
 fn file(text: &str) -> String {
@@ -425,11 +461,11 @@ impl Run {
             return Ok(if is_array { Br::BufferArray(Cow::Owned(all)) } else { Br::Buffer(all.remove(0)) });
         }
         if self.samplers.contains_key(first) {
-            let mut all: Vec<Arc<_>> = parts.iter().map(|p| self.samplers.get(*p).cloned().ok_or(p.to_string())).collect::<Result<_, _>>()?;
+            let mut all: Vec<Arc<_>> = parts.iter().map(|p| self.samplers.get(*p).cloned().ok_or(p.split('@').next().unwrap().to_string())).collect::<Result<_, _>>()?;
             return Ok(if is_array { Br::SamplerArray(Cow::Owned(all)) } else { Br::Sampler(all.remove(0)) });
         }
         if let Some(e) = self.externals.get(first) { return Ok(Br::ExternalTexture(e.clone())); }
-        let mut all: Vec<Arc<_>> = parts.iter().map(|p| self.views.get(*p).cloned().ok_or(p.to_string())).collect::<Result<_, _>>()?;
+        let mut all: Vec<Arc<_>> = parts.iter().map(|p| self.views.get(*p).cloned().ok_or(p.split('@').next().unwrap().to_string())).collect::<Result<_, _>>()?;
         Ok(if is_array { Br::TextureViewArray(Cow::Owned(all)) } else { Br::TextureView(all.remove(0)) })
     }
 

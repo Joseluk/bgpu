@@ -105,8 +105,8 @@ priv fn check_plane(s: State, g: Gear, format: bgpu_types.ExternalTextureFormat,
             .Destroyed(e) => fail CreateExternalTextureError.InvalidResource(InvalidResource { res: e.res.clone() }),
         }
     }
-    // wgpu goes on with a view that is not valid, whose format may tell nothing.
-    if !s.views.is_valid(i) { fail CreateExternalTextureError.InvalidResource(InvalidResource { res: s.view_ident(i) }) }
+    // One that is not valid is told when the external texture is bound, unless nothing is known of it.
+    if s.views.items[i.to_u64()].texture.is_none() { fail CreateExternalTextureError.InvalidResource(InvalidResource { res: s.view_ident(i) }) }
     let v = s.views.items[i.to_u64()]
     if v.samples != 1 { fail CreateExternalTextureError.InvalidPlaneMultisample(v.samples) }
     let sample_type = v.format.sample_type(.Some(v.range.aspect), .Some(s.facts.features)) ?? bgpu_types.TextureSampleType.Float { filterable: false }

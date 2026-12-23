@@ -78,6 +78,11 @@ fn features(s: str) -> bgpu_types.Features {
     let out = bgpu_types.Features {}
     for part in s.split("|") {
         if part.is_empty() { continue }
+        if part.starts_with("-") {
+            // Takes one away.
+            if bgpu_types.Features.from_name(text_of(part[1..part.len()])) is .Some(f) { out = out.difference(f) }
+            continue
+        }
         if part == "ALL" { out = bgpu_types.Features.all() } else if bgpu_types.Features.from_name(part) is .Some(f) { out = out.union(f) } else { let _ = unreadable("a feature", part) }
     }
     out

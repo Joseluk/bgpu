@@ -26,15 +26,17 @@ struct Internals {
 
 /// What checks the arguments of indirect dispatches and draws.
 @derive(Copy) struct IndirectValidation {
-    dispatch: InternalShader
+    dispatch: DispatchCheck
     draw: InternalShader
-    /// Where the arguments go that were checked, and its group.
-    dispatch_buffer: bgpu_hal.Buffer
-    dispatch_group: bgpu_hal.BindGroup
+    /// Set if rays can be traced with arguments from a buffer.
+    trace_rays: Option<DispatchCheck>
     /// The layouts of [[ValidationGroups]].
     dispatch_source: bgpu_hal.BindGroupLayout
     draw_source: bgpu_hal.BindGroupLayout
 }
+
+/// `buffer` is where the arguments go that were checked, and `group` has it.
+@derive(Copy) struct DispatchCheck { shader: InternalShader, buffer: bgpu_hal.Buffer, group: bgpu_hal.BindGroup }
 
 @derive(Copy) struct Normalizer { shader: InternalShader, group_layout: bgpu_hal.BindGroupLayout }
 
@@ -96,19 +98,28 @@ priv fn State.checks_indirect_calls(s: State) -> bool {
 priv fn State.make_indirect_validation(mut s: State, g: Gear) needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
     let v = IndirectDispatchValidation.for_dispatch(s.facts.limits)
     let source = s.internal_layout(g, v.pipeline.groups[1])?
-    let module = s.internal_module(g, v.pipeline)?
-    let destination = s.internal_layout(g, v.pipeline.groups[0])?
-    let dispatch = s.internal_pipeline(g, v.pipeline, module, [.Some(destination), .Some(source)])?
-    let buffer = s.internal_buffer(g, v.dst_buffer_label, v.dst_buffer_size, INDIRECT_DISPATCH_DST_USES)?
-    let group = internal_group(g, s.label(v.dst_bind_group_label), destination, buffer, v.dst_buffer_size)?
-    s.internals.groups.push(group)
+    let dispatch = s.build_dispatch_check(g, v, source)?
+    let trace_rays: Option<DispatchCheck> = .None
+    if s.facts.features.contains(bgpu_types.Features.EXPERIMENTAL_RAY_TRACING_PIPELINES_INDIRECT) {
+        trace_rays = .Some(s.build_dispatch_check(g, IndirectDispatchValidation.for_trace_rays(s.facts.limits), source)?)
+    }
     let d = indirect_draw_validation(s.facts.features, s.facts.info.backend)
     let draw_module = s.internal_module(g, d)?
     let metadata = s.internal_layout(g, d.groups[0])?
     let draw_source = s.internal_layout(g, d.groups[1])?
     let draw_destination = s.internal_layout(g, d.groups[2])?
     let draw = s.internal_pipeline(g, d, draw_module, [.Some(metadata), .Some(draw_source), .Some(draw_destination)])?
-    s.internals.indirect = .Some(IndirectValidation { dispatch, draw, dispatch_buffer: buffer, dispatch_group: group, dispatch_source: source, draw_source })
+    s.internals.indirect = .Some(IndirectValidation { dispatch, draw, trace_rays, dispatch_source: source, draw_source })
+}
+
+priv fn State.build_dispatch_check(mut s: State, g: Gear, v: IndirectDispatchValidation, source: bgpu_hal.BindGroupLayout) -> DispatchCheck needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
+    let module = s.internal_module(g, v.pipeline)?
+    let destination = s.internal_layout(g, v.pipeline.groups[0])?
+    let shader = s.internal_pipeline(g, v.pipeline, module, [.Some(destination), .Some(source)])?
+    let buffer = s.internal_buffer(g, v.dst_buffer_label, v.dst_buffer_size, INDIRECT_DISPATCH_DST_USES)?
+    let group = internal_group(g, s.label(v.dst_bind_group_label), destination, buffer, v.dst_buffer_size)?
+    s.internals.groups.push(group)
+    DispatchCheck { shader, buffer, group }
 }
 
 priv fn State.internal_buffer(mut s: State, g: Gear, label: str, size: u64, usage: u16) -> bgpu_hal.Buffer needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {

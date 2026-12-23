@@ -1,0 +1,126 @@
+# Mistakes that random files seldom make.
+instance
+adapter
+device d label=dev queue=q features=ALL|-TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES experimental
+texture c usage=COPY_SRC|COPY_DST format=bc1-rgba-unorm size=16x16 label=c
+texture c2 usage=COPY_SRC|COPY_DST format=bc1-rgba-unorm size=16x16 mips=5 label=c2
+buffer a usage=COPY_SRC|COPY_DST size=65536 label=a
+encoder e label=e
+e.copybt from=a to=c size=4x4 row=256
+e.copybt from=a to=c2 size=4x4 row=256 tomip=3
+e.copybt from=a to=c2 size=4x4 row=256 tomip=4
+e.copytt from=c to=c2 size=16x16
+finish e k
+submit k
+encoder e
+e.copybt from=a to=c size=6x4 row=256
+finish e k
+encoder e
+e.copybt from=a to=c size=4x6 row=256
+finish e k
+encoder e
+e.copybt from=a to=c size=4x4 row=256 toat=2x0x0
+finish e k
+encoder e
+e.copybt from=a to=c size=4x4 row=256 toat=0x2x0
+finish e k
+encoder e
+e.copybt from=a to=c2 size=2x2 row=256 tomip=3
+finish e k
+encoder e
+e.copybt from=a to=c size=4x4 row=256 offset=4
+finish e k
+texture b3 usage=COPY_SRC|COPY_DST dim=D3 size=4x4x4 label=b3
+texture arr usage=COPY_SRC|COPY_DST size=4x4x4 label=arr
+encoder e
+e.copybt from=a to=arr size=4x4x4 row=4294967040 rows=4294967295
+finish e k
+encoder e
+e.copybt from=a to=b3 size=4x4x4 row=4294967040 rows=1000
+finish e k
+writetexture to=arr size=4x4x4 row=4294967040 rows=4294967295 bytes=64
+texture tr usage=RENDER_ATTACHMENT|TRANSIENT_ATTACHMENT size=4x4 label=tr
+texture tb usage=TEXTURE_BINDING format=bc1-rgba-unorm size=16x16 label=tb
+encoder e
+e.cleart tr
+e.cleart tb
+e.cleart c
+finish e k
+submit k
+encoder e
+e.cleart arr layers=2+4
+finish e k
+# Bindings.
+texture st usage=STORAGE_BINDING|TEXTURE_BINDING size=4x4 mips=2 label=st
+view v2 st mips=0+2 label=v2
+view v1 st mips=0+1 label=v1
+view vz st mips=0+1 swizzle=bgra label=vz
+layout ls 0:COMPUTE:image:write:rgba8unorm
+layout lt 0:COMPUTE:texture
+group g1 ls 0:v1
+group g2 ls 0:v2 label=two
+group g3 ls 0:vz label=swizzled
+group g4 lt 0:vz
+layout ex 0:COMPUTE:external*2
+layout more 0:COMPUTE:uniform 1:COMPUTE:uniform 2:COMPUTE:uniform
+pipelinelayout six more more more more more more
+pipelinelayout nine more more more more more more more more more
+# A usage scope in which a buffer is read and written.
+buffer sb usage=STORAGE|UNIFORM|COPY_DST size=256 label=sb
+layout lw 0:COMPUTE:storage 1:COMPUTE:readonly
+group gw lw 0:sb 1:sb label=both
+layout lm 0:COMPUTE:image:write:rgba8unorm 1:COMPUTE:texture
+group gm lm 0:v1 1:v1 label=mixed
+shader sh <<
+@compute @workgroup_size(1) fn main() { }
+.
+pipelinelayout yw lw
+pipelinelayout ym lm
+compute pw module=sh layout=yw label=pw
+compute pm module=sh layout=ym label=pm
+encoder e
+e.compute p
+p.pipeline pw
+p.group 0 gw
+p.dispatch 1 1 1
+p.end
+finish e k
+encoder e
+e.compute p
+p.pipeline pm
+p.group 0 gm
+p.dispatch 1 1 1
+p.end
+finish e k
+# Three planes and depth slices.
+texture nv usage=COPY_SRC|COPY_DST|TEXTURE_BINDING format=nv12 size=16x16 label=nv
+texture nw usage=COPY_SRC|COPY_DST|TEXTURE_BINDING format=nv12 size=16x16 label=nw
+texture lum usage=COPY_SRC|COPY_DST format=r8unorm size=16x16 label=lum
+encoder e
+e.copytt from=nv to=nw size=8x8 fromat=2x2x0 toat=4x4x0
+e.copytt from=nv to=lum size=8x8 fromaspect=Plane0
+e.copytb from=nv to=a size=8x8 row=256 fromaspect=Plane1
+e.copybt from=a to=nw size=8x8 row=256 toaspect=Plane0
+finish e k
+submit k
+encoder e
+e.copytt from=nv to=lum size=8x8 fromaspect=Plane1
+finish e k
+encoder e
+e.copytt from=nv to=nw size=7x8
+finish e k
+encoder e
+e.copytb from=nv to=a size=8x8 row=256
+finish e k
+# Clears of large and deep textures take many copies.
+texture wide usage=COPY_DST|COPY_SRC format=rgba32float size=8192x3 label=wide
+texture deep usage=COPY_DST|COPY_SRC dim=D3 size=300x20x3 mips=2 label=deep
+texture dmap usage=RENDER_ATTACHMENT|COPY_SRC format=depth16unorm size=16x16x2 mips=2 label=dmap
+buffer out usage=COPY_DST size=1048576 label=out
+encoder e
+e.copytb from=wide to=out size=8192x1 row=131072
+e.copytb from=deep to=out size=1x1x1 frommip=1
+e.copytb from=dmap to=out size=16x16 row=256 fromat=0x0x1
+finish e k
+submit k
+poll wait

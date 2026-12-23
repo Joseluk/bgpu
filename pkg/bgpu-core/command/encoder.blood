@@ -87,6 +87,16 @@ fn CommandEncoder.invalidate(mut e: CommandEncoder, move error: CommandEncoderEr
     e.error = .Some(move error)
 }
 
+/// Gives up because something was asked while a pass is open. If an earlier command names what is not valid, that was the
+/// first mistake, and the answer is false.
+@cold
+fn CommandEncoder.fail_locked(mut e: CommandEncoder) -> bool {
+    let earlier = std.sync.Shared.with_mutex(e.link.locked, |mut l: Locked| -> Option<CommandEncoderError> { find_wrong_name(l.state.slot[0], l.gear, e.tape) })
+    let is_first = earlier.is_none()
+    e.invalidate(move earlier ?? CommandEncoderError.State(.Locked))
+    is_first
+}
+
 /// The time of the device, if it moved since `seen`.
 @inline
 fn DeviceLink.new_time(l: DeviceLink, mut seen: u64) -> bool {
@@ -109,7 +119,7 @@ priv fn CommandEncoder.push(mut e: CommandEncoder, c: Command, fn_ident: str) {
 @cold
 priv fn CommandEncoder.refuse(mut e: CommandEncoder, fn_ident: str) {
     match e.state {
-        .Locked => e.invalidate(.State(.Locked)),
+        .Locked => { let _ = e.fail_locked() }
         // For some reason wgpu leaves the label out of this one.
         .Consumed => e.report(.EncoderState(.Ended), fn_ident != "CommandEncoder::write_timestamp", fn_ident),
         .Recording | .Error => (),
@@ -210,9 +220,9 @@ pub fn CommandEncoder.transition_resources(mut e: CommandEncoder, buffers: [bgpu
 /// The errors of all that was recorded are told here, except that something was destroyed: that is no mistake until the
 /// command buffer is submitted.
 pub fn CommandEncoder.finish(mut e: CommandEncoder, label: str) -> CommandBufferId needs { bgpu_hal.Gpu, std.Log } {
+    if e.state is .Locked { let _ = e.fail_locked() }
     let error: Option<CommandEncoderError> = match e.state {
-        .Recording => .None,
-        .Locked => .Some(.State(.Locked)),
+        .Recording | .Locked => .None,
         .Consumed => .Some(.State(.Ended)),
         .Error => std.mem.take(mut e.error),
     }

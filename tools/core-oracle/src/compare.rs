@@ -36,6 +36,8 @@ fn normal(text: &str) -> (Vec<String>, usize) {
         let mut words: Vec<String> = line.split(' ').map(String::from).collect();
         if let Some(r) = r {
             let Some(n) = numbers.get(&r) else { continue };
+            // A copy of nothing.
+            if line.ends_with(' ') { continue; }
             words[3] = format!("e{n}");
             match words[4].as_str() {
                 "end" => words[5] = format!("c{n}"),
@@ -47,7 +49,46 @@ fn normal(text: &str) -> (Vec<String>, usize) {
         }
         out.push(words.join(" "));
     }
-    (out, numbers.len())
+    (sort_clears(out), numbers.len())
+}
+
+/// What a recording starts with: buffers that are cleared because nobody wrote them, each after its barrier if it takes
+/// one. wgpu goes through them in the order of a hash map, so they are sorted here.
+fn sort_clears(lines: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    let mut i = 0;
+    while i < lines.len() {
+        out.push(lines[i].clone());
+        let is_begin = lines[i].starts_with("  > e") && lines[i].ends_with(" begin");
+        i += 1;
+        if !is_begin { continue; }
+        // The buffer of a clear, or of a barrier alone that a clear of it follows.
+        let buffer = |l: &str| -> Option<(String, bool)> {
+            let w: Vec<&str> = l.split(' ').collect();
+            match w.get(4) {
+                Some(&"clear") => Some((w[5].into(), false)),
+                Some(&"buffers") if w.len() == 6 => Some((w[5].split(':').next()?.into(), true)),
+                _ => None,
+            }
+        };
+        let mut blocks: Vec<(String, Vec<String>)> = vec![];
+        while let Some((name, is_barrier)) = lines.get(i).and_then(|l| buffer(l)) {
+            if is_barrier && lines.get(i + 1).and_then(|l| buffer(l)) != Some((name.clone(), false)) { break; }
+            match blocks.last_mut() {
+                Some((n, all)) if *n == name && !is_barrier => all.push(lines[i].clone()),
+                _ => blocks.push((name, vec![lines[i].clone()])),
+            }
+            i += 1;
+        }
+        blocks.sort_by_key(|b| b.0[1..].parse::<u32>().unwrap_or(0));
+        for (_, mut all) in blocks {
+            // The barrier stays first.
+            let first = usize::from(all[0].contains(" buffers "));
+            all[first..].sort_by_key(|l| l.rsplit(' ').next().and_then(|r| r.split("..").next()?.parse::<u64>().ok()));
+            out.extend(all);
+        }
+    }
+    out
 }
 
 /// Of several outputs of a shader that do not fit their targets wgpu names any, by the order of a hash table, and bgpu the

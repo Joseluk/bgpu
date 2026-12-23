@@ -62,7 +62,7 @@ priv fn encode(mut s: State, mut g: Gear, mut w: Work, t: EncoderTape) needs { b
             continue
         }
         if t.commands[k] is .Compute(i) {
-            match move try { encode_compute_pass(mut s, mut g, mut w, t.compute, t.compute_passes[i.to_u64()])? } {
+            match move try { encode_compute_pass(mut s, mut g, mut w, t.compute_passes[i.to_u64()])? } {
                 .Ok(_) => (),
                 .Err(f) => {
                     let PassFailure { error, is_first } = move f
@@ -92,6 +92,11 @@ priv fn check_names_from(s: State, g: Gear, t: EncoderTape, from_: u64, clock: u
     for k in from_..t.commands.len() {
         if t.commands[k] is .Clock(n) { now = n } else { check_names(s, g, t, t.commands[k], now)? }
     }
+}
+
+/// The first mistake on a tape that is about a name.
+fn find_wrong_name(s: State, g: Gear, t: EncoderTape) -> Option<CommandEncoderError> {
+    match move try { check_names_from(s, g, t, 0, 0)? } { .Ok(_) => .None, .Err(e) => .Some(move e) }
 }
 
 /// Requires that what a name stands for was made without errors, and was not dropped when it was named. Something of
@@ -164,7 +169,7 @@ fn check_names(s: State, g: Gear, t: EncoderTape, c: Command, clock: u64) fails 
         .Transition { buffers, textures } => try { check_transition_names(s, g, m, .Texture, buffers, textures, clock)? } catch { e => fail CommandEncoderError.TransitionResources(.InvalidResource(move e)) },
         .Compute(i) => {
             let run = t.compute_passes[i.to_u64()]
-            try { check_pass_names(s, g, t.compute, run, run.commands.first, run.clock)? } catch { e => fail CommandEncoderError.ComputePass(move e) }
+            try { check_pass_names(s, g, run, 0, run.clock)? } catch { e => fail CommandEncoderError.ComputePass(move e) }
         }
     }
 }

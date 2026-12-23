@@ -106,6 +106,8 @@ pub fn stages(s: &str) -> wgt::ShaderStages {
 pub fn features(s: &str) -> wgt::Features {
     let mut out = wgt::Features::empty();
     for part in s.split('|').filter(|p| !p.is_empty()) {
+        // `-NAME` takes one away.
+        if let Some(name) = part.strip_prefix('-') { out = out.difference(wgt::Features::from_name(name).unwrap_or_else(|| panic!("no feature {name}"))); continue; }
         out |= if part == "ALL" { wgt::Features::all() } else { wgt::Features::from_name(part).unwrap_or_else(|| panic!("no feature {part}")) };
     }
     out
