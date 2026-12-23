@@ -15,7 +15,8 @@ fn shader_tests(mut t: Tests) needs { Test } {
             atomics("u64", "atomicStore(&output, 0lu); atomicOr(&output, 3lu); atomicOr(&output, 6lu);", 7),
         ])
     }
-    if t.picks("shader::numeric_builtins::float32_atomic", Params { failures: [on_adapter(METAL, "Apple Paravirtual device")], ..with_feature(bgpu_types.Features.SHADER_FLOAT32_ATOMIC) }) {
+    // It passes there since macOS 26.
+    if t.picks("shader::numeric_builtins::float32_atomic", Params { failures: [on_adapter(METAL, "Apple Paravirtual device").flaky()], ..with_feature(bgpu_types.Features.SHADER_FLOAT32_ATOMIC) }) {
         run_shader_tests(t.c(), .Storage, [
             atomics("f32", "atomicStore(&output, 0.0); atomicAdd(&output, -0.50); atomicAdd(&output, 1.75);", (1.25f32).to_bits()),
             atomics("f32", "atomicStore(&output, 0.0); atomicSub(&output, -2.5); atomicSub(&output, 3.0);", (-0.5f32).to_bits()),

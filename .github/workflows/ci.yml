@@ -46,3 +46,29 @@ jobs:
           path: target/wgpu
       - name: Compare
         run: sh tools/parity.sh target/wgpu ${{ matrix.part }}
+
+  metal:
+    name: ${{ matrix.name }}
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      BLOOD_SHA256: 37dc883a2d77a5331526331da3afc10ed796ebaae739c5d676e05614f3cd4d92
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: compare Metal with wgpu
+            run: |
+              bash tools/mtl-gen/check.sh
+              blood test pkg/bgpu-metal
+              bash tools/hal-metal.sh
+          - name: run GPU tests on Metal
+            run: |
+              blood build bgpu_gpu_tests.main -o gpu-tests --release
+              MTL_DEBUG_LAYER=1 ./gpu-tests run --backend=metal --jobs=3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Blood
+        run: sh tools/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - name: Run
+        run: ${{ matrix.run }}
