@@ -64,8 +64,9 @@ git -C "$wgpu" archive HEAD | tar -xf - -C "$noop"
 patch -d "$noop" -p1 --quiet < tools/core-oracle/noop.patch
 noop=$(cd "$noop" && pwd -P)
 case $(uname -s) in MINGW* | MSYS*) noop=$(cygpath -m "$noop") ;; esac
+cargo_features=
 calls() {
-    cargo run --release --quiet --manifest-path tools/core-oracle/Cargo.toml \
+    cargo run --release --quiet --manifest-path tools/core-oracle/Cargo.toml $cargo_features \
         --config "patch.\"https://github.com/gfx-rs/wgpu\".naga.path=\"$noop/naga\"" \
         --config "patch.\"https://github.com/gfx-rs/wgpu\".wgpu-core.path=\"$noop/wgpu-core\"" \
         --config "patch.\"https://github.com/gfx-rs/wgpu\".wgpu-hal.path=\"$noop/wgpu-hal\"" \
@@ -85,6 +86,17 @@ for what in fixed core resources pipelines render rays; do
     "$out/core-parity" calls "$from" "$out/calls/$what"
     calls compare "$from" "$out/calls/$what"
 done
+
+echo "Traces: bgpu-core writes down what a device is asked for as wgpu-core does."
+rm -rf "$out/traces"
+cargo_features="--features trace"
+calls trace tools/core-oracle/calls "$out/traces/wgpu"
+"$out/core-parity" trace tools/core-oracle/calls "$out/traces/bgpu"
+calls compare-traces "$out/traces/wgpu" "$out/traces/bgpu"
+
+echo "Player: the tests of wgpu's player go well on every API that is here."
+blood build bgpu_player.main -o "$out/player"
+"$out/player" test "$wgpu/player/tests/player/data/all.ron"
 
 fi
 if [ "$part" != core ]; then

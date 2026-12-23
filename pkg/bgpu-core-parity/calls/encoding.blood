@@ -158,7 +158,8 @@ priv fn Run.encode(mut r: Run, i: u64, op: str, l: Line) -> Option<str> needs { 
         "push" => r.encoders[i].push_debug_group(l.word(0)),
         "pop" => r.encoders[i].pop_debug_group(),
         "marker" => r.encoders[i].insert_debug_marker(l.word(0)),
-        "transition" => {
+        // Left out of traces on both sides.
+        "transition" => if r.traces is .None {
             let buffers: Vec<bgpu_types.BufferTransition<bgpu_core.BufferId>> = []
             if r.names.buffer_transitions(l, mut buffers) is .Some(a) { return .Some(a.clone()) }
             let textures: Vec<bgpu_types.TextureTransition<bgpu_core.TextureId>> = []

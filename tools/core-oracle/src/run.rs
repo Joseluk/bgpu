@@ -62,6 +62,9 @@ struct Run {
     tlases: HashMap<String, Arc<wgc::resource::Tlas>>,
     ray_passes: HashMap<String, wgc::command::RayTracingPass>,
     commands: HashMap<String, Arc<wgc::command::CommandBuffer>>,
+    /// Where to write the traces of the devices, if they are to have one, and how many there are.
+    traces: Option<std::path::PathBuf>,
+    traced: usize,
 }
 
 #[derive(Clone)]
@@ -122,9 +125,25 @@ pub fn answer(from: &Path, to: &Path, made: bool) {
     for (why, n) in panics { println!("wgpu panics in {n} files: {}", escape(&why)); }
 }
 
-fn file(text: &str) -> String {
+/// Has each device of each file write a trace in a folder of its own. Encoders do not change the states of resources here.
+#[cfg(feature = "trace")]
+pub fn trace(from: &Path, to: &Path) {
+    for e in std::fs::read_dir(from).unwrap() {
+        let path = e.unwrap().path();
+        if path.extension().is_none_or(|e| e != "calls") { continue; }
+        let text = std::fs::read_to_string(&path).unwrap().replace('\r', "");
+        let traces = to.join(path.file_stem().unwrap());
+        let _ = std::fs::remove_dir_all(&traces);
+        if std::panic::catch_unwind(|| run(&text, Run { traces: Some(traces.clone()), ..Default::default() })).is_err() {
+            println!("wgpu panics when it traces {}", path.display());
+        }
+    }
+}
+
+fn file(text: &str) -> String { run(text, Run::default()) }
+
+fn run(text: &str, mut r: Run) -> String {
     journal::start();
-    let mut r = Run::default();
     let mut lines = text.lines();
     while let Some(line) = lines.next() {
         if line.is_empty() || line.starts_with('#') { continue; }
@@ -148,6 +167,18 @@ macro_rules! get {
 }
 
 impl Run {
+    #[cfg(not(feature = "trace"))]
+    fn next_trace(&mut self) -> wgt::Trace { wgt::Trace::Off }
+
+    #[cfg(feature = "trace")]
+    fn next_trace(&mut self) -> wgt::Trace {
+        let Some(to) = &self.traces else { return wgt::Trace::Off };
+        let to = to.join(self.traced.to_string());
+        self.traced += 1;
+        std::fs::create_dir_all(&to).unwrap();
+        wgt::Trace::Directory(to)
+    }
+
     fn step(&mut self, line: &str, body: &str) {
         writeln!(self.out, "{line}").unwrap();
         let l = Line::new(line.trim_end_matches(" <<"));
@@ -221,6 +252,7 @@ impl Run {
                 }
             }
             "device" => {
+                self.adapter.as_ref()?;
                 let base = match l.key("base") { Some("webgl2") => wgt::Limits::downlevel_webgl2_defaults(), Some("downlevel") => wgt::Limits::downlevel_defaults(), Some("adapter") => self.adapter.as_ref()?.limits(), _ => wgt::Limits::defaults() };
                 let desc = wgt::DeviceDescriptor {
                     label: label.clone(),
@@ -229,7 +261,7 @@ impl Run {
                     default_queue: wgt::QueueDescriptor { label: l.key("queue").map(Into::into) },
                     experimental_features: if l.has("experimental") { unsafe { wgt::ExperimentalFeatures::enabled() } } else { wgt::ExperimentalFeatures::disabled() },
                     memory_hints: Default::default(),
-                    trace: wgt::Trace::Off,
+                    trace: self.next_trace(),
                 };
                 match self.adapter.as_ref()?.request_device(&desc) {
                     Ok((raw, queue)) => {
@@ -575,6 +607,7 @@ impl Run {
                 "push" => e.push_debug_group(l.word(0)),
                 "pop" => e.pop_debug_group(),
                 "marker" => e.insert_debug_marker(l.word(0)),
+                "transition" if self.traces.is_some() => (),
                 "transition" => {
                     let b = ok!(self.transitions(l));
                     let mut t = vec![];

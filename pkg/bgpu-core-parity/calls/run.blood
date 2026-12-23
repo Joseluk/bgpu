@@ -14,6 +14,9 @@ linear struct Run {
     bundle_encoders: Vec<bgpu_core.RenderBundleEncoder>
     ray_passes: Vec<bgpu_core.RayTracingPass>
     names: Names
+    /// Where to write the traces of the devices, if they are to have one, and how many there are.
+    traces: Option<str>
+    traced: u64 = 0
 }
 
 struct Names {
@@ -51,8 +54,8 @@ struct Names {
 
 fn escape(s: str) -> str { s.replace("\\", "\\\\").replace("\n", "\\n") }
 
-fn run_file(text: str) -> str needs { bgpu_hal.Gpu, std.Log, std.Unsafe } {
-    let r = Run { out: std.text.Builder.new(), instance: Vec.new_linear(), adapter: Vec.new_linear(), devices: Vec.new_linear(), encoders: Vec.new_linear(), passes: Vec.new_linear(), render_passes: Vec.new_linear(), bundle_encoders: Vec.new_linear(), ray_passes: Vec.new_linear(), names: Names {} }
+fn run_file(text: str, traces: Option<str>) -> str needs { bgpu_hal.Gpu, std.Log, std.Unsafe } {
+    let r = Run { out: std.text.Builder.new(), instance: Vec.new_linear(), adapter: Vec.new_linear(), devices: Vec.new_linear(), encoders: Vec.new_linear(), passes: Vec.new_linear(), render_passes: Vec.new_linear(), bundle_encoders: Vec.new_linear(), ray_passes: Vec.new_linear(), names: Names {}, traces: traces.clone() }
     let lines = text.lines()
     let i: u64 = 0
     while i < lines.len() {
@@ -183,6 +186,10 @@ priv fn Run.call_device(mut r: Run, l: Line) -> Option<str> needs { bgpu_hal.Gpu
                 label: l.label(), required_features: features(l.key("features") ?? ""), required_limits: move limits,
                 default_queue: bgpu_types.QueueDescriptor { label: l.key("queue") ?? "" },
                 experimental_features: if l.has("experimental") { bgpu_types.ExperimentalFeatures.enabled() } else { bgpu_types.ExperimentalFeatures.disabled() },
+            }
+            if r.traces is .Some(to) {
+                desc.trace = .Directory("$to/${r.traced}")
+                r.traced += 1
             }
             match move try { r.adapter[0].request_device(desc)? } {
                 .Ok(d) => {

@@ -11,6 +11,8 @@
 ///
 /// `bgpu-core-parity calls IN_DIR OUT_DIR` makes the calls that files list, for `tools/core-oracle`: see [[calls.run_all]].
 ///
+/// `bgpu-core-parity trace IN_DIR OUT_DIR` writes a trace of each device there: see [[calls.trace_all]].
+///
 /// `bgpu-core-parity bench-calls` times the same as `core-oracle bench`: see [[calls.run_bench_calls]].
 ///
 /// `bgpu-core-parity validation SHADERS DIR` answers the cases the oracle wrote in DIR: see [[run_validation]].
@@ -54,8 +56,8 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdi
         }
         return 0
     }
-    if args.len() == 3 && args[0] == "calls" {
-        return try { provide { std.Unsafe } { provide { bgpu_hal.Gpu, std.Log.Null } { calls.run_all(args[1], args[2])? } }; 0 } catch {
+    if args.len() == 3 && (args[0] == "calls" || args[0] == "trace") {
+        return try { provide { std.Unsafe } { provide { bgpu_hal.Gpu, std.Log.Null } { if args[0] == "calls" { calls.run_all(args[1], args[2])? } else { calls.trace_all(args[1], args[2])? } } }; 0 } catch {
             std.sys.IoError { .. } | std.Malformed { .. } => {
                 std.sys.Stdio.eprintln("a file cannot be read or written")
                 1

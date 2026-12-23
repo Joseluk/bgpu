@@ -10,6 +10,21 @@ pub fn run_all(from_: str, to: str) needs { std.sys.Fs, bgpu_hal.Gpu, std.Log, s
         if !name.ends_with(".calls") { continue }
         let text = std.sys.Fs.read_text("$from_/$name")?
         let stem: view str = name[0..name.len() - 6]
-        std.sys.write_text("$to/$stem.bgpu", run_file(text))?
+        std.sys.write_text("$to/$stem.bgpu", run_file(text, .None))?
+    }
+}
+
+/// Has each device of each file write a trace in `to`/x/N, as `core-oracle trace` does.
+pub fn trace_all(from_: str, to: str) needs { std.sys.Fs, bgpu_hal.Gpu, std.Log, std.Unsafe } fails { std.sys.IoError, std.Malformed } {
+    for e in std.sys.Fs.list(from_)? {
+        let name = e.name
+        if !name.ends_with(".calls") { continue }
+        let text = std.sys.Fs.read_text("$from_/$name")?
+        let stem: view str = name[0..name.len() - 6]
+        // Most files open less. Those that stay empty do no harm.
+        let devices: u64 = 0
+        for l in text.lines() { if l.starts_with("device ") { devices += 1 } }
+        for n in 0..devices { std.sys.Fs.make_dir_all("$to/$stem/$n")? }
+        let _ = run_file(text, .Some("$to/$stem"))
     }
 }

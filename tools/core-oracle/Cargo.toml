@@ -35,6 +35,8 @@ rev = "33b2d00cee3e58fe2b210d24bb84b57aae3c8036"
 [features]
 default = ["strict"]
 strict = ["wgpu-core/strict_asserts"]
+# For `core-oracle trace` and `core-oracle play`.
+trace = ["wgpu-core/trace", "wgpu-core/replay"]
 
 [workspace]
 
