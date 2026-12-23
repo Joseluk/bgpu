@@ -5,22 +5,22 @@
 /// an earlier command.
 namespace bgpu_core
 
-fn finish_encoder(mut s: State, mut g: Gear, move r: FinishRequest, move tape: EncoderTape) -> u32 needs { bgpu_hal.Gpu, std.Log } {
+fn finish_encoder(mut s: State, mut g: Gear, move r: FinishRequest, mut tape: EncoderTape) -> u32 needs { bgpu_hal.Gpu, std.Log } {
     let FinishRequest { maps, number, raw, is_native, is_open, label, encoder_label, error } = move r
     let out = CommandBuffer { label: move label, maps: move maps }
     let idle = raw
     if error is .None && raw is .Some(encoder) {
         idle = .None
         let w = s.new_work(encoder, encoder_label.clone())
-        w.is_open = is_native
-        match move try { encode(mut s, mut g, mut w, tape)? } {
+        w.slot[0].is_open = is_native
+        match move try { encode(mut s, mut g, mut w.slot[0], tape)? } {
             .Ok(_) => {
-                s.hold_all(mut w)
+                s.hold_all(mut w.slot[0])
                 out.work = .Some(move w)
             }
             .Err(e) => {
                 error = .Some(move e)
-                w.held.clear()
+                w.slot[0].held.slot[0].clear()
                 discard_work(mut s, mut g, move w)
             }
         }
@@ -30,7 +30,7 @@ fn finish_encoder(mut s: State, mut g: Gear, move r: FinishRequest, move tape: E
         out.error = .Some(move e)
     }
     if is_native && idle is .Some(k) { g.encoders[k.to_u64()].discard_encoding() }
-    if is_open { close_encoder(mut s, mut g, number, idle, move tape) }
+    if is_open { close_encoder(mut s, mut g, number, idle, mut tape) }
     s.command_buffers.insert(move out, true)
 }
 
@@ -46,9 +46,9 @@ priv fn CommandEncoderError.is_destroyed_error(e: CommandEncoderError) -> bool {
 
 /// Takes a hold on everything that the trackers have, and on what was put in `held`.
 priv fn State.hold_all(mut s: State, mut w: Work) {
-    w.held.buffers = w.buffers.indices()
-    w.held.textures = w.textures.indices()
-    s.hold_held(w.held)
+    w.buffers.add_indices(mut w.held.slot[0].buffers)
+    w.textures.add_indices(mut w.held.slot[0].textures)
+    s.hold_held(w.held.slot[0])
 }
 
 fn State.hold_held(mut s: State, h: Held) {

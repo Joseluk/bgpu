@@ -21,6 +21,7 @@ pub fn TextureTracker.clear(mut t: TextureTracker) {
 
 pub fn TextureTracker.contains(t: TextureTracker, index: u32) -> bool { has_bit(t.owned, index) }
 
+pub fn TextureTracker.add_indices(t: TextureTracker, mut out: Vec<u32>) { push_bits(mut out, t.owned) }
 pub fn TextureTracker.indices(t: TextureTracker) -> Vec<u32> {
     let out: Vec<u32> = []
     push_bits(mut out, t.owned)

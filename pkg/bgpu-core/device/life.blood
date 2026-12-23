@@ -17,7 +17,7 @@ struct Run {
     encoder: u32
     list: Vec<bgpu_hal.CommandBuffer>
     temps: Vec<Temp> = []
-    held: Held = Held {}
+    held: Box<Held>
 }
 
 struct Submission {
@@ -74,7 +74,7 @@ fn Run.retire(move r: Run, mut s: State, mut g: Gear) needs { bgpu_hal.Gpu } {
     let Run { encoder, list, temps, held } = move r
     g.encoders[encoder.to_u64()].reset_all(list)
     s.idle_encoders.push(encoder)
-    held.release(mut s, mut g)
+    release_held(mut s, mut g, move held)
     for t in move temps { t.destroy(mut s, mut g) }
 }
 

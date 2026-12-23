@@ -57,8 +57,8 @@ struct State {
     idle_encoders: Vec<u32> = []
     /// Things that are not in use, for the memory they have.
     spare_tapes: Vec<EncoderTape> = []
-    spare_works: Vec<Work> = []
-    spare_helds: Vec<Held> = []
+    spare_works: Vec<Box<Work>> = []
+    spare_helds: Vec<Box<Held>> = []
     spare_passes: Vec<PassState> = []
     buffer_clears: Vec<BufferClear> = []
     hal_buffer_barriers: Vec<bgpu_hal.BufferBarrier> = []

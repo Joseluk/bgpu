@@ -182,5 +182,5 @@ pub fn Device.drop_render_bundle(d: Device, id: RenderBundleId) needs { bgpu_hal
 fn free_bundle(mut s: State, mut g: Gear, i: u32) needs { bgpu_hal.Gpu } {
     let b = s.bundles.remove(i, RenderBundle {})
     let RenderBundle { held, .. } = move b
-    held.release(mut s, mut g)
+    held.let_go(mut s, mut g)
 }

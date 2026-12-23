@@ -30,7 +30,7 @@ fn submit_runs(mut s: State, mut g: Gear, move runs: Vec<Run>, index: u64) needs
         fail s.hal_error(e)
     } }
     s.last_submission = std.num.max(s.last_submission, index)
-    for r in all { r.held.note_use(mut s, index) }
+    for r in all { r.held.slot[0].note_use(mut s, index) }
     s.life.active.push(Submission { index, runs: move all })
 }
 

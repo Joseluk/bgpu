@@ -164,6 +164,8 @@ pub fn BufferTracker.clear(mut t: BufferTracker) {
 
 pub fn BufferTracker.contains(t: BufferTracker, index: u32) -> bool { has_bit(t.owned, index) }
 
+/// Adds the indices of all that are tracked to `out`.
+pub fn BufferTracker.add_indices(t: BufferTracker, mut out: Vec<u32>) { push_bits(mut out, t.owned) }
 pub fn BufferTracker.indices(t: BufferTracker) -> Vec<u32> {
     let out: Vec<u32> = []
     push_bits(mut out, t.owned)
