@@ -2,9 +2,14 @@
 /// so that every step is a function of it.
 namespace bnaga.glsl_in
 
+/// The `#version` profile; naga knows no other.
+@derive(Copy, Eq, Show)
+pub enum Profile { Core }
+
 /// What a shader's directives and layout qualifiers say about it.
 pub struct ShaderMetadata {
     pub version: u16 = 0
+    pub profile: Profile = .Core
     pub stage: bnaga.ShaderStage = .Vertex
     pub workgroup_size_x: u32 = 0
     pub workgroup_size_y: u32 = 0
