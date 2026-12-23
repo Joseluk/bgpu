@@ -108,7 +108,7 @@ triangle.wgsl:3:23: error: expected `;`, found "}"
 - [`bgpu`](pkg/bgpu/) is what programs use, the counterpart of the wgpu crate.
 - [`bgpu-window`](pkg/bgpu-window/) opens windows, and [`bgpu-examples`](pkg/bgpu-examples/) are wgpu's examples.
 - [`bnaga`](pkg/bnaga/) is the shader compiler, the counterpart of naga, and [`bnaga-cli`](pkg/bnaga-cli/)
-  its command line.
+  its command line. It is pure Blood, so any project can [install it alone](pkg/bnaga/#install).
 - [`bgpu-types`](pkg/bgpu-types/) has the types that every layer shares, the counterpart of wgpu-types.
 - [`bgpu-core`](pkg/bgpu-core/) validates, tracks and keeps resources alive, the counterpart of wgpu-core.
 - [`bgpu-hal`](pkg/bgpu-hal/) is the interface to each graphics API, the counterpart of wgpu-hal.

@@ -11,13 +11,12 @@ import tempfile
 import ink
 from results import ROOT, SITE, difference, draws_text, groups, machine_text, range_text, read_results, time_text
 
-LOCKUP = SITE / "lockup.svg"
 LEFT, RIGHT = 96, 1504
 
 
-def start(title, height=900):
+def start(title, height=900, lockup="lockup.svg"):
     image = ink.Image(1600, height, title, with_smoke=True)
-    image.picture(LEFT - 4, 62, 112, LOCKUP)
+    image.picture(LEFT - 4, 62, 112, SITE / lockup)
     return image
 
 
@@ -61,6 +60,19 @@ def cover(shaders, core, height):
     return end(image, "github.com/Joseluk/bgpu · MIT · pure Blood")
 
 
+def bnaga(shaders, height):
+    image = start("bnaga: naga, ported to Blood", height, "lockup-bnaga.svg")
+    lines = [
+        ["a shader compiler in ", ["pure Blood"], ": no FFI."],
+        ["reads WGSL, SPIR-V and GLSL."],
+        ["writes WGSL, SPIR-V, GLSL, HLSL and Metal."],
+        [["same output"], " as naga, ", [f"{range_text(shaders)} faster"], "."],
+    ]
+    for i, line in enumerate(lines):
+        image.line(LEFT, 330 + (height - 840) // 3 + i * 84, line, 44)
+    return end(image, "github.com/Joseluk/bgpu/tree/main/pkg/bnaga", "MIT")
+
+
 def charts(with_lockup=True):
     about, results = read_results()
     shaders, core = groups(results)
@@ -91,7 +103,7 @@ def main():
     shaders, core = groups(read_results()[1])
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:
         scratch = pathlib.Path(scratch)
-        for name, image in {"cover": cover(shaders, core, 900), **charts()}.items():
+        for name, image in {"cover": cover(shaders, core, 900), "bnaga": bnaga(shaders, 900), **charts()}.items():
             draw(image, out / f"{name}.svg", out / f"{name}.png", chrome, scratch)
         draw(cover(shaders, core, 840), scratch / "card.svg", SITE / "card.png", chrome, scratch)
         draw(cover(shaders, core, 800), scratch / "card.svg", ROOT / "assets/social-preview.png", chrome, scratch)
