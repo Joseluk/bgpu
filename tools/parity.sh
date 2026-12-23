@@ -68,6 +68,11 @@ for from in "$shaders" "$own/msl"; do
     oracle msl-variants "$from" "$out/msl"
 done
 
+echo "WGSL: the same, and bnaga reads back what it wrote."
+mkdir -p "$out/wgsl"
+"$out/bnaga-parity" wgsl "$out/wgsl" "$shaders"/*.wgsl
+oracle wgsl-out "$shaders" "$out/wgsl"
+
 echo "Errors: bnaga refuses what naga does, in the same words, with every capability and with none."
 oracle cases "$wgpu/naga/tests/naga/wgsl_errors.rs" "$out/errors"
 "$out/bnaga" check "$out"/errors/*.wgsl 2> "$out/all.txt" || true

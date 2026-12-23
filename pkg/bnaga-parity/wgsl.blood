@@ -1,0 +1,124 @@
+/// The WGSL of each shader, with both settings of `EXPLICIT_TYPES`.
+namespace bnaga_parity
+
+/// `tools/naga-oracle/src/wgsl_out.rs` repeats these. The last three change the compacted module to
+/// reach what no WGSL source does: the inverse polyfills and errors.
+priv const WGSL_VARIANTS: [str; 5] = ["parsed", "compacted", "inverse", "builtin", "fallthrough"]
+
+/// Whether anything changed.
+priv fn use_inverse(mut e: bnaga.Exprs) -> bool {
+    let changed = false
+    for i in 0..e.items.len() {
+        if e.items[i] is .Math { fun: .Transpose, arg, arg1, arg2, arg3 } {
+            e.items[i] = .Math { fun: .Inverse, arg, arg1, arg2, arg3 }
+            changed = true
+        }
+    }
+    changed
+}
+
+priv fn replaced(b: bnaga.BuiltIn) -> Option<bnaga.BuiltIn> {
+    match b {
+        .VertexIndex => .Some(.BaseVertex)
+        .InstanceIndex => .Some(.BaseInstance)
+        .LocalInvocationId => .Some(.WorkGroupSize)
+        _ => .None
+    }
+}
+
+priv fn use_unwritable(mut m: bnaga.Module) -> bool {
+    let changed = false
+    for i in 0..m.entry_points.len() {
+        for k in 0..m.entry_points[i].function.arguments.len() {
+            if m.entry_points[i].function.arguments[k].binding is .Some(.BuiltIn(b)) && replaced(b) is .Some(to) {
+                m.entry_points[i].function.arguments[k].binding = .Some(.BuiltIn(to))
+                changed = true
+            }
+        }
+    }
+    changed
+}
+
+/// Makes every case that has a body, but the last, fall through.
+priv fn use_fallthrough(mut b: bnaga.Body) -> bool {
+    let changed = false
+    for i in 0..b.stmts.len() {
+        let .Switch { cases, .. } = b.stmts[i] else { continue }
+        for k in cases.start..cases.start + cases.len {
+            let at = k.to_u64()
+            if k + 1 < cases.start + cases.len && b.cases[at].body.len != 0 {
+                b.cases[at].fall_through = true
+                changed = true
+            }
+        }
+    }
+    changed
+}
+
+priv fn mutate(mut m: bnaga.Module, variant: u64) -> bool {
+    let changed = false
+    match variant {
+        2 => {
+            for f in mut m.functions { if use_inverse(mut f.exprs) { changed = true } }
+            for e in mut m.entry_points { if use_inverse(mut e.function.exprs) { changed = true } }
+        }
+        3 => changed = use_unwritable(mut m)
+        _ => {
+            for f in mut m.functions { if use_fallthrough(mut f.body) { changed = true } }
+            for e in mut m.entry_points { if use_fallthrough(mut e.function.body) { changed = true } }
+        }
+    }
+    changed
+}
+
+/// For each variant whose module is valid, `OUT.V.plain.wgsl` and `OUT.V.typed.wgsl`, or `.err` with
+/// why it cannot be written.
+priv fn write_wgsl(path: str, out: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let src = std.sys.Fs.read_text(path)?
+    for variant in 0..5 {
+        let m = try { bnaga.lower(bnaga.wgsl.parse(src, false)?)? } catch { e => return std.sys.Stdio.eprintln(e.render(src, path)) }
+        let options = bnaga.ValidationOptions { capabilities: bnaga.CAP_ALL }
+        let info = try { bnaga.validate(m, options)? } catch { e => return std.sys.Stdio.eprintln(e.report().render(src, path)) }
+        if variant > 0 {
+            bnaga.compact(mut m, false)
+            if variant > 1 && !mutate(mut m, variant) { continue }
+            // A change can make the module invalid, and then neither side writes it.
+            let again = try { Option<bnaga.ModuleInfo>.Some(bnaga.validate(m, bnaga.ValidationOptions { capabilities: bnaga.CAP_ALL })?) } catch {
+                bnaga.ValidationError { .. } => {
+                    .None
+                }
+            }
+            let .Some(made) = move again else { continue }
+            info = made
+        }
+        for typed in [false, true] {
+            let to = "$out.${WGSL_VARIANTS[variant]}.${if typed { "typed" } else { "plain" }}"
+            let flags: u32 = if typed { bnaga.wgsl_out.EXPLICIT_TYPES } else { 0 }
+            let problem: str = ""
+            let text = try { bnaga.wgsl_out.write(m, info, flags)? } catch {
+                e => {
+                    problem = e.text()
+                    ""
+                }
+            }
+            if problem.is_empty() { std.sys.write_text("$to.wgsl", text)? } else { std.sys.write_text("$to.err", problem)? }
+        }
+    }
+}
+
+priv fn write_all_wgsl(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let failed: u8 = 0
+    for i in 2..args.len() {
+        try { write_wgsl(args[i], std.path.join(args[1], file_name(args[i])))? } catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("${args[i]}: cannot be read or written")
+                failed = 1
+            }
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("${args[i]}: not UTF-8")
+                failed = 1
+            }
+        }
+    }
+    failed
+}

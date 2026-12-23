@@ -16,6 +16,9 @@
 //! `naga-oracle spv SHADERS WRITTEN`: requires the SPIR-V bnaga wrote for each `.wgsl`, in WRITTEN, to
 //! be naga's.
 //!
+//! `naga-oracle wgsl-out SHADERS WRITTEN`: requires the WGSL bnaga wrote for each `.wgsl`, in WRITTEN,
+//! to be naga's.
+//!
 //! `naga-oracle bench ROUNDS FILE...`: times naga as `bnaga-bench` does bnaga.
 //!
 //! `naga-oracle options SHADERS DIR`: writes the options of each of naga's tests, NAME.toml, to
@@ -36,6 +39,7 @@ mod msl;
 mod options;
 mod pack;
 mod spv;
+mod wgsl_out;
 
 use naga::back::{
     pipeline_constants::{process_overrides, PipelineConstantError},
@@ -53,6 +57,7 @@ fn main() -> ExitCode {
         ["info", originals, packed] => info(Path::new(originals), Path::new(packed)),
         ["specialized", originals, packed] => specialized(Path::new(originals), Path::new(packed)),
         ["spv", shaders, written] => spv::compare(Path::new(shaders), Path::new(written)),
+        ["wgsl-out", shaders, written] => wgsl_out::compare(Path::new(shaders), Path::new(written)),
         ["bench", rounds, ref files @ ..] => bench::run(rounds.parse().expect("a number of rounds"), files),
         ["msl-options", shaders, dir] => msl::write_options(Path::new(shaders), Path::new(dir)),
         ["msl", shaders, dir] => msl::compare(Path::new(shaders), Path::new(dir)),
@@ -67,7 +72,7 @@ fn main() -> ExitCode {
                 "usage: naga-oracle ir ORIGINALS REBUILT
        naga-oracle modules|info|specialized ORIGINALS PACKED
        naga-oracle options SHADERS DIR
-       naga-oracle spv|hlsl SHADERS WRITTEN
+       naga-oracle spv|hlsl|wgsl-out SHADERS WRITTEN
        naga-oracle msl-options|msl|msl-variants SHADERS DIR
        naga-oracle cases WGSL_ERRORS_RS DIR
        naga-oracle errors DIR all|core REPORT
