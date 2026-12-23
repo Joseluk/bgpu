@@ -184,6 +184,7 @@ pub fn Device.get_internal_counters(d: Device) -> bgpu_types.HalCounters {
         out.pipeline_layouts = bgpu_types.InternalCounter.of(s.pipeline_layouts.count())
         out.render_pipelines = bgpu_types.InternalCounter.of(s.render_pipelines.count())
         out.compute_pipelines = bgpu_types.InternalCounter.of(s.compute_pipelines.count())
+        out.ray_tracing_pipelines = bgpu_types.InternalCounter.of(s.ray_pipelines.count())
         out.samplers = bgpu_types.InternalCounter.of(s.samplers.count())
         out.shader_modules = bgpu_types.InternalCounter.of(s.shaders.count())
         out.query_sets = bgpu_types.InternalCounter.of(s.query_sets.count())
