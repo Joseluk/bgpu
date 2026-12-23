@@ -16,12 +16,12 @@ bgpu is a port of [wgpu](https://github.com/gfx-rs/wgpu) from Rust to
 at every step. Only the packages that call a graphics driver use `unsafe`.
 
 > [!NOTE]
-> bgpu is new and moves fast. It draws with Vulkan, Direct3D 12 and OpenGL, and its API may still change.
+> bgpu is new and moves fast. It draws with Vulkan, Direct3D 12, Metal and OpenGL, and its API may still change.
 
 ## Status
 
 Every part is compared with the original: given the same input, both have to give the same answer. CI runs
-those comparisons, except the ones that need a GPU.
+those comparisons. Of the ones that need a GPU, it runs those of Metal, on a virtual one.
 
 - **Shader compiler, done:** it reads WGSL, SPIR-V and GLSL, and writes SPIR-V, HLSL, Metal, GLSL and WGSL.
   The output is the same as naga's, byte for byte, for every shader in naga's tests and thousands of
@@ -31,8 +31,9 @@ those comparisons, except the ones that need a GPU.
   tracing give the same errors as wgpu's and make the same calls on the back end. wgpu's own GPU
   tests are here, and none that passes in wgpu fails in bgpu.
 - **Back ends, in progress:** Vulkan and Direct3D 12 report what wgpu's do and draw the same pixels, with ray
-  tracing and mesh shaders too. So does OpenGL, on Windows and Linux. With NVIDIA's driver on Linux it lacks
-  compute shaders and windows, as in wgpu. Metal is being written.
+  tracing and mesh shaders too. So do OpenGL, on Windows and Linux, and Metal, on macOS 11 and later. With NVIDIA's
+  driver on Linux, OpenGL lacks compute shaders and windows, as in wgpu. Metal has only run on GitHub's virtual Macs,
+  which have no ray tracing or mesh shaders, so those are not tested there.
 - **API, in progress:** what wgpu's users know, and windows on Windows, X11 and Wayland. wgpu's
   examples are here, those with ray tracing too, and draw the same pixels as in Rust.
 

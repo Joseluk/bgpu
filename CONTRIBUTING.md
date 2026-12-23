@@ -30,12 +30,13 @@ shader and report identical errors. If a difference from naga is intended, expla
 
 ## Test on a GPU
 
-CI has no GPU, so run these on a machine that has one. The first two compare the back ends with
-wgpu-hal's and need Rust. The last runs wgpu's own GPU tests on every adapter:
+CI has no GPU but a virtual one for Metal, so run these on a machine that has one. The first three compare
+the back ends with wgpu-hal's and need Rust. The last runs wgpu's own GPU tests on every adapter:
 
 ```sh
 bash tools/hal-vulkan.sh
 bash tools/hal-gles.sh
+bash tools/hal-metal.sh # only on macOS
 blood build bgpu_gpu_tests.main -o target/gpu-tests --release && target/gpu-tests run
 ```
 
