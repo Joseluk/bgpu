@@ -15,9 +15,8 @@ bgpu is a port of [wgpu](https://github.com/gfx-rs/wgpu) from Rust to
 [Blood](https://github.com/anomalyco/blood). It is written in Blood and checked against the original
 at every step. Only the packages that call a graphics driver use `unsafe`.
 
-> [!WARNING]
-> bgpu is at an early stage. It draws on Windows, with Vulkan and Direct3D 12, but it has run on few machines
-> and its API may still change.
+> [!NOTE]
+> bgpu is new and moves fast. It draws with Vulkan and Direct3D 12, and its API may still change.
 
 ## Status
 
@@ -28,27 +27,21 @@ those comparisons, except the ones that need a GPU.
   The output is the same as naga's, byte for byte, for every shader in naga's tests and thousands of
   others, and so are the errors. So is what the command line does.
 - **Types, done:** features, limits, formats and descriptors.
-- **Core, in progress:** devices, resources, pipelines, copies, compute passes, render passes and bundles
-  give the same errors as wgpu's and make the same calls on the back end. Ray tracing is next.
+- **Core, in progress:** devices, resources, pipelines, copies, compute passes, render passes, bundles and ray
+  tracing give the same errors as wgpu's and make the same calls on the back end. Of wgpu's own GPU tests,
+  the first 108 give the same results.
 - **Back ends, in progress:** Vulkan and Direct3D 12 report what wgpu's do and draw the same pixels, with ray
-  tracing and mesh shaders too. OpenGL ES and Metal come later.
-- **API, in progress:** what wgpu's users know, and windows. The first of wgpu's examples draw the same
-  pixels as in Rust.
+  tracing and mesh shaders too. OpenGL ES is being written, and Metal comes later.
+- **API, in progress:** what wgpu's users know, and windows on Windows, X11 and Wayland. Most of wgpu's
+  examples are here and draw the same pixels as in Rust. Those with ray tracing are next.
 
 ## Performance
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/speed-shaders-dark.svg">
-  <img src="assets/speed-shaders-light.svg" width="830" alt="bnaga against naga. Read WGSL: 2.5× faster, Read SPIR-V: 2.5× faster, Validate: 1.3× faster, Write SPIR-V: 2.9× faster, Write HLSL: 2.1× faster, Write Metal: 2.8× faster, Write GLSL: 2.2× faster, Write WGSL: 2.3× faster.">
-</picture>
+<img src="assets/speed-shaders.svg" width="830" alt="bnaga against naga. read WGSL: 2.5× faster, read SPIR-V: 2.5× faster, validate: 1.3× faster, write SPIR-V: 2.9× faster, write HLSL: 2.1× faster, write Metal: 2.8× faster, write GLSL: 2.2× faster, write WGSL: 2.3× faster.">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/speed-core-dark.svg">
-  <img src="assets/speed-core-light.svg" width="830" alt="bgpu-core against wgpu-core. Create and drop a buffer: 1.5× faster, Create and drop a texture and a view: 1.6× faster, Create and drop a bind group: 2.4× faster, Submit a small command buffer: 1.9× faster, Compute pass, 100,000 dispatches: 5.0× faster, Render pass, 100,000 draws: 2.2× faster, Render bundle, 100,000 draws: 2.1× faster, Render pass that runs that bundle: 1.6× faster.">
-</picture>
+<img src="assets/speed-core.svg" width="830" alt="bgpu-core against wgpu-core. buffer lifecycle: 1.5× faster, texture lifecycle: 1.6× faster, bind group lifecycle: 2.4× faster, write, copy, submit: 1.9× faster, 100k dispatches: 5.0× faster, 100k draws: 2.2× faster, 100k draws, bundled: 2.1× faster, run that bundle: 1.6× faster.">
 
-The core is timed alone, over a back end that does nothing: this is CPU time, not frames per second. Below
-it, recording a draw with the Vulkan driver takes bgpu about a tenth longer than wgpu.
+The core is timed alone, over a back end that does nothing: this is CPU time.
 [The report](https://joseluk.github.io/bgpu/) has every time, the pictures that bgpu draws, and how to repeat
 it all.
 
