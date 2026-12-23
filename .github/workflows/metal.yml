@@ -10,7 +10,8 @@ permissions:
 
 concurrency:
   group: metal-${{ github.ref }}
-  cancel-in-progress: true
+  # On main the next one waits, since the machine took long to get.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   BLOOD_VERSION: 0.0.21
