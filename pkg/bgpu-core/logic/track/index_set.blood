@@ -44,10 +44,3 @@ priv fn push_bits(mut out: Vec<u32>, words: [u64]) {
         }
     }
 }
-
-/// Makes `v` at least `len` long, filling with `value`.
-priv fn grow<T: std.Clone>(mut v: Vec<T>, len: u64, move value: T) {
-    if len <= v.len() { return }
-    v.reserve(len - v.len())
-    for _ in v.len()..len { v.push(value.clone()) }
-}
