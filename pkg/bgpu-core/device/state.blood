@@ -80,6 +80,8 @@ struct State {
     mark: u64 = 0
     caches: Table<PipelineCache> = Table {}
     bundles: Table<RenderBundle> = Table {}
+    /// The memory of bundle encoders that are gone.
+    spare_bundle_tapes: Vec<RenderTape> = []
     /// The number of the last render pass or bundle that was recorded.
     pass_number: u64 = 0
     /// How many buffers and textures were ever destroyed.

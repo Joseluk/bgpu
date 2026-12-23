@@ -5,7 +5,7 @@
 //!     core-oracle compare IN_DIR OUT_DIR  compares it with OUT_DIR/x.bgpu, which bgpu-core-parity writes
 //!     core-oracle make pipelines OUT_DIR SEED FILES   writes files of random calls
 //!     core-oracle make core|resources DIR SEED N    makes N files
-//!     core-oracle bench                   times it
+//!     core-oracle bench [render]                   times it
 //!
 //! `run.rs` says what a file can hold.
 mod args;
@@ -29,6 +29,7 @@ fn main() {
         ["make", "resources", to, seed, files] => make_resources::all(to.as_ref(), seed.parse().unwrap(), files.parse().unwrap()),
         ["make", what, to, seed, files] => make::all(what, to.as_ref(), args::number(seed), args::number(files)),
         ["bench"] => bench::all(),
+        ["bench", "render"] => bench::render::render(),
         _ => {
             eprintln!("usage: core-oracle run|run-made|compare IN_DIR OUT_DIR\n       core-oracle make core|resources|pipelines DIR SEED N\n       core-oracle bench");
             std::process::exit(2);

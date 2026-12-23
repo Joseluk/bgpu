@@ -62,12 +62,13 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdi
             }
         }
     }
-    if args.len() == 1 && args[0] == "bench-calls" {
-        let figures: Option<str> = try { provide { std.Unsafe } { provide { bgpu_hal.Gpu, std.Log.Null } { calls.run_bench_calls()? } } }
+    if (args.len() == 1 || args.len() == 2) && args[0] == "bench-calls" {
+        let only = if args.len() == 2 { args[1].clone() } else { "" }
+        let figures: Option<str> = try { provide { std.Unsafe } { provide { bgpu_hal.Gpu, std.Log.Null } { calls.run_bench_calls(only)? } } }
         std.sys.Stdio.eprintln(figures ?? "no device")
         return if figures.is_some() { 0 } else { 1 }
     }
-    std.sys.Stdio.eprintln("usage: bgpu-core-parity track|init|rest SEED STEPS FILE\n       bgpu-core-parity validation SHADERS DIR\n       bgpu-core-parity calls IN_DIR OUT_DIR\n       bgpu-core-parity bench-calls\n       bgpu-core-parity internal DIR\n       bgpu-core-parity bench ROUNDS")
+    std.sys.Stdio.eprintln("usage: bgpu-core-parity track|init|rest SEED STEPS FILE\n       bgpu-core-parity validation SHADERS DIR\n       bgpu-core-parity calls IN_DIR OUT_DIR\n       bgpu-core-parity bench-calls [render]\n       bgpu-core-parity internal DIR\n       bgpu-core-parity bench ROUNDS")
     2
 }
 

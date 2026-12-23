@@ -32,12 +32,18 @@ priv fn open_bench() -> Bench needs { bgpu_hal.Gpu, std.Log } fails { bgpu_types
 
 priv fn line(name: str, ns: u64, count: u64) -> str { "$name: ${ns / 1000000} ms, ${ns / count} ns each\n" }
 
+/// `only` is `render` for render passes alone, or empty for all.
+///
 /// The figures, one on each line, each of the fastest of some rounds.
-pub fn run_bench_calls() -> str needs { bgpu_hal.Gpu, std.Log } fails { bgpu_types.RequestAdapterError, bgpu_core.RequestDeviceError } {
+pub fn run_bench_calls(only: str) -> str needs { bgpu_hal.Gpu, std.Log } fails { bgpu_types.RequestAdapterError, bgpu_core.RequestDeviceError } {
     let b = open_bench()?
-    let out = bench_resources(b.device)
-    out.push(bench_compute(b.device))
-    out.push(bench_submissions(b.device))
+    let out = ""
+    if only.is_empty() {
+        out.push(bench_resources(b.device))
+        out.push(bench_compute(b.device))
+        out.push(bench_submissions(b.device))
+    }
+    out.push(bench_render(b.device))
     Bench.close(move b)
     out
 }

@@ -1,0 +1,98 @@
+/// Times render passes and bundles: 100,000 draws, each with another pipeline, bind group and vertex buffer.
+namespace bgpu_core_parity.calls
+
+priv const DRAWS: u64 = 100_000
+priv const DRAWN: str = "@group(0) @binding(0) var<uniform> u: vec4f; @vertex fn vs(@location(0) p: vec2f) -> @builtin(position) vec4f { return p.xyxy + u; } @fragment fn fs() -> @location(0) vec4f { return u; }"
+
+/// What the draws use.
+struct Scene { pipelines: Vec<bgpu_core.RenderPipelineId> = [], groups: Vec<bgpu_core.BindGroupId> = [], vertices: Vec<bgpu_core.BufferId> = [], target: Option<bgpu_core.TextureViewId> = .None }
+
+priv fn make_scene(d: bgpu_core.Device) -> Scene needs { bgpu_hal.Gpu, std.Log } {
+    let out = Scene {}
+    let module = d.create_shader_module(bgpu_core.ShaderModuleDescriptor { label: "" }, .Wgsl(DRAWN.clone()))
+    let ty = bgpu_types.BindingType.Buffer { ty: .Uniform, has_dynamic_offset: false, min_binding_size: .None }
+    let entry = bgpu_types.BindGroupLayoutEntry { binding: 0, visibility: bgpu_types.ShaderStages.VERTEX | bgpu_types.ShaderStages.FRAGMENT, ty }
+    let layout = d.create_bind_group_layout(bgpu_core.BindGroupLayoutDescriptor { label: "", entries: [entry] })
+    let pipeline_layout = d.create_pipeline_layout(bgpu_core.PipelineLayoutDescriptor { label: "", bind_group_layouts: [.Some(layout)] })
+    let stage = bgpu_core.ProgrammableStage { module, constants: [] }
+    let attributes = [bgpu_types.VertexAttribute { format: .Float32x2, offset: 0, shader_location: 0 }]
+    let buffers: [Option<bgpu_core.VertexBufferLayout>; 1] = [.Some(bgpu_core.VertexBufferLayout { array_stride: 8, attributes })]
+    let targets: [Option<bgpu_types.ColorTargetState>; 1] = [.Some(bgpu_types.ColorTargetState { format: .Rgba8Unorm })]
+    for _ in 0..100 {
+        out.pipelines.push(d.create_render_pipeline(bgpu_core.RenderPipelineDescriptor {
+            label: "", layout: .Some(pipeline_layout), vertex: .Vertex(bgpu_core.VertexState { stage, buffers }), fragment: .Some(bgpu_core.FragmentState { stage, targets }),
+        }))
+    }
+    let entries: Vec<bgpu_core.BindGroupEntry> = []
+    for _ in 0..1000 {
+        out.vertices.push(bench_buffer(d, 64, bgpu_types.BufferUsages.VERTEX))
+        out.groups.push(bench_group(d, layout, [bench_buffer(d, 64, bgpu_types.BufferUsages.UNIFORM)], mut entries))
+    }
+    let texture = d.create_texture(bgpu_types.TextureDescriptor { size: bgpu_types.Extent3d { width: 64, height: 64 }, mip_level_count: 1, sample_count: 1, dimension: .D2, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT })
+    out.target = .Some(d.create_view(texture, bgpu_types.TextureViewDescriptor {}))
+    out
+}
+
+priv fn begin_bench_pass(mut e: bgpu_core.CommandEncoder, target: bgpu_core.TextureViewId) -> bgpu_core.RenderPass {
+    let color = bgpu_core.RenderPassColorAttachment { view: target, load: .Clear(bgpu_types.Color { a: 1.0 }) }
+    e.begin_render_pass(bgpu_core.RenderPassDescriptor { label: "", color_attachments: [.Some(color)] })
+}
+
+priv fn bench_render(d: bgpu_core.Device) -> str needs { bgpu_hal.Gpu, std.Log } {
+    let x = make_scene(d)
+    let .Some(target) = x.target else { return "" }
+    let parts: Vec<u64> = Vec.filled(7, u64.MAX)
+    for _ in 0..ROUNDS {
+        let e = d.create_command_encoder("")
+        let t0 = std.perf.now_ns()
+        let p = begin_bench_pass(mut e, target)
+        for i in 0..DRAWS {
+            p.set_pipeline(x.pipelines[i % 100])
+            p.set_bind_group(0, .Some(x.groups[i % 1000]), [])
+            p.set_vertex_buffer(0, .Some(x.vertices[i % 1000]), 0, .None)
+            p.draw(3, 1, 0, 0)
+        }
+        p.end(mut e)
+        let t1 = std.perf.now_ns()
+        let c = e.finish("")
+        let t2 = std.perf.now_ns()
+        let done = d.submit([c])
+        let t3 = std.perf.now_ns()
+        bgpu_core.RenderPass.close(move p)
+        bgpu_core.CommandEncoder.close(move e)
+        d.drop_command_buffer(c)
+
+        let b = d.create_render_bundle_encoder(bgpu_core.RenderBundleEncoderDescriptor { label: "", color_formats: [.Some(.Rgba8Unorm)] })
+        let t4 = std.perf.now_ns()
+        for i in 0..DRAWS {
+            b.set_pipeline(x.pipelines[i % 100])
+            b.set_bind_group(0, .Some(x.groups[i % 1000]), [])
+            b.set_vertex_buffer(0, .Some(x.vertices[i % 1000]), 0, .None)
+            b.draw(3, 1, 0, 0)
+        }
+        let t5 = std.perf.now_ns()
+        let bundle = bgpu_core.RenderBundleEncoder.finish(move b, "")
+        let t6 = std.perf.now_ns()
+        let e2 = d.create_command_encoder("")
+        let t7 = std.perf.now_ns()
+        let p2 = begin_bench_pass(mut e2, target)
+        p2.execute_bundles([bundle])
+        p2.end(mut e2)
+        let c2 = e2.finish("")
+        let t8 = std.perf.now_ns()
+        let done2 = d.submit([c2])
+        let t9 = std.perf.now_ns()
+        bgpu_core.RenderPass.close(move p2)
+        bgpu_core.CommandEncoder.close(move e2)
+        d.drop_command_buffer(c2)
+        d.drop_render_bundle(bundle)
+        assert done.is_some() && done2.is_some()
+        let now = [t1 - t0, t2 - t1, t3 - t2, t5 - t4, t6 - t5, t8 - t7, t9 - t8]
+        for i in 0..7 { parts[i] = std.num.min(parts[i], now[i]) }
+    }
+    let names = ["a pass of 100,000 draws that change everything, recorded", "the same, finished", "the same, submitted", "the same draws into a bundle, recorded", "the bundle, finished", "a pass that runs the bundle, recorded and finished", "the same, submitted"]
+    let out = ""
+    for i in 0..7 { out.push("${names[i]}: ${parts[i] / 1000} us, ${parts[i] / DRAWS} ns each\n") }
+    assert d.take_uncaptured_errors().is_empty()
+    out
+}

@@ -6,6 +6,8 @@ use std::time::Instant;
 use wgpu_core as wgc;
 use wgpu_types as wgt;
 
+pub mod render;
+
 const ROUNDS: u32 = 5;
 
 fn best(name: &str, count: u64, mut round: impl FnMut() -> u64) {
@@ -45,6 +47,7 @@ pub fn all() {
     resources();
     compute();
     submissions();
+    render::render();
 }
 
 fn resources() {
