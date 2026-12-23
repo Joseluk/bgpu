@@ -27,6 +27,7 @@ struct Internals {
 /// What checks the arguments of indirect dispatches and draws.
 @derive(Copy) struct IndirectValidation {
     dispatch: InternalShader
+    draw: InternalShader
     /// Where the arguments go that were checked, and its group.
     dispatch_buffer: bgpu_hal.Buffer
     dispatch_group: bgpu_hal.BindGroup
@@ -106,8 +107,8 @@ priv fn State.make_indirect_validation(mut s: State, g: Gear) needs { bgpu_hal.G
     let metadata = s.internal_layout(g, d.groups[0])?
     let draw_source = s.internal_layout(g, d.groups[1])?
     let draw_destination = s.internal_layout(g, d.groups[2])?
-    let _ = s.internal_pipeline(g, d, draw_module, [.Some(metadata), .Some(draw_source), .Some(draw_destination)])?
-    s.internals.indirect = .Some(IndirectValidation { dispatch, dispatch_buffer: buffer, dispatch_group: group, dispatch_source: source, draw_source })
+    let draw = s.internal_pipeline(g, d, draw_module, [.Some(metadata), .Some(draw_source), .Some(draw_destination)])?
+    s.internals.indirect = .Some(IndirectValidation { dispatch, draw, dispatch_buffer: buffer, dispatch_group: group, dispatch_source: source, draw_source })
 }
 
 priv fn State.internal_buffer(mut s: State, g: Gear, label: str, size: u64, usage: u16) -> bgpu_hal.Buffer needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {

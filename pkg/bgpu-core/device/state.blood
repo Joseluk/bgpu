@@ -78,6 +78,7 @@ struct State {
     command_buffers: Table<CommandBuffer> = Table {}
     /// The number of the last command buffer that was made: see [[Table.mark]].
     mark: u64 = 0
+    caches: Table<PipelineCache> = Table {}
     buffer_uses: DeviceBufferTracker
     texture_uses: DeviceTextureTracker
 }

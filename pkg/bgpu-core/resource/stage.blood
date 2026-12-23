@@ -6,7 +6,7 @@ namespace bgpu_core
     /// May be left out if the module has only one for the stage.
     pub entry_point: Option<view str> = .None
     /// Values for overrides, by name or number.
-    pub constants: [bnaga.PipelineConstant] = []
+    pub constants: [bnaga.PipelineConstant]
     /// Whether workgroup memory starts as zeros. WebGPU asks for it, and it has a cost.
     pub zero_initialize_workgroup_memory: bool = true
 }
@@ -111,7 +111,7 @@ priv fn warn_of_variance(i: ShaderInterface, stage: bnaga.ShaderStage, name: str
 fn State.late_sizes(s: State, r: PipelineResources, layout: u32) -> Vec<Vec<u64>> {
     let out: Vec<Vec<u64>> = []
     let groups = s.pipeline_layouts.items[layout.to_u64()].bound.groups
-    for i in 0..groups.len() { out.push(if groups[i] is .Some(l) { r.late_sizes(i.to_u32(), s.layouts.items[l.to_u64()].entries) } else { [] }) }
+    for i in 0..s.pipeline_layouts.items[layout.to_u64()].group_count.to_u64() { out.push(if groups[i] is .Some(l) { r.late_sizes(i.to_u32(), s.layouts.items[l.to_u64()].entries) } else { [] }) }
     out
 }
 

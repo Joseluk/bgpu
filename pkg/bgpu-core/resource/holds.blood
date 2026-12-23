@@ -33,6 +33,8 @@ fn release(mut s: State, mut g: Gear, kind: ResourceKind, i: u32) needs { bgpu_h
         .BindGroup => s.groups.let_go(i),
         .ComputePipeline => s.compute_pipelines.let_go(i),
         .CommandBuffer => s.command_buffers.let_go(i),
+        .RenderPipeline => s.render_pipelines.let_go(i),
+        .PipelineCache => s.caches.let_go(i),
         _ => false,
     }
     if is_loose { retire(mut s, mut g, kind, i) }
@@ -64,6 +66,8 @@ fn State.slot(mut s: State, kind: ResourceKind, i: u32, f: |mut Slot| -> u64 fro
         .BindGroup => .Some(f(mut s.groups.slots[i.to_u64()])),
         .ComputePipeline => .Some(f(mut s.compute_pipelines.slots[i.to_u64()])),
         .CommandBuffer => .Some(f(mut s.command_buffers.slots[i.to_u64()])),
+        .RenderPipeline => .Some(f(mut s.render_pipelines.slots[i.to_u64()])),
+        .PipelineCache => .Some(f(mut s.caches.slots[i.to_u64()])),
         _ => .None,
     }
 }
@@ -82,6 +86,8 @@ priv fn free_resource(mut s: State, mut g: Gear, kind: ResourceKind, i: u32) nee
         .BindGroup => free_group(mut s, mut g, i),
         .ComputePipeline => free_compute_pipeline(mut s, mut g, i),
         .CommandBuffer => free_command_buffer(mut s, mut g, i),
+        .RenderPipeline => free_render_pipeline(mut s, mut g, i),
+        .PipelineCache => free_cache(mut s, g, i),
         _ => (),
     }
 }
@@ -133,6 +139,8 @@ fn State.find_at(s: State, kind: ResourceKind, at: Ref, now: u64) -> Option<u32>
         .BindGroup => s.groups.find(at, tag, now),
         .ComputePipeline => s.compute_pipelines.find(at, tag, now),
         .CommandBuffer => s.command_buffers.find(at, tag, now),
+        .RenderPipeline => s.render_pipelines.find(at, tag, now),
+        .PipelineCache => s.caches.find(at, tag, now),
         _ => .None,
     }
 }
@@ -222,6 +230,8 @@ priv fn State.describe(s: State, kind: ResourceKind, at: Ref) -> Option<Foreign>
         .BindGroup => .Some(Foreign { device, label: s.groups.items[i.to_u64()].label.clone(), valid: s.groups.is_valid(i) }),
         .ComputePipeline => .Some(Foreign { device, label: s.compute_pipelines.items[i.to_u64()].label.clone(), valid: s.compute_pipelines.is_valid(i) }),
         .CommandBuffer => .Some(Foreign { device, label: s.command_buffers.items[i.to_u64()].label.clone(), valid: true }),
+        .RenderPipeline => .Some(Foreign { device, label: s.render_pipelines.items[i.to_u64()].label.clone(), valid: s.render_pipelines.is_valid(i) }),
+        .PipelineCache => .Some(Foreign { device, label: s.caches.items[i.to_u64()].label.clone(), valid: s.caches.is_valid(i) }),
         _ => .None,
     }
 }
@@ -229,7 +239,7 @@ priv fn State.describe(s: State, kind: ResourceKind, at: Ref) -> Option<Foreign>
 /// Destroys every resource, whoever needs it. The GPU must be idle.
 fn free_all(mut s: State, mut g: Gear) needs { bgpu_hal.Gpu } {
     // What is made of others goes first, so that nothing is freed by letting go of it.
-    let kinds: [ResourceKind; 12] = [.CommandBuffer, .BindGroup, .ComputePipeline, .PipelineLayout, .BindGroupLayout, .ShaderModule, .ExternalTexture, .TextureView, .Buffer, .Texture, .Sampler, .QuerySet]
+    let kinds: [ResourceKind; 14] = [.CommandBuffer, .BindGroup, .RenderPipeline, .ComputePipeline, .PipelineCache, .PipelineLayout, .BindGroupLayout, .ShaderModule, .ExternalTexture, .TextureView, .Buffer, .Texture, .Sampler, .QuerySet]
     for k in 0..kinds.len() {
         for i in 0..s.size_of(kinds[k]) {
             // Whoever still has a hold does not get to give it up.
@@ -253,6 +263,8 @@ priv fn State.size_of(s: State, kind: ResourceKind) -> u32 {
         .BindGroup => s.groups.size(),
         .ComputePipeline => s.compute_pipelines.size(),
         .CommandBuffer => s.command_buffers.size(),
+        .RenderPipeline => s.render_pipelines.size(),
+        .PipelineCache => s.caches.size(),
         _ => 0,
     }
 }
@@ -266,6 +278,8 @@ fn State.ident(s: State, kind: ResourceKind, i: u32) -> ResourceIdent {
         .QuerySet => s.query_set_ident(i),
         .BindGroup => s.group_ident(i),
         .ComputePipeline => s.compute_pipeline_ident(i),
+        .RenderPipeline => s.render_pipeline_ident(i),
+        .PipelineCache => s.cache_ident(i),
         _ => ResourceIdent { kind, label: "" },
     }
 }

@@ -87,7 +87,7 @@ priv fn read_shader(rules: ShaderRules, label: view str, move source: ShaderSour
             } }
         }
         .SpirV(words, options) => try { bnaga.spv_in.parse(words, options)? } catch { e => {
-            info.messages.push(error_message("\nShader '$label' parsing error: ${e.text()}\n\n", .None))
+            info.messages.push(error_message("\nShader '$label' parsing error: ${e.debug()}\n\n", .None))
             fail CreateShaderModuleError.ParsingSpirV { label: label.to_owned() }
         } },
         .Naga(m) => move m,
@@ -101,7 +101,9 @@ priv fn read_shader(rules: ShaderRules, label: view str, move source: ShaderSour
     }
     let facts = try { bnaga.validate(module, bnaga.ValidationOptions { capabilities: rules.capabilities, cooperative_matrices: .Some(rules.matrices.clone()) })? } catch { e => {
         let shown = e.report()
-        info.messages.push(error_message("\nShader validation ${plain_error(shown, text)}", if text.is_empty() { .None } else { location_of(shown, text) }))
+        // Places in a module without a text lead nowhere.
+        if text.is_empty() { shown.labels = [] }
+        info.messages.push(error_message("\nShader validation ${plain_error(shown, text)}", location_of(shown, text)))
         fail CreateShaderModuleError.Validation { label: label.to_owned() }
     } }
     let debug_source: Option<bgpu_hal.DebugSource> = .None
@@ -156,15 +158,17 @@ priv fn add_passthrough(mut s: State, g: Gear, desc: bgpu_types.CreateShaderModu
     } }
 }
 
+priv fn workgroups_of(e: bgpu_types.PassthroughShaderEntryPoint) -> bgpu_hal.NumWorkgroups from { e } {
+    let (x, y, z) = e.workgroup_size
+    bgpu_hal.NumWorkgroups { entry_point: e.name, size: [x, y, z] }
+}
+
 priv fn make_passthrough(mut s: State, g: Gear, desc: bgpu_types.CreateShaderModuleDescriptorPassthrough) -> bgpu_hal.ShaderModule needs { bgpu_hal.Gpu, std.Log } fails { CreateShaderModuleError } {
     if !s.valid { fail CreateShaderModuleError.Device(.Lost) }
     if s.lacks(bgpu_types.Features.PASSTHROUGH_SHADERS) is .Some(m) { fail CreateShaderModuleError.MissingFeatures(m) }
     if (desc.dxil.is_some() || desc.glsl.is_some()) && desc.entry_points.len() != 1 { fail CreateShaderModuleError.IncorrectPassthroughEntryPointCount }
     let sizes: Vec<bgpu_hal.NumWorkgroups> = []
-    for i in 0..desc.entry_points.len() {
-        let (x, y, z) = desc.entry_points[i].workgroup_size
-        sizes.push(bgpu_hal.NumWorkgroups { entry_point: desc.entry_points[i].name, size: [x, y, z] })
-    }
+    for i in 0..desc.entry_points.len() { sizes.push(workgroups_of(desc.entry_points[i])) }
     let hal_desc = bgpu_hal.ShaderModuleDescriptor { label: s.label(desc.label), runtime_checks: bgpu_types.ShaderRuntimeChecks.unchecked() }
     let backend = s.facts.info.backend
     try {

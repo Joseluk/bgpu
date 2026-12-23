@@ -25,7 +25,7 @@ pub fn ColorStateError.text(e: ColorStateError) -> str {
         .FormatNotColor(f) => "Format ${format_debug(f)} does not have a color aspect",
         .InvalidSampleCount { count, format, guaranteed, supported } => sample_count_text(count, format, guaranteed, supported),
         .IncompatibleFormat { pipeline, shader } => "Output format ${pipeline.text()} is incompatible with the shader ${shader.text()}",
-        .InvalidWriteMask(bits) => "Invalid write mask ${flags_debug("ColorWrites", bgpu_types.ColorWrites.text(bits))}",
+        .InvalidWriteMask(bits) => "Invalid write mask ColorWrites($bits)",
         .BlendFactorOnUnsupportedTarget { factor, target } => {
             "Using the blend factor ${bnaga.rust_debug("$factor")} for render target $target is not possible. Only the first render target may be used when dual-source blending."
         }

@@ -225,7 +225,7 @@ pub fn Device.get_raytracing_pipeline_group_data(d: Device, pipeline: RayTracing
 /// `desc.data` must be what a cache of this back end gave, for a device with the same `pipeline_cache_validation_key`.
 pub fn Device.create_pipeline_cache(d: Device, desc: PipelineCacheDescriptor) -> PipelineCache needs { Gpu, std.Log } fails { PipelineCacheError } {
     match d.backend {
-        .Noop => d.noop[0].create_pipeline_cache(),
+        .Noop => d.noop[0].create_pipeline_cache(desc),
     }
 }
 
