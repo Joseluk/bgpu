@@ -17,6 +17,10 @@ pub fn Adapter.create_device_from_hal(a: Adapter, move raw: bgpu_hal.OpenDevice,
     Device { core: try { a.core.create_device_from_hal(move raw, desc)? } catch { e => fail Error { kind: .Unavailable, message: e.text() } } }
 }
 
+/// A surface that the hal made: of a visual, a surface handle or a swap chain panel (`bgpu_hal.dx12`), a layer of Metal's
+/// (`bgpu_hal.metal`), or a screen without a window system (`bgpu_hal.vulkan`).
+pub fn Instance.create_surface_from_hal(i: Instance, move raw: bgpu_hal.Surface) -> Surface needs { std.Unsafe } { Surface { core: i.core.create_surface_from_hal(move raw) } }
+
 /// Runs `f` with what is behind an instance. It must not use the instance itself.
 pub fn Instance.with_hal<R>(i: Instance, f: |mut bgpu_core.InstanceState| -> R from { f }) -> R needs { std.Unsafe } { i.core.with_hal(f) }
 pub fn Adapter.as_hal(a: Adapter) -> view bgpu_hal.Adapter from { a } needs { std.Unsafe } { a.core.as_hal() }

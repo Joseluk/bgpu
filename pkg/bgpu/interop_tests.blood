@@ -60,3 +60,39 @@ test "a device is made of one that the hal opened" {
         assert d.submit([d.create_command_encoder().finish()]) is .Some
     } }
 }
+
+test "the core's things and these are the same" {
+    provide { std.Unsafe } { provide { Gpu, std.Log.Null } {
+        let (i, d) = open_noop()?
+        defer i.close()
+        defer d.close()
+        let b = d.create_buffer(size: 16, usage: COPY_BOTH)
+        let t = d.create_texture(size: .{ width: 4, height: 2 }, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.COPY_DST)
+        assert Buffer.from_core(d, b.as_core()) == b && Texture.from_core(d, t.as_core()) == .Some(t)
+        d.drop(t)
+        assert Texture.from_core(d, t.as_core()) is .None
+        // A device of the core's, made by hand.
+        let desc = bgpu_types.InstanceDescriptor { backends: bgpu_types.Backends.NOOP }
+        desc.backend_options.noop.enable = true
+        let builder = bgpu_core.InstanceBuilder.new("mine", desc)
+        builder.try_add(.Noop)
+        let own = Instance.from_core(builder.build())
+        defer own.close()
+        let a = own.request_adapter()?
+        defer a.close()
+        let other = a.request_device()?
+        defer other.close()
+        assert other.submit([other.create_command_encoder().finish()]) is .Some
+    } }
+}
+
+test "formats of textures and of shaders go both ways" {
+    for f in [bgpu_types.TextureFormat.Rgba8Unorm, .Bgra8Unorm, .R32Float, .Rgba16Snorm, .R64Uint] {
+        let .Some(s) = bgpu_core.storage_format(f) else {
+            assert false
+            continue
+        }
+        assert bgpu_core.texture_format_of(s) == f
+    }
+    assert bgpu_core.storage_format(.Depth32Float) is .None
+}
