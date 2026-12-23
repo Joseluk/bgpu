@@ -4,7 +4,7 @@
 /// - `bgpu-examples cube` shows one in a window, or prints what it works out.
 /// - `bgpu-examples cube out.rgba` writes the pixels of its first frame: 4 bytes each, by rows.
 ///
-/// `WGPU_BACKEND`, `WGPU_ADAPTER_NAME` and `WGPU_VALIDATION` choose what it runs on.
+/// `WGPU_BACKEND`, `WGPU_ADAPTER_NAME` and `WGPU_VALIDATION` choose what it runs on. `WGPU_TRACE` says where to write a trace.
 namespace bgpu_examples
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock } {

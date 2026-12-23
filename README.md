@@ -29,7 +29,7 @@ those comparisons, and wgpu's GPU tests with every back end, on virtual or softw
 - **Types, done:** features, limits, formats and descriptors.
 - **Core, in progress:** devices, resources, pipelines, copies, compute passes, render passes, bundles and ray
   tracing give the same errors as wgpu's and make the same calls on the back end. wgpu's own GPU
-  tests are here, and none that passes in wgpu fails in bgpu.
+  tests are here, and none that passes in wgpu fails in bgpu. So are traces, in wgpu's own format.
 - **Back ends, in progress:** Vulkan and Direct3D 12 report what wgpu's do and draw the same pixels, with ray
   tracing and mesh shaders too. So do OpenGL, on Windows and Linux, and Metal, on macOS 11 and later. With NVIDIA's
   driver on Linux, OpenGL lacks compute shaders and windows, as in wgpu. Metal has only run on GitHub's virtual Macs,
@@ -111,6 +111,8 @@ triangle.wgsl:3:23: error: expected `;`, found "}"
 - [`bgpu-window`](pkg/bgpu-window/) opens windows, and [`bgpu-examples`](pkg/bgpu-examples/) are wgpu's examples.
 - [`bnaga`](pkg/bnaga/) is the shader compiler, the counterpart of naga, and [`bnaga-cli`](pkg/bnaga-cli/)
   its command line. It is pure Blood, so any project can [install it alone](pkg/bnaga/#install).
+- [`bgpu-player`](pkg/bgpu-player/) plays traces: all that a program asked a device for, written down by bgpu or by
+  wgpu. It is the counterpart of player.
 - [`bgpu-types`](pkg/bgpu-types/) has the types that every layer shares, the counterpart of wgpu-types.
 - [`bgpu-core`](pkg/bgpu-core/) validates, tracks and keeps resources alive, the counterpart of wgpu-core.
 - [`bgpu-hal`](pkg/bgpu-hal/) is the interface to each graphics API, the counterpart of wgpu-hal.
