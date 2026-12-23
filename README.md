@@ -28,7 +28,9 @@ The shader compiler comes first, because its output can be compared with naga's 
   invalid shaders in naga's error tests with the same message, labels and notes.
 - **Done:** SPIR-V output. The words are the same as naga's for every one of those shaders that naga can
   compile to it, with the options of naga's own tests and with five other sets.
-- **In progress:** a Vulkan backend, output for Metal and HLSL, and wgpu's types.
+- **Done:** wgpu's types: features, limits, texture formats and descriptors. Every table and rule gives
+  the same answers as wgpu's.
+- **In progress:** a Vulkan backend, and output for Metal, HLSL and GLSL.
 - **After that:** rendering, windows, and the other shader languages.
 
 ## Getting started
@@ -54,8 +56,11 @@ triangle.wgsl:3:23: error: expected `;`, found "}"
 ## Packages
 
 - [`bnaga`](pkg/bnaga/) is the shader compiler, the counterpart of naga.
+- [`bgpu-types`](pkg/bgpu-types/) has the types that every layer shares, the counterpart of wgpu-types.
 - [`bnaga-cli`](pkg/bnaga-cli/) is its command line.
-- [`bnaga-parity`](pkg/bnaga-parity/) writes what bnaga makes of a shader, to compare it with naga.
+- [`bnaga-parity`](pkg/bnaga-parity/) and [`bgpu-types-parity`](pkg/bgpu-types-parity/) write what bgpu
+  makes of each input, to compare it with the original.
+- [`bnaga-bench`](pkg/bnaga-bench/) times the shader compiler.
 
 ## Contributing
 

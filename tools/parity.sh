@@ -1,5 +1,6 @@
 #!/bin/sh
-# Checks bnaga against naga over naga's own WGSL tests: sh tools/parity.sh WGPU_CHECKOUT
+# Checks bgpu against wgpu, and bnaga against naga over naga's own WGSL tests:
+# sh tools/parity.sh WGPU_CHECKOUT
 set -eu
 [ $# -eq 1 ] || { echo "usage: sh tools/parity.sh WGPU_CHECKOUT" >&2; exit 2; }
 wgpu=$(cd "$1" && pwd -P)
@@ -19,6 +20,12 @@ shaders=$wgpu/naga/tests/in/wgsl
 
 blood build bnaga_cli.main -o "$out/bnaga"
 blood build bnaga_parity.main -o "$out/bnaga-parity"
+
+echo "Types: bgpu-types answers what wgpu-types does."
+blood build bgpu_types_parity.main -o "$out/types-parity"
+"$out/types-parity" > "$out/types.txt"
+cargo run --release --quiet --manifest-path tools/types-oracle/Cargo.toml \
+    --config "patch.\"https://github.com/gfx-rs/wgpu\".wgpu-types.path=\"$wgpu/wgpu-types\"" -- compare "$out/types.txt"
 
 echo "Syntax trees: naga builds the same IR from each shader and from bnaga's reconstruction of it."
 "$out/bnaga" print "$out/rebuilt" "$shaders"/*.wgsl
