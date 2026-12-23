@@ -4,7 +4,10 @@ use objc2::ffi;
 use objc2::runtime::{AnyClass, AnyProtocol, Bool, Sel};
 use std::ffi::{CStr, CString};
 #[allow(unused_imports)]
-use {objc2_app_kit as app_kit, objc2_core_foundation as core_foundation, objc2_foundation as foundation, objc2_metal as metal, objc2_quartz_core as quartz_core};
+use {
+    objc2_app_kit as app_kit, objc2_core_foundation as core_foundation,
+    objc2_foundation as foundation, objc2_metal as metal, objc2_quartz_core as quartz_core,
+};
 
 macro_rules! number {
     ($name:literal, $value:expr) => {
@@ -27,21 +30,44 @@ fn message(owner: &str, is_class: bool, selector: &str) {
     if let Some(protocol) = AnyProtocol::get(&name) {
         from = "protocol";
         for required in [true, false] {
-            let d = unsafe { ffi::protocol_getMethodDescription(protocol, sel, Bool::new(required), Bool::new(!is_class)) };
+            let d = unsafe {
+                ffi::protocol_getMethodDescription(
+                    protocol,
+                    sel,
+                    Bool::new(required),
+                    Bool::new(!is_class),
+                )
+            };
             if !d.types.is_null() {
-                types = Some(unsafe { CStr::from_ptr(d.types) }.to_string_lossy().into_owned());
+                types = Some(
+                    unsafe { CStr::from_ptr(d.types) }
+                        .to_string_lossy()
+                        .into_owned(),
+                );
             }
         }
     }
     if let (None, Some(class)) = (&types, AnyClass::get(&name)) {
         from = "class";
-        let method = if is_class { class.class_method(sel) } else { class.instance_method(sel) };
+        let method = if is_class {
+            class.class_method(sel)
+        } else {
+            class.instance_method(sel)
+        };
         if let Some(method) = method {
             let raw = unsafe { ffi::method_getTypeEncoding(method) };
-            types = Some(unsafe { CStr::from_ptr(raw) }.to_string_lossy().into_owned());
+            types = Some(
+                unsafe { CStr::from_ptr(raw) }
+                    .to_string_lossy()
+                    .into_owned(),
+            );
         }
     }
-    println!("message {owner} {}{selector} {from} {}", if is_class { "+" } else { "-" }, types.as_deref().unwrap_or("?"));
+    println!(
+        "message {owner} {}{selector} {from} {}",
+        if is_class { "+" } else { "-" },
+        types.as_deref().unwrap_or("?")
+    );
 }
 
 include!(env!("BGPU_METAL_ITEMS"));
@@ -49,6 +75,9 @@ include!(env!("BGPU_METAL_ITEMS"));
 fn main() {
     // Links the frameworks, so that the runtime knows their classes.
     let _ = metal::MTLCreateSystemDefaultDevice();
-    let _ = (<quartz_core::CAMetalLayer as objc2::ClassType>::class(), <app_kit::NSWindow as objc2::ClassType>::class());
+    let _ = (
+        <quartz_core::CAMetalLayer as objc2::ClassType>::class(),
+        <app_kit::NSWindow as objc2::ClassType>::class(),
+    );
     items();
 }
