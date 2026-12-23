@@ -5,29 +5,37 @@ priv const USAGE: str = """
 usage: bnaga check [--core] FILE...
        bnaga print OUT_DIR FILE...
        bnaga spv OUT_DIR FILE...
+       bnaga wgsl [--explicit-types] FILE
 
 check   compiles and validates each WGSL file, and reports its first error. --core allows only
         what every implementation of WebGPU supports
 print   writes each one to OUT_DIR, as WGSL rebuilt from its syntax tree
 spv     compiles each one to OUT_DIR/FILE.spv, a SPIR-V module for Vulkan with all its entry points
+wgsl    writes the module back as WGSL on standard output. --explicit-types writes the type
+        of every `let`
 """
 
 @derive(Copy)
-priv enum Command { Check { capabilities: u64 }, Print, Spv }
+priv enum Command { Check { capabilities: u64 }, Print, Spv, Wgsl { flags: u32 } }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let args = std.os.args()
     let core = args.len() > 1 && args[0] == "check" && args[1] == "--core"
+    let typed = args.len() > 1 && args[0] == "wgsl" && args[1] == "--explicit-types"
     let command: Option<Command> = if args.is_empty() { .None } else {
         match args[0] {
             "check" => .Some(.Check { capabilities: if core { bnaga.CAP_DEFAULT } else { bnaga.CAP_ALL } })
             "print" => .Some(.Print)
             "spv" => .Some(.Spv)
+            "wgsl" => .Some(.Wgsl { flags: if typed { bnaga.wgsl_out.EXPLICIT_TYPES } else { 0 } })
             _ => .None
         }
     }
+    if command is .Some(.Wgsl { flags }) && args.len() == (if typed { 3 } else { 2 }) {
+        return if run(.Wgsl { flags }, args[args.len() - 1], "") { 0 } else { 1 }
+    }
     let first: u64 = if command is .Some(.Check { .. }) && !core { 1 } else { 2 }
-    if command is .Some(c) && args.len() > first {
+    if command is .Some(c) && !(c is .Wgsl { .. }) && args.len() > first {
         let failed: u8 = 0
         for i in first..args.len() {
             if !run(c, args[i], args[1]) { failed = 1 }
@@ -60,6 +68,19 @@ priv fn write_spv(m: bnaga.Module, info: bnaga.ModuleInfo, path: str, out: str) 
     true
 }
 
+priv fn print_wgsl(m: bnaga.Module, info: bnaga.ModuleInfo, flags: u32, path: str) -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let problem: str = ""
+    let text = try { bnaga.wgsl_out.write(m, info, flags)? } catch {
+        e => {
+            problem = e.text()
+            ""
+        }
+    }
+    if !problem.is_empty() { return complain(path, problem) }
+    std.sys.Stdio.write_out(std.bytes.of_str(text).view_of())?
+    true
+}
+
 /// Prints `problem` and answers `false`.
 priv fn complain(path: str, problem: str) -> bool needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("$path: error: $problem")
@@ -85,7 +106,11 @@ priv fn run(c: Command, path: str, dir: str) -> bool needs { std.sys.Fs, std.sys
         let capabilities = if c is .Check { capabilities: asked } { asked } else { bnaga.CAP_ALL }
         let module = try { bnaga.lower(ast)? } catch { e => return report(e, src, path) }
         let info = try { bnaga.validate(module, bnaga.ValidationOptions { capabilities })? } catch { e => return report(e.report(), src, path) }
-        if c is .Spv { write_spv(module, info, path, std.path.join(dir, "${file_name(path)}.spv"))? } else { true }
+        match c {
+            .Spv => write_spv(module, info, path, std.path.join(dir, "${file_name(path)}.spv"))?
+            .Wgsl { flags } => print_wgsl(module, info, flags, path)?
+            .Check { .. } | .Print => true
+        }
     } catch {
         std.sys.IoError { .. } => {
             std.sys.Stdio.eprintln("$path: cannot be read or written")

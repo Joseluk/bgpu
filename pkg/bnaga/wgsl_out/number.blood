@@ -1,0 +1,157 @@
+/// Floating-point literals as Rust's `{}` and `{:?}` write them, which is how naga does.
+namespace bnaga.wgsl_out
+
+/// The digits of a finite number, without leading or trailing zeros, and where the point goes: the
+/// value is `0.DIGITS * 10^point`.
+priv struct Decimal { negative: bool, digits: Vec<u8>, point: i64 }
+
+/// Takes apart the shortest spelling of a number, such as `-1.5e-7`.
+priv fn decimal_of(text: str) -> Decimal {
+    let d = Decimal { negative: false, digits: [], point: 0 }
+    let i: u64 = 0
+    if i < text.len() && text.byte(i) == '-' {
+        d.negative = true
+        i += 1
+    }
+    let seen_point = false
+    let leading: i64 = 0
+    let whole: i64 = 0
+    while i < text.len() && text.byte(i) != 'e' {
+        let c = text.byte(i)
+        if c == '.' {
+            seen_point = true
+        } else {
+            if c == '0' && d.digits.is_empty() {
+                if seen_point { leading += 1 }
+            } else {
+                d.digits.push(c)
+                if !seen_point { whole += 1 }
+            }
+        }
+        i += 1
+    }
+    let exponent: i64 = 0
+    if i < text.len() {
+        i += 1
+        let down = text.byte(i) == '-'
+        if down || text.byte(i) == '+' { i += 1 }
+        while i < text.len() {
+            exponent = exponent * 10 + (text.byte(i) - '0').to_i64()
+            i += 1
+        }
+        if down { exponent = -exponent }
+    }
+    d.point = if d.digits.is_empty() { 0 } else { whole - leading + exponent }
+    while !d.digits.is_empty() && d.digits[d.digits.len() - 1] == '0' { d.digits.truncate(d.digits.len() - 1) }
+    d
+}
+
+/// Where two shortest spellings are equally close to the number, Blood takes the even one and Rust
+/// the greater. This turns the first into the second for `mantissa * 2^exponent`.
+priv fn round_ties_up(mut d: Decimal, mantissa: u64, exponent: i64) {
+    if mantissa == 0 { return }
+    let digits: u64 = 0
+    for c in d.digits { digits = digits * 10 + (c - '0').to_u64() }
+    let zeros = mantissa.trailing_zeros()
+    let odd = mantissa >> zeros
+    // The number of digits after the point, negative when there are zeros before it.
+    let places = d.digits.len().to_i64() - d.point
+    // A tie is when twice the number, counted in units of the last digit, is `2 * digits + 1`.
+    if zeros.to_i64() + exponent + places + 1 != 0 { return }
+    let twice = odd
+    for _ in 0..places {
+        if twice > 1 << 60 { return }
+        twice *= 5
+    }
+    for _ in 0..-places {
+        if twice % 5 != 0 { return }
+        twice /= 5
+    }
+    if twice != 2 * digits + 1 { return }
+    let i = d.digits.len()
+    while i > 0 && d.digits[i - 1] == '9' { i -= 1 }
+    if i == 0 {
+        d.digits.truncate(0)
+        d.digits.push('1')
+        d.point += 1
+    } else {
+        d.digits[i - 1] += 1
+        d.digits.truncate(i)
+    }
+}
+
+priv fn push_zeros(mut out: std.text.Builder, n: i64) {
+    for _ in 0..n { out.push_byte('0') }
+}
+
+/// All digits, never an exponent.
+priv fn push_plain(mut out: std.text.Builder, d: Decimal) {
+    if d.negative { out.push_byte('-') }
+    let count = d.digits.len().to_i64()
+    if count == 0 {
+        out.push_byte('0')
+    } else if d.point <= 0 {
+        out.push_str("0.")
+        push_zeros(mut out, -d.point)
+        for c in d.digits { out.push_byte(c) }
+    } else if d.point >= count {
+        for c in d.digits { out.push_byte(c) }
+        push_zeros(mut out, d.point - count)
+    } else {
+        for i in 0..count {
+            if i == d.point { out.push_byte('.') }
+            out.push_byte(d.digits[i.to_u64()])
+        }
+    }
+}
+
+/// Rust's `{}` of an `f32`.
+priv fn push_f32(mut out: std.text.Builder, v: f32) {
+    let bits = v.to_bits()
+    if bits & 0x7F80_0000 == 0x7F80_0000 {
+        out.push_str(if bits & 0x007F_FFFF != 0 { "NaN" } else if bits >> 31 != 0 { "-inf" } else { "inf" })
+        return
+    }
+    let text = "$v"
+    let d = decimal_of(text)
+    let biased = (bits >> 23 & 0xFF).to_i64()
+    let fraction = (bits & 0x007F_FFFF).to_u64()
+    let mantissa = if biased == 0 { fraction } else { fraction | 1 << 23 }
+    round_ties_up(mut d, mantissa, std.num.max(biased, 1) - 150)
+    push_plain(mut out, d)
+}
+
+/// Rust's `{:?}` of an `f64`: with an exponent when it is very large or very small, and otherwise
+/// with a fraction.
+priv fn push_f64_debug(mut out: std.text.Builder, v: f64) {
+    if v.is_nan() {
+        out.push_str("NaN")
+        return
+    }
+    if !v.is_finite() {
+        out.push_str(if v < 0.0 { "-inf" } else { "inf" })
+        return
+    }
+    let text = "$v"
+    let d = decimal_of(text)
+    let bits = v.to_bits()
+    let biased = (bits >> 52 & 0x7FF).to_i64()
+    let fraction = bits & 0x000F_FFFF_FFFF_FFFF
+    let mantissa = if biased == 0 { fraction } else { fraction | 1 << 52 }
+    round_ties_up(mut d, mantissa, std.num.max(biased, 1) - 1075)
+    let size = v.abs()
+    if v != 0.0 && (size < 1e-4 || size >= 1e16) {
+        if d.negative { out.push_byte('-') }
+        out.push_byte(d.digits[0])
+        if d.digits.len() > 1 {
+            out.push_byte('.')
+            for i in 1..d.digits.len() { out.push_byte(d.digits[i]) }
+        }
+        out.push_byte('e')
+        out.push_i64(d.point - 1)
+    } else {
+        let whole = d.digits.len().to_i64() <= d.point || d.digits.is_empty()
+        push_plain(mut out, d)
+        if whole { out.push_str(".0") }
+    }
+}
