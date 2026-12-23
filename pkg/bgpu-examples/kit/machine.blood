@@ -4,10 +4,11 @@ namespace bgpu_examples
 /// What it takes to work things out and tell them.
 bundle Compute = { Draw, std.sys.Stdio }
 
+/// `display` is for those that open windows afterwards.
 linear struct Machine { instance: bgpu.Instance, adapter: bgpu.Adapter, device: bgpu.Device }
 
-fn Machine.open(features: bgpu_types.Features = bgpu_types.Features {}, limits: bgpu_types.Limits = bgpu_types.Limits.downlevel_defaults()) -> Machine needs { Draw } fails { bgpu.Error } {
-    let instance = bgpu.Instance.from_env()
+fn Machine.open(features: bgpu_types.Features = bgpu_types.Features {}, limits: bgpu_types.Limits = bgpu_types.Limits.downlevel_defaults(), display: Option<bgpu_types.RawDisplayHandle> = .None) -> Machine needs { Draw } fails { bgpu.Error } {
+    let instance = bgpu.Instance.from_env(display)
     let adapter = match try { instance.request_adapter_from_env()? } {
         .Ok(a) => move a
         .Err(e) => {

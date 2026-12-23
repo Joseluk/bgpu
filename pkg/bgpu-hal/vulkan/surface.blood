@@ -46,7 +46,7 @@ priv fn release_dxgi(move all: Vec<DxgiSwapchain>) needs { bgpu_hal.Gpu, std.Log
 /// Fails unless the instance has the extension for this kind of window.
 fn Instance.require(i: Instance, extension: str) fails { bgpu_hal.InstanceError } { if !i.extensions.contains(extension) { fail missing(extension) } }
 
-fn Instance.create_surface(i: Instance, display: bgpu_hal.RawDisplayHandle, window: bgpu_hal.RawWindowHandle) -> Surface needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.InstanceError } {
+fn Instance.create_surface(i: Instance, display: bgpu_types.RawDisplayHandle, window: bgpu_types.RawWindowHandle) -> Surface needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.InstanceError } {
     let target: Option<bgpu_hal.dxgi.Target> = .None
     let hdr: Option<bgpu_hal.dxgi.HdrSource> = .None
     if window is .Win32 { hwnd, .. } {
@@ -67,7 +67,7 @@ fn Instance.surface_from_raw(i: Instance, raw: bgpu_vk.SurfaceKHR, target: Optio
     }
 }
 
-priv fn Instance.create_raw_surface(i: Instance, display: bgpu_hal.RawDisplayHandle, window: bgpu_hal.RawWindowHandle) -> bgpu_vk.SurfaceKHR needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.InstanceError } {
+priv fn Instance.create_raw_surface(i: Instance, display: bgpu_types.RawDisplayHandle, window: bgpu_types.RawWindowHandle) -> bgpu_vk.SurfaceKHR needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.InstanceError } {
     let vk = i.shared.raw
     match window {
         .Win32 { hwnd, hinstance } => {

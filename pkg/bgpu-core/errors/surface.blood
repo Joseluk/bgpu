@@ -4,12 +4,22 @@ namespace bgpu_core
 /// Why an API could not make a surface.
 @derive(Eq) pub struct BackendError { pub backend: bgpu_types.Backend, pub message: str }
 
-/// No API of the instance can show anything in the window.
-@derive(Eq) pub struct CreateSurfaceError { pub errors: Vec<BackendError> }
+@derive(Eq) pub enum CreateSurfaceError {
+    /// No API of the instance can show anything in the window.
+    FailedForAnyBackend(Vec<BackendError>),
+    MismatchingDisplayHandle,
+    MissingDisplayHandle,
+}
 
 pub fn CreateSurfaceError.text(e: CreateSurfaceError) -> str {
-    let each: Vec<str> = [bnaga.rust_debug("${x.backend}: ${x.message}") for x in e.errors]
-    "Failed to create surface for any enabled backend: {${std.text.join(each, ", ")}}"
+    match e {
+        .FailedForAnyBackend(errors) => {
+            let each: Vec<str> = [bnaga.rust_debug("${x.backend}: ${x.message}") for x in errors]
+            "Failed to create surface for any enabled backend: {${std.text.join(each, ", ")}}"
+        }
+        .MismatchingDisplayHandle => "The display handle used to create this Instance does not match the one used to create a surface on it",
+        .MissingDisplayHandle => "No `DisplayHandle` is available to create this surface with.  When creating a surface with `create_surface()` you must specify a display handle in `InstanceDescriptor::display`.  Rarely, if you need to create surfaces from different `DisplayHandle`s (ex. different Wayland or X11 connections), you must use `create_surface_unsafe()`.",
+    }
 }
 
 pub enum SurfaceError {

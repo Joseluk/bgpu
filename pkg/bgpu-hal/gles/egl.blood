@@ -105,7 +105,7 @@ priv const PLATFORM_ANGLE_TYPE_D3D11: u64 = 0x3208
 priv struct PlatformChoice { platform: u32, native: u64, attributes: Vec<u64>, kind: WindowKind, name: str }
 
 /// Which platform to use, by the window system the caller named and by what EGL knows. `.None` for the default display.
-priv fn choose_platform(display: Option<bgpu_hal.RawDisplayHandle>, extensions: Vec<str>, is_1_5: bool, validates: bool) -> Option<PlatformChoice> {
+priv fn choose_platform(display: Option<bgpu_types.RawDisplayHandle>, extensions: Vec<str>, is_1_5: bool, validates: bool) -> Option<PlatformChoice> {
     let end = bgpu_gl.EGL_ATTRIB_NONE
     let layers = if validates { 1u64 } else { 0 }
     if is_1_5 {

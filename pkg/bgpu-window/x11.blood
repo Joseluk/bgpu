@@ -7,14 +7,14 @@ pub extern service Unix {
     @target(os: "linux") fn dlsym(library: u64, name: std.ffi.CStr) -> u64 = "dlsym"
     @indirect fn call(f: u64, a: u64) -> u64
     @indirect fn call2(f: u64, a: u64, b: u64) -> u64
-    @indirect fn pending(f: u64, display: u64) -> i32
     @indirect fn store_name(f: u64, display: u64, window: u64, @ptr name: [u8]) -> i32
     @indirect fn resize(f: u64, display: u64, window: u64, w: u32, h: u32) -> i32
     @indirect fn select(f: u64, display: u64, window: u64, mask: i64) -> i32
     @indirect fn create_window(f: u64, display: u64, parent: u64, x: i32, y: i32, w: u32, h: u32, border_width: u32, border: u64, background: u64) -> u64
     @indirect fn atom(f: u64, display: u64, name: std.ffi.CStr, only_if_exists: i32) -> u64
     @indirect fn set_protocols(f: u64, display: u64, window: u64, @ptr mut atoms: [u64], count: i32) -> i32
-    @indirect fn next(f: u64, display: u64, @ptr mut event: [u32]) -> i32
+    @indirect fn next(f: u64, display: u64, window: u64, mask: i64, @ptr mut event: [u32]) -> i32
+    @indirect fn next_typed(f: u64, display: u64, window: u64, kind: i32, @ptr mut event: [u32]) -> i32
     @indirect fn keysym(f: u64, @ptr mut event: [u32], index: i32) -> u64
     // For Wayland.
     @indirect fn status(f: u64, display: u64) -> i32
@@ -26,37 +26,44 @@ pub extern service Unix {
 }
 
 /// The functions that are called again and again.
-@derive(Copy) struct X11 { library: u64 = 0, pending: u64 = 0, next: u64 = 0, keysym: u64 = 0, delete_atom: u64 = 0 }
+@derive(Copy) struct X11 { library: u64 = 0, next: u64 = 0, next_typed: u64 = 0, keysym: u64 = 0, delete_atom: u64 = 0 }
 
 fn symbol(library: u64, name: std.ffi.CStr) -> u64 needs { Unix } {
     if std.os.target() is std.os.Os.Linux { return Unix.dlsym(library, name) }
     0
 }
 
-fn open_x11(o: WindowOptions) -> Window needs { Unix } fails { Error } {
+/// Keys, buttons and moves of the mouse, and changes of the window.
+priv const X11_EVENTS: i64 = 0x2004F
+
+fn connect_x11() -> Display needs { Unix } fails { Error } {
     let library: u64 = 0
     if std.os.target() is std.os.Os.Linux { library = Unix.dlopen(c"libX11.so.6", 2) }
     if library == 0 { fail Error { message: "libX11.so.6 is not on this system" } }
     let display = Unix.call(symbol(library, c"XOpenDisplay"), 0)
     if display == 0 { fail Error { message: "there is no X11 display" } }
+    Display { kind: .X11, library, id: display }
+}
+
+fn open_x11(library: u64, display: u64, o: WindowOptions) -> Window needs { Unix } fails { Error } {
     let root = Unix.call(symbol(library, c"XDefaultRootWindow"), display)
     let id = Unix.create_window(symbol(library, c"XCreateSimpleWindow"), display, root, 80, 80, o.width, o.height, 0, 0, 0)
+    if id == 0 { fail Error { message: "X11 did not open a window" } }
     let title = ended(o.title)
     let _ = Unix.store_name(symbol(library, c"XStoreName"), display, id, title)
-    // Keys, buttons and moves of the mouse, and changes of the window.
-    let _ = Unix.select(symbol(library, c"XSelectInput"), display, id, 0x2004F)
+    let _ = Unix.select(symbol(library, c"XSelectInput"), display, id, X11_EVENTS)
     // Without this, whoever closes the window ends the connection.
     let atoms: [u64; 1] = [Unix.atom(symbol(library, c"XInternAtom"), display, c"WM_DELETE_WINDOW", 0)]
     let _ = Unix.set_protocols(symbol(library, c"XSetWMProtocols"), display, id, mut atoms, 1)
     let _ = Unix.call2(symbol(library, c"XMapWindow"), display, id)
     let _ = Unix.call(symbol(library, c"XFlush"), display)
-    let x11 = X11 { library, pending: symbol(library, c"XPending"), next: symbol(library, c"XNextEvent"), keysym: symbol(library, c"XLookupKeysym"), delete_atom: atoms[0] }
+    let x11 = X11 { library, next: symbol(library, c"XCheckWindowEvent"), next_typed: symbol(library, c"XCheckTypedWindowEvent"), keysym: symbol(library, c"XLookupKeysym"), delete_atom: atoms[0] }
     Window { kind: .X11, id, display, x11, width: o.width, height: o.height }
 }
 
 fn X11.close(x: X11, display: u64, id: u64) needs { Unix } {
     let _ = Unix.call2(symbol(x.library, c"XDestroyWindow"), display, id)
-    let _ = Unix.call(symbol(x.library, c"XCloseDisplay"), display)
+    let _ = Unix.call(symbol(x.library, c"XFlush"), display)
 }
 
 fn X11.resize(x: X11, display: u64, id: u64, width: u32, height: u32) needs { Unix } {
@@ -64,12 +71,13 @@ fn X11.resize(x: X11, display: u64, id: u64, width: u32, height: u32) needs { Un
     let _ = Unix.call(symbol(x.library, c"XFlush"), display)
 }
 
-/// `width` and `height` are the last ones known, for X11 also tells when the window only moves.
-fn X11.next_event(x: X11, display: u64, width: u32, height: u32) -> Option<Event> needs { Unix } {
-    while Unix.pending(x.pending, display) > 0 {
-        // `XEvent`, by its places in words on 64 bits.
-        let e: [u32; 48] = [0; 48]
-        let _ = Unix.next(x.next, display, mut e)
+/// `width` and `height` are the last ones known, for X11 also tells when the window only moves. What came for other windows of
+/// the connection is left for them.
+fn X11.next_event(x: X11, display: u64, id: u64, width: u32, height: u32) -> Option<Event> needs { Unix } {
+    // `XEvent`, by its places in words on 64 bits.
+    let e: [u32; 48] = [0; 48]
+    // Messages, such as that of who closes it, are of no group of events: `ClientMessage`.
+    while Unix.next(x.next, display, id, X11_EVENTS, mut e) != 0 || Unix.next_typed(x.next_typed, display, id, 33, mut e) != 0 {
         let found: Option<Event> = match e[0] {
             2 | 3 => .Some(.Key { key: x11_key(Unix.keysym(x.keysym, mut e, 0).to_u32()), pressed: e[0] == 2 }),
             4 | 5 => match e[21] {

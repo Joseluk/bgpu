@@ -57,7 +57,7 @@ fn Window.open(kind: WindowKind, width: u32, height: u32) -> Option<Window> need
 }
 
 /// The names the window goes by for Vulkan.
-fn Window.handles(w: Window) -> (bgpu_hal.RawDisplayHandle, bgpu_hal.RawWindowHandle) {
+fn Window.handles(w: Window) -> (bgpu_types.RawDisplayHandle, bgpu_types.RawWindowHandle) {
     match w.kind {
         .Win32 => (.Windows, .Win32 { hwnd: w.id, hinstance: w.instance })
         .Xlib => (.Xlib { display: w.display, screen: 0 }, .Xlib { window: w.id })

@@ -17,12 +17,12 @@ namespace bgpu_hal.gles
 linear struct Surface {
     context: AdapterContext
     platform: EglPlatform
-    window: bgpu_hal.RawWindowHandle
+    window: bgpu_types.RawWindowHandle
     presentable: bool
     swapchain: std.sync.Mutex<Option<Swapchain>>
 }
 
-fn Surface.new(context: AdapterContext, platform: EglPlatform, window: bgpu_hal.RawWindowHandle, presentable: bool) -> Surface {
+fn Surface.new(context: AdapterContext, platform: EglPlatform, window: bgpu_types.RawWindowHandle, presentable: bool) -> Surface {
     let nothing: Option<Swapchain> = .None
     Surface { context, platform, window, presentable, swapchain: std.sync.Mutex.new(nothing) }
 }

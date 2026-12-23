@@ -10,7 +10,7 @@ priv const TRIANGLE: str = "
 pub fn hello_window() needs { bgpu.Gpu, bgpu_window.System, std.Log, std.sys.Env } fails { bgpu.Error, bgpu_window.Error } {
     let window = bgpu_window.Window.open(title: "Triangle", width: 800, height: 600)?
     defer window.close()
-    let instance = bgpu.Instance.from_env()
+    let instance = bgpu.Instance.from_env(window.handle().display)
     defer instance.close()
     let surface = instance.create_surface(window.handle())?
     defer surface.close()

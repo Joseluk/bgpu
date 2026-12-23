@@ -255,7 +255,7 @@ fn Instance.enumerate_adapters(i: Instance) -> Vec<bgpu_hal.ExposedAdapter> need
 /// Keeps a reference until the instance closes.
 fn Instance.own(i: Instance, object: u64) needs { bgpu_hal.Gpu } { i.exposed.add(i.libraries, object) }
 
-fn Instance.create_surface(i: Instance, _display: bgpu_hal.RawDisplayHandle, window: bgpu_hal.RawWindowHandle) -> Surface needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.InstanceError } {
+fn Instance.create_surface(i: Instance, _display: bgpu_types.RawDisplayHandle, window: bgpu_types.RawWindowHandle) -> Surface needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.InstanceError } {
     let .Win32 { hwnd, .. } = window else { fail bgpu_hal.InstanceError { message: "window handle is not a Win32 handle" } }
     let handle = bgpu_d3d12.HWND { raw: hwnd }
     i.surface_on(if i.options.presentation_system is .DxgiFromVisual { .VisualFromWndHandle(handle) } else { .WndHandle(handle) })

@@ -44,6 +44,9 @@ pub extern service Memory {
     /// The last one that the program asked for.
     own: [u32; 2] = [0; 2]
     is_configured: bool = false
+    /// Whether the mouse and the keyboard are on this window, for what they do is told to every window of the connection.
+    has_pointer: bool = false
+    has_keys: bool = false
     has_new_size: bool = false
 }
 
@@ -188,23 +191,46 @@ fn ended(text: str) -> Vec<u8> {
     out
 }
 
-fn open_wayland(o: WindowOptions) -> Window needs { System } fails { Error } {
+fn connect_wayland() -> Display needs { System } fails { Error } {
     let library: u64 = 0
     if std.os.target() is std.os.Os.Linux { library = Unix.dlopen(c"libwayland-client.so.0", 2) }
     if library == 0 { fail Error { message: "libwayland-client.so.0 is not on this system" } }
     let display = Unix.call(symbol(library, c"wl_display_connect"), 0)
     if display == 0 { fail Error { message: "there is no Wayland display" } }
-    let w = Wayland { library, display, shell: describe_shell(), own: [o.width, o.height] }
-    if std.os.target() is std.os.Os.Linux { w.log = Memory.calloc(3, 8) }
-    w.registry = w.make(display, 1, [0], symbol(library, c"wl_registry_interface"), 1)
-    let roundtrip = symbol(library, c"wl_display_roundtrip")
-    let _ = Unix.call(roundtrip, display)
-    // What there is.
-    while w.next_raw() is .Some(e) { if e.words[0] == w.registry && e.words[1] == 0 { w.found(e) } }
-    if w.compositor == 0 || w.base == 0 {
-        w.close()
+    let d = Display { kind: .Wayland, library, id: display, shell: describe_shell() }
+    let w = Wayland.start(d)
+    d.has_frames = w.decorations != 0
+    let has_windows = w.compositor != 0 && w.base != 0
+    w.close()
+    if !has_windows {
+        d.close()
         fail Error { message: "the Wayland compositor has no windows" }
     }
+    d
+}
+
+fn disconnect_wayland(library: u64, display: u64, shell: u64) needs { Unix, Memory } {
+    let _ = Unix.status(symbol(library, c"wl_display_flush"), display)
+    let _ = Unix.call(symbol(library, c"wl_display_disconnect"), display)
+    // What has come and nobody read needs it to the end.
+    if std.os.target() is std.os.Os.Linux { Memory.free(shell) }
+}
+
+/// Finds out what there is.
+priv fn Wayland.start(d: Display) -> Wayland needs { System } {
+    let (library, display) = (d.library, d.id)
+    let w = Wayland { library, display, shell: d.shell }
+    if std.os.target() is std.os.Os.Linux { w.log = Memory.calloc(3, 8) }
+    w.registry = w.make(display, 1, [0], symbol(library, c"wl_registry_interface"), 1)
+    let _ = Unix.call(symbol(library, c"wl_display_roundtrip"), display)
+    while w.next_raw() is .Some(e) { if e.words[0] == w.registry && e.words[1] == 0 { w.found(e) } }
+    w
+}
+
+fn open_wayland(d: Display, o: WindowOptions) -> Window needs { System } {
+    let library = d.library
+    let w = Wayland.start(d)
+    w.own = [o.width, o.height]
     w.surface = w.make(w.compositor, 0, [0], symbol(library, c"wl_surface_interface"), 1)
     w.shell_surface = w.make(w.base, 2, [0, w.surface], w.shell_interface(SHELL_SURFACE), 1)
     w.toplevel = w.make(w.shell_surface, 1, [0], w.shell_interface(SHELL_TOPLEVEL), 1)
@@ -215,10 +241,10 @@ fn open_wayland(o: WindowOptions) -> Window needs { System } fails { Error } {
         w.request(w.decoration, 1, [2])
     }
     w.request(w.surface, 6, [])
-    let out = Window { kind: .Wayland, id: w.surface, display, wayland: w, width: o.width, height: o.height }
+    let out = Window { kind: .Wayland, id: w.surface, display: d.id, wayland: w, width: o.width, height: o.height }
     // Nothing can be shown before the first configuration.
     for _ in 0..10 {
-        let _ = Unix.call(roundtrip, display)
+        let _ = Unix.call(symbol(library, c"wl_display_roundtrip"), d.id)
         let early = out.wayland.next_event(o.width, o.height)
         if early is .Some(.Resized { width, height }) {
             out.width = width
@@ -320,7 +346,9 @@ priv fn Wayland.event_of(mut w: Wayland, e: Raw, width: u32, height: u32) -> Opt
         let has = e.arg(0)
         if has & 1 != 0 && w.pointer == 0 { w.pointer = w.make(w.seat, 0, [0], symbol(w.library, c"wl_pointer_interface"), 1) }
         if has & 2 != 0 && w.keyboard == 0 { w.keyboard = w.make(w.seat, 1, [0], symbol(w.library, c"wl_keyboard_interface"), 1) }
-    } else if object == w.pointer {
+    } else if object == w.pointer && w.pointer != 0 {
+        if opcode < 2 { w.has_pointer = opcode == 0 && e.words[3] == w.surface }
+        if !w.has_pointer { return .None }
         return match opcode {
             0 => .Some(.MouseMoved { x: e.fixed(2), y: e.fixed(3) }),
             2 => .Some(.MouseMoved { x: e.fixed(1), y: e.fixed(2) }),
@@ -337,7 +365,8 @@ priv fn Wayland.event_of(mut w: Wayland, e: Raw, width: u32, height: u32) -> Opt
         }
     } else if object == w.keyboard && w.keyboard != 0 {
         if opcode == 0 { w.read_keymap(e.arg(0), e.arg(1).to_i32(), e.arg(2).to_u64()) }
-        if opcode == 3 { return .Some(.Key { key: w.key_of(e.arg(2)), pressed: e.arg(3) == 1 }) }
+        if opcode == 1 || opcode == 2 { w.has_keys = opcode == 1 && e.words[3] == w.surface }
+        if opcode == 3 && w.has_keys { return .Some(.Key { key: w.key_of(e.arg(2)), pressed: e.arg(3) == 1 }) }
     }
     .None
 }
@@ -396,13 +425,11 @@ fn Wayland.close(w: Wayland) needs { Unix, Memory } {
     }
     for object in [w.pointer, w.keyboard, w.seat, w.compositor, w.registry] { if object != 0 { let _ = Unix.call(destroy, object) } }
     let _ = Unix.status(symbol(w.library, c"wl_display_flush"), w.display)
-    let _ = Unix.call(symbol(w.library, c"wl_display_disconnect"), w.display)
     if std.os.target() is std.os.Os.Linux {
         if w.keymap != 0 { let _ = Unix.call(symbol(Unix.dlopen(c"libxkbcommon.so.0", 2), c"xkb_keymap_unref"), w.keymap) }
         let head: [u64; 3] = [0; 3]
         let _ = Memory.read(mut head, w.log, 24)
         Memory.free(head[0])
         Memory.free(w.log)
-        Memory.free(w.shell)
     }
 }

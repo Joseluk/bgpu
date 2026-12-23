@@ -55,7 +55,7 @@ test "every format but those with planes has one in OpenGL" {
 }
 
 /// What `choose_platform` gives for a display where EGL has these extensions: its kind and its platform.
-priv fn chosen(display: Option<bgpu_hal.RawDisplayHandle>, extensions: str, is_1_5: bool) -> str {
+priv fn chosen(display: Option<bgpu_types.RawDisplayHandle>, extensions: str, is_1_5: bool) -> str {
     let .Some(c) = choose_platform(display, extensions.split(" "), is_1_5, true) else { return "default" }
     "${c.name} 0x${hex(c.platform)} ${c.native} ${c.attributes.len()}"
 }

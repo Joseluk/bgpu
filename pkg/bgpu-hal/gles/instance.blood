@@ -47,7 +47,7 @@ fn Instance.enumerate_adapters(i: Instance) -> Vec<bgpu_hal.ExposedAdapter> need
     }
 }
 
-fn Instance.create_surface(i: Instance, _display: bgpu_hal.RawDisplayHandle, window: bgpu_hal.RawWindowHandle) -> Surface fails { bgpu_hal.InstanceError } {
+fn Instance.create_surface(i: Instance, _display: bgpu_types.RawDisplayHandle, window: bgpu_types.RawWindowHandle) -> Surface fails { bgpu_hal.InstanceError } {
     match i.kind {
         .Wgl(w) => {
             let .Win32 { .. } = window else { fail bgpu_hal.InstanceError { message: "unsupported window" } }

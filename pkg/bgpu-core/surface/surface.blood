@@ -20,14 +20,21 @@ linear struct SurfaceState {
 }
 
 /// A window as its system names it. Both must be good for as long as the surface is.
-@derive(Copy) pub struct WindowHandle { pub display: bgpu_hal.RawDisplayHandle, pub window: bgpu_hal.RawWindowHandle }
+@derive(Copy) pub struct WindowHandle {
+    /// By default the one that the instance was made with. If it has one, another is refused.
+    pub display: Option<bgpu_types.RawDisplayHandle> = .None
+    pub window: bgpu_types.RawWindowHandle
+}
 
 pub fn Instance.create_surface(i: Instance, target: WindowHandle) -> Surface needs { bgpu_hal.Gpu, std.Log } fails { CreateSurfaceError } {
+    let own = std.sync.Shared.with_mutex(i.link, |mut s: InstanceState| -> Option<bgpu_types.RawDisplayHandle> { s.display })
+    if own is .Some(a) && target.display is .Some(b) && a != b { fail .MismatchingDisplayHandle }
+    let .Some(display) = if own is .Some { own } else { target.display } else { fail .MissingDisplayHandle }
     let errors: Vec<BackendError> = []
     let raws = std.sync.Shared.with_mutex(i.link, |mut s: InstanceState| -> Vec<bgpu_hal.Surface> {
         let raws: Vec<bgpu_hal.Surface> = Vec.new_linear()
         for b in s.backends {
-            match move try { b.create_surface(target.display, target.window)? } {
+            match move try { b.create_surface(display, target.window)? } {
                 .Ok(raw) => raws.push_linear(move raw),
                 .Err(e) => {
                     let backend = b.backend().to_types()
@@ -40,7 +47,7 @@ pub fn Instance.create_surface(i: Instance, target: WindowHandle) -> Surface nee
     })
     if raws.len_linear() == 0 {
         raws.drain_with(|move r: bgpu_hal.Surface| { bgpu_hal.Surface.close(move r) })
-        fail CreateSurfaceError { errors: move errors }
+        fail .FailedForAnyBackend(move errors)
     }
     Surface { locked: std.sync.Shared.new_mutex(move SurfaceState { raws: move raws, device: Vec.new_linear() }), instance: i.link.share() }
 }

@@ -8,7 +8,11 @@ pub linear struct Instance { priv core: bgpu_core.Instance }
 pub fn Instance.new(desc: bgpu_types.InstanceDescriptor = bgpu_types.InstanceDescriptor {}) -> Instance needs { Gpu, std.Log } { Instance { core: bgpu_core.Instance.new("bgpu", desc) } }
 
 /// The same, with what wgpu's environment variables say: `WGPU_BACKEND`, `WGPU_VALIDATION`, `WGPU_DX12_COMPILER`...
-pub fn Instance.from_env() -> Instance needs { Gpu, std.Log, std.sys.Env } { Instance.new(bgpu_types.InstanceDescriptor.new_without_display_handle_from_env()) }
+/// OpenGL can only show something on Linux if it has the `display`, which a window's handle has.
+pub fn Instance.from_env(display: Option<bgpu_types.RawDisplayHandle> = .None) -> Instance needs { Gpu, std.Log, std.sys.Env } {
+    let desc = bgpu_types.InstanceDescriptor { display }
+    Instance.new(desc.with_env())
+}
 
 /// Another handle to the same instance, for another thread.
 pub fn Instance.share(i: Instance) -> Instance { Instance { core: i.core.share() } }
@@ -54,8 +58,8 @@ priv fn core_request(options: RequestAdapterOptions) -> bgpu_core.AdapterRequest
 
 /// The `Backends` bits of those that this build has, whether or not this machine does.
 pub fn Instance.enabled_backend_features() -> u32 {
-    let gpu = if std.os.target() is std.os.Os.Windows { bgpu_types.Backends.VULKAN | bgpu_types.Backends.DX12 } else { bgpu_types.Backends.VULKAN }
-    gpu | bgpu_types.Backends.NOOP
+    let all = bgpu_types.Backends.VULKAN | bgpu_types.Backends.GL | bgpu_types.Backends.NOOP
+    if std.os.target() is std.os.Os.Windows { all | bgpu_types.Backends.DX12 } else { all }
 }
 
 /// The language extensions of WGSL that shaders can use, `WgslLanguageFeatures` bits.

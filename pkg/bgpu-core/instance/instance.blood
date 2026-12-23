@@ -10,6 +10,8 @@ linear struct InstanceState {
     supported: u32
     /// `InstanceFlags` bits.
     flags: u32
+    /// What every surface is on, if it is known.
+    display: Option<bgpu_types.RawDisplayHandle>
     /// Every device that is not closed yet, so that one can name another's resources in an error.
     devices: Vec<DeviceEntry>
 }
@@ -34,7 +36,7 @@ pub fn Instance.new(name: str, desc: bgpu_types.InstanceDescriptor) -> Instance 
         supported = supported | bit
         if desc.backends & bit == 0 { continue }
         let hal_desc = bgpu_hal.InstanceDescriptor {
-            name, flags, memory_budget_thresholds: desc.memory_budget_thresholds, backend_options: desc.backend_options,
+            name, flags, memory_budget_thresholds: desc.memory_budget_thresholds, backend_options: desc.backend_options, display: desc.display,
         }
         try { backends.push(bgpu_hal.Instance.init(backend, hal_desc)?) } catch { e => {
             let which = backend.to_types().to_str()
@@ -42,7 +44,7 @@ pub fn Instance.new(name: str, desc: bgpu_types.InstanceDescriptor) -> Instance 
             std.Log.debug("Instance.new: failed to create $which backend: $why")
         } }
     }
-    let state = InstanceState { backends: move backends, requested: desc.backends, supported, flags, devices: Vec.new_linear() }
+    let state = InstanceState { backends: move backends, requested: desc.backends, supported, flags, display: desc.display, devices: Vec.new_linear() }
     Instance { link: std.sync.Shared.new_mutex(move state) }
 }
 

@@ -50,7 +50,7 @@ pub fn Instance.backend(i: Instance) -> Backend {
 }
 
 /// The display and the window must live as long as the surface.
-pub fn Instance.create_surface(i: Instance, display: RawDisplayHandle, window: RawWindowHandle) -> Surface needs { Gpu, std.Log } fails { InstanceError } {
+pub fn Instance.create_surface(i: Instance, display: bgpu_types.RawDisplayHandle, window: bgpu_types.RawWindowHandle) -> Surface needs { Gpu, std.Log } fails { InstanceError } {
     match i {
         .Noop(_) => Surface { backend: .Noop, vulkan: Vec.new_linear(), dx12: Vec.new_linear(), gles: Vec.new_linear() },
         .Vulkan(v) => Surface.from_vulkan(v.create_surface(display, window)?),

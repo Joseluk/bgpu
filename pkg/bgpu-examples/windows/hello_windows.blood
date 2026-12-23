@@ -29,8 +29,8 @@ priv fn Pane.step(mut p: Pane, d: bgpu.Device) -> bool needs { Draw, bgpu_window
     p.window.is_open()
 }
 
-priv fn open_pane(i: bgpu.Instance, a: bgpu.Adapter, d: bgpu.Device, column: u32, row_: u32) -> Pane needs { Draw, bgpu_window.System } fails { bgpu.Error, bgpu_window.Error } {
-    let window = bgpu_window.Window.open(title: "x${column}y$row_", width: 128, height: 128)?
+priv fn open_pane(on: bgpu_window.Display, i: bgpu.Instance, a: bgpu.Adapter, d: bgpu.Device, column: u32, row_: u32) -> Pane needs { Draw, bgpu_window.System } fails { bgpu.Error, bgpu_window.Error } {
+    let window = on.open_window(title: "x${column}y$row_", width: 128, height: 128)?
     errdefer window.close()
     let surface = i.create_surface(window.handle())?
     errdefer surface.close()
@@ -41,17 +41,19 @@ priv fn open_pane(i: bgpu.Instance, a: bgpu.Adapter, d: bgpu.Device, column: u32
     Pane { window: move window, surface: move surface, config, color }
 }
 
-priv fn open_panes(m: Machine) -> Vec<Pane> needs { Draw, bgpu_window.System } fails { bgpu.Error, bgpu_window.Error } {
+priv fn open_panes(on: bgpu_window.Display, m: Machine) -> Vec<Pane> needs { Draw, bgpu_window.System } fails { bgpu.Error, bgpu_window.Error } {
     let panes: Vec<Pane> = Vec.new_linear()
     errdefer panes.drain_with(|move p: Pane| { p.close() })
-    for i in 0u32..16 { panes.push_linear(open_pane(m.instance, m.adapter, m.device, i % 4, i / 4)?) }
+    for i in 0u32..16 { panes.push_linear(open_pane(on, m.instance, m.adapter, m.device, i % 4, i / 4)?) }
     panes
 }
 
 fn hello_windows() needs { Draw, bgpu_window.System } fails { bgpu.Error, bgpu_window.Error } {
-    let m = Machine.open()?
+    let on = bgpu_window.Display.open()?
+    defer on.close()
+    let m = Machine.open(bgpu_types.Features {}, bgpu_types.Limits.downlevel_defaults(), .Some(on.handle()))?
     defer m.close()
-    let panes = open_panes(m)?
+    let panes = open_panes(on, m)?
     while !panes.is_empty_linear() {
         let left: Vec<Pane> = Vec.new_linear()
         panes.drain_with(|move p: Pane| { if p.step(m.device) { left.push_linear(move p) } else { p.close() } })

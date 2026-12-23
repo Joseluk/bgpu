@@ -35,7 +35,7 @@ priv fn tell_display(info: bgpu_types.DisplayHdrInfo) needs { std.sys.Stdio } {
 fn hdr_surface(wanted: Option<str>) needs { Compute, bgpu_window.System } fails { bgpu.Error, bgpu_window.Error } {
     let window = bgpu_window.Window.open(title: "bgpu HDR test", width: 800, height: 600)?
     defer window.close()
-    let instance = bgpu.Instance.from_env()
+    let instance = bgpu.Instance.from_env(window.handle().display)
     defer instance.close()
     let surface = instance.create_surface(window.handle())?
     defer surface.close()

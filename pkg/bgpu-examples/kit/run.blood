@@ -35,7 +35,7 @@ fn read_pixels(d: bgpu.Device, texture: bgpu.Texture) -> Vec<u8> needs { Draw } 
 fn draw_in_window(p: Picture) needs { Draw, bgpu_window.System } fails { bgpu.Error, bgpu_window.Error } {
     let window = bgpu_window.Window.open(title: p.name.clone(), width: p.width, height: p.height)?
     defer window.close()
-    let instance = bgpu.Instance.from_env()
+    let instance = bgpu.Instance.from_env(window.handle().display)
     defer instance.close()
     let surface = instance.create_surface(window.handle())?
     defer surface.close()

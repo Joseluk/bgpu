@@ -8,12 +8,23 @@ pub struct InstanceDescriptor {
     pub flags: u32 = InstanceFlags.VALIDATION_INDIRECT_CALL
     pub memory_budget_thresholds: MemoryBudgetThresholds = MemoryBudgetThresholds {}
     pub backend_options: BackendOptions = BackendOptions {}
+    /// The connection to the window system that every surface will be on. It must stay open for as long as the instance.
+    ///
+    /// OpenGL needs it on Linux to show anything. The other APIs do without. A surface of another connection is refused.
+    pub display: Option<RawDisplayHandle> = .None
 }
 
 pub fn InstanceDescriptor.new_without_display_handle() -> InstanceDescriptor { InstanceDescriptor {} }
+pub fn InstanceDescriptor.new_with_display_handle(display: RawDisplayHandle) -> InstanceDescriptor { InstanceDescriptor { display: .Some(display) } }
+pub fn InstanceDescriptor.with_display_handle(d: InstanceDescriptor, display: RawDisplayHandle) -> InstanceDescriptor {
+    InstanceDescriptor { backends: d.backends, flags: d.flags, memory_budget_thresholds: d.memory_budget_thresholds, backend_options: d.backend_options.clone(), display: .Some(display) }
+}
 
 pub fn InstanceDescriptor.new_without_display_handle_from_env() -> InstanceDescriptor needs { std.sys.Env, std.Log } {
     InstanceDescriptor {}.with_env()
+}
+pub fn InstanceDescriptor.new_with_display_handle_from_env(display: RawDisplayHandle) -> InstanceDescriptor needs { std.sys.Env, std.Log } {
+    InstanceDescriptor.new_with_display_handle(display).with_env()
 }
 
 /// The memory budget thresholds go back to their default, as in wgpu.
@@ -21,7 +32,7 @@ pub fn InstanceDescriptor.with_env(d: InstanceDescriptor) -> InstanceDescriptor 
     let backends = Backends.with_env(d.backends)
     let flags = InstanceFlags.with_env(d.flags)
     let backend_options = d.backend_options.with_env()
-    InstanceDescriptor { backends, flags, backend_options }
+    InstanceDescriptor { backends, flags, backend_options, display: d.display }
 }
 
 pub fn InstanceFlags.default() -> u32 { InstanceFlags.from_build_config() }

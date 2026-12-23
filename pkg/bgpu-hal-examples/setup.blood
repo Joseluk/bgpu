@@ -55,7 +55,7 @@ pub linear struct Session {
 
 /// What the arguments and wgpu's environment variables ask for. `validate` turns the validation layer on, if there is one.
 /// `display` is where windows will be. `uses_egl` is for OpenGL on Windows, and `without` is what `bgpu_hal.gles.without` takes.
-pub struct Choice { pub backend: bgpu_hal.Backend, pub uses_egl: bool = false, pub without: Vec<str> = [], pub display: Option<bgpu_hal.RawDisplayHandle> = .None, pub adapter: u64, pub validate: bool, pub options: bgpu_types.BackendOptions }
+pub struct Choice { pub backend: bgpu_hal.Backend, pub uses_egl: bool = false, pub without: Vec<str> = [], pub display: Option<bgpu_types.RawDisplayHandle> = .None, pub adapter: u64, pub validate: bool, pub options: bgpu_types.BackendOptions }
 
 pub fn Choice.instance(c: Choice) -> bgpu_hal.Instance needs { bgpu_hal.Gpu, std.Log } fails { Failed } {
     let desc = bgpu_hal.InstanceDescriptor { display: c.display, ..instance_desc(c.options, c.validate) }
