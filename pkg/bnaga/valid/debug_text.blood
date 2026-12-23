@@ -1,7 +1,0 @@
-/// How Rust shows values, for the errors of back ends.
-namespace bnaga
-
-/// Turns `shown`, a value as Blood shows it, into what Rust's `Debug` prints.
-@cold pub fn debug_text(shown: str) -> str { debug(shown) }
-
-@cold pub fn Module.debug_type(m: Module, i: TypeInner) -> str { debug_inner(m, i) }

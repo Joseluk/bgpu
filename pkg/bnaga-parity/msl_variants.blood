@@ -1,0 +1,202 @@
+/// `bnaga-parity msl-variants DIR SHADER...`: changes the IR of each shader in ways no WGSL source
+/// would, and writes the result, DIR/NAME.K.ir, in Metal's language with one in [[MSL_VARIANT_STEP]] of the
+/// sets of options in DIR/NAME.json. This reaches what WGSL has no words for, and the errors that
+/// validation would stop.
+namespace bnaga_parity
+
+priv const MSL_VARIANTS: u64 = 30
+priv const MSL_VARIANT_STEP: u64 = 12
+
+priv const MSL_MATH: [bnaga.MathFunction; 79] = [
+    .Abs, .Min, .Max, .Clamp, .Saturate, .Cos, .Cosh, .Sin, .Sinh, .Tan, .Tanh, .Acos, .Asin, .Atan, .Atan2, .Asinh, .Acosh, .Atanh, .Radians,
+    .Degrees, .Ceil, .Floor, .Round, .Fract, .Trunc, .Modf, .Frexp, .Ldexp, .Exp, .Exp2, .Log, .Log2, .Pow, .Dot, .Dot4I8Packed, .Dot4U8Packed,
+    .Outer, .Cross, .Distance, .Length, .Normalize, .FaceForward, .Reflect, .Refract, .Sign, .Fma, .Mix, .Step, .SmoothStep, .Sqrt, .InverseSqrt,
+    .Inverse, .Transpose, .Determinant, .QuantizeToF16, .CountTrailingZeros, .CountLeadingZeros, .CountOneBits, .ReverseBits, .ExtractBits,
+    .InsertBits, .FirstTrailingBit, .FirstLeadingBit, .Pack4x8snorm, .Pack4x8unorm, .Pack2x16snorm, .Pack2x16unorm, .Pack2x16float, .Pack4xI8,
+    .Pack4xU8, .Pack4xI8Clamp, .Pack4xU8Clamp, .Unpack4x8snorm, .Unpack4x8unorm, .Unpack2x16snorm, .Unpack2x16unorm, .Unpack2x16float,
+    .Unpack4xI8, .Unpack4xU8,
+]
+
+priv const MSL_BINARY: [bnaga.BinaryOp; 18] = [
+    .Add, .Subtract, .Multiply, .Divide, .Modulo, .Equal, .NotEqual, .Less, .LessEqual, .Greater, .GreaterEqual, .And, .ExclusiveOr, .InclusiveOr,
+    .LogicalAnd, .LogicalOr, .ShiftLeft, .ShiftRight,
+]
+
+/// The item of `all` that comes `by` places after `x`.
+priv fn msl_turned<T: std.Eq + Copy>(all: [T], x: T, by: u64) -> T {
+    for i in 0..all.len() { if all[i] == x { return all[(i + by) % all.len()] } }
+    x
+}
+
+priv fn msl_built_in(k: u64, b: bnaga.BuiltIn) -> bnaga.BuiltIn {
+    if k == 0 {
+        return match b {
+            .VertexIndex => .BaseVertex
+            .InstanceIndex => .BaseInstance
+            .FrontFacing => .PointCoord
+            .GlobalInvocationId => .WorkGroupSize
+            .SampleIndex => .DrawIndex
+            .FragDepth => .CullDistance
+            _ => b
+        }
+    }
+    match b {
+        .GlobalInvocationId | .VertexIndex => .RayTmin
+        .Position { .. } => .HitKind
+        .LocalInvocationIndex => .PointIndex
+        .LocalInvocationId => .Position { invariant: true }
+        _ => b
+    }
+}
+
+priv fn msl_binding(k: u64, b: Option<bnaga.Binding>) -> Option<bnaga.Binding> {
+    let .Some(x) = b else { return b }
+    match x {
+        .BuiltIn(i) => if k <= 1 { .Some(.BuiltIn(msl_built_in(k, i))) } else { b }
+        .Location { location, interpolation, sampling, blend_src, per_primitive } => match k {
+            9 => .Some(.Location { location, interpolation: .None, sampling, blend_src, per_primitive })
+            10 => .Some(.Location { location, interpolation: .Some(.PerVertex), sampling: .Some(.Center), blend_src, per_primitive })
+            11 => .Some(.Location { location, interpolation: .Some(.Linear), sampling: .Some(if location == 0 { .Sample } else { .Either }), blend_src, per_primitive })
+            12 => .None
+            _ => b
+        }
+    }
+}
+
+priv fn msl_literal(k: u64, i: u64, l: bnaga.Literal) -> bnaga.Literal {
+    let floats: [f32; 9] = [std.f32.INFINITY, std.f32.NEG_INFINITY, std.f32.NAN, 1.0e30, 1.0e-30, -0.0, 3.4028235e38, 1.1754944e-38, 123456.79]
+    let halves: [u16; 6] = [0x7C00, 0xFC00, 0x7E00, 0x2E66, 0x0001, 0x8000]
+    if k == 3 {
+        return match l {
+            .F32(_) => .F32(floats[i % 9])
+            .F16(_) => .F16(halves[i % 6])
+            .I32(_) => .I32(-2147483648)
+            .U32(_) => .I16(-32768)
+            _ => l
+        }
+    }
+    match i % 3 { 0 => .F64(1.5), 1 => .AbstractInt(3), _ => .AbstractFloat(2.5) }
+}
+
+priv fn msl_expr(k: u64, i: u64, m: bnaga.Module, x: bnaga.Expr) -> bnaga.Expr {
+    match x {
+        .Relational { fun, argument } if k == 2 => .Relational { fun: if fun is .Any { .IsNan } else { .IsInf }, argument }
+        .Literal(l) if k == 3 => .Literal(msl_literal(k, i, l))
+        .Literal(l) if k == 4 && i % 5 == 0 => .Literal(msl_literal(k, i, l))
+        .Math { fun, arg, arg1, arg2, arg3 } if k >= 13 && k < 20 => .Math { fun: msl_turned(MSL_MATH, fun, k * 9 - 116), arg, arg1, arg2, arg3 }
+        .Binary { op, left, right } if k >= 13 && k < 20 => .Binary { op: msl_turned(MSL_BINARY, op, k - 12), left, right }
+        .Unary { op, expr } if k == 13 => .Unary { op: if op is .Negate { .BitwiseNot } else { .Negate }, expr }
+        .As { expr, target } if k == 14 => .As { expr, target: if target.kind is .Float { bnaga.I64 } else { bnaga.U16 } }
+        .Bitcast { expr, .. } if k == 14 => .Bitcast { expr, ty: bnaga.TypeId { ix: 0 } }
+        .Compose { components, .. } if k == 15 => .Compose { ty: bnaga.TypeId { ix: (i % m.types.items.len()).to_u32() }, components }
+        .ZeroValue(_) if k == 15 => .ZeroValue(bnaga.TypeId { ix: (i % m.types.items.len()).to_u32() })
+        .Swizzle { size, vector, pattern } if k == 16 => .Swizzle { size: .Quad, vector, pattern: bnaga.Pattern { x: pattern.y, y: .W, z: .Z, w: pattern.x } }
+        .ImageSample { image, sampler, gather, coordinate, array_index, offset, level, depth_ref, clamp_to_edge } if k == 17 => {
+            let other: bnaga.SampleLevel = match level {
+                .Auto => .Exact(coordinate)
+                .Exact(e) => .Gradient { x: e, y: e }
+                .Zero => .Bias(coordinate)
+                _ => .Auto
+            }
+            .ImageSample { image, sampler, gather: if gather.is_some() { .None } else { .Some(.Z) }, coordinate, array_index, offset, level: other, depth_ref, clamp_to_edge }
+        }
+        .Derivative { axis, ctrl, expr } if k == 17 => .Derivative { axis: if axis is .X { .Width } else { .X }, ctrl, expr }
+        .Load { pointer } if k == 18 && i % 7 == 0 => .ArrayLength(pointer)
+        _ => x
+    }
+}
+
+priv fn msl_statement(k: u64, i: u64, s: bnaga.Stmt) -> bnaga.Stmt {
+    match s {
+        .Atomic { pointer, fun, value, .. } if k == 5 => .Atomic { pointer, fun, value, result: .None }
+        .Atomic { pointer, fun, value, result } if k == 6 => {
+            let other: bnaga.AtomicFunction = match fun {
+                .Min => .Add
+                .Max => .Exchange { compare: .None }
+                .Add => .Exchange { compare: .Some(value) }
+                .Exchange { .. } => .InclusiveOr
+                _ => .Max
+            }
+            .Atomic { pointer, fun: other, value, result: if i % 2 == 0 { .None } else { result } }
+        }
+        .ImageAtomic { image, coordinate, array_index, value, .. } if k == 6 => .ImageAtomic { image, coordinate, array_index, fun: .ExclusiveOr, value }
+        .ControlBarrier(_) if k == 7 => .ControlBarrier(0)
+        .MemoryBarrier(_) if k == 7 => .MemoryBarrier(15)
+        .ControlBarrier(_) if k == 6 => .ControlBarrier(15)
+        .SubgroupBallot { result, predicate } if k == 5 || k == 6 => .SubgroupBallotFindBit { order: if k == 5 { .Lsb } else { .Msb }, argument: predicate, result }
+        .SubgroupCollective { collective_op, argument, result, .. } if k == 7 => .SubgroupCollective { op: .Mul, collective_op, argument, result }
+        .SubgroupCollective { op, argument, result, .. } if k == 6 => .SubgroupCollective { op, collective_op: .InclusiveScan, argument, result }
+        .Return { .. } if k == 19 => .Return { value: .None }
+        .If { condition, accept, .. } if k == 19 => .If { condition, accept, reject: accept }
+        _ => s
+    }
+}
+
+priv fn msl_function(k: u64, m: bnaga.Module, mut f: bnaga.Function) {
+    for a in mut f.arguments { a.binding = msl_binding(k, a.binding) }
+    if f.result is .Some(r) { f.result = .Some(bnaga.FunctionResult { ty: r.ty, binding: msl_binding(k, r.binding) }) }
+    for i in 0..f.exprs.items.len() { f.exprs.items[i] = msl_expr(k, i, m, f.exprs.items[i]) }
+    for i in 0..f.body.stmts.len() { f.body.stmts[i] = msl_statement(k, i, f.body.stmts[i]) }
+    if k == 20 {
+        f.name = .None
+        f.named = []
+        for a in mut f.arguments { a.name = .None }
+        for v in mut f.locals { v.name = .None }
+    }
+}
+
+/// `m` changed in way number `k`.
+priv fn msl_variant(m: bnaga.Module, k: u64) -> bnaga.Module {
+    let out = m.clone()
+    for f in mut out.functions { msl_function(k, m, mut f) }
+    for e in mut out.entry_points {
+        msl_function(k, m, mut e.function)
+        if k == 21 && e.stage is .Compute { e.stage = .RayGeneration }
+        if e.stage is .Fragment {
+            if k == 22 { e.early_depth_test = .Some(.Force) }
+            if k == 23 { e.early_depth_test = .Some(.Allow { conservative: .GreaterEqual }) }
+            if k == 24 { e.early_depth_test = .Some(.Allow { conservative: .Unchanged }) }
+        }
+    }
+    for f in mut out.types.members { f.binding = msl_binding(k, f.binding) }
+    for v in mut out.globals {
+        if k == 8 { v.binding = .None }
+        if k == 20 { v.name = .None }
+        if k == 25 && v.space is .Storage { .. } {
+            v.space = .Storage { access: 3 }
+            v.memory = bnaga.MEMORY_COHERENT
+        }
+        if k == 26 && v.space is .WorkGroup { v.space = .Private }
+        if k == 27 && v.space is .Private { v.space = .WorkGroup }
+        if k == 28 && v.space is .Uniform { v.space = .Immediate }
+    }
+    if k == 20 { for c in mut out.constants { c.name = .None } }
+    if k == 29 {
+        // Shorter arrays: more indices are out of bounds.
+        for t in mut out.types.items {
+            if t.inner is .Array { base, size: .Constant(_), stride } { t.inner = .Array { base, size: .Constant(2), stride } }
+        }
+    }
+    out
+}
+
+priv fn write_msl_variants(path: str, base: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    if !std.sys.Fs.exists("$base.json")? { return }
+    let sets = std.json.decode<MslSets>(std.sys.Fs.read_text("$base.json")?)?
+    let src = std.sys.Fs.read_text(path)?
+    let .Some(ready) = msl_ready(path, src, sets.constants) else { return }
+    for k in 0..MSL_VARIANTS {
+        let m = msl_variant(ready.module, k)
+        std.sys.Fs.write("$base.$k.ir", bnaga.pack_module(m))?
+        // Without checks, only what no type fits is refused.
+        let info = try { bnaga.validate(m, bnaga.ValidationOptions { flags: 0, capabilities: bnaga.CAP_ALL })? } catch {
+            e => {
+                std.sys.Stdio.eprintln("$base.$k.ir: ${std.text.join(e.chain, ": ")}")
+                continue
+            }
+        }
+        let out: Vec<MslMade> = []
+        for i in 0..sets.sets.len() { if i % MSL_VARIANT_STEP == k % MSL_VARIANT_STEP { out.push(msl_made(m, info, sets.sets[i])) } }
+        std.sys.write_text("$base.$k.out", std.json.encode(out))?
+    }
+}

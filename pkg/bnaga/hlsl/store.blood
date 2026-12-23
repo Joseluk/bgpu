@@ -143,7 +143,7 @@ priv fn put_interlocked(mut w: Writer, c: Ctx, pointer: bnaga.ExprId, fun: str, 
             fill(mut w, "@.Interlocked#`(", [c.names.global(g), fun, width])
             put_chain(mut w, c)?
         }
-        .Some(space) => fail .Custom("invalid address space ${bnaga.debug_text("$space")} for atomic statement")
+        .Some(space) => fail .Custom("invalid address space ${bnaga.rust_debug("$space")} for atomic statement")
         .None => fail unsupported("An atomic without a pointer")
     }
 }

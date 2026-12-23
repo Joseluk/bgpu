@@ -120,7 +120,7 @@ priv fn put_math(
     let text = math_text(f)
     if text != "" { return put_with(mut w, c, text, a)? }
     let name = math_name(f)
-    if name == "" { fail .Unimplemented("write_expr_math ${bnaga.debug_text("$f")}") }
+    if name == "" { fail .Unimplemented("write_expr_math ${bnaga.rust_debug("$f")}") }
     put(mut w, name)
     put(mut w, "(")
     put_expr(mut w, c, a)?
@@ -180,14 +180,14 @@ priv fn put_conversion(mut w: Writer, c: Ctx, e: bnaga.ExprId, target: bnaga.Sca
             .Vector { size, .. } => put_vector(mut w, size, target)?
             .Scalar(_) => put_scalar(mut w, target)?
             .Matrix { columns, rows, .. } => put_matrix(mut w, columns, rows, target)?
-            _ => fail .Unimplemented("write_expr expression::as ${c.m.debug_type(from)}")
+            _ => fail .Unimplemented("write_expr expression::as ${c.m.type_debug(from)}")
         }
     }
     put_with(mut w, c, "(@)", e)?
 }
 
 @cold priv fn bad_bitcast(c: Ctx, from: bnaga.TypeInner, to: bnaga.TypeInner) -> Error {
-    .Unimplemented("bitcast from ${c.m.debug_type(from)} to ${c.m.debug_type(to)}")
+    .Unimplemented("bitcast from ${c.m.type_debug(from)} to ${c.m.type_debug(to)}")
 }
 
 /// Whether a bitcast changes the shape of a value, which takes a helper.

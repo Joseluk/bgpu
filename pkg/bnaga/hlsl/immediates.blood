@@ -54,7 +54,7 @@ priv fn put_immediate_load(mut w: Writer, c: Ctx, raw: str, ty: bnaga.TypeId, of
                 put_immediate_load(mut w, c, raw, x.ty, offset + x.offset)?
             }
         }
-        _ => fail .Unimplemented("immediate data of type ${c.m.debug_type(kind)}")
+        _ => fail .Unimplemented("immediate data of type ${c.m.type_debug(kind)}")
     }
     put(mut w, ")")
 }

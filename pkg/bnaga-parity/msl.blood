@@ -1,0 +1,193 @@
+/// `bnaga-parity msl DIR SHADER...`: writes each shader in Metal's language with each set of options
+/// in DIR/NAME.json, which `naga-oracle msl-options` made, to DIR/NAME.out.
+namespace bnaga_parity
+
+/// JSON has no NaN, so `null` stands for it.
+@derive(std.Json) priv struct MslConstant { key: str, value: Option<f64> }
+
+@derive(std.Json)
+priv struct MslResource {
+    group: u32
+    binding: u32
+    buffer: Option<u8>
+    texture: Option<u8>
+    sampler: Option<u8>
+    inline_sampler: Option<u8>
+    external: Option<Vec<u8>>
+    mutable: bool
+}
+
+@derive(std.Json) priv struct MslEntry { name: str, resources: Vec<MslResource>, immediates: Option<u8>, sizes: Option<u8> }
+@derive(Copy, std.Json) priv struct MslLod { start: f32, end: f32 }
+
+@derive(std.Json)
+priv struct MslSampler {
+    coord: str
+    address: Vec<str>
+    border_color: str
+    mag_filter: str
+    min_filter: str
+    mip_filter: Option<str>
+    lod_clamp: Option<MslLod>
+    max_anisotropy: Option<u32>
+    compare: str
+}
+
+@derive(std.Json) priv struct MslPicked { stage: str, name: str }
+@derive(std.Json) priv struct MslAttribute { shader_location: u32, offset: u32, format: str }
+@derive(std.Json) priv struct MslBuffer { id: u32, stride: u32, step_mode: str, attributes: Vec<MslAttribute> }
+
+@derive(std.Json)
+priv struct MslSet {
+    major: u8
+    minor: u8
+    entry_points: Vec<MslEntry>
+    samplers: Vec<MslSampler>
+    spirv_cross: bool
+    fake: bool
+    checks: Vec<u8>
+    zero: bool
+    bound_loops: bool
+    limits: Option<Vec<u32>>
+    divisions: bool
+    track_queries: bool
+    entry_point: Option<MslPicked>
+    points: bool
+    pulling: bool
+    buffers: Vec<MslBuffer>
+    lengths: Vec<Vec<u32>>
+}
+
+@derive(std.Json) priv struct MslSets { constants: Vec<MslConstant>, sets: Vec<MslSet> }
+@derive(std.Json) priv struct MslMade { text: str, names: Vec<str>, error: str }
+
+/// The first of `all` whose name, as Blood shows it, ends in `.name`.
+priv fn msl_named<T: std.Show + Copy>(all: [T], name: str) -> T {
+    for x in all { if "$x".ends_with(".$name") { return x } }
+    all[0]
+}
+
+priv fn msl_options(s: MslSet) -> bnaga.msl.Options {
+    let checks: [bnaga.back.BoundsCheck; 3] = [.Restrict, .ReadZeroSkipWrite, .Unchecked]
+    let o = bnaga.msl.Options {
+        lang_version: bnaga.msl.Version { major: s.major, minor: s.minor }
+        spirv_cross_compatibility: s.spirv_cross
+        fake_missing_bindings: s.fake
+        bounds_checks: bnaga.back.BoundsChecks {
+            index: checks[s.checks[0].to_u64()], buffer: checks[s.checks[1].to_u64()], image_load: checks[s.checks[2].to_u64()]
+            binding_array: checks[s.checks[3].to_u64()]
+        }
+        zero_initialize_workgroup_memory: s.zero
+        force_loop_bounding: s.bound_loops
+        emit_int_div_checks: s.divisions
+        ray_query_initialization_tracking: s.track_queries
+    }
+    if s.limits is .Some(l) { o.task_dispatch_limits = .Some(bnaga.back.TaskDispatchLimits { max_mesh_workgroups_per_dim: l[0], max_mesh_workgroups_total: l[1] }) }
+    for e in s.entry_points {
+        let r = bnaga.msl.EntryPointResources { immediates_buffer: e.immediates, sizes_buffer: e.sizes }
+        for x in e.resources {
+            let t = bnaga.msl.BindTarget { buffer: x.buffer, texture: x.texture, mutable: x.mutable }
+            if x.sampler is .Some(i) { t.sampler = .Some(.Resource(i)) }
+            if x.inline_sampler is .Some(i) { t.sampler = .Some(.Inline(i)) }
+            if x.external is .Some(p) { t.external_texture = .Some(bnaga.msl.ExternalTextureTarget { planes: [p[0], p[1], p[2]], params: p[3] }) }
+            r.resources.push(bnaga.msl.BoundResource { binding: bnaga.ResourceBinding { group: x.group, binding: x.binding }, target: t })
+        }
+        let _ = o.per_entry_point.insert(e.name.clone(), r)
+    }
+    let filters: [bnaga.msl.Filter; 2] = [.Nearest, .Linear]
+    let addresses: [bnaga.msl.Address; 5] = [.Repeat, .MirroredRepeat, .ClampToEdge, .ClampToZero, .ClampToBorder]
+    for x in s.samplers {
+        let made = bnaga.msl.InlineSampler {
+            coord: if x.coord == "Pixel" { .Pixel } else { .Normalized }
+            address: [msl_named(addresses, x.address[0]), msl_named(addresses, x.address[1]), msl_named(addresses, x.address[2])]
+            border_color: msl_named<bnaga.msl.BorderColor>([.TransparentBlack, .OpaqueBlack, .OpaqueWhite], x.border_color)
+            mag_filter: msl_named(filters, x.mag_filter)
+            min_filter: msl_named(filters, x.min_filter)
+            max_anisotropy: x.max_anisotropy
+            compare: msl_named<bnaga.msl.CompareFunction>([.Never, .Less, .LessEqual, .Greater, .GreaterEqual, .Equal, .NotEqual, .Always], x.compare)
+        }
+        if x.mip_filter is .Some(f) { made.mip_filter = .Some(msl_named(filters, f)) }
+        if x.lod_clamp is .Some(l) { made.lod_clamp = .Some(bnaga.msl.LodClamp { start: l.start, end: l.end }) }
+        o.inline_samplers.push(made)
+    }
+    o
+}
+
+priv fn msl_pipeline_options(s: MslSet) -> bnaga.msl.PipelineOptions {
+    let stages: [bnaga.ShaderStage; 9] = [.Vertex, .Task, .Mesh, .Fragment, .Compute, .RayGeneration, .Miss, .AnyHit, .ClosestHit]
+    let formats: [bnaga.msl.VertexFormat; 42] = [
+        .Uint8, .Uint8x2, .Uint8x4, .Sint8, .Sint8x2, .Sint8x4, .Unorm8, .Unorm8x2, .Unorm8x4, .Snorm8, .Snorm8x2, .Snorm8x4, .Uint16, .Uint16x2,
+        .Uint16x4, .Sint16, .Sint16x2, .Sint16x4, .Unorm16, .Unorm16x2, .Unorm16x4, .Snorm16, .Snorm16x2, .Snorm16x4, .Float16, .Float16x2,
+        .Float16x4, .Float32, .Float32x2, .Float32x3, .Float32x4, .Uint32, .Uint32x2, .Uint32x3, .Uint32x4, .Sint32, .Sint32x2, .Sint32x3,
+        .Sint32x4, .Unorm10_10_10_2, .Snorm10_10_10_2, .Unorm8x4Bgra,
+    ]
+    let p = bnaga.msl.PipelineOptions { allow_and_force_point_size: s.points, vertex_pulling_transform: s.pulling }
+    if s.entry_point is .Some(e) { p.entry_point = .Some(bnaga.msl.EntryPointKey { stage: msl_named(stages, e.stage), name: e.name.clone() }) }
+    for b in s.buffers {
+        let made = bnaga.msl.VertexBufferMapping { id: b.id, stride: b.stride, step_mode: msl_named<bnaga.msl.StepMode>([.Constant, .ByVertex, .ByInstance], b.step_mode) }
+        for a in b.attributes {
+            made.attributes.push(bnaga.msl.AttributeMapping { shader_location: a.shader_location, offset: a.offset, format: msl_named(formats, a.format) })
+        }
+        p.vertex_buffer_mappings.push(made)
+    }
+    for l in s.lengths { p.binding_array_lengths.push(bnaga.msl.BindingArrayLength { binding: bnaga.ResourceBinding { group: l[0], binding: l[1] }, count: l[2] }) }
+    p
+}
+
+priv fn write_all_msl(args: Vec<str>, variants: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    for i in 2..args.len() {
+        let base = std.path.join(args[1], file_name(args[i]))
+        try { if variants { write_msl_variants(args[i], base)? } else { write_msl(args[i], base)? } } catch {
+            std.sys.IoError { .. } => std.sys.Stdio.eprintln("${args[i]}: cannot be read or written")
+            std.Malformed { .. } => std.sys.Stdio.eprintln("${args[i]}: not UTF-8")
+            std.json.Bad { .. } => std.sys.Stdio.eprintln("$base.json: not the JSON of options")
+        }
+    }
+    0
+}
+
+/// The shader as naga's tests prepare it for a back end. `None`, and a message, if it is not valid.
+priv fn msl_ready(path: str, src: str, constants: Vec<MslConstant>) -> Option<bnaga.Specialized> needs { std.sys.Stdio } {
+    let m = try { bnaga.lower(bnaga.wgsl.parse(src, false)?)? } catch {
+        e => {
+            std.sys.Stdio.eprintln(e.render(src, path))
+            return .None
+        }
+    }
+    let info = try {
+        let _ = bnaga.validate(m, bnaga.ValidationOptions { capabilities: bnaga.CAP_ALL })?
+        bnaga.compact(mut m, false)
+        bnaga.validate(m, bnaga.ValidationOptions { capabilities: bnaga.CAP_ALL })?
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln(e.report().render(src, path))
+            return .None
+        }
+    }
+    let values: Vec<bnaga.PipelineConstant> = [bnaga.PipelineConstant { key: k.key.clone(), value: k.value ?? std.f64.NAN } for k in constants]
+    let made = try { bnaga.specialize(m, .None, values)? } catch {
+        e => {
+            std.sys.Stdio.eprintln("$path: ${e.text()}")
+            return .None
+        }
+    }
+    .Some(made ?? bnaga.Specialized { module: m, info })
+}
+
+priv fn write_msl(path: str, base: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    if !std.sys.Fs.exists("$base.json")? { return }
+    let sets = std.json.decode<MslSets>(std.sys.Fs.read_text("$base.json")?)?
+    let src = std.sys.Fs.read_text(path)?
+    let .Some(ready) = msl_ready(path, src, sets.constants) else { return }
+    let out: Vec<MslMade> = [msl_made(ready.module, ready.info, s) for s in sets.sets]
+    std.sys.write_text("$base.out", std.json.encode(out))?
+}
+
+priv fn msl_made(m: bnaga.Module, info: bnaga.ModuleInfo, s: MslSet) -> MslMade {
+    try {
+        let r = bnaga.msl.write(m, info, msl_options(s), msl_pipeline_options(s))?
+        let names: Vec<str> = []
+        for n in r.info.entry_point_names { names.push(match n { .Ok(name) => "ok $name", .Err(e) => "error ${e.text()}" }) }
+        MslMade { text: r.text.clone(), names, error: "" }
+    } catch { e => MslMade { text: "", names: [], error: e.text() } }
+}

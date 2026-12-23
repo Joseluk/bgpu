@@ -66,7 +66,7 @@ priv fn put_inner(mut w: Writer, c: Ctx, i: bnaga.TypeInner) fails { Error } {
         .BindingArray { base, size } => put_array_size(mut w, c, base, size)?
         .AccelerationStructure { .. } => put(mut w, "RaytracingAccelerationStructure")
         .RayQuery { .. } => put(mut w, "RayQuery<RAY_FLAG_NONE>")
-        _ => fail .Unimplemented("write_value_type ${c.m.debug_type(i)}")
+        _ => fail .Unimplemented("write_value_type ${c.m.type_debug(i)}")
     }
 }
 

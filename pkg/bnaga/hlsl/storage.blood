@@ -28,7 +28,7 @@ priv fn fill_chain(mut w: Writer, c: Ctx, pointer: bnaga.ExprId) -> bnaga.Global
                 }
                 at = base
             }
-            _ => fail .Unimplemented("Pointer access of ${bnaga.debug_text("$x")}")
+            _ => fail .Unimplemented("Pointer access of ${bnaga.rust_debug("$x")}")
         }
     }
 }

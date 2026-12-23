@@ -87,7 +87,7 @@ priv fn put_access_index(mut w: Writer, c: Ctx, e: bnaga.ExprId, base: bnaga.Exp
             put(mut w, ".")
             put(mut w, c.names.member(members, index))
         }
-        _ => fail .Custom("Cannot index ${c.m.debug_type(kind)}")
+        _ => fail .Custom("Cannot index ${c.m.type_debug(kind)}")
     }
     if samplers.is_some() { put(mut w, "]") }
 }
@@ -132,7 +132,7 @@ priv fn array_owner(c: Ctx, array: bnaga.ExprId) -> bnaga.GlobalId fails { Error
     let x = c.f.exprs.get(at)
     if x is .GlobalVariable(g) { return g }
     if at == array { fail unsupported("The length of this array") }
-    fail .Unimplemented("Array length of base ${bnaga.debug_text("$x")}")
+    fail .Unimplemented("Array length of base ${bnaga.rust_debug("$x")}")
 }
 
 priv fn is_writable(v: bnaga.GlobalVariable) -> bool { v.space is .Storage { access } && access & bnaga.ACCESS_STORE != 0 }

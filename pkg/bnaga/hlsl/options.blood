@@ -157,13 +157,13 @@ pub enum Error {
 
 pub fn Error.text(e: Error) -> str {
     match e {
-        .UnsupportedScalar(s) => "A scalar with an unsupported width was requested: ${bnaga.debug_text("$s")}"
+        .UnsupportedScalar(s) => "A scalar with an unsupported width was requested: ${bnaga.rust_debug("$s")}"
         .Unimplemented(text) => text.clone()
         .Custom(text) => text.clone()
         .Override => "overrides should not be present at this stage"
         .ArrayLengthNotPositive => "array element count must be positive (> 0)"
         .ArrayLengthNotResolved => "internal: array size override has not been resolved"
-        .EntryPointNotFound { stage, name } => "entry point with stage ${bnaga.debug_text("$stage")} and name '$name' not found"
+        .EntryPointNotFound { stage, name } => "entry point with stage ${bnaga.rust_debug("$stage")} and name '$name' not found"
         .ShaderModelTooLow { reason, needed } => "requires shader model V${needed.text()} for reason: $reason"
         .Unsupported(text) => text.clone()
     }
@@ -177,7 +177,7 @@ pub enum EntryPointError { MissingBinding(bnaga.ResourceBinding) }
 
 pub fn EntryPointError.text(e: EntryPointError) -> str {
     let .MissingBinding(b) = e
-    "mapping of ${bnaga.debug_text("$b")} is missing"
+    "mapping of ${bnaga.rust_debug("$b")} is missing"
 }
 
 /// The text of a module, and what each entry point written is called in it.

@@ -47,6 +47,27 @@ mkdir -p "$out/spv"
 "$out/bnaga-parity" spv "$out/spv" "$out/options" "$shaders"/*.wgsl
 oracle spv "$shaders" "$out/spv"
 
+own=$PWD/tools/naga-oracle/shaders
+case $(uname -s) in MINGW* | MSYS*) own=$(cygpath -m "$own") ;; esac
+
+echo "HLSL: bnaga writes what naga does, for naga's shaders and for ours, with 60 sets of options."
+oracle options "$own/hlsl" "$out/options-own"
+mkdir -p "$out/hlsl" "$out/hlsl-own"
+"$out/bnaga-parity" hlsl "$out/hlsl" "$out/options" "$shaders"/*.wgsl
+oracle hlsl "$shaders" "$out/hlsl"
+"$out/bnaga-parity" hlsl "$out/hlsl-own" "$out/options-own" "$own"/hlsl/*.wgsl
+oracle hlsl "$own/hlsl" "$out/hlsl-own"
+
+echo "Metal: the same, and for altered IR too."
+for from in "$shaders" "$own/msl"; do
+    rm -rf "$out/msl"
+    oracle msl-options "$from" "$out/msl"
+    "$out/bnaga-parity" msl "$out/msl" "$from"/*.wgsl
+    oracle msl "$from" "$out/msl"
+    "$out/bnaga-parity" msl-variants "$out/msl" "$from"/*.wgsl
+    oracle msl-variants "$from" "$out/msl"
+done
+
 echo "Errors: bnaga refuses what naga does, in the same words, with every capability and with none."
 oracle cases "$wgpu/naga/tests/naga/wgsl_errors.rs" "$out/errors"
 "$out/bnaga" check "$out"/errors/*.wgsl 2> "$out/all.txt" || true

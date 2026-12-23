@@ -10,6 +10,9 @@
 /// `bnaga-parity spv OUT_DIR OPTIONS_DIR FILE...` writes its SPIR-V: see [[write_spv]].
 ///
 /// `bnaga-parity hlsl OUT_DIR OPTIONS_DIR FILE...` writes its HLSL: see [[write_hlsl]].
+///
+/// `bnaga-parity msl DIR FILE...` and `bnaga-parity msl-variants DIR FILE...` write Metal Shading Language: see
+/// [[write_msl]] and [[write_msl_variants]].
 namespace bnaga_parity
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
@@ -19,8 +22,14 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         "ir" => write_all_ir(args)
         "spv" => write_all_spv(args)
         "hlsl" => write_all_hlsl(args)
+        "msl" => write_all_msl(args, false)
+        "msl-variants" => write_all_msl(args, true)
         _ => {
-            std.sys.Stdio.eprintln("usage: bnaga-parity ir OUT_DIR FILE...\n       bnaga-parity spv OUT_DIR OPTIONS_DIR FILE...\n       bnaga-parity hlsl OUT_DIR OPTIONS_DIR FILE...")
+            std.sys.Stdio.eprintln("""
+usage: bnaga-parity ir OUT_DIR FILE...
+       bnaga-parity spv|hlsl OUT_DIR OPTIONS_DIR FILE...
+       bnaga-parity msl|msl-variants DIR FILE...
+""")
             2
         }
     }

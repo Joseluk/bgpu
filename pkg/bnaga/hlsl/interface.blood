@@ -57,9 +57,9 @@ priv fn semantic(b: bnaga.BuiltIn) -> Option<str> fails { Error } {
         .CullPrimitive => "SV_CullPrimitive"
         .MeshTaskSize | .VertexCount | .PrimitiveCount | .Vertices | .Primitives | .PointIndex | .LineIndices | .TriangleIndices =>
             return .None
-        .BaseInstance | .BaseVertex | .WorkGroupSize => fail .Unimplemented("builtin ${bnaga.debug_text("$b")}")
-        .PointSize | .PointCoord | .DrawIndex => fail .Custom("Unsupported builtin ${bnaga.debug_text("$b")}")
-        _ => fail unsupported("Builtin ${bnaga.debug_text("$b")}")
+        .BaseInstance | .BaseVertex | .WorkGroupSize => fail .Unimplemented("builtin ${bnaga.rust_debug("$b")}")
+        .PointSize | .PointCoord | .DrawIndex => fail .Custom("Unsupported builtin ${bnaga.rust_debug("$b")}")
+        _ => fail unsupported("Builtin ${bnaga.rust_debug("$b")}")
     }
     .Some(text)
 }
