@@ -3,9 +3,9 @@ name: Metal
 on:
   push:
     branches: [main]
-    paths: [pkg/**, tools/hal-metal.sh, tools/hal-oracle/**, tools/mtl-gen/**, tools/install-blood.sh, .github/workflows/metal.yml]
+    paths: [pkg/**, tools/hal-metal.sh, tools/hal-oracle/**, tools/examples-oracle/**, tools/mtl-gen/**, tools/install-blood.sh, .github/workflows/metal.yml]
   pull_request:
-    paths: [pkg/**, tools/hal-metal.sh, tools/hal-oracle/**, tools/mtl-gen/**, tools/install-blood.sh, .github/workflows/metal.yml]
+    paths: [pkg/**, tools/hal-metal.sh, tools/hal-oracle/**, tools/examples-oracle/**, tools/mtl-gen/**, tools/install-blood.sh, .github/workflows/metal.yml]
 
 permissions:
   contents: read
@@ -18,6 +18,7 @@ concurrency:
 env:
   BLOOD_VERSION: 0.0.21
   BLOOD_SHA256: 6e9ab48ee402bbec2d22ac5fcf414ab01d2fe5faec5a52c6204df1d299245f5a
+  WGPU_REV: 33b2d00cee3e58fe2b210d24bb84b57aae3c8036
 
 jobs:
   # In one job, for there are few machines with macOS and it can take a while to get one.
@@ -32,5 +33,11 @@ jobs:
       - run: bash tools/mtl-gen/check.sh
       - run: blood test pkg/bgpu-metal
       - run: bash tools/hal-metal.sh
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: gfx-rs/wgpu
+          ref: ${{ env.WGPU_REV }}
+          path: target/wgpu
+      - run: bash tools/examples-oracle/metal.sh target/wgpu
       - run: blood build bgpu_gpu_tests.main -o gpu-tests --release
       - run: MTL_DEBUG_LAYER=1 ./gpu-tests run --backend=metal --jobs=3
