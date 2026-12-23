@@ -56,6 +56,11 @@ priv struct Writer {
     definitions: Vec<u32> = []
     // Types.
     type_ids: Vec<u32>
+    /// By [[numeric_place]], or 0.
+    numeric_ids: Vec<u32>
+    /// By the type pointed at, in the high half, and the storage class.
+    pointers: Map<u64, u32> = Map.new()
+    /// The other types made on demand.
     locals: Map<Local, u32> = Map.new()
     function_types: Map<Vec<u32>, u32> = Map.new()
     u32_pair: u32 = 0
@@ -413,7 +418,7 @@ pub fn write(m: bnaga.Module, info: bnaga.ModuleInfo, move o: Options, entry: Op
     let types = m.types.items.len()
     let w = Writer {
         debug: o.flags & DEBUG != 0, o, type_ids: Vec.filled(types, 0), std140_ids: Vec.filled(types, 0),
-        globals: Vec.filled(m.globals.len(), GlobalIds {}), function_ids: Vec.filled(m.functions.len(), 0),
+        numeric_ids: Vec.filled(NUMERIC_PLACES, 0), globals: Vec.filled(m.globals.len(), GlobalIds {}), function_ids: Vec.filled(m.functions.len(), 0),
     }
     w.gl = new_id(mut w)
     w.void = new_id(mut w)

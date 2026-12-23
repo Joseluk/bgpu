@@ -158,11 +158,47 @@ priv fn new_id(mut w: Writer) -> u32 {
 }
 
 priv fn local_type(mut w: Writer, l: Local) -> u32 {
+    // The two that nearly every expression has are not worth hashing whole.
+    if l is .Numeric(n) { return numeric_type(mut w, n) }
+    if l is .Pointer { base, class } { return pointer_type(mut w, base, class) }
     if w.locals.lookup(l) is .Some(id) { return id }
     // The type takes its id before the types it is made of.
     let id = new_id(mut w)
     let _ = w.locals.insert(l, id)
     declare_local(mut w, id, l)
+    id
+}
+
+/// How many places [[numeric_place]] can give.
+priv const NUMERIC_PLACES: u64 = 13 * 6 * 4
+
+/// A place for each number, vector and matrix type.
+priv fn numeric_place(n: Numeric) -> u64 {
+    let s = numeric_scalar(n)
+    let shape: u32 = match n {
+        .Scalar(_) => 0
+        .Vector { size, .. } => size.count() - 1
+        .Matrix { columns, rows, .. } => 4 + (columns.count() - 2) * 3 + rows.count() - 2
+    }
+    let kind: u32 = match s.kind { .Sint => 0, .Uint => 1, .Float => 2, .Bool => 3, .AbstractInt => 4, .AbstractFloat => 5 }
+    ((shape * 6 + kind) * 4 + s.width.trailing_zeros().to_u32()).to_u64()
+}
+
+priv fn numeric_type(mut w: Writer, n: Numeric) -> u32 {
+    let k = numeric_place(n)
+    if w.numeric_ids[k] != 0 { return w.numeric_ids[k] }
+    let id = new_id(mut w)
+    w.numeric_ids[k] = id
+    declare_local(mut w, id, .Numeric(n))
+    id
+}
+
+priv fn pointer_type(mut w: Writer, base: u32, class: u32) -> u32 {
+    let key = base.to_u64() << 32 | class.to_u64()
+    if w.pointers.lookup(key) is .Some(id) { return id }
+    let id = new_id(mut w)
+    let _ = w.pointers.insert(key, id)
+    declare_local(mut w, id, .Pointer { base, class })
     id
 }
 
@@ -207,14 +243,14 @@ priv fn resolution_lookup(mut w: Writer, r: bnaga.Resolution) -> Lookup {
 
 /// The type of an expression.
 priv fn value_type(mut w: Writer, r: bnaga.Resolution) -> u32 {
-    let l = resolution_lookup(mut w, r)
-    lookup_type(mut w, l)
+    match r {
+        .Stored(ty) => stored_type(w, ty)
+        .Value(i) => if numeric_of(i) is .Some(n) { numeric_type(mut w, n) } else { local_type(mut w, local_of(mut w, i) ?? Local.Sampler) }
+    }
 }
 
-priv fn numeric_type(mut w: Writer, n: Numeric) -> u32 { local_type(mut w, .Numeric(n)) }
 priv fn scalar_type(mut w: Writer, s: bnaga.Scalar) -> u32 { numeric_type(mut w, .Scalar(s)) }
 priv fn vector_type(mut w: Writer, size: bnaga.VectorSize, scalar: bnaga.Scalar) -> u32 { numeric_type(mut w, .Vector { size, scalar }) }
-priv fn pointer_type(mut w: Writer, base: u32, class: u32) -> u32 { local_type(mut w, .Pointer { base, class }) }
 priv fn stored_pointer_type(mut w: Writer, base: bnaga.TypeId, class: u32) -> u32 { pointer_type(mut w, stored_type(w, base), class) }
 priv fn u32_type(mut w: Writer) -> u32 { scalar_type(mut w, bnaga.U32) }
 priv fn f32_type(mut w: Writer) -> u32 { scalar_type(mut w, bnaga.F32) }
