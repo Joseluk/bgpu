@@ -8,22 +8,24 @@ namespace bgpu_d3d12
 ///
 /// Call the ops directly on a local: its slot stays where it is until the function returns. The address of a small
 /// struct taken through another function is the address of that function's own copy. Fill the value in first and take
-/// its address last. `_mut` is for what the callee writes: read the local as usual after the call.
+/// its address last. `_mut` is for what the callee writes: read the local as usual after the call. Blood
+/// takes for granted that nothing writes through the others. A lone number has no address to take, so use an array of
+/// one.
 ///
 /// The contents of a `Vec` are freed after its last use in Blood, whoever has their address: see `keep`.
 pub shareable extern service At {
     fn u8_slice(@ptr xs: [u8]) -> Ptr = "bgpu_d3d12_at"
-    fn u8_mut(mut x: u8) -> Ptr = "bgpu_d3d12_at"
+    fn u8_slice_mut(@ptr mut xs: [u8]) -> Ptr = "bgpu_d3d12_at"
     fn u16_slice(@ptr xs: [u16]) -> Ptr = "bgpu_d3d12_at"
-    fn u16_mut(mut x: u16) -> Ptr = "bgpu_d3d12_at"
+    fn u16_slice_mut(@ptr mut xs: [u16]) -> Ptr = "bgpu_d3d12_at"
     fn u32_slice(@ptr xs: [u32]) -> Ptr = "bgpu_d3d12_at"
-    fn u32_mut(mut x: u32) -> Ptr = "bgpu_d3d12_at"
+    fn u32_slice_mut(@ptr mut xs: [u32]) -> Ptr = "bgpu_d3d12_at"
     fn u64_slice(@ptr xs: [u64]) -> Ptr = "bgpu_d3d12_at"
-    fn u64_mut(mut x: u64) -> Ptr = "bgpu_d3d12_at"
+    fn u64_slice_mut(@ptr mut xs: [u64]) -> Ptr = "bgpu_d3d12_at"
     fn i32_slice(@ptr xs: [i32]) -> Ptr = "bgpu_d3d12_at"
-    fn i32_mut(mut x: i32) -> Ptr = "bgpu_d3d12_at"
+    fn i32_slice_mut(@ptr mut xs: [i32]) -> Ptr = "bgpu_d3d12_at"
     fn f32_slice(@ptr xs: [f32]) -> Ptr = "bgpu_d3d12_at"
-    fn f32_mut(mut x: f32) -> Ptr = "bgpu_d3d12_at"
+    fn f32_slice_mut(@ptr mut xs: [f32]) -> Ptr = "bgpu_d3d12_at"
     fn wide_slice(@ptr xs: [WStrPtr]) -> Ptr = "bgpu_d3d12_at"
     fn guid(x: GUID) -> Ptr = "bgpu_d3d12_at"
     fn d2d_rect_f(x: D2D_RECT_F) -> Ptr = "bgpu_d3d12_at"

@@ -156,8 +156,8 @@ pub shareable extern service D3d {
     @indirect fn id3d12graphicscommandlist_ia_set_vertex_buffers(fp: u64, this: u64, startslot: u32, pviews_len: u32, @ptr pviews: [D3D12_VERTEX_BUFFER_VIEW])
     @indirect fn id3d12graphicscommandlist_so_set_targets(fp: u64, this: u64, startslot: u32, pviews_len: u32, @ptr pviews: [D3D12_STREAM_OUTPUT_BUFFER_VIEW])
     @indirect fn id3d12graphicscommandlist_om_set_render_targets(fp: u64, this: u64, numrendertargetdescriptors: u32, prendertargetdescriptors: Ptr, rtssinglehandletodescriptorrange: i32, pdepthstencildescriptor: Ptr)
-    @indirect fn id3d12graphicscommandlist_clear_depth_stencil_view(fp: u64, this: u64, depthstencilview: D3D12_CPU_DESCRIPTOR_HANDLE, clearflags: D3D12_CLEAR_FLAGS, depth: f32, stencil: u8, prects_len: u32, @ptr prects: [RECT])
-    @indirect fn id3d12graphicscommandlist_clear_render_target_view(fp: u64, this: u64, rendertargetview: D3D12_CPU_DESCRIPTOR_HANDLE, @ptr colorrgba: [f32], prects_len: u32, @ptr prects: [RECT])
+    @indirect fn id3d12graphicscommandlist_clear_depth_stencil_view(fp: u64, this: u64, depthstencilview: D3D12_CPU_DESCRIPTOR_HANDLE, clearflags: D3D12_CLEAR_FLAGS, depth: f32, stencil: u8, prects_len: u32, prects: Ptr)
+    @indirect fn id3d12graphicscommandlist_clear_render_target_view(fp: u64, this: u64, rendertargetview: D3D12_CPU_DESCRIPTOR_HANDLE, @ptr colorrgba: [f32], prects_len: u32, prects: Ptr)
     @indirect fn id3d12graphicscommandlist_clear_unordered_access_view_uint(fp: u64, this: u64, viewgpuhandleincurrentheap: D3D12_GPU_DESCRIPTOR_HANDLE, viewcpuhandle: D3D12_CPU_DESCRIPTOR_HANDLE, presource: ID3D12Resource, @ptr values: [u32], prects_len: u32, @ptr prects: [RECT])
     @indirect fn id3d12graphicscommandlist_clear_unordered_access_view_float(fp: u64, this: u64, viewgpuhandleincurrentheap: D3D12_GPU_DESCRIPTOR_HANDLE, viewcpuhandle: D3D12_CPU_DESCRIPTOR_HANDLE, presource: ID3D12Resource, @ptr values: [f32], prects_len: u32, @ptr prects: [RECT])
     @indirect fn id3d12graphicscommandlist_discard_resource(fp: u64, this: u64, presource: ID3D12Resource, pregion: Ptr)
@@ -377,7 +377,7 @@ pub shareable extern service D3d {
     @indirect fn idcompositiontranslatetransform3d_set_offset_z(fp: u64, this: u64, animation: IDCompositionAnimation) -> HRESULT
     @indirect fn idcompositiontranslatetransform3d_set_offset_z2(fp: u64, this: u64, offsetz: f32) -> HRESULT
     @indirect fn idcompositionvirtualsurface_resize(fp: u64, this: u64, width: u32, height: u32) -> HRESULT
-    @indirect fn idcompositionvirtualsurface_trim(fp: u64, this: u64, @ptr rectangles: [RECT], rectangles_len: u32) -> HRESULT
+    @indirect fn idcompositionvirtualsurface_trim(fp: u64, this: u64, rectangles: Ptr, rectangles_len: u32) -> HRESULT
     @indirect fn idcompositionvisual_set_offset_x(fp: u64, this: u64, animation: IDCompositionAnimation) -> HRESULT
     @indirect fn idcompositionvisual_set_offset_x2(fp: u64, this: u64, offsetx: f32) -> HRESULT
     @indirect fn idcompositionvisual_set_offset_y(fp: u64, this: u64, animation: IDCompositionAnimation) -> HRESULT

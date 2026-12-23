@@ -175,12 +175,12 @@ impl Interface for ID3D12GraphicsCommandList { fn iid() -> GUID { ID3D12Graphics
     D3d.id3d12graphicscommandlist_om_set_render_targets(Table.slot(self_.raw, 46), self_.raw, numrendertargetdescriptors, prendertargetdescriptors, if rtssinglehandletodescriptorrange { 1i32 } else { 0i32 }, pdepthstencildescriptor)
 }
 /// `ID3D12GraphicsCommandList::ClearDepthStencilView`.
-@inline pub fn ID3D12GraphicsCommandList.clear_depth_stencil_view(self_: ID3D12GraphicsCommandList, depthstencilview: D3D12_CPU_DESCRIPTOR_HANDLE, clearflags: D3D12_CLEAR_FLAGS, depth: f32, stencil: u8, prects: [RECT]) needs { D3d, Table } {
-    D3d.id3d12graphicscommandlist_clear_depth_stencil_view(Table.slot(self_.raw, 47), self_.raw, depthstencilview, clearflags, depth, stencil, prects.len().to_u32(), prects)
+@inline pub fn ID3D12GraphicsCommandList.clear_depth_stencil_view(self_: ID3D12GraphicsCommandList, depthstencilview: D3D12_CPU_DESCRIPTOR_HANDLE, clearflags: D3D12_CLEAR_FLAGS, depth: f32, stencil: u8, prects: [RECT]) needs { D3d, Table, At } {
+    D3d.id3d12graphicscommandlist_clear_depth_stencil_view(Table.slot(self_.raw, 47), self_.raw, depthstencilview, clearflags, depth, stencil, prects.len().to_u32(), if prects.is_empty() { Ptr {} } else { At.rect_slice(prects) })
 }
 /// `ID3D12GraphicsCommandList::ClearRenderTargetView`.
-@inline pub fn ID3D12GraphicsCommandList.clear_render_target_view(self_: ID3D12GraphicsCommandList, rendertargetview: D3D12_CPU_DESCRIPTOR_HANDLE, colorrgba: [f32], prects: [RECT]) needs { D3d, Table } {
-    D3d.id3d12graphicscommandlist_clear_render_target_view(Table.slot(self_.raw, 48), self_.raw, rendertargetview, colorrgba, prects.len().to_u32(), prects)
+@inline pub fn ID3D12GraphicsCommandList.clear_render_target_view(self_: ID3D12GraphicsCommandList, rendertargetview: D3D12_CPU_DESCRIPTOR_HANDLE, colorrgba: [f32], prects: [RECT]) needs { D3d, Table, At } {
+    D3d.id3d12graphicscommandlist_clear_render_target_view(Table.slot(self_.raw, 48), self_.raw, rendertargetview, colorrgba, prects.len().to_u32(), if prects.is_empty() { Ptr {} } else { At.rect_slice(prects) })
 }
 /// `ID3D12GraphicsCommandList::ClearUnorderedAccessViewUint`.
 @inline pub fn ID3D12GraphicsCommandList.clear_unordered_access_view_uint(self_: ID3D12GraphicsCommandList, viewgpuhandleincurrentheap: D3D12_GPU_DESCRIPTOR_HANDLE, viewcpuhandle: D3D12_CPU_DESCRIPTOR_HANDLE, presource: ID3D12Resource, values: [u32], prects: [RECT]) needs { D3d, Table } {

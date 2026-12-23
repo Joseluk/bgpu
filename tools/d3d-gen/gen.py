@@ -180,14 +180,16 @@ def addresses(win, names, wanted):
         "///",
         "/// Call the ops directly on a local: its slot stays where it is until the function returns. The address of a small",
         "/// struct taken through another function is the address of that function's own copy. Fill the value in first and take",
-        "/// its address last. `_mut` is for what the callee writes: read the local as usual after the call.",
+        "/// its address last. `_mut` is for what the callee writes: read the local as usual after the call. Blood",
+        "/// takes for granted that nothing writes through the others. A lone number has no address to take, so use an array of",
+        "/// one.",
         "///",
         "/// The contents of a `Vec` are freed after its last use in Blood, whoever has their address: see `keep`.",
         "pub shareable extern service At {",
     ]
     for scalar in ("u8", "u16", "u32", "u64", "i32", "f32"):
         out.append(f'    fn {scalar}_slice(@ptr xs: [{scalar}]) -> Ptr = "bgpu_d3d12_at"')
-        out.append(f'    fn {scalar}_mut(mut x: {scalar}) -> Ptr = "bgpu_d3d12_at"')
+        out.append(f'    fn {scalar}_slice_mut(@ptr mut xs: [{scalar}]) -> Ptr = "bgpu_d3d12_at"')
     out.append('    fn wide_slice(@ptr xs: [WStrPtr]) -> Ptr = "bgpu_d3d12_at"')
     out.append('    fn guid(x: GUID) -> Ptr = "bgpu_d3d12_at"')
     for name in sorted(wanted.types & set(win.structs)):

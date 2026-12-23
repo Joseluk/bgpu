@@ -223,7 +223,7 @@ def calls(win, names, wanted, gen, slots, out, runs):
             elif result:
                 call = f"let _ = {call}"
             body.append("    { " + "; ".join(before + [call]) + f' }}\n    p.called("{name}::{method}", {slots[name, method]})')
-        out.append(f"priv fn call_{name.lower()}(mut p: Probe) needs {{ bgpu_d3d12.D3d, bgpu_d3d12.Table, std.Unsafe }} {{\n" + "\n".join(body) + "\n}")
+        out.append(f"priv fn call_{name.lower()}(mut p: Probe) needs {{ bgpu_d3d12.D3d, bgpu_d3d12.Table, bgpu_d3d12.At, std.Unsafe }} {{\n" + "\n".join(body) + "\n}")
         runs.append(f"        call_{name.lower()}(mut p)")
     assert count == len(slots), (count, len(slots))
     return count

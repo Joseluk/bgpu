@@ -305,8 +305,8 @@ impl Interface for IDCompositionVirtualSurface { fn iid() -> GUID { IDCompositio
     Error.check(D3d.idcompositionvirtualsurface_resize(Table.slot(self_.raw, 8), self_.raw, width, height))?
 }
 /// `IDCompositionVirtualSurface::Trim`.
-@inline pub fn IDCompositionVirtualSurface.trim(self_: IDCompositionVirtualSurface, rectangles: [RECT]) needs { D3d, Table } fails { Error } {
-    Error.check(D3d.idcompositionvirtualsurface_trim(Table.slot(self_.raw, 9), self_.raw, rectangles, rectangles.len().to_u32()))?
+@inline pub fn IDCompositionVirtualSurface.trim(self_: IDCompositionVirtualSurface, rectangles: [RECT]) needs { D3d, Table, At } fails { Error } {
+    Error.check(D3d.idcompositionvirtualsurface_trim(Table.slot(self_.raw, 9), self_.raw, if rectangles.is_empty() { Ptr {} } else { At.rect_slice(rectangles) }, rectangles.len().to_u32()))?
 }
 
 /// `IDCompositionVisual`.

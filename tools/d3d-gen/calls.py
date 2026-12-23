@@ -74,7 +74,8 @@ pub shareable extern service Unknown {
         answer = result[0] if result else self.names.type(ret) if ret and not checked else None
         if answer and not result and ret == ("name", "BOOL"):
             answer, call = "bool", f"{call} != 0"
-        out = f"{head}{f' -> {answer}' if answer else ''} {CLAUSE}{' fails { Error }' if checked else ''} {{"
+        clause = CLAUSE.replace("Table", "Table, At") if "At." in given else CLAUSE
+        out = f"{head}{f' -> {answer}' if answer else ''} {clause}{' fails { Error }' if checked else ''} {{"
         body = before + ([f"Error.check({call})?"] if checked else [f"let _ = {call}" if ret and result else call])
         if result:
             body.append(result[1])
@@ -156,6 +157,10 @@ def translate(ops, args, call):
             element = re.search(r"&(mut )?\[(.*?)(?:; \d+)?\]", text)
             kind = ops.names.type(parse_type(element[2]))
             mut = "mut " if element[1] else ""
+            if text.startswith("Option<") and kind == "RECT":
+                # No areas means everything, which the debug layer only believes of a null address.
+                out.append(Argument(f"{name_}: Ptr", f"{name_}: [{kind}]", f"if {name_}.is_empty() {{ Ptr {{}} }} else {{ At.rect_slice({name_}) }}"))
+                continue
             out.append(Argument(f"@ptr {mut}{name_}: [{kind}]", f"{mut}{name_}: [{kind}]", f"{mut}{name_}"))
         elif ty[0] == "ptr" and ty[1] == ("name", "c_void") and parse_type(text)[1] in list(ops.win.interfaces) + ["IUnknown"]:
             kind = parse_type(text)[1]
