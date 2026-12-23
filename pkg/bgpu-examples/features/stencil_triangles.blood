@@ -1,0 +1,75 @@
+/// A triangle with a piece cut out by another in the stencil buffer.
+namespace bgpu_examples
+
+struct StencilTriangles { outer: bgpu.Buffer, mask: bgpu.Buffer, outer_pipeline: bgpu.RenderPipeline, mask_pipeline: bgpu.RenderPipeline, stencil: bgpu.Texture }
+
+priv fn stencil_buffer(t: Target, d: bgpu.Device) -> bgpu.Texture needs { Draw } {
+    d.create_texture(label: "Stencil buffer", size: .{ width: t.width, height: t.height }, format: .Stencil8, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT)
+}
+
+fn StencilTriangles.new(t: Target, d: bgpu.Device) -> StencilTriangles needs { Draw } {
+    let outer = d.create_buffer_init(label: "Outer Vertex Buffer", contents: bgpu.bytes_of([-1.0f32, -1.0, 0.0, 1.0, 1.0, -1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0]), usage: bgpu_types.BufferUsages.VERTEX)
+    let mask = d.create_buffer_init(label: "Mask Vertex Buffer", contents: bgpu.bytes_of([-0.5f32, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0, 1.0, 0.5, 0.0, 0.0, 1.0]), usage: bgpu_types.BufferUsages.VERTEX)
+    let layout = d.create_pipeline_layout(bind_group_layouts: [])
+    let module = d.create_shader_module(source: .Wgsl(STENCIL_SHADER))
+    let attributes = bgpu.vertex_attributes([(0, .Float32x4)])
+    let back = bgpu_types.StencilFaceState.IGNORE
+
+    // Draws no colors, only ones in the stencil.
+    let mask_pipeline = d.create_render_pipeline(
+        layout: .Some(layout),
+        vertex: .{ module: module, entry_point: "vs_main", buffers: [.Some(.{ array_stride: 16, attributes: attributes })] },
+        fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: t.format, write_mask: 0 })] }),
+        depth_stencil: .Some(bgpu_types.DepthStencilState.stencil(.Stencil8, .{ front: .{ compare: .Always, pass_op: .Replace }, back: back, read_mask: 0xffff_ffff, write_mask: 0xffff_ffff })),
+    )
+    // Draws where the stencil has less than the reference.
+    let outer_pipeline = d.create_render_pipeline(
+        layout: .Some(layout),
+        vertex: .{ module: module, entry_point: "vs_main", buffers: [.Some(.{ array_stride: 16, attributes: attributes })] },
+        fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: t.format })] }),
+        depth_stencil: .Some(bgpu_types.DepthStencilState.stencil(.Stencil8, .{ front: .{ compare: .Greater }, back: back, read_mask: 0xffff_ffff, write_mask: 0xffff_ffff })),
+    )
+    StencilTriangles { outer, mask, outer_pipeline, mask_pipeline, stencil: stencil_buffer(t, d) }
+}
+
+fn StencilTriangles.resize(mut e: StencilTriangles, t: Target, d: bgpu.Device) needs { Draw } {
+    d.drop(e.stencil)
+    e.stencil = stencil_buffer(t, d)
+}
+
+fn StencilTriangles.render(e: StencilTriangles, view_: bgpu.TextureView, d: bgpu.Device) needs { Draw } {
+    let encoder = d.create_command_encoder()
+    let stencil = d.create_view(e.stencil)
+    let pass = encoder.begin_render_pass(
+        color_attachments: [.Some(.{ view: view_, ops: .{ load: .Clear(.{ r: 0.1, g: 0.2, b: 0.3, a: 1.0 }) } })],
+        depth_stencil_attachment: .Some(.{ view: stencil, stencil_ops: .Some(.{ load: .Clear(0) }) }),
+    )
+    pass.set_stencil_reference(1)
+    pass.set_pipeline(e.mask_pipeline)
+    pass.set_vertex_buffer(0, e.mask)
+    pass.draw(0..3)
+    pass.set_pipeline(e.outer_pipeline)
+    pass.set_vertex_buffer(0, e.outer)
+    pass.draw(0..3)
+    pass.end(mut encoder)
+    d.submit([encoder.finish()])
+    d.drop(stencil)
+}
+
+priv const STENCIL_SHADER: str = "
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+};
+
+@vertex
+fn vs_main(@location(0) position: vec4<f32>) -> VertexOutput {
+    var result: VertexOutput;
+    result.position = position;
+    return result;
+}
+
+@fragment
+fn fs_main(vertex: VertexOutput) -> @location(0) vec4<f32> {
+    return vec4<f32>(0.97, 0.88, 0.21, 1.0);
+}
+"

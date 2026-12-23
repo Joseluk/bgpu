@@ -33,7 +33,7 @@ pub fn StagingBelt.new(chunk_size: u64, usage: u64 = bgpu_types.BufferUsages.COP
 pub fn StagingBelt.write_buffer(mut b: StagingBelt, d: Device, mut e: CommandEncoder, target: Buffer, offset: u64, data: [u8]) needs { Gpu, std.Log } {
     let (buffer, start) = b.allocate(d, data.len())
     // It can only fail if the buffer could not be made, and that was told.
-    let _ = try d.write_mapped(buffer, start, data)
+    try { d.write_mapped(buffer, start, data)? } catch { why => std.Log.debug(why.message) }
     e.copy_buffer_to_buffer(buffer, start, target, offset, .Some(data.len()))
 }
 

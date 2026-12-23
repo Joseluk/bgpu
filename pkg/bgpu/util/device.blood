@@ -9,7 +9,7 @@ pub fn Device.create_buffer_init(d: Device, desc: BufferInitDescriptor) -> Buffe
     let buffer = d.create_buffer(label: desc.label.clone(), size: (length + 3) & ~3u64, usage: desc.usage, mapped_at_creation: length > 0)
     if length > 0 {
         // If this cannot be, it is because the buffer could not be made, and there is an error already.
-        let _ = try d.write_mapped(buffer, 0, desc.contents)
+        try { d.write_mapped(buffer, 0, desc.contents)? } catch { e => std.Log.debug(e.message) }
         d.unmap(buffer)
     }
     buffer

@@ -1,0 +1,109 @@
+/// The examples that draw a picture: what each needs, and how to draw it off screen or in a window.
+namespace bgpu_examples
+
+/// What it takes to draw.
+bundle Draw = { bgpu.Gpu, std.Log }
+
+/// What an example draws on.
+@derive(Copy) struct Target { width: u32, height: u32, format: bgpu_types.TextureFormat }
+fn Target.aspect(t: Target) -> f32 { t.width.to_f32() / t.height.to_f32() }
+
+/// What an example asks of a device, and the picture of its test.
+struct Picture {
+    name: str
+    width: u32 = 1024
+    height: u32 = 768
+    is_srgb: bool = true
+    required_features: bgpu_types.Features = bgpu_types.Features {}
+    /// Used in a window if there are.
+    optional_features: bgpu_types.Features = bgpu_types.Features {}
+    /// Of those, the ones that the test asks for.
+    test_features: bgpu_types.Features = bgpu_types.Features {}
+    limits: bgpu_types.Limits = bgpu_types.Limits.downlevel_webgl2_defaults()
+}
+
+enum Drawing {
+    Boids(Boids),
+    Cube(Cube),
+    MsaaLine(MsaaLine),
+    SrgbBlend(SrgbBlend),
+    StencilTriangles(StencilTriangles),
+}
+
+fn pictures() -> Vec<Picture> {
+    let lines = bgpu_types.Features.POLYGON_MODE_LINE
+    let any_samples = bgpu_types.Features.TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
+    [
+        Picture { name: "boids", limits: bgpu_types.Limits.downlevel_defaults() },
+        Picture { name: "cube", optional_features: lines },
+        Picture { name: "cube-lines", optional_features: lines, test_features: lines },
+        Picture { name: "msaa-line", optional_features: any_samples, test_features: any_samples },
+        Picture { name: "srgb-blend-srg", width: 192, height: 192 },
+        Picture { name: "srgb-blend-linear", width: 192, height: 192, is_srgb: false },
+        Picture { name: "stencil-triangles" },
+    ]
+}
+
+fn Drawing.new(name: str, t: Target, a: bgpu.Adapter, d: bgpu.Device) -> Drawing needs { Draw } {
+    match name {
+        "boids" => .Boids(Boids.new(t, d)),
+        "cube" | "cube-lines" => .Cube(Cube.new(t, d)),
+        "msaa-line" => .MsaaLine(MsaaLine.new(t, a, d)),
+        "srgb-blend-srg" | "srgb-blend-linear" => .SrgbBlend(SrgbBlend.new(t, d)),
+        _ => .StencilTriangles(StencilTriangles.new(t, d)),
+    }
+}
+
+fn Drawing.render(mut x: Drawing, view_: bgpu.TextureView, d: bgpu.Device) needs { Draw } {
+    x = match move x {
+        .Boids(e) => {
+            e.render(view_, d)
+            .Boids(move e)
+        }
+        .Cube(e) => {
+            e.render(view_, d)
+            .Cube(move e)
+        }
+        .MsaaLine(e) => {
+            e.render(view_, d)
+            .MsaaLine(move e)
+        }
+        .SrgbBlend(e) => {
+            e.render(view_, d)
+            .SrgbBlend(move e)
+        }
+        .StencilTriangles(e) => {
+            e.render(view_, d)
+            .StencilTriangles(move e)
+        }
+    }
+}
+
+fn Drawing.resize(mut x: Drawing, t: Target, d: bgpu.Device) needs { Draw } {
+    x = match move x {
+        .Cube(e) => {
+            e.resize(t, d)
+            .Cube(move e)
+        }
+        .MsaaLine(e) => {
+            e.resize(t, d)
+            .MsaaLine(move e)
+        }
+        .StencilTriangles(e) => {
+            e.resize(t, d)
+            .StencilTriangles(move e)
+        }
+        other => move other,
+    }
+}
+
+/// Tells of a key that was pressed.
+fn Drawing.press(mut x: Drawing, key: bgpu_window.Key) {
+    x = match move x {
+        .MsaaLine(e) => {
+            e.press(key)
+            .MsaaLine(move e)
+        }
+        other => move other,
+    }
+}

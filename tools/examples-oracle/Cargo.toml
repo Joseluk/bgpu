@@ -1,0 +1,18 @@
+# Compares the pictures of bgpu-examples with those of wgpu's examples. Not part of the Blood workspace.
+#
+# In a checkout of wgpu, make its `.gpuconfig` and run the tests of its examples, one at a time:
+# WGPU_INFO_SAVE_GPUCONFIG_REPORT=1 cargo test --release -p wgpu-info generate_gpuconfig_report
+# cargo test --release -p wgpu-examples -- --test-threads=1
+# Then draw ours with draw.sh and compare. On Direct3D 12 both have to use the same shader compiler, which
+# WGPU_DX12_COMPILER says: another one may round differently.
+[package]
+name = "examples-oracle"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+nv-flip = "0.1"
+png = "0.18"
+
+[workspace]

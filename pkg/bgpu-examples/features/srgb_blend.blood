@@ -1,0 +1,66 @@
+/// Two squares, one over the other, blended in linear or in sRGB space.
+namespace bgpu_examples
+
+struct SrgbBlend { vertices: bgpu.Buffer, indices: bgpu.Buffer, group: bgpu.BindGroup, pipeline: bgpu.RenderPipeline }
+
+fn SrgbBlend.new(t: Target, d: bgpu.Device) -> SrgbBlend needs { Draw } {
+    let data: Vec<f32> = []
+    for (red, blue, offset) in [(1.0f32, 0.0f32, 0.5f32), (0.0f32, 1.0f32, -0.5f32)] {
+        for (x, y) in [(-1.0f32, -1.0f32), (1.0f32, -1.0f32), (1.0f32, 1.0f32), (-1.0f32, 1.0f32)] {
+            for v in [(x + offset) * 0.5, (y + offset) * 0.5, 0.0, 1.0, red, 0.0, blue, 0.5] { data.push(v) }
+        }
+    }
+    let vertices = d.create_buffer_init(label: "Vertex Buffer", contents: bgpu.bytes_of(data), usage: bgpu_types.BufferUsages.VERTEX)
+    let indices = d.create_buffer_init(label: "Index Buffer", contents: bgpu.bytes_of(quad_indices(2)), usage: bgpu_types.BufferUsages.INDEX)
+    let group_layout = d.create_bind_group_layout(entries: [])
+    let layout = d.create_pipeline_layout(bind_group_layouts: [.Some(group_layout)])
+    let group = d.create_bind_group(layout: group_layout, entries: [])
+    let module = d.create_shader_module(source: .Wgsl(SRGB_BLEND_SHADER))
+    let attributes = bgpu.vertex_attributes([(0, .Float32x4), (1, .Float32x4)])
+    let pipeline = d.create_render_pipeline(
+        layout: .Some(layout),
+        vertex: .{ module: module, entry_point: "vs_main", buffers: [.Some(.{ array_stride: 32, attributes: attributes })] },
+        fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: t.format, blend: .Some(bgpu_types.BlendState.ALPHA_BLENDING) })] }),
+        primitive: .{ cull_mode: .Some(.Back) },
+    )
+    SrgbBlend { vertices, indices, group, pipeline }
+}
+
+fn SrgbBlend.render(e: SrgbBlend, view_: bgpu.TextureView, d: bgpu.Device) needs { Draw } {
+    let encoder = d.create_command_encoder()
+    let pass = encoder.begin_render_pass(color_attachments: [.Some(.{ view: view_, ops: .{ load: .Clear(bgpu_types.Color.BLACK) } })])
+    pass.set_pipeline(e.pipeline)
+    pass.set_bind_group(0, e.group)
+    pass.set_index_buffer(e.indices, .Uint16)
+    pass.set_vertex_buffer(0, e.vertices)
+    pass.draw_indexed(0..12)
+    pass.end(mut encoder)
+    let _ = d.submit([encoder.finish()])
+}
+
+priv const SRGB_BLEND_SHADER: str = "
+struct VertexOutput {
+    @location(0) color: vec4<f32>,
+    @builtin(position) position: vec4<f32>,
+};
+
+@vertex
+fn vs_main(
+    @location(0) position: vec4<f32>,
+    @location(1) color: vec4<f32>,
+) -> VertexOutput {
+    var result: VertexOutput;
+    result.color = color;
+    result.position = position;
+    return result;
+}
+
+@group(0)
+@binding(1)
+var<uniform> color: vec4<f32>;
+
+@fragment
+fn fs_main(vertex: VertexOutput) -> @location(0) vec4<f32> {
+    return vertex.color;
+}
+"

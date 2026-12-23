@@ -1,0 +1,56 @@
+/// The vectors and matrices the examples need, and random numbers.
+namespace bgpu_examples
+
+@derive(Copy, Eq) struct Vec3 { x: f32, y: f32, z: f32 }
+const AXIS_Y: Vec3 = Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+const AXIS_Z: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 1.0 }
+const ORIGIN: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+
+fn vec3(x: f32, y: f32, z: f32) -> Vec3 { Vec3 { x, y, z } }
+fn Vec3.sub(a: Vec3, b: Vec3) -> Vec3 { vec3(a.x - b.x, a.y - b.y, a.z - b.z) }
+fn Vec3.dot(a: Vec3, b: Vec3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+fn Vec3.cross(a: Vec3, b: Vec3) -> Vec3 { vec3(a.y * b.z - b.y * a.z, a.z * b.x - b.z * a.x, a.x * b.y - b.x * a.y) }
+fn Vec3.scale(a: Vec3, k: f32) -> Vec3 { vec3(a.x * k, a.y * k, a.z * k) }
+fn Vec3.normalize(a: Vec3) -> Vec3 { a.scale(1.0 / a.dot(a).sqrt()) }
+
+/// By columns, as in a shader.
+@derive(Copy, Eq) struct Mat4 { cols: [[f32; 4]; 4] }
+impl bgpu.Plain for Mat4 {
+    fn push_to(m: Mat4, mut out: Vec<u8>) { for c in m.cols { for x in c { x.push_to(mut out) } } }
+}
+
+fn Mat4.mul(a: Mat4, b: Mat4) -> Mat4 { Mat4 { cols: [a.transform(b.cols[0]), a.transform(b.cols[1]), a.transform(b.cols[2]), a.transform(b.cols[3])] } }
+
+fn Mat4.transform(m: Mat4, v: [f32; 4]) -> [f32; 4] {
+    let out: [f32; 4] = [0.0; 4]
+    for i in 0..4 { out[i] = m.cols[0][i] * v[0] + m.cols[1][i] * v[1] + m.cols[2][i] * v[2] + m.cols[3][i] * v[3] }
+    out
+}
+
+/// For a depth between 0 and 1, looking towards -z.
+fn perspective(vertical_fov: f32, aspect_ratio: f32, near: f32, far: f32) -> Mat4 {
+    let (s, c) = (0.5 * vertical_fov).sin_cos()
+    let h = c / s
+    let range = 1.0 / (far - near)
+    Mat4 { cols: [[h / aspect_ratio, 0.0, 0.0, 0.0], [0.0, h, 0.0, 0.0], [0.0, 0.0, -far * range, -1.0], [0.0, 0.0, -near * far * range, 0.0]] }
+}
+
+fn look_at(eye: Vec3, center: Vec3, up: Vec3) -> Mat4 {
+    let f = center.sub(eye).normalize()
+    let s = f.cross(up).normalize()
+    let u = s.cross(f)
+    Mat4 { cols: [[s.x, u.x, -f.x, 0.0], [s.y, u.y, -f.y, 0.0], [s.z, u.z, -f.z, 0.0], [-eye.dot(s), -eye.dot(u), eye.dot(f), 1.0]] }
+}
+
+const PI: f32 = 3.14159265358979
+
+/// WyRand, which gives the same numbers as wgpu's examples do for the same seed.
+@derive(Copy) struct Random { seed: u64 }
+@overflow(wrap)
+fn Random.next(mut r: Random) -> u64 {
+    r.seed += 0xa0761d6478bd642fu64
+    let t = r.seed.mul_wide(r.seed ^ 0xe7037ed1a0b428dbu64)
+    t.hi ^ t.lo
+}
+/// From 0 to 1.
+fn Random.next_f32(mut r: Random) -> f32 { (r.next() & 0xffff_ffff).to_f32() / 4294967296.0 }

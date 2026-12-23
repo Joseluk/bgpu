@@ -1,0 +1,115 @@
+/// Lines with as many samples as there can be, in a render bundle. The left and right keys take the samples away and back.
+namespace bgpu_examples
+
+struct MsaaLine {
+    target: Target
+    layout: bgpu.PipelineLayout
+    module: bgpu.ShaderModule
+    vertices: bgpu.Buffer
+    max_sample_count: u32
+    sample_count: u32
+    bundle: bgpu.RenderBundle
+    samples: bgpu.TextureView
+    has_changed: bool = false
+}
+
+priv const LINES: u64 = 50
+
+fn MsaaLine.new(t: Target, a: bgpu.Adapter, d: bgpu.Device) -> MsaaLine needs { Draw } {
+    let flags = a.get_texture_format_features(t.format).flags
+    let count: u32 = 1
+    for (flag, n) in [(bgpu_types.TextureFormatFeatureFlags.MULTISAMPLE_X2, 2u32), (bgpu_types.TextureFormatFeatureFlags.MULTISAMPLE_X4, 4u32), (bgpu_types.TextureFormatFeatureFlags.MULTISAMPLE_X8, 8u32), (bgpu_types.TextureFormatFeatureFlags.MULTISAMPLE_X16, 16u32)] {
+        if flags & flag != 0 { count = n }
+    }
+    let module = d.create_shader_module(source: .Wgsl(MSAA_SHADER))
+    let layout = d.create_pipeline_layout(bind_group_layouts: [])
+    // A position and a color each.
+    let data: Vec<f32> = []
+    for i in 0..LINES {
+        let (sin, cos) = (i.to_f32() / LINES.to_f32() * 2.0 * PI).sin_cos()
+        for x in [0.0f32, 0.0, 1.0, -sin, cos, 1.0, cos, sin, sin, -cos, 1.0, 1.0] { data.push(x) }
+    }
+    let vertices = d.create_buffer_init(label: "Vertex Buffer", contents: bgpu.bytes_of(data), usage: bgpu_types.BufferUsages.VERTEX)
+    MsaaLine { target: t, layout, module, vertices, max_sample_count: count, sample_count: count, bundle: lines_bundle(d, t, module, layout, count, vertices), samples: samples_view(d, t, count) }
+}
+
+priv fn lines_bundle(d: bgpu.Device, t: Target, module: bgpu.ShaderModule, layout: bgpu.PipelineLayout, sample_count: u32, vertices: bgpu.Buffer) -> bgpu.RenderBundle needs { Draw } {
+    let attributes = bgpu.vertex_attributes([(0, .Float32x2), (1, .Float32x4)])
+    let pipeline = d.create_render_pipeline(
+        layout: .Some(layout),
+        vertex: .{ module: module, entry_point: "vs_main", buffers: [.Some(.{ array_stride: 24, attributes: attributes })] },
+        fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: t.format })] }),
+        primitive: .{ topology: .LineList },
+        multisample: .{ count: sample_count },
+    )
+    let encoder = d.create_render_bundle_encoder(color_formats: [.Some(t.format)], sample_count: sample_count)
+    encoder.set_pipeline(pipeline)
+    encoder.set_vertex_buffer(0, vertices)
+    encoder.draw(0..LINES * 2)
+    d.drop(pipeline)
+    encoder.finish("main")
+}
+
+priv fn samples_view(d: bgpu.Device, t: Target, sample_count: u32) -> bgpu.TextureView needs { Draw } {
+    let texture = d.create_texture(size: .{ width: t.width, height: t.height }, sample_count: sample_count, format: t.format, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.TRANSIENT_ATTACHMENT)
+    let out = d.create_view(texture)
+    d.drop(texture)
+    out
+}
+
+fn MsaaLine.press(mut e: MsaaLine, key: bgpu_window.Key) {
+    let count = match key { .Left => 1, .Right => e.max_sample_count, _ => return }
+    e.has_changed = e.has_changed || count != e.sample_count
+    e.sample_count = count
+}
+
+fn MsaaLine.resize(mut e: MsaaLine, t: Target, d: bgpu.Device) needs { Draw } {
+    e.target = t
+    d.drop(e.samples)
+    e.samples = samples_view(d, t, e.sample_count)
+}
+
+fn MsaaLine.render(mut e: MsaaLine, view_: bgpu.TextureView, d: bgpu.Device) needs { Draw } {
+    if e.has_changed {
+        d.drop(e.bundle)
+        d.drop(e.samples)
+        e.bundle = lines_bundle(d, e.target, e.module, e.layout, e.sample_count, e.vertices)
+        e.samples = samples_view(d, e.target, e.sample_count)
+        e.has_changed = false
+    }
+    let encoder = d.create_command_encoder()
+    let black = bgpu_types.LoadOp.Clear(bgpu_types.Color.BLACK)
+    let to: bgpu.RenderPassColorAttachment = if e.sample_count == 1 {
+        .{ view: view_, ops: .{ load: black } }
+    } else {
+        // Only what the samples come to is of use.
+        .{ view: e.samples, resolve_target: .Some(view_), ops: .{ load: black, store: .Discard } }
+    }
+    let pass = encoder.begin_render_pass(color_attachments: [.Some(to)])
+    pass.execute_bundles([e.bundle])
+    pass.end(mut encoder)
+    let _ = d.submit([encoder.finish()])
+}
+
+priv const MSAA_SHADER: str = "
+struct VertexOutput {
+    @location(0) color: vec4<f32>,
+    @builtin(position) position: vec4<f32>,
+};
+
+@vertex
+fn vs_main(
+    @location(0) position: vec2<f32>,
+    @location(1) color: vec4<f32>,
+) -> VertexOutput {
+    var result: VertexOutput;
+    result.position = vec4<f32>(position, 0.0, 1.0);
+    result.color = color;
+    return result;
+}
+
+@fragment
+fn fs_main(vertex: VertexOutput) -> @location(0) vec4<f32> {
+    return vertex.color;
+}
+"

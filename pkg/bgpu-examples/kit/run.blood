@@ -1,0 +1,73 @@
+/// Runs an example that draws, in a window or off screen.
+namespace bgpu_examples
+
+/// Draws one frame on a texture, and gives its pixels: 4 bytes each, by rows. `.None` if the adapter lacks something.
+fn draw_off_screen(p: Picture) -> Option<Vec<u8>> needs { Draw, std.sys.Env } fails { bgpu.Error } {
+    let instance = bgpu.Instance.from_env()
+    defer instance.close()
+    let adapter = instance.request_adapter_from_env()?
+    defer adapter.close()
+    let features = p.required_features.union(p.test_features)
+    if !adapter.features().contains(features) { return .None }
+    let device = adapter.request_device(required_features: features, required_limits: p.limits.clone(), experimental_features: .enabled())?
+    defer device.close()
+
+    let format: bgpu_types.TextureFormat = if p.is_srgb { .Rgba8UnormSrgb } else { .Rgba8Unorm }
+    let size = bgpu_types.Extent3d { width: p.width, height: p.height, depth_or_array_layers: 1 }
+    let target = device.create_texture(label: "destination", size: size, format: format, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.COPY_SRC)
+    let example = Drawing.new(p.name, Target { width: p.width, height: p.height, format }, adapter, device)
+    example.render(device.create_view(target), device)
+
+    // The width is a multiple of 64, so each row is one of 256 bytes.
+    let pixels = device.create_buffer(size: p.width.to_u64() * p.height.to_u64() * 4, usage: bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.MAP_READ)
+    let encoder = device.create_command_encoder()
+    encoder.copy_texture_to_buffer(.{ texture: target }, .{ buffer: pixels, layout: .{ bytes_per_row: .Some(p.width * 4) } }, size)
+    device.submit([encoder.finish()])
+    .Some(device.read_buffer(pixels)?)
+}
+
+/// Draws in a window until it is closed or Escape is pressed.
+fn draw_in_window(p: Picture) needs { Draw, bgpu_window.System, std.sys.Env } fails { bgpu.Error, bgpu_window.Error } {
+    let window = bgpu_window.Window.open(title: p.name, width: p.width, height: p.height)?
+    defer window.close()
+    let instance = bgpu.Instance.from_env()
+    defer instance.close()
+    let surface = instance.create_surface(window.handle())?
+    defer surface.close()
+    let adapter = instance.request_adapter_from_env(.Some(surface))?
+    defer adapter.close()
+    let features = p.required_features.union(p.optional_features.intersection(adapter.features()))
+    let device = adapter.request_device(required_features: features, required_limits: p.limits.using_resolution(adapter.limits()), experimental_features: .enabled())?
+    defer device.close()
+
+    let .Some(config) = surface.get_default_config(adapter, p.width, p.height) else { return }
+    // The surface may not take the format to draw in, but its textures can be seen as it.
+    let format = if p.is_srgb { config.format.add_srgb_suffix() } else { config.format.remove_srgb_suffix() }
+    config.view_formats = [format]
+    surface.configure(device, config)
+    let example = Drawing.new(p.name, Target { width: config.width, height: config.height, format }, adapter, device)
+    while window.is_open() {
+        while window.next_event() is .Some(e) {
+            match e {
+                .Resized { width, height } => {
+                    config.width = std.num.max(width, 1)
+                    config.height = std.num.max(height, 1)
+                    surface.configure(device, config)
+                    example.resize(Target { width: config.width, height: config.height, format }, device)
+                }
+                .Key { key, pressed } => {
+                    if pressed && key is .Escape { return }
+                    if pressed { example.press(key) }
+                }
+                _ => (),
+            }
+        }
+        let frame = try { surface.get_current_texture(device)? } catch { why => {
+            if why is .Lost | .Validation { return }
+            if why is .Outdated { surface.configure(device, config) }
+            continue
+        } }
+        example.render(device.create_view(frame.texture(), .{ format: .Some(format) }), device)
+        frame.present(surface, device)
+    }
+}

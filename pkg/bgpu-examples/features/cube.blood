@@ -1,0 +1,154 @@
+/// A cube with a texture that is worked out here, and its edges if the adapter can draw lines.
+namespace bgpu_examples
+
+struct Cube {
+    vertices: bgpu.Buffer
+    indices: bgpu.Buffer
+    group: bgpu.BindGroup
+    uniforms: bgpu.Buffer
+    pipeline: bgpu.RenderPipeline
+    pipeline_wire: Option<bgpu.RenderPipeline> = .None
+}
+
+/// A position and texture coordinates.
+priv const CUBE_CORNERS: [[f32; 5]; 24] = [
+    // Top.
+    [-1.0, -1.0, 1.0, 0.0, 0.0], [1.0, -1.0, 1.0, 1.0, 0.0], [1.0, 1.0, 1.0, 1.0, 1.0], [-1.0, 1.0, 1.0, 0.0, 1.0],
+    // Bottom.
+    [-1.0, 1.0, -1.0, 1.0, 0.0], [1.0, 1.0, -1.0, 0.0, 0.0], [1.0, -1.0, -1.0, 0.0, 1.0], [-1.0, -1.0, -1.0, 1.0, 1.0],
+    // Right.
+    [1.0, -1.0, -1.0, 0.0, 0.0], [1.0, 1.0, -1.0, 1.0, 0.0], [1.0, 1.0, 1.0, 1.0, 1.0], [1.0, -1.0, 1.0, 0.0, 1.0],
+    // Left.
+    [-1.0, -1.0, 1.0, 1.0, 0.0], [-1.0, 1.0, 1.0, 0.0, 0.0], [-1.0, 1.0, -1.0, 0.0, 1.0], [-1.0, -1.0, -1.0, 1.0, 1.0],
+    // Front.
+    [1.0, 1.0, -1.0, 1.0, 0.0], [-1.0, 1.0, -1.0, 0.0, 0.0], [-1.0, 1.0, 1.0, 0.0, 1.0], [1.0, 1.0, 1.0, 1.0, 1.0],
+    // Back.
+    [1.0, -1.0, 1.0, 0.0, 0.0], [-1.0, -1.0, 1.0, 1.0, 0.0], [-1.0, -1.0, -1.0, 1.0, 1.0], [1.0, -1.0, -1.0, 0.0, 1.0],
+]
+
+/// Two triangles for each four corners.
+fn quad_indices(quads: u16) -> Vec<u16> {
+    let out: Vec<u16> = []
+    for q in 0u16..quads { for i in [0u16, 1, 2, 2, 3, 0] { out.push(q * 4 + i) } }
+    out
+}
+
+/// The Mandelbrot set.
+priv fn cube_texels(size: u32) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for id in 0u32..size * size {
+        let cx = 3.0 * (id % size).to_f32() / (size - 1).to_f32() - 2.0
+        let cy = 2.0 * (id / size).to_f32() / (size - 1).to_f32() - 1.0
+        let (x, y, count) = (cx, cy, 0u8)
+        while count < 255 && x * x + y * y < 4.0 {
+            let old_x = x
+            x = x * x - y * y + cx
+            y = 2.0 * old_x * y + cy
+            count += 1
+        }
+        out.push(count)
+    }
+    out
+}
+
+priv fn cube_matrix(t: Target) -> Mat4 { perspective(PI / 4.0, t.aspect(), 1.0, 10.0).mul(look_at(vec3(1.5, -5.0, 3.0), ORIGIN, AXIS_Z)) }
+
+fn Cube.new(t: Target, d: bgpu.Device) -> Cube needs { Draw } {
+    let corners: Vec<f32> = []
+    for c in CUBE_CORNERS { for x in [c[0], c[1], c[2], 1.0, c[3], c[4]] { corners.push(x) } }
+    let vertices = d.create_buffer_init(label: "Vertex Buffer", contents: bgpu.bytes_of(corners), usage: bgpu_types.BufferUsages.VERTEX)
+    let indices = d.create_buffer_init(label: "Index Buffer", contents: bgpu.bytes_of(quad_indices(6)), usage: bgpu_types.BufferUsages.INDEX)
+    let group_layout = d.create_bind_group_layout(entries: [
+        .{ binding: 0, visibility: bgpu_types.ShaderStages.VERTEX, ty: .Buffer { ty: .Uniform, has_dynamic_offset: false, min_binding_size: .Some(64) } },
+        .{ binding: 1, visibility: bgpu_types.ShaderStages.FRAGMENT, ty: .Texture { multisampled: false, sample_type: .Uint, view_dimension: .D2 } },
+    ])
+    let layout = d.create_pipeline_layout(bind_group_layouts: [.Some(group_layout)])
+
+    let size = bgpu_types.Extent3d { width: 256, height: 256, depth_or_array_layers: 1 }
+    let texture = d.create_texture(size: size, format: .R8Uint, usage: bgpu_types.TextureUsages.TEXTURE_BINDING | bgpu_types.TextureUsages.COPY_DST)
+    d.write_texture(.{ texture: texture }, cube_texels(256), .{ bytes_per_row: .Some(256) }, size)
+    let uniforms = d.create_buffer_init(label: "Uniform Buffer", contents: bgpu.bytes_of([cube_matrix(t)]), usage: bgpu_types.BufferUsages.UNIFORM | bgpu_types.BufferUsages.COPY_DST)
+    let group = d.create_bind_group(layout: group_layout, entries: [
+        .{ binding: 0, resource: uniforms.as_entire_binding() },
+        .{ binding: 1, resource: .TextureView(d.create_view(texture)) },
+    ])
+
+    let module = d.create_shader_module(source: .Wgsl(CUBE_SHADER))
+    let attributes = bgpu.vertex_attributes([(0, .Float32x4), (1, .Float32x2)])
+    let pipeline = d.create_render_pipeline(
+        layout: .Some(layout),
+        vertex: .{ module: module, entry_point: "vs_main", buffers: [.Some(.{ array_stride: 24, attributes: attributes })] },
+        fragment: .Some(.{ module: module, entry_point: "fs_main", targets: [.Some(.{ format: t.format })] }),
+        primitive: .{ cull_mode: .Some(.Back) },
+    )
+    let out = Cube { vertices, indices, group, uniforms, pipeline }
+    if d.features().contains(bgpu_types.Features.POLYGON_MODE_LINE) {
+        let blend = bgpu_types.BlendState { color: .{ operation: .Add, src_factor: .SrcAlpha, dst_factor: .OneMinusSrcAlpha }, alpha: bgpu_types.BlendComponent.REPLACE }
+        out.pipeline_wire = .Some(d.create_render_pipeline(
+            layout: .Some(layout),
+            vertex: .{ module: module, entry_point: "vs_main", buffers: [.Some(.{ array_stride: 24, attributes: attributes })] },
+            fragment: .Some(.{ module: module, entry_point: "fs_wire", targets: [.Some(.{ format: t.format, blend: .Some(blend) })] }),
+            primitive: .{ cull_mode: .Some(.Back), polygon_mode: .Line },
+        ))
+    }
+    out
+}
+
+fn Cube.resize(e: Cube, t: Target, d: bgpu.Device) needs { Draw } { d.write_buffer(e.uniforms, 0, bgpu.bytes_of([cube_matrix(t)])) }
+
+fn Cube.render(e: Cube, view_: bgpu.TextureView, d: bgpu.Device) needs { Draw } {
+    let encoder = d.create_command_encoder()
+    let pass = encoder.begin_render_pass(color_attachments: [.Some(.{ view: view_, ops: .{ load: .Clear(.{ r: 0.1, g: 0.2, b: 0.3, a: 1.0 }) } })])
+    pass.push_debug_group("Prepare data for draw.")
+    pass.set_pipeline(e.pipeline)
+    pass.set_bind_group(0, e.group)
+    pass.set_index_buffer(e.indices, .Uint16)
+    pass.set_vertex_buffer(0, e.vertices)
+    pass.pop_debug_group()
+    pass.insert_debug_marker("Draw!")
+    pass.draw_indexed(0..36)
+    if e.pipeline_wire is .Some(p) {
+        pass.set_pipeline(p)
+        pass.draw_indexed(0..36)
+    }
+    pass.end(mut encoder)
+    let _ = d.submit([encoder.finish()])
+}
+
+priv const CUBE_SHADER: str = "
+struct VertexOutput {
+    @location(0) tex_coord: vec2<f32>,
+    @builtin(position) position: vec4<f32>,
+};
+
+@group(0)
+@binding(0)
+var<uniform> transform: mat4x4<f32>;
+
+@vertex
+fn vs_main(
+    @location(0) position: vec4<f32>,
+    @location(1) tex_coord: vec2<f32>,
+) -> VertexOutput {
+    var result: VertexOutput;
+    result.tex_coord = tex_coord;
+    result.position = transform * position;
+    return result;
+}
+
+@group(0)
+@binding(1)
+var r_color: texture_2d<u32>;
+
+@fragment
+fn fs_main(vertex: VertexOutput) -> @location(0) vec4<f32> {
+    let tex = textureLoad(r_color, vec2<i32>(vertex.tex_coord * 256.0), 0);
+    let v = f32(tex.x) / 255.0;
+    return vec4<f32>(1.0 - (v * 5.0), 1.0 - (v * 15.0), 1.0 - (v * 50.0), 1.0);
+}
+
+@fragment
+fn fs_wire(vertex: VertexOutput) -> @location(0) vec4<f32> {
+    return vec4<f32>(0.0, 0.5, 0.0, 0.5);
+}
+"

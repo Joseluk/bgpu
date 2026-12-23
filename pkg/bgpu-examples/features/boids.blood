@@ -1,0 +1,202 @@
+/// Birds that follow each other: a compute shader moves them, and each is drawn as an instance of a triangle.
+namespace bgpu_examples
+
+priv const NUM_PARTICLES: u32 = 1500
+/// As the shader's workgroup size.
+priv const PARTICLES_PER_GROUP: u32 = 64
+
+/// The particles are read from one buffer and written to the other, which change places each frame.
+struct Boids { groups: [bgpu.BindGroup; 2], particles: [bgpu.Buffer; 2], vertices: bgpu.Buffer, compute: bgpu.ComputePipeline, render: bgpu.RenderPipeline, frame: u64 = 0 }
+
+fn Boids.new(t: Target, d: bgpu.Device) -> Boids needs { Draw } {
+    let compute_module = d.create_shader_module(source: .Wgsl(BOIDS_COMPUTE))
+    let draw_module = d.create_shader_module(source: .Wgsl(BOIDS_DRAW))
+    // The time step, the distance of each of the three rules, and the scale of each.
+    let params = d.create_buffer_init(label: "Simulation Parameter Buffer", contents: bgpu.bytes_of([0.04f32, 0.1, 0.025, 0.025, 0.02, 0.05, 0.005]), usage: bgpu_types.BufferUsages.UNIFORM | bgpu_types.BufferUsages.COPY_DST)
+    let compute_stage = bgpu_types.ShaderStages.COMPUTE
+    let size: Option<u64> = .Some(NUM_PARTICLES.to_u64() * 16)
+    let group_layout = d.create_bind_group_layout(entries: [
+        .{ binding: 0, visibility: compute_stage, ty: .Buffer { ty: .Uniform, has_dynamic_offset: false, min_binding_size: .Some(28) } },
+        .{ binding: 1, visibility: compute_stage, ty: .Buffer { ty: .Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: size } },
+        .{ binding: 2, visibility: compute_stage, ty: .Buffer { ty: .Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: size } },
+    ])
+    let compute_layout = d.create_pipeline_layout(label: "compute", bind_group_layouts: [.Some(group_layout)])
+    let render_layout = d.create_pipeline_layout(label: "render", bind_group_layouts: [])
+
+    let of_instance = bgpu.vertex_attributes([(0, .Float32x2), (1, .Float32x2)])
+    let of_vertex = bgpu.vertex_attributes([(2, .Float32x2)])
+    let render = d.create_render_pipeline(
+        layout: .Some(render_layout),
+        vertex: .{ module: draw_module, entry_point: "main_vs", buffers: [.Some(.{ array_stride: 16, step_mode: .Instance, attributes: of_instance }), .Some(.{ array_stride: 8, attributes: of_vertex })] },
+        fragment: .Some(.{ module: draw_module, entry_point: "main_fs", targets: [.Some(.{ format: t.format })] }),
+    )
+    let compute = d.create_compute_pipeline(label: "Compute pipeline", layout: .Some(compute_layout), module: compute_module, entry_point: "main")
+    let vertices = d.create_buffer_init(label: "Vertex Buffer", contents: bgpu.bytes_of([-0.01f32, -0.02, 0.01, -0.02, 0.00, 0.02]), usage: bgpu_types.BufferUsages.VERTEX | bgpu_types.BufferUsages.COPY_DST)
+
+    // A position and a velocity each.
+    let start: Vec<f32> = []
+    let random = Random { seed: 42 }
+    for _ in 0..NUM_PARTICLES.to_u64() {
+        for scale in [1.0f32, 1.0, 0.1, 0.1] { start.push((random.next_f32() * 2.0 - 1.0) * scale) }
+    }
+    let bytes = bgpu.bytes_of(start)
+    let usage = bgpu_types.BufferUsages.VERTEX | bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_DST
+    let particles = [d.create_buffer_init(label: "Particle Buffer 0", contents: bytes, usage: usage), d.create_buffer_init(label: "Particle Buffer 1", contents: bytes, usage: usage)]
+    let groups = [boids_group(d, group_layout, params, particles[0], particles[1]), boids_group(d, group_layout, params, particles[1], particles[0])]
+    Boids { groups, particles, vertices, compute, render }
+}
+
+priv fn boids_group(d: bgpu.Device, layout: bgpu.BindGroupLayout, params: bgpu.Buffer, from_: bgpu.Buffer, to: bgpu.Buffer) -> bgpu.BindGroup needs { Draw } {
+    d.create_bind_group(layout: layout, entries: [
+        .{ binding: 0, resource: params.as_entire_binding() },
+        .{ binding: 1, resource: from_.as_entire_binding() },
+        .{ binding: 2, resource: to.as_entire_binding() },
+    ])
+}
+
+fn Boids.render(mut e: Boids, view_: bgpu.TextureView, d: bgpu.Device) needs { Draw } {
+    let encoder = d.create_command_encoder()
+    encoder.push_debug_group("compute boid movement")
+    let compute = encoder.begin_compute_pass()
+    compute.set_pipeline(e.compute)
+    compute.set_bind_group(0, e.groups[e.frame % 2])
+    compute.dispatch_workgroups((NUM_PARTICLES + PARTICLES_PER_GROUP - 1) / PARTICLES_PER_GROUP)
+    compute.end(mut encoder)
+    encoder.pop_debug_group()
+
+    encoder.push_debug_group("render boids")
+    let pass = encoder.begin_render_pass(color_attachments: [.Some(.{ view: view_, ops: .{ load: .Clear(bgpu_types.Color.BLACK) } })])
+    pass.set_pipeline(e.render)
+    pass.set_vertex_buffer(0, e.particles[(e.frame + 1) % 2])
+    pass.set_vertex_buffer(1, e.vertices)
+    pass.draw(0..3, 0..NUM_PARTICLES.to_u64())
+    pass.end(mut encoder)
+    encoder.pop_debug_group()
+
+    e.frame += 1
+    let _ = d.submit([encoder.finish()])
+}
+
+priv const BOIDS_COMPUTE: str = "
+struct Particle {
+  pos : vec2<f32>,
+  vel : vec2<f32>,
+};
+
+struct SimParams {
+  deltaT : f32,
+  rule1Distance : f32,
+  rule2Distance : f32,
+  rule3Distance : f32,
+  rule1Scale : f32,
+  rule2Scale : f32,
+  rule3Scale : f32,
+};
+
+@group(0) @binding(0) var<uniform> params : SimParams;
+@group(0) @binding(1) var<storage, read> particlesSrc : array<Particle>;
+@group(0) @binding(2) var<storage, read_write> particlesDst : array<Particle>;
+
+// https://github.com/austinEng/Project6-Vulkan-Flocking/blob/master/data/shaders/computeparticles/particle.comp
+@compute
+@workgroup_size(64)
+fn main(@builtin(global_invocation_id) global_invocation_id: vec3<u32>) {
+  let total = arrayLength(&particlesSrc);
+  let index = global_invocation_id.x;
+  if (index >= total) {
+    return;
+  }
+
+  var vPos : vec2<f32> = particlesSrc[index].pos;
+  var vVel : vec2<f32> = particlesSrc[index].vel;
+
+  var cMass : vec2<f32> = vec2<f32>(0.0, 0.0);
+  var cVel : vec2<f32> = vec2<f32>(0.0, 0.0);
+  var colVel : vec2<f32> = vec2<f32>(0.0, 0.0);
+  var cMassCount : i32 = 0;
+  var cVelCount : i32 = 0;
+
+  var i : u32 = 0u;
+  loop {
+    if (i >= total) {
+      break;
+    }
+    if (i == index) {
+      continue;
+    }
+
+    let pos = particlesSrc[i].pos;
+    let vel = particlesSrc[i].vel;
+
+    if (distance(pos, vPos) < params.rule1Distance) {
+      cMass += pos;
+      cMassCount += 1;
+    }
+    if (distance(pos, vPos) < params.rule2Distance) {
+      colVel -= pos - vPos;
+    }
+    if (distance(pos, vPos) < params.rule3Distance) {
+      cVel += vel;
+      cVelCount += 1;
+    }
+
+    continuing {
+      i = i + 1u;
+    }
+  }
+  if (cMassCount > 0) {
+    cMass = cMass * (1.0 / f32(cMassCount)) - vPos;
+  }
+  if (cVelCount > 0) {
+    cVel *= 1.0 / f32(cVelCount);
+  }
+
+  vVel = vVel + (cMass * params.rule1Scale) +
+      (colVel * params.rule2Scale) +
+      (cVel * params.rule3Scale);
+
+  // clamp velocity for a more pleasing simulation
+  vVel = normalize(vVel) * clamp(length(vVel), 0.0, 0.1);
+
+  // kinematic update
+  vPos += vVel * params.deltaT;
+
+  // Wrap around boundary
+  if (vPos.x < -1.0) {
+    vPos.x = 1.0;
+  }
+  if (vPos.x > 1.0) {
+    vPos.x = -1.0;
+  }
+  if (vPos.y < -1.0) {
+    vPos.y = 1.0;
+  }
+  if (vPos.y > 1.0) {
+    vPos.y = -1.0;
+  }
+
+  // Write back
+  particlesDst[index] = Particle(vPos, vVel);
+}
+"
+
+priv const BOIDS_DRAW: str = "
+@vertex
+fn main_vs(
+    @location(0) particle_pos: vec2<f32>,
+    @location(1) particle_vel: vec2<f32>,
+    @location(2) position: vec2<f32>,
+) -> @builtin(position) vec4<f32> {
+    let angle = -atan2(particle_vel.x, particle_vel.y);
+    let pos = vec2<f32>(
+        position.x * cos(angle) - position.y * sin(angle),
+        position.x * sin(angle) + position.y * cos(angle)
+    );
+    return vec4<f32>(pos + particle_pos, 0.0, 1.0);
+}
+
+@fragment
+fn main_fs() -> @location(0) vec4<f32> {
+    return vec4<f32>(1.0, 1.0, 1.0, 1.0);
+}
+"
