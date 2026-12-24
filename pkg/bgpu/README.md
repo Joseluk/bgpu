@@ -1,6 +1,6 @@
 # bgpu
 
-A safe API for the GPU over Vulkan, Direct3D 12 and OpenGL: wgpu, written in Blood. Names, descriptors and what each call means are wgpu's, so [its documentation](https://docs.rs/wgpu) serves too.
+A safe API for the GPU over Vulkan, Direct3D 12, Metal and OpenGL: wgpu, written in Blood. Names, descriptors and what each call means are wgpu's, so [its documentation](https://docs.rs/wgpu) serves too.
 
 This doubles some numbers on the GPU:
 

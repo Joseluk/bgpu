@@ -13,7 +13,7 @@
 
 bgpu is a port of [wgpu](https://github.com/gfx-rs/wgpu) from Rust to
 [Blood](https://github.com/anomalyco/blood). It is written in Blood and checked against the original
-at every step. Only the packages that call a graphics driver use `unsafe`.
+at every step. Only the packages that call graphics drivers or the system use `unsafe`.
 
 > [!NOTE]
 > bgpu is new and moves fast. It draws with Vulkan, Direct3D 12, Metal and OpenGL, and its API may still change.
@@ -37,8 +37,8 @@ those comparisons, and wgpu's GPU tests with every back end, on virtual or softw
 - **API, working:** what wgpu's users know, and windows on Windows, macOS, X11 and Wayland. wgpu's
   examples are here, those with ray tracing too, and draw the same pixels as in Rust.
 - **Missing:** `wgpu::custom`, which puts a program's own implementation behind the API, DXC linked into the program,
-  and a log of every call. We looked up each of the 10,519 public items of wgpu, wgpu-core, wgpu-hal, wgpu-types and
-  naga to know. There is nothing for the web, iOS or Android.
+  a log of every call, and `--version` and `--block-ctx-dir` of naga's command line. We looked up each of the 10,519
+  public items of wgpu, wgpu-core, wgpu-hal, wgpu-types and naga to know. There is nothing for the web, iOS or Android.
 
 ## Performance
 
@@ -67,6 +67,8 @@ To see it draw, run one of the examples, such as `cube`. Without a name it lists
 blood build bgpu_examples.main -o examples
 ./examples cube
 ```
+
+On Windows, give programs their ending: `-o bnaga.exe`, `-o examples.exe`.
 
 ### In your own project
 
@@ -122,12 +124,14 @@ triangle.wgsl:3:23: error: expected `;`, found "}"
 - [`bgpu-vk`](pkg/bgpu-vk/) has the Vulkan bindings and loader, the counterpart of ash,
   [`bgpu-d3d12`](pkg/bgpu-d3d12/) those of Direct3D 12, [`bgpu-metal`](pkg/bgpu-metal/) those of Metal, and
   [`bgpu-gl`](pkg/bgpu-gl/) those of OpenGL.
-- [`bgpu-hal-examples`](pkg/bgpu-hal-examples/) draws with the back ends directly, and
-  [`bgpu-gpu-tests`](pkg/bgpu-gpu-tests/) are wgpu's tests that need a GPU.
+- [`bgpu-hal-examples`](pkg/bgpu-hal-examples/) draws with the back ends directly,
+  [`bgpu-vk-examples`](pkg/bgpu-vk-examples/) and [`bgpu-d3d12-examples`](pkg/bgpu-d3d12-examples/) with the bindings alone,
+  and [`bgpu-gpu-tests`](pkg/bgpu-gpu-tests/) are wgpu's tests that need a GPU.
 - [`bnaga-parity`](pkg/bnaga-parity/), [`bgpu-types-parity`](pkg/bgpu-types-parity/) and
   [`bgpu-core-parity`](pkg/bgpu-core-parity/) write what bgpu makes of each input, to compare it with
   the original.
-- [`bnaga-bench`](pkg/bnaga-bench/) times the shader compiler, and `tools/bench.sh` everything.
+- [`bnaga-bench`](pkg/bnaga-bench/) times the shader compiler, [`bgpu-bench`](pkg/bgpu-bench/) the API, and `tools/bench.sh`
+  everything.
 
 ## Contributing
 
