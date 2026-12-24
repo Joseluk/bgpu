@@ -42,7 +42,7 @@ priv fn core_intersection(x: RayTracingIntersection) -> bgpu_core.RayTracingInte
     }
 }
 
-/// Makes a ray tracing pipeline.
+/// Makes a ray tracing pipeline. Other threads can use the device meanwhile, as with [[Device.create_render_pipeline]].
 pub fn Device.create_ray_tracing_pipeline(d: Device, desc: RayTracingPipelineDescriptor) -> RayTracingPipeline needs { Gpu, std.Log } {
     let hits: Vec<bgpu_core.RayTracingIntersection> = Vec.with_capacity(desc.intersections.len())
     for i in 0..desc.intersections.len() { hits.push(core_intersection(desc.intersections[i])) }

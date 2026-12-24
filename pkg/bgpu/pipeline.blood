@@ -134,7 +134,8 @@ priv fn fragment_state(f: Option<FragmentState>) -> Option<bgpu_core.FragmentSta
     if f is .Some(x) { .Some(bgpu_core.FragmentState { stage: stage(x.module, x.entry_point, x.constants, true), targets: x.targets }) } else { .None }
 }
 
-/// Makes a pipeline that runs a compute shader. The driver compiles it here, which can take long.
+/// Makes a pipeline that runs a compute shader. The driver compiles it here, which can take long, but other threads can go on
+/// using the device: see [[Device.create_render_pipeline]].
 pub fn Device.create_compute_pipeline(d: Device, desc: ComputePipelineDescriptor) -> ComputePipeline needs { Gpu, std.Log } {
     let id = d.core.create_compute_pipeline(bgpu_core.ComputePipelineDescriptor {
         label: desc.label, layout: layout_id(desc.layout), stage: stage(desc.module, desc.entry_point, desc.constants, desc.zero_initialize_workgroup_memory), cache: cache_id(desc.cache),
@@ -147,6 +148,10 @@ pub fn Device.create_compute_pipeline(d: Device, desc: ComputePipelineDescriptor
 pub fn Device.get_subgroup_size(d: Device, pipeline: ComputePipeline) -> Option<u32> { d.core.compute_pipeline_subgroup_size(pipeline.id) }
 
 /// Makes a pipeline that draws. The driver compiles it here, which can take long.
+///
+/// Meanwhile other threads can write buffers, record and submit, and make pipelines of their own, so a program can compile on
+/// one thread and draw on another. What the pipeline is made of may be dropped as soon as this is called. OpenGL is the
+/// exception: it has one context, so calls that need OpenGL wait until the driver has compiled.
 pub fn Device.create_render_pipeline(d: Device, desc: RenderPipelineDescriptor) -> RenderPipeline needs { Gpu, std.Log } {
     let id = d.core.create_render_pipeline(bgpu_core.RenderPipelineDescriptor {
         label: desc.label, layout: layout_id(desc.layout),
@@ -157,7 +162,8 @@ pub fn Device.create_render_pipeline(d: Device, desc: RenderPipelineDescriptor) 
     RenderPipeline { id }
 }
 
-/// Makes a pipeline whose primitives come from a mesh shader.
+/// Makes a pipeline whose primitives come from a mesh shader. Other threads can use the device meanwhile, as with
+/// [[Device.create_render_pipeline]].
 pub fn Device.create_mesh_pipeline(d: Device, desc: MeshPipelineDescriptor) -> RenderPipeline needs { Gpu, std.Log } {
     let task: Option<bgpu_core.ProgrammableStage> = if desc.task is .Some(t) { .Some(stage(t.module, t.entry_point, t.constants, t.zero_initialize_workgroup_memory)) } else { .None }
     let id = d.core.create_render_pipeline(bgpu_core.RenderPipelineDescriptor {
