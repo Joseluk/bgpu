@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://github.com/Joseluk/bgpu/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Joseluk/bgpu/ci.yml?branch=main&style=flat-square&label=ci"></a>
   <a href="https://github.com/Joseluk/bgpu/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Joseluk/bgpu?filter=v*&style=flat-square&color=dc1f3a"></a>
-  <a href="https://github.com/anomalyco/blood"><img alt="Blood 0.0.21 or later" src="https://img.shields.io/badge/blood-0.0.21%2B-dc1f3a?style=flat-square"></a>
+  <a href="https://github.com/anomalyco/blood"><img alt="Blood 0.0.22 or later" src="https://img.shields.io/badge/blood-0.0.22%2B-dc1f3a?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-dc1f3a?style=flat-square"></a>
   <br>
   <a href="#status"><img alt="Vulkan, Direct3D 12, Metal and OpenGL" src="https://img.shields.io/badge/draws%20with-Vulkan%20%7C%20Direct3D%2012%20%7C%20Metal%20%7C%20OpenGL-dc1f3a?style=flat-square"></a>
@@ -58,7 +58,7 @@ it all.
 
 ## Getting started
 
-You need [Blood 0.0.21](https://github.com/anomalyco/blood#get-started) or later. On Windows, install it as
+You need [Blood 0.0.22](https://github.com/anomalyco/blood#get-started) or later. On Windows, install it as
 [its guide](https://github.com/anomalyco/blood/blob/HEAD/docs/windows-bootstrap.md#install-it) says.
 
 ```sh
