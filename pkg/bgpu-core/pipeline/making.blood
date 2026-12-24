@@ -66,7 +66,7 @@ fn Making.good_cache(m: Making) -> Option<bgpu_hal.PipelineCache> fails { Create
 
 /// Finds the shader module of the next stage. If it is no good, that is said when its turn comes.
 fn Making.take_stage(mut m: Making, mut s: State, g: Gear, stage: bnaga.ShaderStage, id: ShaderModuleId) {
-    let i = match try s.good_module(g, stage, id) {
+    let i = match try { s.good_module(g, stage, id)? } {
         .Ok(i) => i,
         .Err(e) => {
             m.sources.push_linear(move StageSource { error: .Some(e) })

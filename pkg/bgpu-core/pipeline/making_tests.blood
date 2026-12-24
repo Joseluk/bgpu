@@ -256,7 +256,7 @@ priv fn run_churn(destroys: bool) -> Vec<str> needs { bgpu_hal.Gpu, std.Log, std
     Device.close(move d)
     Instance.close(move i)
     let wrong = std.tasks.par_map(threads, { (n: u64) -> str => {
-        match try handles.recv() {
+        match try { handles.recv()? } {
             .Ok(own) => churn(move own, shared, n, destroys && n == 3, destroys),
             .Err(_) => "no handle",
         }
