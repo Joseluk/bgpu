@@ -34,6 +34,10 @@ pub linear struct Gear {
     pub queue: bgpu_hal.Queue
     /// All the encoders there are. [[State.idle_encoders]] says which can be taken.
     pub encoders: Vec<bgpu_hal.CommandEncoder>
+    /// Another handle to `hal`, for what takes long and is done without the lock: see [[Making]].
+    unlocked: std.sync.Shared<bgpu_hal.Device>
+    /// What naga read of each shader module, by its place in [[State.shaders]]. Pipelines read it without the lock.
+    shaders: Vec<Option<std.sync.Shared<bgpu_hal.NagaShader>>>
     /// The time of the last drop, as encoders see it.
     clock: std.sync.Shared<std.sync.Atomic<u64>>
     /// Where the other devices are.

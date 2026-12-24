@@ -35,7 +35,8 @@ pub fn InstanceState.place_of(s: InstanceState, backend: bgpu_types.Backend) -> 
 pub fn Adapter.as_hal(a: Adapter) -> view bgpu_hal.Adapter from { a } needs { std.Unsafe } { a.exposed.adapter }
 
 /// Runs `f` with what is behind a device, which nobody else can use until it returns: `f` must not use the device itself.
-/// Its `gear` has the device and the queue of the hal.
+/// Its `gear` has the device and the queue of the hal. Only what does not need the lock goes on: threads that make shader
+/// modules, pipelines and pipeline caches or wait for the GPU, which the hal lets any thread do.
 pub fn Device.with_hal<R>(d: Device, f: |mut Locked| -> R from { f }) -> R needs { std.Unsafe } { std.sync.Shared.with_mutex(d.link.locked, f) }
 
 /// The fence that says which submissions are done.

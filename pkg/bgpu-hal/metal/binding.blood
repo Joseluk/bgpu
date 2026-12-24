@@ -7,15 +7,15 @@ struct ShaderLayout { stages: Vec<bnaga.msl.EntryPointResources>, lengths: Vec<b
 
 fn Device.create_bind_group_layout(d: Device, desc: bgpu_hal.BindGroupLayoutDescriptor) -> bgpu_hal.BindGroupLayout {
     let entries = desc.entries.to_vec()
-    bgpu_hal.BindGroupLayout { entry: std.sync.Mutex.with(d.group_layouts, |mut t: bgpu_hal.dx12.SharedTable<Vec<bgpu_types.BindGroupLayoutEntry>>| -> u32 { t.insert(move entries) }) }
+    bgpu_hal.BindGroupLayout { entry: std.sync.Shared.with_mutex(d.group_layouts, |mut t: bgpu_hal.dx12.SharedTable<Vec<bgpu_types.BindGroupLayoutEntry>>| -> u32 { t.insert(move entries) }) }
 }
 
 fn Device.destroy_bind_group_layout(d: Device, layout: bgpu_hal.BindGroupLayout) {
-    std.sync.Mutex.with(d.group_layouts, |mut t: bgpu_hal.dx12.SharedTable<Vec<bgpu_types.BindGroupLayoutEntry>>| { t.remove(layout.entry) })
+    std.sync.Shared.with_mutex(d.group_layouts, |mut t: bgpu_hal.dx12.SharedTable<Vec<bgpu_types.BindGroupLayoutEntry>>| { t.remove(layout.entry) })
 }
 
 priv fn Device.entries_of(d: Device, layout: bgpu_hal.BindGroupLayout) -> Vec<bgpu_types.BindGroupLayoutEntry> {
-    let shared = std.sync.Mutex.with(d.group_layouts, |mut t: bgpu_hal.dx12.SharedTable<Vec<bgpu_types.BindGroupLayoutEntry>>| -> std.sync.Shared<Vec<bgpu_types.BindGroupLayoutEntry>> { t.get(layout.entry) })
+    let shared = std.sync.Shared.with_mutex(d.group_layouts, |mut t: bgpu_hal.dx12.SharedTable<Vec<bgpu_types.BindGroupLayoutEntry>>| -> std.sync.Shared<Vec<bgpu_types.BindGroupLayoutEntry>> { t.get(layout.entry) })
     let entries = std.sync.Shared.with(shared, |v: Vec<bgpu_types.BindGroupLayoutEntry>| -> Vec<bgpu_types.BindGroupLayoutEntry> { v.clone() })
     std.sync.Shared.release(move shared)
     entries
@@ -97,11 +97,11 @@ fn Device.create_pipeline_layout(d: Device, desc: bgpu_hal.PipelineLayoutDescrip
     }
     for s in 0..STAGES { if wants_sizes[s] { out.stages[s].sizes_buffer = .Some(slots[s].buffers.to_u8()) } }
     let raw = record.keep()?
-    bgpu_hal.PipelineLayout { raw, entry: std.sync.Mutex.with(d.pipeline_layouts, |mut t: bgpu_hal.dx12.SharedTable<ShaderLayout>| -> u32 { t.insert(move out) }) }
+    bgpu_hal.PipelineLayout { raw, entry: std.sync.Shared.with_mutex(d.pipeline_layouts, |mut t: bgpu_hal.dx12.SharedTable<ShaderLayout>| -> u32 { t.insert(move out) }) }
 }
 
 fn Device.destroy_pipeline_layout(d: Device, layout: bgpu_hal.PipelineLayout) needs { bgpu_hal.Gpu } {
-    std.sync.Mutex.with(d.pipeline_layouts, |mut t: bgpu_hal.dx12.SharedTable<ShaderLayout>| { t.remove(layout.entry) })
+    std.sync.Shared.with_mutex(d.pipeline_layouts, |mut t: bgpu_hal.dx12.SharedTable<ShaderLayout>| { t.remove(layout.entry) })
     forget(layout.raw)
 }
 

@@ -188,7 +188,7 @@ priv fn churn(d: Device) needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.Device
             bgpu_hal.take_at(mut live, at)
         }
         let n = live.len().to_u32()
-        std.sync.Mutex.with(d.descriptors, |mut a: DescriptorAllocator| {
+        std.sync.Shared.with_mutex(d.descriptors, |mut a: DescriptorAllocator| {
             assert a.buckets.len() == 1 && a.buckets[0].layouts == 2 && a.buckets[0].allocated_sets == n
             let available: u32 = 0
             for p in a.buckets[0].pools { available += a.pools[p.to_u64()].available }
@@ -196,12 +196,12 @@ priv fn churn(d: Device) needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.Device
         })
     }
     for g in live { d.destroy_bind_group(g) }
-    std.sync.Mutex.with(d.descriptors, |mut a: DescriptorAllocator| { assert a.buckets[0].pools.len() == 1 })
+    std.sync.Shared.with_mutex(d.descriptors, |mut a: DescriptorAllocator| { assert a.buckets[0].pools.len() == 1 })
     for x in [sampler, same, other] { d.destroy_sampler(x) }
-    std.sync.Mutex.with(d.samplers, |mut c: SamplerCache| { assert c.samplers.len() == 0 && c.keys.len() == 0 })
+    std.sync.Shared.with_mutex(d.samplers, |mut c: SamplerCache| { assert c.samplers.len() == 0 && c.keys.len() == 0 })
     d.destroy_bind_group_layout(layout)
     d.destroy_bind_group_layout(twin)
-    std.sync.Mutex.with(d.descriptors, |mut a: DescriptorAllocator| { assert a.keys.len() == 0 && a.free_pools.len() == a.pools.len() })
+    std.sync.Shared.with_mutex(d.descriptors, |mut a: DescriptorAllocator| { assert a.keys.len() == 0 && a.free_pools.len() == a.pools.len() })
 }
 
 /// Whether `churn` goes well on this machine, or there is no Vulkan to try it with.

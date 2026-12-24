@@ -106,7 +106,7 @@ priv fn free_resource(mut s: State, mut g: Gear, kind: ResourceKind, i: u32) nee
         .Sampler => free_sampler(mut s, g, i),
         .QuerySet => free_query_set(mut s, g, i),
         .ExternalTexture => free_external_texture(mut s, mut g, i),
-        .ShaderModule => free_shader(mut s, g, i),
+        .ShaderModule => free_shader(mut s, mut g, i),
         .BindGroupLayout => free_layout(mut s, g, i),
         .PipelineLayout => free_pipeline_layout(mut s, mut g, i),
         .BindGroup => free_group(mut s, mut g, i),

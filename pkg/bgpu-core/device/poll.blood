@@ -15,7 +15,8 @@ pub fn WaitIdleError.text(e: WaitIdleError) -> str {
     }
 }
 
-/// How long the lock is held at once while waiting for the GPU. In between, other threads get their turn.
+/// How long the hal waits for the GPU at once. The device is not locked meanwhile, but OpenGL's context is, and in between
+/// other threads get their turn.
 priv const WAIT_SLICE_NS: u64 = 1000000
 
 /// Lets go of what the GPU has finished with and does what waited for that, such as mapping buffers. `Wait` first waits for
@@ -28,21 +29,17 @@ fn poll_locked(locked: std.sync.Shared<std.sync.Mutex<Locked>>, how: bgpu_types.
     let target: Option<u64> = .None
     let reached = false
     if how is .Wait { submission_index, timeout } {
-        let index = std.sync.Shared.with_mutex(locked, |mut l: Locked| -> u64 {
+        let (index, fence, hal) = std.sync.Shared.with_mutex(locked, |mut l: Locked| -> (u64, bgpu_hal.Fence, std.sync.Shared<bgpu_hal.Device>) {
             let last = l.state[0].last_submission
             let index = submission_index ?? last
             if index > last { fail WaitIdleError.WrongSubmissionIndex { requested: index, successful: last } }
-            index
+            (index, l.state[0].fence, l.gear[0].unlocked.share())
         })
         target = .Some(index)
         let left = if timeout is .Some(t) { t.ns.to_u64() } else { u64.MAX }
-        let start = std.perf.now_ns()
-        while !reached {
-            let spent = std.perf.now_ns() - start
-            let slice = std.num.min(WAIT_SLICE_NS, left.saturating_sub(spent))
-            reached = std.sync.Shared.with_mutex(locked, |mut l: Locked| -> bool { wait_for(mut l.state[0], mut l.gear[0], index, slice)? })
-            if !reached && spent >= left { break }
-        }
+        let waited = std.sync.Shared.with(hal, |h: bgpu_hal.Device| -> Result<bool, bgpu_hal.DeviceError> { try wait_for(h, fence, index, left) })
+        close_unlocked(move hal)
+        reached = try { (move waited)? } catch { e => fail WaitIdleError.Device(std.sync.Shared.with_mutex(locked, |mut l: Locked| -> DeviceError { l.state[0].hal_error(e) })) }
     }
     std.sync.Shared.with_mutex(locked, |mut l: Locked| -> bgpu_types.PollStatus {
         let status = maintain(mut l.state[0], mut l.gear[0], target, reached)?
@@ -51,8 +48,14 @@ fn poll_locked(locked: std.sync.Shared<std.sync.Mutex<Locked>>, how: bgpu_types.
     })
 }
 
-priv fn wait_for(mut s: State, mut g: Gear, index: u64, ns: u64) -> bool needs { bgpu_hal.Gpu, std.Log } fails { WaitIdleError } {
-    try { g.hal.wait(s.fence, index, .Some(std.time.nanos(ns)))? } catch { e => fail WaitIdleError.Device(s.hal_error(e)) }
+/// Whether submission `index` was done before `left` nanoseconds went by.
+priv fn wait_for(hal: bgpu_hal.Device, fence: bgpu_hal.Fence, index: u64, left: u64) -> bool needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
+    let start = std.perf.now_ns()
+    loop {
+        let spent = std.perf.now_ns() - start
+        if hal.wait(fence, index, .Some(std.time.nanos(std.num.min(WAIT_SLICE_NS, left.saturating_sub(spent)))))? { return true }
+        if spent >= left { return false }
+    }
 }
 
 /// Everything that is due. `target` is what was waited for, and `reached` whether it was in time.

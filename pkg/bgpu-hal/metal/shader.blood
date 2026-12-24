@@ -65,7 +65,7 @@ fn Device.create_shader_module(d: Device, desc: bgpu_hal.ShaderModuleDescriptor,
         }
     }
     let m = ShaderModule { source: move source, checks: desc.runtime_checks }
-    bgpu_hal.ShaderModule { entry: std.sync.Mutex.with(d.shaders, |mut t: bgpu_hal.dx12.SharedTable<ShaderModule>| -> u32 { t.insert(move m) }) }
+    bgpu_hal.ShaderModule { entry: std.sync.Shared.with_mutex(d.shaders, |mut t: bgpu_hal.dx12.SharedTable<ShaderModule>| -> u32 { t.insert(move m) }) }
 }
 
 /// Pipelines do not need the module, so nothing else can be reading it.
@@ -73,12 +73,12 @@ fn Device.destroy_shader_module(d: Device, module: bgpu_hal.ShaderModule) needs 
     let shared = d.shader(module)
     let library = std.sync.Shared.with(shared, |m: ShaderModule| -> u64 { if m.source is .Library { raw, .. } { raw } else { 0 } })
     std.sync.Shared.release(move shared)
-    std.sync.Mutex.with(d.shaders, |mut t: bgpu_hal.dx12.SharedTable<ShaderModule>| { t.remove(module.entry) })
+    std.sync.Shared.with_mutex(d.shaders, |mut t: bgpu_hal.dx12.SharedTable<ShaderModule>| { t.remove(module.entry) })
     d.c.objc.release(library)
 }
 
 priv fn Device.shader(d: Device, module: bgpu_hal.ShaderModule) -> std.sync.Shared<ShaderModule> {
-    std.sync.Mutex.with(d.shaders, |mut t: bgpu_hal.dx12.SharedTable<ShaderModule>| -> std.sync.Shared<ShaderModule> { t.get(module.entry) })
+    std.sync.Shared.with_mutex(d.shaders, |mut t: bgpu_hal.dx12.SharedTable<ShaderModule>| -> std.sync.Shared<ShaderModule> { t.get(module.entry) })
 }
 
 /// A function of a library, and what the pipeline must do for it.

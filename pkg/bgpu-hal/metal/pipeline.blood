@@ -151,7 +151,7 @@ priv fn Context.depth_stencil_state(c: Context, ds: bgpu_types.DepthStencilState
 
 /// Does `f` with what shaders need to know of a layout.
 priv fn Device.with_layout<T>(d: Device, layout: bgpu_hal.PipelineLayout, f: |ShaderLayout| -> T) -> T {
-    let shared = std.sync.Mutex.with(d.pipeline_layouts, |mut t: bgpu_hal.dx12.SharedTable<ShaderLayout>| -> std.sync.Shared<ShaderLayout> { t.get(layout.entry) })
+    let shared = std.sync.Shared.with_mutex(d.pipeline_layouts, |mut t: bgpu_hal.dx12.SharedTable<ShaderLayout>| -> std.sync.Shared<ShaderLayout> { t.get(layout.entry) })
     let result = std.sync.Shared.with(shared, |l: ShaderLayout| -> T { f(l) })
     std.sync.Shared.release(move shared)
     result

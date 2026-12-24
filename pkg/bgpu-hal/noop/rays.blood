@@ -50,6 +50,7 @@ fn Device.set_acceleration_structure_dependencies(d: Device, command_buffers: [b
 }
 
 fn Device.create_ray_tracing_pipeline(d: Device, desc: bgpu_hal.RayTracingPipelineDescriptor) -> bgpu_hal.RayTracingPipeline {
+    d.pass_gate()
     let n = d.note_new("n", |mut j: Journal| -> str {
         let hits: Vec<str> = []
         for i in 0..desc.intersection.len() { hits.push("${j.stage(desc.intersection[i].closest_hit)}/${j.stage_or(desc.intersection[i].any_hit)}") }

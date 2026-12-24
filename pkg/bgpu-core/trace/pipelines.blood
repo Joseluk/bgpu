@@ -1,23 +1,31 @@
 /// What traces say of shaders and pipelines.
 namespace bgpu_core
 
-/// Puts the code of a shader in a file. A file has no place for the options that GLSL and SPIR-V are read with, and players
-/// need none for WGSL, so it is written as that if it can be.
+/// The code of a shader for a file of its own. A file has no place for the options that GLSL and SPIR-V are read with, and
+/// players need none for WGSL, so it is written as that if it can be.
+struct TracedCode { kind: str, data: Vec<u8> }
+
+/// It takes about as long as reading the shader.
 @cold
-fn State.trace_code(mut s: State, source: ShaderSource) -> str needs { bgpu_hal.Gpu } {
+fn TracedCode.of(source: ShaderSource) -> TracedCode {
     match source {
-        .Wgsl(code) => s.trace.add_file("wgsl", code),
+        .Wgsl(code) => TracedCode.text("wgsl", code),
         .Glsl(code, options) => {
             let read = try { bnaga.glsl_in.parse(code, options)? }
-            if read is .Ok(m) && wgsl_of(m) is .Some(text) { s.trace.add_file("wgsl", text) } else { s.trace.add_file("glsl", code) }
+            if read is .Ok(m) && wgsl_of(m) is .Some(text) { TracedCode.text("wgsl", text) } else { TracedCode.text("glsl", code) }
         }
         .SpirV(words, options) => {
             let read = try { bnaga.spv_in.parse(words, options)? }
-            if read is .Ok(m) && wgsl_of(m) is .Some(text) { s.trace.add_file("wgsl", text) } else { s.trace.add_file("spv", bytes_of_words(words)) }
+            if read is .Ok(m) && wgsl_of(m) is .Some(text) { TracedCode.text("wgsl", text) } else { TracedCode { kind: "spv", data: bytes_of_words(words) } }
         }
         // One that is not valid is as something that is not WGSL.
-        .Naga(m) => s.trace.add_file("wgsl", wgsl_of(m) ?? "this module was not valid"),
+        .Naga(m) => TracedCode.text("wgsl", wgsl_of(m) ?? "this module was not valid"),
     }
+}
+
+priv fn TracedCode.text(kind: str, code: str) -> TracedCode {
+    let data: [u8] = code
+    TracedCode { kind: kind.clone(), data: data.to_vec() }
 }
 
 /// `.None` if the module is not valid, or has something that WGSL has not.

@@ -13,7 +13,7 @@ struct State {
 
 struct Instance { options: bgpu_types.NoopBackendOptions }
 @derive(Copy) struct Adapter { records: bool = false }
-linear struct Device { state: std.sync.Shared<std.sync.Mutex<State>>, records: bool }
+struct Device { state: std.sync.Shared<std.sync.Mutex<State>>, records: bool, gate: std.sync.Shared<Gate> }
 linear struct Queue { state: std.sync.Shared<std.sync.Mutex<State>>, records: bool }
 
 fn Instance.init(desc: bgpu_hal.InstanceDescriptor) -> Instance fails { bgpu_hal.InstanceError } {
@@ -87,16 +87,20 @@ fn Adapter.open(a: Adapter) -> bgpu_hal.OpenDevice {
         fences: bgpu_hal.Slab.new<u64>(),
     })
     let queue = Queue { state: state.share(), records: a.records }
-    bgpu_hal.OpenDevice.new(bgpu_hal.Device.from_noop(move Device { state: move state, records: a.records }), bgpu_hal.Queue.from_noop(move queue))
+    bgpu_hal.OpenDevice.new(bgpu_hal.Device.from_noop(move Device { state: move state, records: a.records, gate: std.sync.Shared.new(Gate.new()) }), bgpu_hal.Queue.from_noop(move queue))
 }
 
 fn Device.close(move d: Device) {
-    let Device { state, .. } = move d
-    let left = std.sync.Shared.with_mutex(state, |mut s: State| -> u64 { s.journal.live.len() })
+    let Device { state, gate, .. } = move d
+    let left: u64 = 0
+    // Until the last handle goes there may be more to destroy.
+    std.sync.Shared.release_with(move gate, |move _g: Gate| { left = std.sync.Shared.with_mutex(state, |mut s: State| -> u64 { s.journal.live.len() }) })
     std.sync.Shared.release_mutex(move state)
     // Something was never destroyed.
     assert left == 0
 }
+
+fn Device.share(d: Device) -> Device { Device { state: d.state.share(), records: d.records, gate: d.gate.share() } }
 
 fn Queue.close(move q: Queue) {
     let Queue { state, .. } = move q
