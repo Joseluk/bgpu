@@ -45,5 +45,6 @@ The root of the program gives what it needs: `provide { std.Unsafe } { provide {
 - Descriptors are named arguments with defaults.
 - Nothing is asynchronous. Finding an adapter or opening a device is a plain call. To map a buffer, call `map_async`, then `poll`, then ask `map_status`; or `read_buffer`, which does it all. There are no callbacks.
 - An error that no scope catches stops the program with wgpu's message. `device.keep_errors()` keeps them for `take_errors` instead.
+- `device.share()` gives another thread a handle of its own. One thread can make pipelines while others go on drawing, and several can make them at once. With OpenGL, which has one context, calls that need it wait until the driver has compiled.
 - Shaders can be in WGSL, SPIR-V or GLSL. What needs the native API beside this one is in `interop.blood`.
 - `bgpu_window` opens windows, and `instance.create_surface` takes the handles of any other library too.
