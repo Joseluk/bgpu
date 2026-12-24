@@ -82,15 +82,15 @@ pub fn RenderPass.end(move p: RenderPass, mut e: CommandEncoder) needs { Gpu, st
 }
 
 /// The pipeline of the draws that come after.
-@inline pub fn RenderPass.set_pipeline(mut p: RenderPass, pipeline: RenderPipeline) { p.core.set_pipeline(pipeline.id) }
+@inline(always) pub fn RenderPass.set_pipeline(mut p: RenderPass, pipeline: RenderPipeline) { p.core.set_pipeline(pipeline.id) }
 /// `offsets` has one for each binding of the group with a dynamic offset, by increasing binding.
-@inline pub fn RenderPass.set_bind_group(mut p: RenderPass, index: u32, group: BindGroup, offsets: [u32] = NO_OFFSETS) { p.core.set_bind_group(index, .Some(group.id), offsets) }
+@inline(always) pub fn RenderPass.set_bind_group(mut p: RenderPass, index: u32, group: BindGroup, offsets: [u32] = NO_OFFSETS) { p.core.set_bind_group(index, .Some(group.id), offsets) }
 pub fn RenderPass.unset_bind_group(mut p: RenderPass, index: u32) { p.core.set_bind_group(index, .None, NO_OFFSETS) }
 /// Without a size it takes all from `offset` on.
-@inline pub fn RenderPass.set_vertex_buffer(mut p: RenderPass, slot: u32, buffer: Buffer, offset: u64 = 0, size: Option<u64> = .None) { p.core.set_vertex_buffer(slot, .Some(buffer.id), offset, size) }
+@inline(always) pub fn RenderPass.set_vertex_buffer(mut p: RenderPass, slot: u32, buffer: Buffer, offset: u64 = 0, size: Option<u64> = .None) { p.core.set_vertex_buffer(slot, .Some(buffer.id), offset, size) }
 pub fn RenderPass.unset_vertex_buffer(mut p: RenderPass, slot: u32) { p.core.set_vertex_buffer(slot, .None, 0, .None) }
 /// Where the indexed draws that come after take their indices from.
-@inline pub fn RenderPass.set_index_buffer(mut p: RenderPass, buffer: Buffer, format: bgpu_types.IndexFormat, offset: u64 = 0, size: Option<u64> = .None) { p.core.set_index_buffer(buffer.id, format, offset, size) }
+@inline(always) pub fn RenderPass.set_index_buffer(mut p: RenderPass, buffer: Buffer, format: bgpu_types.IndexFormat, offset: u64 = 0, size: Option<u64> = .None) { p.core.set_index_buffer(buffer.id, format, offset, size) }
 /// `offset` and the length of `data` are multiples of 4.
 @inline pub fn RenderPass.set_immediates(mut p: RenderPass, offset: u32, data: [u8]) { p.core.set_immediates(offset, data) }
 /// What `BlendFactor.Constant` stands for.
@@ -102,14 +102,14 @@ pub fn RenderPass.set_viewport(mut p: RenderPass, x: f32, y: f32, w: f32, h: f32
 /// Nothing is drawn outside of this rectangle.
 pub fn RenderPass.set_scissor_rect(mut p: RenderPass, x: u32, y: u32, width: u32, height: u32) { p.core.set_scissor_rect(x, y, width, height) }
 
-@inline
+@inline(always)
 pub fn RenderPass.draw(mut p: RenderPass, vertices: std.Range, instances: std.Range = 0..1) {
     let (first_vertex, vertex_count) = span(vertices)
     let (first_instance, instance_count) = span(instances)
     p.core.draw(vertex_count, instance_count, first_vertex, first_instance)
 }
 /// `base_vertex` is added to each index.
-@inline
+@inline(always)
 pub fn RenderPass.draw_indexed(mut p: RenderPass, indices: std.Range, base_vertex: i32 = 0, instances: std.Range = 0..1) {
     let (first_index, index_count) = span(indices)
     let (first_instance, instance_count) = span(instances)

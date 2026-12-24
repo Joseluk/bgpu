@@ -312,7 +312,7 @@ test "a texture that is marked as never written is not taken for written" {
 }
 
 /// How many lists are kept to be used again.
-priv fn spares(d: Device) -> u64 needs { bgpu_hal.Gpu, std.Log } {
+priv fn spares(d: Device) -> u64 needs { bgpu_hal.Gpu } {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> u64 { l.state[0].spare_helds.len() + l.state[0].spare_works.len() + l.state[0].spare_tapes.len() })
 }
 
