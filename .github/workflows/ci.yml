@@ -28,6 +28,20 @@ jobs:
       - run: blood lint
       - run: blood test --release
 
+  # bnaga says that it works with older versions of Blood. To look at one package, Blood reads all of them.
+  oldest-blood:
+    name: test bnaga with Blood 0.0.19
+    runs-on: ubuntu-24.04
+    env:
+      BLOOD_VERSION: 0.0.19
+      BLOOD_SHA256: 1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Blood
+        run: sh tools/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - run: blood check pkg/bnaga
+      - run: blood test pkg/bnaga
+
   compare:
     name: compare ${{ matrix.part }} with wgpu
     runs-on: ubuntu-24.04
