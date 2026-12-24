@@ -29,7 +29,8 @@ def end(image, left, right="joseluk.github.io/bgpu"):
 def chart(title, lead, rows, ours, theirs, note, with_lockup=True):
     """A card, or without the lockup a picture for the README."""
     image = start(title) if with_lockup else ink.Image(1600, 760, title, with_smoke=True)
-    top, step = image.height - 596, 60
+    # As far apart as there is room for.
+    top, step = image.height - 596, min(60, 484 // len(rows))
     image.line(LEFT, top - 60, lead, 36)
     bar, width = 508, 480
     image.text(LEFT, top, "work", 24, ink.DIM)
@@ -53,10 +54,11 @@ def cover(shaders, core, height):
         ["wgpu, ported to Blood. ", ["same pixels"], ", same errors."],
         ["shader compiler: up to ", [f"{range_text(shaders).split('–')[1]} faster"], " than naga."],
         ["100,000 draws: ", [f"{draws_text(core)} faster"], " in the core."],
-        ["Vulkan and Direct3D 12, ", ["ray tracing"], ", ", ["mesh shaders"], "."],
+        ["Vulkan, Direct3D 12, Metal and OpenGL,"],
+        ["with ", ["ray tracing"], " and ", ["mesh shaders"], "."],
     ]
     for i, line in enumerate(lines):
-        image.line(LEFT, 330 + (height - 840) // 3 + i * 84, line, 44)
+        image.line(LEFT, 310 + (height - 840) // 3 + i * 84, line, 44)
     return end(image, "github.com/Joseluk/bgpu · MIT · pure Blood")
 
 

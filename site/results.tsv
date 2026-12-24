@@ -1,44 +1,46 @@
-bgpu	41ad9803783f1de1439f5fbc7ace6c955926b9e5
+bgpu	f9f18fd391ca1263a985021fe35ac2323d05e2ea
 wgpu	33b2d00cee3e58fe2b210d24bb84b57aae3c8036
 machine	AMD Ryzen 7 9800X3D 8-Core Processor, Windows
 runs	20
 what	wgpu ns	bgpu ns
-parse	12398000	5025000
-validate	896000	677000
-SPIR-V	2749000	931000
-Metal	3133000	1071000
-HLSL	2269000	1045000
-GLSL	1610000	695000
-WGSL	1548000	634000
-120 modules, 117660 bytes	816000	334000
-1,000,000 buffers, 1,000 at a time, made	146	79
-the same, made and dropped	214	151
-200,000 textures with a view, made and dropped	292	183
-200,000 bind groups of three buffers, made and dropped	506	201
-a pass of 100,000 dispatches with a bind group each, recorded	3941000	604000
-a pass of 100,000 dispatches with a bind group each, finished	29935000	6426000
-a pass of 100,000 dispatches with a bind group each, submitted	776000	10000
-10,000 submissions with a write and a copy each	1961	1253
-a pass of 100,000 draws that change everything, recorded	8874000	1537000
-the same, finished	10866000	6618000
-the same, submitted	1058000	9000
-the same draws into a bundle, recorded	8483000	1679000
-the bundle, finished	15607000	10174000
-a pass that runs the bundle, recorded and finished	2965000	1691000
-the same, submitted	51000	8000
-10,000 bottom level structures, made	2098000	601000
-their build, recorded and finished	9989000	534000
-the same, submitted	298000	23000
-a build of 100,000 instances of them, recorded and finished	5189000	2162000
-the same, submitted	727000	580000
-a pass of 100,000 traces with a bind group each, recorded	3423000	650000
-the same, finished	9606000	5240000
-the same, submitted	252485000	161000
-through the API, a pass of 100,000 dispatches with a bind group each, recorded	3731000	264000
-through the API, a pass of 100,000 dispatches with a bind group each, finished	30392000	5807000
-through the API, a pass of 100,000 dispatches with a bind group each, submitted	780000	8000
-through the API, a pass of 100,000 draws that change everything, recorded	8710000	601000
-through the API, a pass of 100,000 draws that change everything, finished	11013000	6514000
-through the API, a pass of 100,000 draws that change everything, submitted	1068000	7000
-Vulkan, 100,000 draws	1292000	1442000
-Vulkan, 100,000 draws with a bind group each	2130000	2180000
+100,000 draws on 4 threads, a pass each, recorded and finished	66	67
+parse	12354000	4361000
+validate	901000	672000
+SPIR-V	2705000	898000
+Metal	3127000	1018000
+HLSL	2225000	982000
+GLSL	1582000	631000
+WGSL	1525000	570000
+120 modules, 117660 bytes	807000	350000
+1,000,000 buffers, 1,000 at a time, made	142	61
+the same, made and dropped	212	121
+200,000 textures with a view, made and dropped	300	143
+200,000 bind groups of three buffers, made and dropped	497	180
+a pass of 100,000 dispatches with a bind group each, recorded	3747000	243000
+a pass of 100,000 dispatches with a bind group each, finished	29050000	6300000
+a pass of 100,000 dispatches with a bind group each, submitted	734000	6000
+10,000 submissions with a write and a copy each	1950	979
+a pass of 100,000 draws that change everything, recorded	8956000	1025000
+the same, finished	10996000	6415000
+the same, submitted	1016000	7000
+the same draws into a bundle, recorded	8446000	1102000
+the bundle, finished	15464000	9539000
+a pass that runs the bundle, recorded and finished	2914000	1722000
+the same, submitted	32000	5000
+10,000 bottom level structures, made	2034000	512000
+their build, recorded and finished	9481000	516000
+the same, submitted	286000	22000
+a build of 100,000 instances of them, recorded and finished	5008000	2261000
+the same, submitted	761000	569000
+a pass of 100,000 traces with a bind group each, recorded	3367000	247000
+the same, finished	9560000	5375000
+the same, submitted	248195000	163000
+a bind group of 50,000 textures, made and dropped	83	51
+through the API, a pass of 100,000 dispatches with a bind group each, recorded	3596000	255000
+through the API, a pass of 100,000 dispatches with a bind group each, finished	30644000	5811000
+through the API, a pass of 100,000 dispatches with a bind group each, submitted	737000	6000
+through the API, a pass of 100,000 draws that change everything, recorded	8654000	604000
+through the API, a pass of 100,000 draws that change everything, finished	10853000	6247000
+through the API, a pass of 100,000 draws that change everything, submitted	1031000	6000
+Vulkan, 100,000 draws	1288000	1364000
+Vulkan, 100,000 draws with a bind group each	2126000	2178000
