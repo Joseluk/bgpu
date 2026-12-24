@@ -349,3 +349,12 @@ test "submissions leave no more behind the longer a program runs" {
         for counts in kept { assert counts[0] == counts[1] }
     } }
 }
+
+test "what a group has is sorted by index, and what has the same one stays in order" {
+    for n in [0u64, 1, 24, 25, 1000] {
+        let list: Vec<(u32, u32)> = [((i * 7919 % 131).to_u32(), i.to_u32()) for i in 0..n]
+        sort_by_key(mut list, |x: (u32, u32)| -> u32 { x.0 })
+        assert list.len() == n
+        for i in 1..n { assert list[i - 1].0 < list[i].0 || (list[i - 1].0 == list[i].0 && list[i - 1].1 < list[i].1) }
+    }
+}
