@@ -23,6 +23,7 @@ CORE = [
     ("buffer lifecycle", "the same, made and dropped"),
     ("texture lifecycle", "200,000 textures with a view, made and dropped"),
     ("bind group lifecycle", "200,000 bind groups of three buffers, made and dropped"),
+    ("bind 50,000 textures", "a bind group of 50,000 textures, made and dropped"),
     ("write, copy, submit", "10,000 submissions with a write and a copy each"),
     ("100k dispatches", "a pass of 100,000 dispatches with a bind group each, recorded", "a pass of 100,000 dispatches with a bind group each, finished"),
     ("100k draws", "a pass of 100,000 draws that change everything, recorded", "the same, finished"),
