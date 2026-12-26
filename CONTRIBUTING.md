@@ -85,6 +85,20 @@ The examples use the wgpu checkout above. With native `.rgba` files in `target/w
 available, the off-screen run also reports pixel differences. The comparison is informational.
 See [the worker experiment](tools/web-threads/) to try a parallel simulation with shared memory.
 
+### Package the examples
+
+Run `sh tools/package-cli.sh` on x86-64 Linux or Windows with Git Bash. For the offline browser demo, use Node.js 22 or later.
+The demo embeds the WebAssembly module and the two JavaScript hosts. Its five examples need no external files.
+
+```sh
+mkdir -p target/web
+blood build bgpu_examples_web.run --target wasm32-unknown-unknown --emit cdylib -o target/web/examples.wasm
+node tools/web-package.mjs target/web/examples.wasm target/bgpu-web
+```
+
+Open `target/bgpu-web/index.html` directly. Check that each selection draws a canvas, Pause and Resume work,
+and Escape followed by Restart opens a fresh example. The network panel should show no HTTP requests.
+
 ## Guidelines
 
 - Write code, comments, commits and documentation in English.
