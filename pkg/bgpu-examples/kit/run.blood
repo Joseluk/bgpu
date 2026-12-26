@@ -34,8 +34,8 @@ fn read_pixels(d: bgpu.Device, texture: bgpu.Texture) -> Vec<u8> needs { Draw } 
     d.read_buffer(pixels)?
 }
 
-/// Draws in a window until it is closed or Escape is pressed.
-fn draw_in_window(p: Picture) needs { Draw, bgpu_window.System } fails { bgpu.Error, bgpu_window.Error } {
+/// Draws until the window closes or Escape is pressed. A page skips examples that require missing features.
+fn draw_in_window(p: Picture) -> bool needs { Draw, bgpu_window.System } fails { bgpu.Error, bgpu_window.Error } {
     let window = bgpu_window.Window.open(title: p.name.clone(), width: p.width, height: p.height)?
     defer window.close()
     let instance = bgpu.Instance.from_env(window.handle().display)
@@ -44,12 +44,13 @@ fn draw_in_window(p: Picture) needs { Draw, bgpu_window.System } fails { bgpu.Er
     defer surface.close()
     let adapter = instance.request_adapter_from_env(.Some(surface))?
     defer adapter.close()
+    if std.os.target() is .Wasm && !adapter.features().contains(p.required_features) { return false }
     let features = p.required_features.union(p.optional_features.intersection(adapter.features()))
     let device = adapter.request_device(required_features: features, required_limits: p.limits.using_resolution(adapter.limits()), experimental_features: .enabled(), trace: trace_from_env())?
     defer device.close()
 
     let (width, height) = window.size()
-    let .Some(config) = surface.get_default_config(adapter, width, height) else { return }
+    let .Some(config) = surface.get_default_config(adapter, width, height) else { fail bgpu_window.Error { message: "the adapter cannot show anything in the window" } }
     // The surface may not take the format to draw in, but its textures can be seen as it.
     let format = if p.is_srgb { config.format.add_srgb_suffix() } else { config.format.remove_srgb_suffix() }
     config.view_formats = [format]
@@ -65,7 +66,7 @@ fn draw_in_window(p: Picture) needs { Draw, bgpu_window.System } fails { bgpu.Er
                     example.resize(Target { width: config.width, height: config.height, format }, device)
                 }
                 .Key { key, pressed } => {
-                    if pressed && key is .Escape { return }
+                    if pressed && key is .Escape { return true }
                     if pressed { example.press(key) }
                 }
                 .MouseMoved { x, y } => example.point(x, y),
@@ -74,11 +75,12 @@ fn draw_in_window(p: Picture) needs { Draw, bgpu_window.System } fails { bgpu.Er
             }
         }
         let frame = try { surface.get_current_texture(device)? } catch { why => {
-            if why is .Lost | .Validation { return }
+            if why is .Lost | .Validation { fail bgpu_window.Error { message: "there is no frame: $why" } }
             if why is .Outdated { surface.configure(device, config) }
             continue
         } }
         example.render(device.create_view(frame.texture(), .{ format: .Some(format) }), device)
         frame.present(surface, device)
     }
+    true
 }
