@@ -23,10 +23,7 @@ pub fn run_in_page(which: u32, in_window: bool) -> u8 needs { bgpu.Gpu, bgpu_win
         try {
             let p = all[which.to_u64()]
             tell(p.name)
-            if in_window {
-                draw_in_window(p)?
-                return 0
-            }
+            if in_window { return if draw_in_window(p)? { 0 } else { 2 } }
             let .Some(pixels) = draw_off_screen(p)? else { return 2 }
             Site.show(pixels, p.width, p.height)
             0
