@@ -17,6 +17,10 @@ pub shareable extern service Js {
     @target(os: "wasm") fn drop(thing: u32) = "bgpu_web_drop"
     /// Puts memory of the program in a buffer, from the next submission on.
     @target(os: "wasm") fn write_buffer(device: u32, buffer: u32, offset: f64, from_: u32, size: u32) = "bgpu_web_write_buffer"
+    /// The same call with the address and length of a borrowed slice.
+    @target(os: "wasm") fn upload(device: u32, buffer: u32, offset: f64, data: [u8]) = "bgpu_web_write_buffer"
+    /// Ask for the mapping without waiting for it. A zero size cancels the request.
+    @target(os: "wasm") fn prepare_read(buffer: u32, offset: f64, size: u32) = "bgpu_web_prepare_read"
     /// Waits for the GPU, and copies part of a buffer to memory of the program. Gives 0 if it cannot be.
     @target(os: "wasm") fn read_buffer(buffer: u32, offset: f64, to: u32, size: u32) -> u32 = "bgpu_web_read_buffer"
     /// Makes a command buffer of what an encoder wrote down.

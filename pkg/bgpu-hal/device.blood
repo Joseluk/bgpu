@@ -114,6 +114,20 @@ pub fn Device.destroy_buffer(d: Device, buffer: Buffer) needs { Gpu } {
 /// Counts a buffer that was made outside the hal and given to a layer above it.
 pub fn Device.add_raw_buffer(_d: Device, _buffer: Buffer) {}
 
+/// WebGPU can start a read as soon as its last writer has submitted. An empty range cancels it.
+pub fn Device.prepare_read(d: Device, buffer: Buffer, range: MemoryRange) needs { Gpu } {
+    if std.os.target() is .Wasm && d.backend is .Web {
+        bgpu_hal.web.Js.prepare_read(buffer.raw.to_u32(), range.start.to_f64(), (range.end - range.start).to_u32())
+    }
+}
+
+/// Refreshes a non-coherent mapping. A browser may have rejected the asynchronous request.
+pub fn Device.finish_read(d: Device, buffer: Buffer, range: MemoryRange) -> bool needs { Gpu } {
+    if std.os.target() is .Wasm && d.backend is .Web { return d.web[0].read_range(buffer, range) }
+    d.invalidate_mapped_ranges(buffer, [range])
+    true
+}
+
 /// Gives the CPU's address of `range` of the buffer. The GPU may use the buffer meanwhile.
 ///
 /// - The buffer must have been made with `MAP_READ` or `MAP_WRITE`.

@@ -63,6 +63,12 @@ pub fn Queue.close(move q: Queue) needs { Gpu } {
 
 pub fn Queue.backend(q: Queue) -> Backend { q.backend }
 
+/// WebGPU copies the slice before returning. The caller has validated this write and ruled out
+/// earlier copies to the same buffer that have not yet been submitted.
+pub fn Queue.web_write_buffer(q: Queue, buffer: Buffer, offset: u64, data: [u8]) needs { Gpu } {
+    if std.os.target() is .Wasm { bgpu_hal.web.Js.upload(q.web[0].device, buffer.raw.to_u32(), offset.to_f64(), data) }
+}
+
 /// Runs `command_buffers` in order, and sets `fence` to `value` when they are done.
 ///
 /// What each buffer writes, the next ones see, and so do later submissions. Submissions from threads that do not agree

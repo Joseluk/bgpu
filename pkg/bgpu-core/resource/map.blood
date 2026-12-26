@@ -96,6 +96,11 @@ priv fn begin_mapping(mut s: State, mut g: Gear, i: u32, mode: u32, offset: u64,
         s.buffers.slots[i.to_u64()].is_busy = false
         fail BufferAccessError.Device(move e)
     } }
+    // Let the browser map while the submission is in flight. finish_mapping still decides when
+    // the program may read it, and unmapping a pending request cancels the browser operation too.
+    if std.os.target() is .Wasm && kind is .Read && range_size != 0 {
+        g.hal.prepare_read(s.buffers.items[i.to_u64()].raw, bgpu_hal.MemoryRange { start: offset, end: offset + range_size })
+    }
     // Until it is mapped nothing may take it away.
     s.buffers.hold(i)
     let index = s.map_after(i)
@@ -145,7 +150,7 @@ fn map_range(mut s: State, g: Gear, i: u32, range: bgpu_hal.MemoryRange, mode: b
     let raw = s.buffers.items[i.to_u64()].raw
     let mapping = try { g.hal.map_buffer(raw, range)? } catch { e => fail BufferAccessError.Device(s.hal_error(e)) }
     let reads = mode is .Read
-    if !mapping.is_coherent && reads { g.hal.invalidate_mapped_ranges(raw, [range]) }
+    if !mapping.is_coherent && reads && !g.hal.finish_read(raw, range) { fail BufferAccessError.MapAborted }
     let can_write = s.buffers.items[i.to_u64()].usage & bgpu_types.BufferUsages.MAP_WRITE != 0
     if !mapping.is_coherent && reads && !can_write {
         // The zeros cannot be sent to the GPU, so they count for this mapping alone.
@@ -271,7 +276,12 @@ fn end_mapping(mut s: State, mut g: Gear, i: u32) needs { bgpu_hal.Gpu, std.Log 
     s.buffers.slots[i.to_u64()].is_busy = false
     match was {
         .Idle => (),
-        .Waiting { .. } => s.buffers.items[i.to_u64()].map_error = .Some(BufferAccessError.MapAborted),
+        .Waiting { range, mode } => {
+            if std.os.target() is .Wasm && mode is .Read && range.start != range.end {
+                g.hal.prepare_read(raw, bgpu_hal.MemoryRange { start: 0, end: 0 })
+            }
+            s.buffers.items[i.to_u64()].map_error = .Some(BufferAccessError.MapAborted)
+        }
         .Init(staging) => {
             if !s.valid {
                 staging.dispose(g)

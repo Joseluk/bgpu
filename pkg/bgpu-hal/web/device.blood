@@ -77,11 +77,13 @@ fn Device.flush_mapped_ranges(d: Device, buffer: bgpu_hal.Buffer, ranges: [bgpu_
     }
 }
 
-fn Device.invalidate_mapped_ranges(_d: Device, buffer: bgpu_hal.Buffer, ranges: [bgpu_hal.MemoryRange]) needs { bgpu_hal.Gpu } {
-    for r in ranges {
-        let (start, size) = whole(r)
-        if size != 0 { let _ = Js.read_buffer(buffer.raw.to_u32(), start.to_f64(), buffer.memory + start.to_u32(), size) }
-    }
+fn Device.read_range(_d: Device, buffer: bgpu_hal.Buffer, r: bgpu_hal.MemoryRange) -> bool needs { bgpu_hal.Gpu } {
+    let (start, size) = whole(r)
+    size == 0 || Js.read_buffer(buffer.raw.to_u32(), start.to_f64(), buffer.memory + start.to_u32(), size) != 0
+}
+
+fn Device.invalidate_mapped_ranges(d: Device, buffer: bgpu_hal.Buffer, ranges: [bgpu_hal.MemoryRange]) needs { bgpu_hal.Gpu } {
+    for r in ranges { let _ = d.read_range(buffer, r) }
 }
 
 fn Device.create_texture(d: Device, desc: bgpu_hal.TextureDescriptor) -> bgpu_hal.Texture needs { bgpu_hal.Gpu } {

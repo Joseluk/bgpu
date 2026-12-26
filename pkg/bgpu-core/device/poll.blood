@@ -50,6 +50,11 @@ fn poll_locked(locked: std.sync.Shared<std.sync.Mutex<Locked>>, how: bgpu_types.
 
 /// Whether submission `index` was done before `left` nanoseconds went by.
 priv fn wait_for(hal: bgpu_hal.Device, fence: bgpu_hal.Fence, index: u64, left: u64) -> bool needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
+    // JSPI releases the browser thread while the promise is pending. No one needs the lock
+    // between one-millisecond slices, and WebAssembly may have no monotonic clock.
+    if std.os.target() is .Wasm && hal.backend() is .Web {
+        return hal.wait(fence, index, if left == u64.MAX { .None } else { .Some(std.time.nanos(left)) })?
+    }
     let start = std.perf.now_ns()
     loop {
         let spent = std.perf.now_ns() - start

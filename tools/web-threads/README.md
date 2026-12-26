@@ -24,8 +24,11 @@ Run `sh tools/web-threads/run.sh gpu` in a browser with WebGPU and WebAssembly J
 the page runs [a separate Blood module](../../pkg/bgpu-workers-web/) on its main thread. A JavaScript import copies
 the four floats per entity from shared memory into the module's private memory. bgpu uploads those 16,000,000
 bytes and runs a compute shader that counts entities whose x, y and z coordinates are all in [−50, 50]. The page
-checks the four-byte result against a CPU count on every submission.
+checks the four-byte result against a CPU count on every submission. Each group of 64 lanes
+adds its subtotal once to the global counter. All lanes participate in the barrier, even in a partial group.
 
 The GPU test reports elapsed time from the start of the memory copy through upload, compute and readback.
 It also reports the copy alone. Both times are medians over five submissions after one warm-up, separate from
 the CPU simulation. Device and pipeline creation and the reference count are outside the timed interval.
+The benchmark waits for each result before starting the next transfer. It measures round-trip latency.
+The browser starts reading the result as soon as the copy has been submitted, while bgpu waits for the queue.
