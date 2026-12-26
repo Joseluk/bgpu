@@ -108,8 +108,9 @@ priv fn State.build_own_buffers(mut s: State, g: Gear) needs { bgpu_hal.Gpu, std
 
 priv fn State.checks_indirect_calls(s: State) -> bool {
     let needed = bgpu_types.DownlevelFlags.INDIRECT_EXECUTION | bgpu_types.DownlevelFlags.COMPUTE_SHADERS
-    // A browser does it by itself.
-    s.facts.flags & bgpu_types.InstanceFlags.VALIDATION_INDIRECT_CALL != 0 && s.facts.downlevel & needed == needed && !(s.facts.info.backend is .BrowserWebGpu)
+    // A browser can draw part of an out-of-bounds draw. Our validation shaders need eight bytes of immediates.
+    if s.facts.info.backend is .BrowserWebGpu && s.facts.adapter_limits.max_immediate_size < 8 { return false }
+    s.facts.flags & bgpu_types.InstanceFlags.VALIDATION_INDIRECT_CALL != 0 && s.facts.downlevel & needed == needed
         && s.facts.adapter_limits.max_storage_buffers_per_shader_stage >= 2
 }
 
@@ -124,7 +125,9 @@ priv fn State.make_indirect_validation(mut s: State, g: Gear) needs { bgpu_hal.G
     let d = indirect_draw_validation(s.facts.features, s.facts.info.backend)
     let draw_module = s.internal_module(g, d)?
     let metadata = s.internal_layout(g, d.groups[0])?
-    let draw_source = s.internal_layout(g, d.groups[1])?
+    // Both shaders read an array of words with a dynamic offset. On WebGPU even an unused draw
+    // group has to accept a 12-byte dispatch buffer. A draw still needs at least 16 bytes at validation.
+    let draw_source = if s.facts.info.backend is .BrowserWebGpu { source } else { s.internal_layout(g, d.groups[1])? }
     let draw_destination = s.internal_layout(g, d.groups[2])?
     let draw = s.internal_pipeline(g, d, draw_module, [.Some(metadata), .Some(draw_source), .Some(draw_destination)])?
     s.internals.indirect = .Some(IndirectValidation { dispatch, draw, trace_rays, dispatch_source: source, draw_source, draw_metadata: metadata, draw_destination })
@@ -243,9 +246,13 @@ fn normalization_group(mut s: State, g: Gear, raw: bgpu_hal.Buffer, label: str, 
 fn validation_groups(s: State, g: Gear, raw: bgpu_hal.Buffer, size: u64, usage: u64) -> Option<ValidationGroups> needs { bgpu_hal.Gpu, std.Log } fails { DeviceError } {
     if usage & bgpu_types.BufferUsages.INDIRECT == 0 || size == 0 { return .None }
     let .Some(v) = s.internals.indirect else { return .None }
-    let dispatch_size = indirect_dispatch_binding_size(size, s.facts.limits)
+    let web = s.facts.info.backend is .BrowserWebGpu
+    if web && size < INDIRECT_DISPATCH_SRC_SIZE { return .None }
+    // Storage bindings in WebGPU must end on a whole word. Arguments can never use the trailing bytes.
+    let mask = if web { ~3u64 } else { std.u64.MAX }
+    let dispatch_size = indirect_dispatch_binding_size(size, s.facts.limits) & mask
     let dispatch = try { internal_group(g, s.label(INDIRECT_DISPATCH_SRC_BIND_GROUP_LABEL), v.dispatch_source, raw, dispatch_size)? } catch { e => fail DeviceError.from_hal(e) }
-    let draw_size = indirect_draw_binding_size(size, s.facts.adapter_limits)
+    let draw_size = indirect_draw_binding_size(size, s.facts.adapter_limits) & mask
     let draw = try { internal_group(g, s.label(INDIRECT_DRAW_SRC_BIND_GROUP_LABEL), v.draw_source, raw, draw_size)? } catch { e => {
         g.hal.destroy_bind_group(dispatch)
         fail DeviceError.from_hal(e)

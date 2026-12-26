@@ -48,18 +48,26 @@ export class Host {
       bgpu_web_fill: (at, value, n) => { this.bytes(at, n).fill(value) },
 
       bgpu_web_adapter: waits(async (fast, limitNames, limitLength, limits, _limitCount, featureNames, featureLength, has, _hasCount, about, room) => {
-        const adapter = await navigator.gpu?.requestAdapter({ powerPreference: fast ? 'high-performance' : undefined })
+        const options = { powerPreference: fast ? 'high-performance' : undefined }
+        const adapter = await navigator.gpu?.requestAdapter(options)
         if (!adapter) return 0
         const numbers = new Float64Array(this.program.memory.buffer, limits >>> 0)
-        this.text(limitNames, limitLength).split(',').forEach((name, i) => { numbers[i] = adapter.limits[name] ?? 0 })
+        this.text(limitNames, limitLength).split(',').forEach((name, i) => {
+          const missing = name === 'maxImmediateSize' && (!GPUComputePassEncoder.prototype.setImmediates || !GPURenderPassEncoder.prototype.setImmediates)
+          numbers[i] = missing ? 0 : adapter.limits[name] ?? 0
+        })
         this.text(featureNames, featureLength).split(',').forEach((name, i) => { this.bytes(has, i + 1)[i] = adapter.features.has(name) ? 1 : 0 })
         const i = adapter.info
         const says = new TextEncoder().encode(i.description || [i.vendor, i.architecture, i.device].filter(Boolean).join(' ') || 'WebGPU').slice(0, room - 1)
         this.bytes(about, says.length).set(says)
-        return this.keep(adapter)
+        return this.keep({ adapter, options })
       }),
       bgpu_web_device: waits(async (adapter, at, n) => {
-        const a = t[adapter], limits = {}
+        // A GPUAdapter can only create one device. Get another with the same preference for subsequent requests.
+        const entry = t[adapter], limits = {}
+        const a = entry.adapter ?? await navigator.gpu.requestAdapter(entry.options)
+        entry.adapter = null
+        if (!a) return 0
         for (const name in a.limits) if (typeof a.limits[name] === 'number') limits[name] = a.limits[name]
         const device = await a.requestDevice({ ...this.json(at, n), requiredLimits: limits }).catch(e => { console.error('bgpu:', e.message) })
         if (!device) return 0
@@ -101,7 +109,13 @@ export class Host {
       bgpu_web_wait: waits(async (fence, value, limit) => {
         const f = t[fence]
         if (f.value >= value) return 1
-        await (limit < 0 ? f.last : Promise.race([f.last, new Promise(r => setTimeout(r, limit))]))
+        // The largest Blood duration exceeds the signed 32-bit delay of setTimeout.
+        if (limit < 0 || limit > 0x7fffffff) await f.last
+        else {
+          let timer
+          try { await Promise.race([f.last, new Promise(r => { timer = setTimeout(r, limit) })]) }
+          finally { clearTimeout(timer) }
+        }
         return f.value >= value ? 1 : 0
       }),
       bgpu_web_wait_for_idle: waits(device => t[device].queue.onSubmittedWorkDone()),
@@ -193,7 +207,10 @@ function record(device, t, words) {
           const view = t[words[i++]]
           if (!view) { how.colorAttachments.push(null); continue }
           const resolveTarget = t[words[i++]] ?? undefined, slice = words[i++], ops = words[i++]
-          how.colorAttachments.push({ view, resolveTarget, depthSlice: slice === NONE ? undefined : slice, loadOp: loads(ops), storeOp: stores(ops), clearValue: [number(), number(), number(), number()] })
+          // In Chrome, discarding one depth slice can discard the whole mip. Preserve its other slices.
+          // bgpu-core clears the discarded slice before its next use or at the end of the submission.
+          const storeOp = slice === NONE ? stores(ops) : 'store'
+          how.colorAttachments.push({ view, resolveTarget, depthSlice: slice === NONE ? undefined : slice, loadOp: loads(ops), storeOp, clearValue: [number(), number(), number(), number()] })
         }
         const view = t[words[i++]]
         if (view) {
@@ -233,6 +250,12 @@ function record(device, t, words) {
       case 26: pass.dispatchWorkgroupsIndirect(t[words[i++]], long()); break
       case 27: pass.beginOcclusionQuery(words[i++]); break
       case 28: pass.endOcclusionQuery(); break
+      case 29: {
+        const offset = words[i++], n = words[i++]
+        pass.setImmediates(offset, words.subarray(i, i + n))
+        i += n
+        break
+      }
       default: throw Error(`bgpu: no command ${words[i - 1]}`)
     }
   }

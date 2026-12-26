@@ -2,13 +2,13 @@
 namespace bgpu_gpu_tests
 
 fn interop(mut t: Tests) needs { Test } {
-    if t.picks("adapter::dx12_adapter_luid_filter", only_on(Params {}, DX12)) { pick_by_luid(t.c()) }
-    if t.picks("dx12_device_from_raw::dx12_device_from_raw", only_on(Params {}, DX12)) { device_from_native(t.c()) }
+    if t.picks("adapter::dx12_adapter_luid_filter", only_on(Params {}, DX12)) && !(std.os.target() is .Wasm) { pick_by_luid(t.c()) }
+    if t.picks("dx12_device_from_raw::dx12_device_from_raw", only_on(Params {}, DX12)) && !(std.os.target() is .Wasm) { device_from_native(t.c()) }
     // Only this back end has memory apart for what does not last.
-    if t.picks("transient_memory::transient_buffers_release_memory_blocks", only_on(Params {}, VULKAN)) { release_transient_blocks(t.c()) }
+    if t.picks("transient_memory::transient_buffers_release_memory_blocks", only_on(Params {}, VULKAN)) && !(std.os.target() is .Wasm) { release_transient_blocks(t.c()) }
     // The native commands leave the texture in another state than they found it in.
     let mismatch = Params { limits: bgpu_types.Limits.downlevel_defaults(), failures: [on(DX12).validation("RESOURCE_BARRIER_BEFORE_AFTER_MISMATCH")] }
-    if t.picks("zero_init::mark_externally_initialized_skips_lazy_clear", only_on(move mismatch, VULKAN | DX12)) { for marks in [false, true] { write_from_outside(t.c(), marks) } }
+    if t.picks("zero_init::mark_externally_initialized_skips_lazy_clear", only_on(move mismatch, VULKAN | DX12)) && !(std.os.target() is .Wasm) { for marks in [false, true] { write_from_outside(t.c(), marks) } }
 }
 
 priv fn luid_of(a: bgpu.Adapter) -> u64 needs { Test } {

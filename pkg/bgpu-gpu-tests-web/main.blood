@@ -1,0 +1,10 @@
+/// The page passes 0. A worker passes the number of its test, starting at 1.
+namespace bgpu_gpu_tests_web
+
+@export("bgpu_gpu_tests_run") pub fn run(number: u32) -> u32 {
+    provide { std.Unsafe, bgpu_gpu_tests.Page } {
+        provide { bgpu_gpu_tests.PageStdio, bgpu_gpu_tests.PageClock, std.sys.Env.Empty, std.tasks.Tasks.Deterministic, bgpu.Gpu } {
+            provide { bgpu_gpu_tests.LogToStderr } { bgpu_gpu_tests.run_in_page(number) }
+        }
+    }
+}

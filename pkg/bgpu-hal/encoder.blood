@@ -219,7 +219,7 @@ pub fn CommandEncoder.set_bind_group(mut e: CommandEncoder, layout: PipelineLayo
 /// Sets immediate data from `offset_bytes`, a multiple of four. `data` must not be empty, and must fit the layout.
 @inline(always)
 pub fn CommandEncoder.set_immediates(mut e: CommandEncoder, layout: PipelineLayout, offset_bytes: u32, data: [u32]) needs { Gpu } {
-    if std.os.target() is .Wasm { return if e.backend is .Web { () } else { e.noop.set_immediates(layout, offset_bytes, data) } }
+    if std.os.target() is .Wasm { return if e.backend is .Web { e.web.set_immediates(offset_bytes, data) } else { e.noop.set_immediates(layout, offset_bytes, data) } }
     match e.backend {
         .Noop | .Web => e.noop.set_immediates(layout, offset_bytes, data),
         .Vulkan => e.vulkan.set_immediates(layout, offset_bytes, data),

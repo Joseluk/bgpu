@@ -46,7 +46,10 @@ fn shader_tests(mut t: Tests) needs { Test } {
         expect_error(move errors, t.c())
     }
     if t.picks("shader::forwarded_matrix_parameters::forwarded_matrix_parameters_compute", compute_params()) { forward_matrices(t.c()) }
-    if t.picks("shader::forwarded_matrix_parameters::forwarded_matrix_parameters_fragment", Params {}) { forward_matrices_drawing(t.c()) }
+    // On Blackwell in Chrome the original WGSL also gives [2, 36, 74, 64]. Even a literal red of 0.01
+    // gives 2 in rgba8unorm. Keep the exact assertion and report only that difference as a known failure.
+    let rounding = on_adapter(bgpu_types.Backends.BROWSER_WEBGPU, "nvidia blackwell").panic("the texture: 1 of 4 values are wrong; the first is number 0, 2 and not 3").flaky()
+    if t.picks("shader::forwarded_matrix_parameters::forwarded_matrix_parameters_fragment", Params { failures: [rounding] }) { forward_matrices_drawing(t.c()) }
     shader_messages(mut t)
 }
 

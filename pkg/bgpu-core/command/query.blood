@@ -61,7 +61,8 @@ fn resolve_queries(mut s: State, mut g: Gear, mut w: Work, m: Tape, set_name: Na
     let at = w.queries_of(set)
     let all_written = at.is_some()
     if at is .Some(i) { for q in start..end { all_written = all_written && w.query_writes[i].written.contains(q) } }
-    if all_written {
+    // WebGPU zeroes unwritten queries itself. Splitting a resolve into runs would break its 256-byte alignment.
+    if all_written || s.facts.info.backend is .BrowserWebGpu {
         let raw = try { s.raw_query_set(set)? } catch { e => fail QueryError.DestroyedResource(move e) }
         g.encoders[w.encoder.to_u64()].copy_query_results(raw, bgpu_hal.IndexRange { start, end }, s.buffers.items[b.to_u64()].raw, offset, stride)
     } else {

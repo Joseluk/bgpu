@@ -45,6 +45,7 @@ priv fn layout_entry(e: bgpu_types.BindGroupLayoutEntry) -> str {
 fn Device.create_pipeline_layout(d: Device, desc: bgpu_hal.PipelineLayoutDescriptor) -> bgpu_hal.PipelineLayout needs { bgpu_hal.Gpu } {
     let j = Json.new(desc.label)
     j.list("bindGroupLayouts", [if l is .Some(x) { thing(x.raw) } else { "null" } for l in desc.bind_group_layouts])
+    if desc.immediate_size != 0 { j.number("immediateSize", desc.immediate_size.to_u64()) }
     bgpu_hal.PipelineLayout { raw: d.make(.PipelineLayout, j).to_u64() }
 }
 fn Device.destroy_pipeline_layout(_d: Device, layout: bgpu_hal.PipelineLayout) needs { bgpu_hal.Gpu } { let_go(layout.raw) }
@@ -61,15 +62,35 @@ fn Device.create_bind_group(d: Device, desc: bgpu_hal.BindGroupDescriptor) -> bg
 }
 fn Device.destroy_bind_group(_d: Device, group: bgpu_hal.BindGroup) needs { bgpu_hal.Gpu } { let_go(group.raw) }
 
+/// The core already specialized this copy for the pipeline. Write the lengths it found as numbers:
+/// naga otherwise spells the array of an override as `array<name>`, without an element type.
+/// Only members of entry-point inputs and outputs need IO attributes. The browser checks them
+/// even on structures that are only used for storage, where e.g. a matrix cannot have a location.
+priv fn prepare_wgsl(mut m: bnaga.Module) {
+    let io = Vec.filled(m.types.items.len(), false)
+    for e in m.entry_points {
+        for arg in e.function.arguments { io[arg.ty.ix.to_u64()] = true }
+        if e.function.result is .Some(r) { io[r.ty.ix.to_u64()] = true }
+    }
+    for i in 0..m.types.items.len() {
+        let ty = m.types.items[i].inner
+        if ty is .Array { base, size, stride } && size is .Pending(_) && m.array_length(size) is .Some(n) {
+            m.types.items[i].inner = .Array { base, size: .Constant(n), stride }
+        }
+        if !io[i] && ty is .Struct { members, .. } {
+            for k in 0..members.len { m.types.members[(members.start + k).to_u64()].binding = .None }
+        }
+    }
+}
+
 /// A browser only reads WGSL, so what came in another language is written in it.
 fn Device.create_shader_module(d: Device, desc: bgpu_hal.ShaderModuleDescriptor, move shader: bgpu_hal.ShaderInput) -> bgpu_hal.ShaderModule needs { bgpu_hal.Gpu } fails { bgpu_hal.ShaderError } {
-    let text = match move shader {
-        .Naga(s) => try { bnaga.wgsl_out.write(s.module, s.info, 0)? } catch { e => fail bgpu_hal.ShaderError.Compilation(e.text()) },
-        _ => fail bgpu_hal.ShaderError.Compilation("a browser only takes WGSL"),
-    }
+    let .Naga(s) = move shader else { fail bgpu_hal.ShaderError.Compilation("a browser only takes WGSL") }
+    prepare_wgsl(mut s.module)
+    let text = try { bnaga.wgsl_out.write(s.module, s.info, 0)? } catch { e => fail bgpu_hal.ShaderError.Compilation(e.text()) }
     let label = std.bytes.of_str((desc.label ?? "").to_owned())
     let code = std.bytes.of_str(text)
-    bgpu_hal.ShaderModule { raw: Js.shader(d.id, label, code).to_u64() }
+    bgpu_hal.ShaderModule { raw: Js.shader(d.id, label, code).to_u64(), entry: s.module.entry_points.len().to_u32() }
 }
 fn Device.destroy_shader_module(_d: Device, module: bgpu_hal.ShaderModule) needs { bgpu_hal.Gpu } { let_go(module.raw) }
 
@@ -77,7 +98,8 @@ fn Device.destroy_shader_module(_d: Device, module: bgpu_hal.ShaderModule) needs
 priv fn stage(s: bgpu_hal.ProgrammableStage) -> Json {
     let j = Json.new()
     j.thing("module", s.module.raw)
-    j.text("entryPoint", s.entry_point)
+    // The writer can rename an entry point such as `read`. Let WebGPU pick the sole one in a specialized module.
+    if s.module.entry != 1 { j.text("entryPoint", s.entry_point) }
     j
 }
 

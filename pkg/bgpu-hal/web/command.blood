@@ -175,6 +175,13 @@ fn CommandEncoder.begin_compute_pass(mut e: CommandEncoder, desc: bgpu_hal.Compu
 }
 fn CommandEncoder.end_compute_pass(mut e: CommandEncoder) { e.words.push(11) }
 
+fn CommandEncoder.set_immediates(mut e: CommandEncoder, offset: u32, data: [u32]) {
+    e.words.push(29)
+    e.words.push(offset)
+    e.words.push(data.len().to_u32())
+    for word in data { e.words.push(word) }
+}
+
 @inline fn CommandEncoder.set_bind_group(mut e: CommandEncoder, _layout: bgpu_hal.PipelineLayout, index: u32, group: bgpu_hal.BindGroup, dynamic_offsets: [u32]) {
     e.words.push(13)
     e.words.push(index)

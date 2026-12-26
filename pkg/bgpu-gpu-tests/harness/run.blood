@@ -17,7 +17,10 @@ fn run_here(name: str, backend: u32, index: u64) -> bool needs { Test } {
         std.sys.Stdio.eprintln("there is no test $name")
         return false
     }
-    let p = params[at]
+    run_case(name, params[at], backend, index)
+}
+
+fn run_case(name: str, p: Params, backend: u32, index: u64) -> bool needs { Test } {
     let instance = bgpu.Instance.new(instance_descriptor(p, backend))
     let adapters = instance.enumerate_adapters(backend)
     let found = take_nth(move adapters, index)
@@ -29,9 +32,9 @@ fn run_here(name: str, backend: u32, index: u64) -> bool needs { Test } {
                     let t = Tests { wanted: name.clone(), context: Vec.new_linear() }
                     t.context.push_linear(Context { instance: move instance, adapter: move adapter, device: move device })
                     all_tests(mut t)
-                    let Tests { context, .. } = move t
+                    let Tests { context, was_run, .. } = move t
                     context.drain_with(|move c: Context| { c.close() })
-                    true
+                    was_run
                 }
                 .Err(e) => {
                     std.sys.Stdio.eprintln("Failed to initialize device: ${e.message}")
@@ -44,7 +47,7 @@ fn run_here(name: str, backend: u32, index: u64) -> bool needs { Test } {
         .None => {
             instance.close()
             // Strict compliance leaves adapters out.
-            if p.instance_flags & bgpu_types.InstanceFlags.STRICT_WEBGPU_COMPLIANCE != 0 { return true }
+            if backend != bgpu_types.Backends.BROWSER_WEBGPU && p.instance_flags & bgpu_types.InstanceFlags.STRICT_WEBGPU_COMPLIANCE != 0 { return true }
             std.sys.Stdio.eprintln("the adapter is not there")
             false
         }
