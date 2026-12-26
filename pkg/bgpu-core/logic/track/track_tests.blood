@@ -90,6 +90,16 @@ test "split textures reuse their memory" {
     assert t.end.pool.nodes.len() < 40 && t.end.pool.heads.len() <= 32
 }
 
+test "whether all of a texture is in a state" {
+    let extent = TextureExtent { mips: 2, layers: 1 }
+    let first = bgpu_types.TextureSelector { mips: bgpu_types.MipRange { start: 0, end: 1 }, layers: bgpu_types.MipRange { start: 0, end: 1 } }
+    let t = DeviceTextureTracker.new(bgpu_types.TextureUses.INCLUSIVE)
+    t.insert(3, extent, bgpu_types.TextureUses.PRESENT)
+    assert t.is_all(3, bgpu_types.TextureUses.PRESENT) && !t.is_all(3, bgpu_types.TextureUses.COLOR_TARGET)
+    t.set_single(TextureUse { index: 3, extent, selector: first, state: bgpu_types.TextureUses.COLOR_TARGET })
+    assert !t.is_all(3, bgpu_types.TextureUses.PRESENT) && !t.is_all(3, bgpu_types.TextureUses.COLOR_TARGET)
+}
+
 test "sets of indices" {
     let s = IndexSet {}
     assert s.is_empty() && !s.contains(1000)
