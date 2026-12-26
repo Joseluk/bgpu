@@ -1,4 +1,4 @@
-// What Blood has nothing for: state of the whole program, which is who hears of the log and from which level on, and how to end it.
+// What belongs to the whole program: who hears of the log and from which level on, and how to end it.
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>

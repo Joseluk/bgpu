@@ -69,4 +69,4 @@ sh pkg/bgpu-native/tests/run.sh INCLUDE libwgpu_native.so vulkan
 `tools/native-abi.py` reads both headers and writes `abi.blood`, with the structs and numbers, `exports.blood`, with the functions, `procs.c`, with their names
 for `wgpuGetProcAddress`, and the sizes for the tests. What a function does is in the `do_...` function of its name in the other files. A pointer that C gets is a
 small record that is read without a lock, and `object.blood` says what is behind it. The steps of passes are written down, and bgpu gets them 256 at a time: that
-is in `steps.blood`. `log.c` holds what belongs to the whole program, which Blood has no place for.
+is in `steps.blood`. `log.c` holds what belongs to the whole program.
