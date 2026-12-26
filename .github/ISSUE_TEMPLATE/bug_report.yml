@@ -18,6 +18,6 @@ body:
     id: version
     attributes:
       label: Versions
-      description: The bgpu commit, `blood --version`, and your operating system.
+      description: The bgpu version or commit, `blood --version`, and your operating system.
     validations:
       required: true

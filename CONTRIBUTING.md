@@ -1,6 +1,7 @@
 # Contributing to bgpu
 
-Issues and pull requests are welcome. For a large change, please open an issue first.
+Issues and pull requests are welcome. For a large change, please open an issue first. Everyone here follows the
+[code of conduct](CODE_OF_CONDUCT.md), and security problems go in [a private report](SECURITY.md).
 
 ## Build and test
 
