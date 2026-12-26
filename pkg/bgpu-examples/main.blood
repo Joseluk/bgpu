@@ -54,10 +54,7 @@ priv fn run(name: str, path: Option<str>) -> bool needs { Compute, bgpu_window.S
 priv fn draw(name: str, path: Option<str>) -> bool needs { Compute, bgpu_window.System } fails { bgpu.Error, bgpu_window.Error, std.sys.IoError } {
     for p in pictures() {
         if p.name != name { continue }
-        let .Some(to) = path else {
-            draw_in_window(p)?
-            return true
-        }
+        let .Some(to) = path else { return draw_in_window(p)? }
         let .Some(pixels) = draw_off_screen(p)? else {
             print("$name: skipped")
             return false

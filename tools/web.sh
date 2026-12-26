@@ -6,8 +6,11 @@
 # WGPU is a checkout of wgpu, for the files that some examples read. Needs blood, Node, Python 3 and Chrome, and a Clang with the
 # wasm32 backend and wasm-ld: set BLOOD_CC and BLOOD_WASM_LD if the ones on PATH lack it.
 set -eu
-[ $# -ge 1 ] || { echo "usage: sh tools/web.sh WGPU [off|window]" >&2; exit 2; }
-wgpu=$(cd "$1" && pwd) mode=${2:-off}
+usage() { echo "usage: sh tools/web.sh WGPU [off|window]" >&2; exit 2; }
+[ $# -ge 1 ] && [ $# -le 2 ] || usage
+mode=${2:-off}
+case "$mode" in off|window) ;; *) usage ;; esac
+wgpu=$(cd "$1" && pwd)
 cd "$(dirname "$0")/.."
 out=target/web
 mkdir -p "$out/wgpu/examples/features/src"
