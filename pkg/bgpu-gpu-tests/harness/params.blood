@@ -14,6 +14,8 @@ struct Params {
     no_instance_flags: u32 = 0
     /// Compiles with FXC, whatever the environment says.
     force_fxc: bool = false
+    /// Two tasks must run concurrently, even on a target with a single-threaded scheduler.
+    needs_threads: bool = false
     /// Where it must not even start, and where it must fail.
     skips: Vec<Case> = []
     failures: Vec<Case> = []
@@ -94,6 +96,7 @@ fn Case.explains(c: Case, f: Failure) -> bool {
 /// Why a test cannot run on an adapter, or is not to be tried. Empty if it can.
 fn Params.obstacle(p: Params, a: bgpu.Adapter) -> str {
     let info = a.get_info()
+    if p.needs_threads && std.os.target() is .Wasm { return "needs two Blood threads" }
     for c in p.skips { if c.applies(info) { return "wgpu skips it here" } }
     let missing = p.features.difference(a.features())
     if !missing.is_empty() { return "no ${missing.text()}" }

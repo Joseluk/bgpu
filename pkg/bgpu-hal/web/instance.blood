@@ -8,11 +8,11 @@ namespace bgpu_hal.web
 @derive(Copy) struct Adapter { id: u32, features: bgpu_types.Features }
 
 /// The limits that WebGPU has, in the order in which [[limits_of]] takes them.
-priv const LIMITS: str = "maxTextureDimension1D,maxTextureDimension2D,maxTextureDimension3D,maxTextureArrayLayers,maxBindGroups,maxBindGroupsPlusVertexBuffers,maxBindingsPerBindGroup,maxDynamicUniformBuffersPerPipelineLayout,maxDynamicStorageBuffersPerPipelineLayout,maxSampledTexturesPerShaderStage,maxSamplersPerShaderStage,maxStorageBuffersPerShaderStage,maxStorageTexturesPerShaderStage,maxUniformBuffersPerShaderStage,maxUniformBufferBindingSize,maxStorageBufferBindingSize,maxVertexBuffers,maxBufferSize,maxVertexAttributes,maxVertexBufferArrayStride,maxInterStageShaderVariables,minUniformBufferOffsetAlignment,minStorageBufferOffsetAlignment,maxColorAttachments,maxColorAttachmentBytesPerSample,maxComputeWorkgroupStorageSize,maxComputeInvocationsPerWorkgroup,maxComputeWorkgroupSizeX,maxComputeWorkgroupSizeY,maxComputeWorkgroupSizeZ,maxComputeWorkgroupsPerDimension"
-priv const LIMIT_COUNT: u64 = 31
+priv const LIMITS: str = "maxTextureDimension1D,maxTextureDimension2D,maxTextureDimension3D,maxTextureArrayLayers,maxBindGroups,maxBindGroupsPlusVertexBuffers,maxBindingsPerBindGroup,maxDynamicUniformBuffersPerPipelineLayout,maxDynamicStorageBuffersPerPipelineLayout,maxSampledTexturesPerShaderStage,maxSamplersPerShaderStage,maxStorageBuffersPerShaderStage,maxStorageTexturesPerShaderStage,maxUniformBuffersPerShaderStage,maxUniformBufferBindingSize,maxStorageBufferBindingSize,maxVertexBuffers,maxBufferSize,maxVertexAttributes,maxVertexBufferArrayStride,maxInterStageShaderVariables,minUniformBufferOffsetAlignment,minStorageBufferOffsetAlignment,maxColorAttachments,maxColorAttachmentBytesPerSample,maxComputeWorkgroupStorageSize,maxComputeInvocationsPerWorkgroup,maxComputeWorkgroupSizeX,maxComputeWorkgroupSizeY,maxComputeWorkgroupSizeZ,maxComputeWorkgroupsPerDimension,maxImmediateSize"
+priv const LIMIT_COUNT: u64 = 32
 
 /// The features that WebGPU has and this back end carries through, with their names there.
-priv const FEATURES: [(str, bgpu_types.Features); 15] = [
+priv const FEATURES: [(str, bgpu_types.Features); 17] = [
     ("depth-clip-control", bgpu_types.Features.DEPTH_CLIP_CONTROL),
     ("depth32float-stencil8", bgpu_types.Features.DEPTH32FLOAT_STENCIL8),
     ("texture-compression-bc", bgpu_types.Features.TEXTURE_COMPRESSION_BC),
@@ -28,6 +28,8 @@ priv const FEATURES: [(str, bgpu_types.Features); 15] = [
     ("float32-filterable", bgpu_types.Features.FLOAT32_FILTERABLE),
     ("float32-blendable", bgpu_types.Features.FLOAT32_BLENDABLE),
     ("dual-source-blending", bgpu_types.Features.DUAL_SOURCE_BLENDING),
+    ("clip-distances", bgpu_types.Features.CLIP_DISTANCES),
+    ("primitive-index", bgpu_types.Features.PRIMITIVE_INDEX),
 ]
 
 fn Instance.enumerate_adapters(_i: Instance) -> Vec<bgpu_hal.ExposedAdapter> needs { bgpu_hal.Gpu } {
@@ -42,6 +44,8 @@ fn Instance.enumerate_adapters(_i: Instance) -> Vec<bgpu_hal.ExposedAdapter> nee
     let out: Vec<bgpu_hal.ExposedAdapter> = []
     if id == 0 { return out }
     let features = bgpu_types.Features.CORE_FEATURES_AND_LIMITS
+    // Immediates are a limit in WebGPU, not an optional feature to pass to requestDevice.
+    if numbers[31] > 0.0 { features = features.union(bgpu_types.Features.IMMEDIATES) }
     for i in 0..FEATURES.len() { if has[i] != 0 { features = features.union(FEATURES[i].1) } }
     let info = bgpu_types.AdapterInfo.new(.Other, .BrowserWebGpu)
     info.name = bgpu_vk.text(about)
@@ -94,6 +98,7 @@ priv fn limits_of(n: [f64]) -> bgpu_types.Limits {
     l.max_compute_workgroup_size_y = n[28].to_u32()
     l.max_compute_workgroup_size_z = n[29].to_u32()
     l.max_compute_workgroups_per_dimension = n[30].to_u32()
+    l.max_immediate_size = n[31].to_u32()
     l
 }
 
@@ -106,7 +111,8 @@ fn Adapter.open(a: Adapter, features: bgpu_types.Features, _limits: bgpu_types.L
     let json = std.bytes.of_str(j.done())
     let id = Js.device(a.id, json)
     if id == 0 { fail bgpu_hal.DeviceError.Lost }
-    bgpu_hal.OpenDevice.new(bgpu_hal.Device.from_web(Device { id }), bgpu_hal.Queue.from_web(move Queue { device: id }))
+    let d = Device { id, counts: std.sync.Shared.new_mutex(bgpu_hal.MemoryCount {}) }
+    bgpu_hal.OpenDevice.new(bgpu_hal.Device.from_web(move d), bgpu_hal.Queue.from_web(move Queue { device: id }))
 }
 
 /// What WebGPU promises of a format, as WebGPU has no way to ask for more.

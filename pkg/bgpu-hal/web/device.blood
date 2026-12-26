@@ -2,10 +2,16 @@
 namespace bgpu_hal.web
 
 /// Handles to one device are the same number.
-@derive(Copy) struct Device { id: u32 }
+struct Device { id: u32, counts: std.sync.Shared<std.sync.Mutex<bgpu_hal.MemoryCount>> }
 
-fn Device.close(move _d: Device) {}
-fn Device.share(d: Device) -> Device { d }
+fn Device.close(move d: Device) {
+    let Device { counts, .. } = move d
+    std.sync.Shared.release_mutex(move counts)
+}
+fn Device.share(d: Device) -> Device { Device { id: d.id, counts: d.counts.share() } }
+
+/// WebGPU does not expose allocations. Count the live objects, as in OpenGL.
+fn Device.count_memory(d: Device) -> bgpu_hal.MemoryCount { std.sync.Shared.with_mutex(d.counts, |mut m: bgpu_hal.MemoryCount| -> bgpu_hal.MemoryCount { m }) }
 
 fn Device.make(d: Device, kind: Kind, j: Json) -> u32 needs { bgpu_hal.Gpu } {
     let json = std.bytes.of_str(j.done())
@@ -28,7 +34,9 @@ fn Device.create_buffer(d: Device, desc: bgpu_hal.BufferDescriptor) -> (bgpu_hal
     let j = Json.new(desc.label)
     j.number("size", size)
     j.number("usage", usage.to_u64())
-    (bgpu_hal.Buffer { raw: d.make(.Buffer, j).to_u64(), memory: memory.to_u32() }, size)
+    let raw = d.make(.Buffer, j).to_u64()
+    std.sync.Shared.with_mutex(d.counts, |mut m: bgpu_hal.MemoryCount| { m.buffers += 1 })
+    (bgpu_hal.Buffer { raw, memory: memory.to_u32() }, size)
 }
 
 /// `GPUBufferUsage` bits. To write what is mapped is a copy to the buffer here.
@@ -46,7 +54,8 @@ priv fn buffer_usage(uses: u16) -> u32 {
     out
 }
 
-fn Device.destroy_buffer(_d: Device, buffer: bgpu_hal.Buffer) needs { bgpu_hal.Gpu } {
+fn Device.destroy_buffer(d: Device, buffer: bgpu_hal.Buffer) needs { bgpu_hal.Gpu } {
+    std.sync.Shared.with_mutex(d.counts, |mut m: bgpu_hal.MemoryCount| { m.buffers -= 1 })
     let_go(buffer.raw)
     if buffer.memory != 0 { bgpu_vk.Ptr { addr: buffer.memory.to_u64() }.free_heap() }
 }
@@ -85,6 +94,7 @@ fn Device.create_texture(d: Device, desc: bgpu_hal.TextureDescriptor) -> bgpu_ha
     j.number("usage", texture_usage(desc.usage).to_u64())
     j.list("viewFormats", ["\"${f.name()}\"" for f in desc.view_formats])
     let id = d.make(.Texture, j).to_u64()
+    std.sync.Shared.with_mutex(d.counts, |mut m: bgpu_hal.MemoryCount| { m.images += 1 })
     bgpu_hal.Texture { raw: id, id, format: desc.format, copy_size: desc.copy_extent() }
 }
 
@@ -99,7 +109,10 @@ fn texture_usage(uses: u32) -> u32 {
     out
 }
 
-fn Device.destroy_texture(_d: Device, texture: bgpu_hal.Texture) needs { bgpu_hal.Gpu } { let_go(texture.raw) }
+fn Device.destroy_texture(d: Device, texture: bgpu_hal.Texture) needs { bgpu_hal.Gpu } {
+    std.sync.Shared.with_mutex(d.counts, |mut m: bgpu_hal.MemoryCount| { m.images -= 1 })
+    let_go(texture.raw)
+}
 
 fn Device.create_texture_view(d: Device, texture: bgpu_hal.Texture, desc: bgpu_hal.TextureViewDescriptor) -> bgpu_hal.TextureView needs { bgpu_hal.Gpu } {
     let j = Json.new(desc.label)
@@ -107,6 +120,7 @@ fn Device.create_texture_view(d: Device, texture: bgpu_hal.Texture, desc: bgpu_h
     // Of depth and stencil, the aspect says which is meant.
     if !texture.format.is_depth_stencil_format() { j.word("format", desc.format.name()) }
     j.word("dimension", view_name(desc.dimension))
+    j.number("usage", texture_usage(desc.usage).to_u64())
     j.word("aspect", kebab(bnaga.rust_debug("${desc.range.aspect}")))
     j.number("baseMipLevel", desc.range.base_mip_level.to_u64())
     if desc.range.mip_level_count is .Some(n) { j.number("mipLevelCount", n.to_u64()) }

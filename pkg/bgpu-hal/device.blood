@@ -646,7 +646,7 @@ pub fn Device.get_internal_counters(d: Device) -> bgpu_types.HalCounters {
         .Dx12 => d.dx12[0].count_memory(),
         .Gles => d.gles[0].count_memory(),
         .Metal => d.metal[0].count_memory(),
-        .Web => MemoryCount {},
+        .Web => d.web[0].count_memory(),
     }
     bgpu_types.HalCounters {
         buffers: bgpu_types.InternalCounter.of(m.buffers), buffer_memory: bgpu_types.InternalCounter.of(m.buffer_bytes),
