@@ -1,0 +1,6 @@
+/// Starts an example from JavaScript.
+namespace bgpu_examples_web
+
+@export("bgpu_examples_run") pub fn run(which: u32, in_window: u32) -> u32 {
+    provide { std.Unsafe } { provide { bgpu.Gpu, bgpu_window.System, std.Log.Null, std.sys.SystemFs, bgpu_examples.Site } { bgpu_examples.run_in_page(which, in_window != 0).to_u32() } }
+}

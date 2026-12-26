@@ -14,7 +14,7 @@
 namespace bgpu_window
 
 /// What windows need of the system.
-pub bundle System = { User32, Unix, Memory, Dispatcher, AppKit }
+pub bundle System = { User32, Unix, Memory, Dispatcher, AppKit, Page }
 
 /// What [[Window.open]] takes.
 pub struct WindowOptions {
@@ -78,7 +78,7 @@ pub linear struct Window {
     priv asked_to_close: bool = false
     priv own: Own = Own {}
 }
-@derive(Copy) priv enum Kind { Win32, X11, Wayland, AppKit }
+@derive(Copy) priv enum Kind { Win32, X11, Wayland, AppKit, Web }
 /// The connection that goes with a window, if it has one of its own.
 @derive(Copy) priv struct Own { is_there: bool = false, library: u64 = 0, shell: u64 = 0 }
 
@@ -98,6 +98,7 @@ pub linear struct Display {
 }
 
 pub fn Display.open(which: LinuxDisplay = .Any) -> Display needs { System } fails { Error } {
+    if std.os.target() is .Wasm { return Display { kind: .Web } }
     if std.os.target() is std.os.Os.Windows { return Display { kind: .Win32 } }
     if std.os.target() is std.os.Os.Linux { return connect_linux(which)? }
     if std.os.target() is std.os.Os.MacOs { return connect_appkit()? }
@@ -128,8 +129,9 @@ priv fn connect_linux(which: LinuxDisplay) -> Display needs { System } fails { E
 /// Close its windows first, and the instance that has its handle.
 pub fn Display.close(move d: Display) needs { System } {
     let Display { kind, library, id, shell, .. } = move d
+    if std.os.target() is .Wasm { return }
     match kind {
-        .Win32 | .AppKit => (),
+        .Win32 | .AppKit | .Web => (),
         .X11 => { let _ = Unix.call(symbol(library, c"XCloseDisplay"), id) }
         .Wayland => disconnect_wayland(library, id, shell),
     }
@@ -144,12 +146,15 @@ priv fn handle_of(kind: Kind, id: u64) -> bgpu_types.RawDisplayHandle {
         .X11 => .Xlib { display: id, screen: 0 },
         .Wayland => .Wayland { display: id },
         .AppKit => .AppKit,
+        .Web => .Web,
     }
 }
 
 /// Opens a window on it and shows it. `options.display` does not count.
 pub fn Display.open_window(d: Display, options: WindowOptions) -> Window needs { System } fails { Error } {
+    if std.os.target() is .Wasm { return open_canvas(options)? }
     match d.kind {
+        .Web => open_canvas(options)?,
         .Win32 => open_win32(options)?,
         .X11 => open_x11(d.library, d.id, options)?,
         .Wayland => open_wayland(d, options),
@@ -176,7 +181,12 @@ pub fn Window.open(options: WindowOptions) -> Window needs { System } fails { Er
 /// Close the surface that is on it first.
 pub fn Window.close(move w: Window) needs { System } {
     let Window { kind, id, instance, display, x11, wayland, own, .. } = move w
+    if std.os.target() is .Wasm {
+        close_canvas(id)
+        return
+    }
     match kind {
+        .Web => close_canvas(id),
         .Win32 => close_win32(id),
         .X11 => x11.close(display, id),
         .Wayland => wayland.close(),
@@ -193,12 +203,7 @@ pub fn Window.size(w: Window) -> (u32, u32) { (w.width, w.height) }
 
 /// What happened, one thing at a time, or `.None` if nothing else did. It does not wait.
 pub fn Window.next_event(mut w: Window) -> Option<Event> needs { System } {
-    let e = match w.kind {
-        .Win32 => next_win32_event(w.id),
-        .X11 => w.x11.next_event(w.display, w.id, w.width, w.height),
-        .Wayland => w.wayland.next_event(w.width, w.height),
-        .AppKit => next_appkit_event(w.instance, w.id, w.width, w.height),
-    }
+    let e = if std.os.target() is .Wasm { next_canvas_event(w.id) } else { w.next_native_event() }
     match e {
         .Some(.CloseRequested) => w.asked_to_close = true,
         .Some(.Resized { width, height }) => {
@@ -210,9 +215,21 @@ pub fn Window.next_event(mut w: Window) -> Option<Event> needs { System } {
     e
 }
 
+priv fn Window.next_native_event(mut w: Window) -> Option<Event> needs { System } {
+    match w.kind {
+        .Web => .None,
+        .Win32 => next_win32_event(w.id),
+        .X11 => w.x11.next_event(w.display, w.id, w.width, w.height),
+        .Wayland => w.wayland.next_event(w.width, w.height),
+        .AppKit => next_appkit_event(w.instance, w.id, w.width, w.height),
+    }
+}
+
 /// Changes the size of the part to draw in.
 pub fn Window.resize(mut w: Window, width: u32, height: u32) needs { System } {
+    if std.os.target() is .Wasm { return resize_canvas(w.id, width, height) }
     match w.kind {
+        .Web => resize_canvas(w.id, width, height),
         .Win32 => resize_win32(w.id, width, height),
         .X11 => w.x11.resize(w.display, w.id, width, height),
         .Wayland => w.wayland.resize(width, height),
@@ -227,6 +244,7 @@ pub fn Window.handle(w: Window) -> bgpu_core.WindowHandle {
         .X11 => .Xlib { window: w.id },
         .Wayland => .Wayland { surface: w.id },
         .AppKit => .AppKit { ns_view: w.id },
+        .Web => .Web { id: w.id.to_u32() },
     }
     bgpu_core.WindowHandle { display: .Some(handle_of(w.kind, w.display)), window }
 }

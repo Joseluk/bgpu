@@ -2,11 +2,30 @@
 namespace bgpu_examples
 
 /// Reads a file of the checkout of wgpu that `WGPU_CHECKOUT` says.
-fn wgpu_file(path: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Env } fails { bgpu.Error } {
+fn wgpu_file(path: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Env, Site } fails { bgpu.Error } {
+    if std.os.target() is .Wasm { return Site.read(path)? }
     let .Some(root) = std.sys.Env.var("WGPU_CHECKOUT") else {
         fail bgpu.Error { kind: .Unavailable, message: "this example reads $path from a checkout of wgpu: say where it is with WGPU_CHECKOUT" }
     }
     try { std.sys.Fs.read("$root/$path")? } catch { std.sys.IoError { .. } => fail bgpu.Error { kind: .Unavailable, message: "$root/$path cannot be read" } }
+}
+
+/// The site that a page came from, for examples in a browser.
+pub shareable extern service Site {
+    @target(os: "wasm") fn fetch(path: [u8]) -> u32 = "bgpu_example_fetch"
+    @target(os: "wasm") fn take(mut to: [u8]) = "bgpu_example_take"
+    @target(os: "wasm") fn print(line: [u8]) = "bgpu_example_print"
+    @target(os: "wasm") fn show(pixels: [u8], width: u32, height: u32) = "bgpu_example_show"
+    @target(os: "wasm") fn now() -> f64 = "bgpu_example_now"
+}
+
+fn Site.read(path: str) -> Vec<u8> needs { Site } fails { bgpu.Error } {
+    let name = std.bytes.of_str(path)
+    let size = Site.fetch(name)
+    if size == 0 { fail bgpu.Error { kind: .Unavailable, message: "$path is not on the site" } }
+    let out: Vec<u8> = Vec.filled(size.to_u64(), 0u8)
+    Site.take(mut out)
+    out
 }
 
 struct Image { width: u32, height: u32, pixels: Vec<u8> }

@@ -42,11 +42,14 @@ those comparisons, and wgpu's GPU tests with every back end, on virtual or softw
   which have no ray tracing or mesh shaders, so those are not tested there.
 - **API, working:** what wgpu's users know, and windows on Windows, macOS, X11 and Wayland. wgpu's
   examples are here, those with ray tracing too, and draw the same pixels as in Rust.
+- **Browsers, new:** a program draws in a page with WebGPU, with the same API and the same loop, once it is built for wasm32. Of wgpu's
+  examples, the 19 that do not ask for more than WebGPU has run in Chrome. It needs a browser that lets WebAssembly wait for
+  JavaScript (JSPI), which Chrome and Edge do from 137 on. It has not run in others, there is no WebGL yet, and it uses one thread.
 - **For C, new:** the library of `bgpu-native` runs programs made for wgpu-native without changing them. 184 of its 228 functions are
   here, and it has only run on Windows.
 - **Missing:** `wgpu::custom`, which puts a program's own implementation behind the API, DXC linked into the program,
   a log of every call, and `--version` and `--block-ctx-dir` of naga's command line. We looked up each of the 10,519
-  public items of wgpu, wgpu-core, wgpu-hal, wgpu-types and naga to know. There is nothing for the web, iOS or Android.
+  public items of wgpu, wgpu-core, wgpu-hal, wgpu-types and naga to know. There is nothing for iOS or Android.
 
 ## Performance
 
@@ -123,6 +126,7 @@ triangle.wgsl:3:23: error: expected `;`, found "}"
 
 - [`bgpu`](pkg/bgpu/) is what programs use, the counterpart of the wgpu crate.
 - [`bgpu-window`](pkg/bgpu-window/) opens windows, and [`bgpu-examples`](pkg/bgpu-examples/) are wgpu's examples.
+  [`bgpu-examples-web`](pkg/bgpu-examples-web/) runs them in a page, with `tools/web.sh`.
 - [`bnaga`](pkg/bnaga/) is the shader compiler, the counterpart of naga, and [`bnaga-cli`](pkg/bnaga-cli/)
   its command line. It is pure Blood, so any project can [install it alone](pkg/bnaga/#install).
 - [`bgpu-player`](pkg/bgpu-player/) plays traces: all that a program asked a device for, written down by bgpu or by

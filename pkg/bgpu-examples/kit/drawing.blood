@@ -2,7 +2,7 @@
 namespace bgpu_examples
 
 /// What it takes to draw. Some examples read files, and some move with time.
-bundle Draw = { bgpu.Gpu, std.Log, std.sys.Fs, std.sys.Env, std.sys.Clock }
+bundle Draw = { bgpu.Gpu, std.Log, std.sys.Fs, std.sys.Env, std.sys.Clock, Site }
 
 /// What an example draws on.
 @derive(Copy) struct Target { width: u32, height: u32, format: bgpu_types.TextureFormat }

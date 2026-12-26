@@ -11,5 +11,5 @@ Package {
         Dep { name: "bnaga" }
     ]
     caps: [.Stdio, .Env, .Fs, .Clock]
-    ffi: Ffi {}
+    ffi: Ffi { symbols: ["bgpu_example_*"] }
 }
