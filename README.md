@@ -22,12 +22,12 @@ bgpu is a port of [wgpu](https://github.com/gfx-rs/wgpu) from Rust to
 at every step. Only the packages that call graphics drivers or the system use `unsafe`.
 
 > [!NOTE]
-> bgpu is new and moves fast. It draws with Vulkan, Direct3D 12, Metal and OpenGL, and its API may still change.
+> bgpu is new and moves fast. It draws with Vulkan, Direct3D 12, Metal, OpenGL and WebGPU, and its API may still change.
 
 ## Status
 
-Every part is compared with the original: given the same input, both have to give the same answer. CI runs
-those comparisons, and wgpu's GPU tests with every back end, on virtual or software GPUs.
+Every part is compared with the original. Given the same input, both have to give the same answer. CI runs
+those comparisons and wgpu's GPU tests with the native back ends on virtual or software GPUs.
 
 - **Shader compiler, done:** it reads WGSL, SPIR-V and GLSL, and writes SPIR-V, HLSL, Metal, GLSL and WGSL.
   The output is the same as naga's, byte for byte, for every shader in naga's tests and thousands of
@@ -42,9 +42,9 @@ those comparisons, and wgpu's GPU tests with every back end, on virtual or softw
   which have no ray tracing or mesh shaders, so those are not tested there.
 - **API, working:** what wgpu's users know, and windows on Windows, macOS, X11 and Wayland. wgpu's
   examples are here, those with ray tracing too, and draw the same pixels as in Rust.
-- **Browsers, new:** a program draws in a page with WebGPU, with the same API and the same loop, once it is built for wasm32. Of wgpu's
-  examples, the 19 that do not ask for more than WebGPU has run in Chrome. It needs a browser that lets WebAssembly wait for
-  JavaScript (JSPI), which Chrome and Edge do from 137 on. It has not run in others, there is no WebGL yet, and it uses one thread.
+- **Browsers** use WebGPU and WebAssembly JSPI, with the same API and window loop. In Chrome, 19 example variants
+  run in a canvas. Some use the same fallback when optional features are missing. The [GPU tests](CONTRIBUTING.md#test-in-a-browser)
+  have run in Chrome and Edge on Windows. There is no WebGL fallback yet. The device runs on one thread.
 - **For C, new:** the library of `bgpu-native` runs programs made for wgpu-native without changing them. 184 of its 228 functions are
   here, and it has only run on Windows.
 - **Missing:** `wgpu::custom`, which puts a program's own implementation behind the API, DXC linked into the program,
@@ -80,6 +80,19 @@ blood build bgpu_examples.main -o examples
 ```
 
 On Windows, give programs their ending: `-o bnaga.exe`, `-o examples.exe`.
+
+### In a browser
+
+With Chrome, Node.js, a Clang that targets wasm32 and `wasm-ld`, run the GPU tests or draw the examples
+in a canvas. Only the examples need a checkout of wgpu for their assets.
+
+```sh
+sh tools/web-tests.sh
+sh tools/web.sh ../wgpu window
+```
+
+[Blood on Web Workers](tools/web-threads/) is a separate experiment. It splits a simulation across
+workers and can feed the results to a compute shader through bgpu.
 
 ### In your own project
 
@@ -141,6 +154,7 @@ triangle.wgsl:3:23: error: expected `;`, found "}"
 - [`bgpu-hal-examples`](pkg/bgpu-hal-examples/) draws with the back ends directly,
   [`bgpu-vk-examples`](pkg/bgpu-vk-examples/) and [`bgpu-d3d12-examples`](pkg/bgpu-d3d12-examples/) with the bindings alone,
   and [`bgpu-gpu-tests`](pkg/bgpu-gpu-tests/) are wgpu's tests that need a GPU.
+  [`bgpu-gpu-tests-web`](pkg/bgpu-gpu-tests-web/) runs those tests in a browser.
 - [`bnaga-parity`](pkg/bnaga-parity/), [`bgpu-types-parity`](pkg/bgpu-types-parity/) and
   [`bgpu-core-parity`](pkg/bgpu-core-parity/) write what bgpu makes of each input, to compare it with
   the original.

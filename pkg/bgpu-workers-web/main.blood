@@ -1,0 +1,73 @@
+/// Counts entities in a box on the GPU once the workers have stopped moving them.
+namespace bgpu_workers_web
+
+shareable extern service Page {
+    @target(os: "wasm") fn copy(mut positions: [u8]) = "bgpu_workers_copy"
+    @target(os: "wasm") fn result(count: u32) = "bgpu_workers_result"
+    @target(os: "wasm") fn error(message: [u8]) = "bgpu_workers_error"
+}
+
+@export("bgpu_workers_run") pub fn run(entities: u32, trials: u32) -> u32 {
+    provide { std.Unsafe } {
+        provide { bgpu.Gpu, std.Log.Null, Page } {
+            try {
+                count_in_box(entities, trials)?
+                0
+            } catch {
+                bgpu.Error { message, .. } => {
+                    Page.error(std.bytes.of_str(message))
+                    1
+                }
+            }
+        }
+    }
+}
+
+priv fn count_in_box(entities: u32, trials: u32) needs { bgpu.Gpu, std.Log, Page } fails { bgpu.Error } {
+    let instance = bgpu.Instance.new()
+    defer instance.close()
+    let adapter = instance.request_adapter()?
+    defer adapter.close()
+    let device = adapter.request_device()?
+    defer device.close()
+
+    let bytes = Vec.filled(entities.to_u64() * 16, 0u8)
+    let storage = bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_DST
+    let positions = device.create_buffer(size: bytes.len(), usage: storage)
+    let count = device.create_buffer(size: 4, usage: storage | bgpu_types.BufferUsages.COPY_SRC)
+    let download = device.create_buffer(size: 4, usage: bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.MAP_READ)
+    let pipeline = device.create_compute_pipeline(module: device.create_shader_module(source: .Wgsl(COUNT)), entry_point: "main")
+    let group = device.create_bind_group(layout: device.get_bind_group_layout(pipeline, 0), entries: [
+        .{ binding: 0, resource: positions.as_entire_binding() },
+        .{ binding: 1, resource: count.as_entire_binding() },
+    ])
+
+    for _ in 0..trials {
+        Page.copy(mut bytes)
+        device.write_buffer(positions, 0, bytes)
+        let encoder = device.create_command_encoder()
+        encoder.clear_buffer(count)
+        let pass = encoder.begin_compute_pass()
+        pass.set_pipeline(pipeline)
+        pass.set_bind_group(0, group)
+        pass.dispatch_workgroups((entities + 63) / 64)
+        pass.end(mut encoder)
+        encoder.copy_buffer_to_buffer(count, 0, download, 0)
+        let _ = device.submit([encoder.finish()])
+        let result = bgpu.to_u32s(device.read_buffer(download)?)
+        Page.result(result[0])
+    }
+}
+
+priv const COUNT: str = "
+@group(0) @binding(0) var<storage, read> positions: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read_write> count: atomic<u32>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x >= arrayLength(&positions)) { return; }
+    if (all(abs(positions[id.x].xyz) <= vec3<f32>(50.0))) {
+        atomicAdd(&count, 1u);
+    }
+}
+"

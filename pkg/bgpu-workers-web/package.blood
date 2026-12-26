@@ -1,0 +1,12 @@
+/// Runs the GPU part of tools/web-threads in the page, with its own memory.
+Package {
+    name: "bgpu-workers-web"
+    src: "."
+    entry: "bgpu_workers_web.run"
+    deps: [
+        Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu_types", caps: [.Env] }
+    ]
+    caps: [.Env]
+    ffi: Ffi { symbols: ["bgpu_workers_*"], common: Link { ld_flags: ["--allow-undefined"] } }
+}
