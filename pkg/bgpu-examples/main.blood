@@ -9,7 +9,7 @@
 namespace bgpu_examples
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock } {
-    provide { std.Unsafe } { provide { bgpu.Gpu, bgpu_window.System, std.Log.Null } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, bgpu_window.System, std.Log.Null, Site } {
         try {
             if run(std.sys.Env.arg(0) ?? "", std.sys.Env.arg(1))? { 0 } else { 2 }
         } catch {

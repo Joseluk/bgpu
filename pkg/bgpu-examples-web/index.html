@@ -1,0 +1,49 @@
+<!doctype html><style>body{margin:0;background:#0c0c0c}</style><script type="module">
+// ?mode=off draws each example off screen. ?mode=window&frames=N shows each in a canvas for N frames.
+import { Host } from './bgpu.js'
+import { windows } from './web.js'
+const post = (path, body) => fetch(path, { method: 'POST', body })
+const q = new URLSearchParams(location.search), inWindow = q.get('mode') === 'window', frames = Number(q.get('frames') ?? 60)
+const module = await WebAssembly.compileStreaming(fetch('examples.wasm'))
+let errors = []
+console.error = (...a) => errors.push(a.join(' '))
+for (let which = 0; ; which++) {
+  const host = new Host(), waits = []
+  let name = '', file, shown = 0, times = []
+  const env = { ...host.imports(), ...windows(host),
+    bgpu_example_print: (p, n) => { const t = host.text(p, n); if (!name) name = t; else errors.push(t) },
+    bgpu_example_show: (p, n, w, h) => { const b = host.bytes(p, n).slice(); shown = [w, h]; waits.push(post(`/save/${name}.rgba`, b)) },
+    bgpu_example_fetch: new WebAssembly.Suspending(async (p, n) => { const r = await fetch('wgpu/' + host.text(p, n)); file = r.ok ? new Uint8Array(await r.arrayBuffer()) : null; return file?.length ?? 0 }),
+    bgpu_example_take: (p, n) => { host.bytes(p, n).set(file) },
+    bgpu_example_now: () => performance.now() }
+  if (inWindow) {
+    const next = env.bgpu_window_next
+    env.bgpu_window_next = (id, at) => {
+      if (times.length === frames) { times.push(performance.now()); new Float64Array(host.program.memory.buffer, at >>> 0, 3).set([1, 0, 0]); return 1 }
+      return next(id, at)
+    }
+    const present = () => new Promise(r => requestAnimationFrame(t => { times.push(t); r() }))
+    env.bgpu_web_next_frame = new WebAssembly.Suspending(async () => {
+      if (times.length === frames - 1) waits.push(new Promise(r => document.querySelector('canvas').toBlob(b => r(post(`/save/${name}.window.png`, b)))))
+      await present()
+    })
+  }
+  const missing = WebAssembly.Module.imports(module).map(i => i.name).filter(n => !(n in env))
+  for (const n of missing) env[n] = () => { throw Error('called ' + n) }
+  if (which === 0) await post('/log', 'imports without a meaning here: ' + (missing.join(' ') || 'none'))
+  errors = []
+  let how
+  try {
+    const instance = await WebAssembly.instantiate(module, { env })
+    host.program = instance.exports
+    const t = performance.now()
+    const gave = await WebAssembly.promising(instance.exports.bgpu_examples_run)(which, inWindow ? 1 : 0)
+    if (gave === 3) break
+    how = ['drawn', 'FAILED', 'skipped'][gave] + ` ${(performance.now() - t).toFixed(0)} ms`
+  } catch (x) { how = 'STOPPED ' + x.message }
+  await Promise.all(waits)
+  const n = times.length
+  await post('/log', `${name}: ${how}${inWindow && n > 2 ? `, ${n} frames, ${((n - 2) * 1000 / (times[n - 1] - times[0])).toFixed(0)} FPS` : ''}${errors.length ? '\n    ' + [...new Set(errors)].slice(0, 3).map(e => e.slice(0, 420).replaceAll('\n', ' ')).join('\n    ') : ''}`)
+}
+await post('/done', '0')
+</script>

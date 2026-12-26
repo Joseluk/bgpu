@@ -17,5 +17,5 @@ Package {
     // to wire the C that `bgpu-vk` calls.
     ffi: Ffi { symbols: ["bgpu_hal_debug_callback", "bgpu_hal_dx12_exception", "bgpu_hal_metal_log", "memcpy", "clock_gettime", "close", "ioctl", "statx", "@indirect", "CreateEventW", "WaitForSingleObject", "CloseHandle",
         "bgpu_hal_gl_debug_callback", "bgpu_hal_egl_debug_callback", "bgpu_hal_wgl_thread", "pthread_mutex_init", "pthread_mutex_lock", "pthread_mutex_unlock", "pthread_mutex_destroy",
-        "sem_open", "sem_post", "sem_trywait", "sem_getvalue", "sem_close", "sem_unlink", "getpid"] }
+        "sem_open", "sem_post", "sem_trywait", "sem_getvalue", "sem_close", "sem_unlink", "getpid", "bgpu_web_*"] }
 }

@@ -111,7 +111,7 @@ priv fn Instance.create_raw_surface(i: Instance, display: bgpu_types.RawDisplayH
             let info = bgpu_vk.MetalSurfaceCreateInfoEXT { p_layer: bgpu_vk.Ptr { addr: found.layer_.raw } }
             return try { bgpu_vk.ExtMetalSurfaceInstance.load_partial(vk).create_metal_surface(info)? } catch { e => fail surface_failed("MetalSurface::create_metal_surface()", e) }
         }
-        .UiKit { .. } => ()
+        .UiKit { .. } | .Web { .. } => ()
     }
     fail bgpu_hal.InstanceError { message: "window handle is not a Vulkan-compatible handle" }
 }

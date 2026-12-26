@@ -32,7 +32,7 @@ priv fn Device.debugger_handle(d: Device) -> bgpu_gl.Ptr needs { Gpu } {
         }
         .Dx12 => bgpu_gl.Ptr { addr: d.dx12[0].c.raw.raw },
         .Gles => bgpu_gl.Ptr { addr: d.gles[0].common.context.raw_context() },
-        .Noop | .Metal => bgpu_gl.Ptr {},
+        .Noop | .Metal | .Web => bgpu_gl.Ptr {},
     }
 }
 
