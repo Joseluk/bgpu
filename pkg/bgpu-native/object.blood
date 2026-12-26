@@ -74,8 +74,8 @@ pub struct Events {
     Instance, Adapter, Device, Queue, Encoder, ComputePass, RenderPass, BundleEncoder, Surface,
     Buffer(bgpu.Buffer),
     Texture(bgpu.Texture),
-    /// Of a surface, which has it.
-    Frame(bgpu.Texture),
+    /// Of a surface, which has it. This is an owner of the surface.
+    Frame(bgpu.Texture, u64),
     View(bgpu.TextureView),
     Sampler(bgpu.Sampler),
     Shader(bgpu.ShaderModule),
@@ -230,6 +230,13 @@ fn release_name(h: u64, x: Head) needs { Native } {
     let left = at<u32>(refs) - 1
     put(refs, left)
     if left > 0 { l.close(); return }
+    let surface: u64 = 0
+    if x.thing is .Frame(t, s) {
+        l.close()
+        give_up_frame(s, t)
+        surface = s
+        l = lend(x.owner)
+    }
     if l.object.rest[0].open.is_empty() {
         drop_thing(l.device(), x.thing)
     } else {
@@ -244,6 +251,18 @@ fn release_name(h: u64, x: Head) needs { Native } {
     put(h, Head { magic: 0, ..x })
     C.free(h)
     if owners == 0 { finish(x.owner, head(x.owner)) } else if only_waits { finish_waits(x.owner) }
+    release(surface)
+}
+/// Lets go of a frame whose texture nobody has any more, if it was not shown.
+fn give_up_frame(surface: u64, t: bgpu.Texture) needs { Native } {
+    let o = taken(surface)
+    if o.rest[0].frame.len_linear() > 0 && o.rest[0].frame[0].texture() == t {
+        let all = std.mem.take(mut o.rest[0].frame)
+        let d = device_of(o.rest[0].other)
+        all.drain_with(|move f: bgpu.SurfaceTexture| { f.discard(o.rest[0].surface[0], d) })
+        d.close()
+    }
+    give_back(surface, move o)
 }
 fn drop_thing(d: bgpu.Device, thing: Thing) needs { Native } {
     match thing {
@@ -358,7 +377,7 @@ fn set_label(h: u64, move label: StringView) needs { Native } {
     let l = lend(h)
     match x.thing {
         .Device => l.device().as_core().set_label(.Device, s), .Queue => l.device().as_core().set_label(.Queue, s)
-        .Buffer(t) => l.device().set_label(t, s), .Texture(t) | .Frame(t) => l.device().set_label(t, s), .View(t) => l.device().set_label(t, s), .Sampler(t) => l.device().set_label(t, s)
+        .Buffer(t) => l.device().set_label(t, s), .Texture(t) | .Frame(t, _) => l.device().set_label(t, s), .View(t) => l.device().set_label(t, s), .Sampler(t) => l.device().set_label(t, s)
         .Shader(t) => l.device().set_label(t, s), .BindGroupLayout(t) => l.device().set_label(t, s), .PipelineLayout(t) => l.device().set_label(t, s), .BindGroup(t) => l.device().set_label(t, s)
         .ComputePipeline(t) => l.device().set_label(t, s), .RenderPipeline(t) => l.device().set_label(t, s), .QuerySet(t) => l.device().set_label(t, s), .Bundle(t) => l.device().set_label(t, s)
         .Commands(t) => l.device().set_label(t, s)

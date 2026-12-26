@@ -8,39 +8,65 @@ It is new. What works is said under [Status](#status).
 
 ## Build
 
-On Windows, with Blood 0.0.23:
+With Blood 0.0.23, on Windows and on Linux:
 
 ```sh
 blood build bgpu_native --emit cdylib --release -o wgpu_native.dll
+blood build bgpu_native --emit cdylib --release -o libwgpu_native.so
 ```
 
-That writes `wgpu_native.dll`, and `wgpu_native.lib` to link with. The headers are those of wgpu-native.
+On Windows that writes `wgpu_native.lib` too, to link with. The headers are those of wgpu-native.
 
 ## Use
 
-Windows takes the first `wgpu_native.dll` that it finds: beside the program, and then in the folders of `PATH`. So this runs a program with bgpu:
+Windows takes the first `wgpu_native.dll` that it finds: beside the program, and then in the folders of `PATH`. Linux looks in `LD_LIBRARY_PATH` first. So
+this runs a program with bgpu:
 
 ```sh
 PATH="$PWD:$PATH" program.exe
+LD_LIBRARY_PATH="$PWD" ./program
 ```
 
 ## Status
 
-184 of the 228 functions of both headers are here: instances, adapters, devices, buffers, textures, samplers, shaders in WGSL and SPIR-V, bindings,
-pipelines, compute and render passes, copies, queries, error scopes, callbacks and surfaces. A function that is missing says so when it is called, and
-gives `NULL` or 0.
+All 228 functions of both headers are here, with what `wgpu.h` adds to the structs of `webgpu.h`. That includes
+`wgpuInstanceWaitAny`, `wgpuGetProcAddress`, labels that are set later, and what a shader's compiler has to say.
 
-Missing are render bundles, pipelines made in the background, `wgpuInstanceWaitAny`, `wgpuGetProcAddress`, what a shader's compiler has to say, and the
-functions of `wgpu.h` for Metal, pipeline statistics and many indirect draws at once. Labels that are set later are not kept.
+It has run on Windows with Vulkan, Direct3D 12 and OpenGL on one GPU, and on Linux with the software Vulkan and OpenGL of Mesa. A picture with a compute
+pass, a texture and blending is the same bytes as with wgpu-native on all of them. So are 90 frames of two films of
+[Bloodshot](https://github.com/anomalyco/bloodshot) with motion blur on Windows, which it draws with `webgpu.h`. It has not run on macOS.
 
-It has run on Windows, with Vulkan and Direct3D 12 on one GPU. There a test program with a compute pass, a texture, blending and a copy to memory gives the
-same bytes as with wgpu-native. So do 90 frames of two films of [Bloodshot](https://github.com/anomalyco/bloodshot) with motion blur, which it draws with
-`webgpu.h`. Surfaces, queries, indirect draws and shaders in SPIR-V are written, and nobody has tried them. Neither has the library run on Linux or macOS.
+What is not there, or is different:
 
-An error that no scope caught goes to the callback of the device, and without one it ends the program, as in wgpu-native.
+- `wgpuDeviceGetNativeMetalDevice` and the two like it answer `NULL`. External textures and surfaces of Android are not there.
+- A pipeline that is asked for with `wgpuDeviceCreateRenderPipelineAsync` or its like for compute is made before the function returns, and the callback is
+  called in it. Other threads can use the device meanwhile.
+- `wgpuDeviceDestroy` tells the callback for lost devices. To release a device does not.
+- Error scopes belong to the thread that pushed them, as `webgpu.h` has it.
+- A label that is set later is told by errors. Debuggers of the driver show the first one.
+
+An error that no scope caught goes to the callback of the device, and without one it ends the program, as in wgpu-native. So does a pointer that is `NULL` or
+was released. What goes wrong where there is no device goes to the log: see `wgpuSetLogCallback`.
+
+## Test
+
+The tests are programs in C, built with Clang and the headers of wgpu-native. `INCLUDE` is the folder that has `webgpu/webgpu.h` in it:
+
+```sh
+sh pkg/bgpu-native/tests/run.sh INCLUDE wgpu_native.dll vulkan dx12
+sh pkg/bgpu-native/tests/run.sh INCLUDE libwgpu_native.so vulkan
+```
+
+- `functions.c` calls every function that needs no window, and checks what it does. `window.c` calls the others.
+- `threads.c` has nine threads make, use and release things of one device at the same time.
+- `churn.c` makes and releases 100,000 of each kind of thing, and the memory has to stop growing.
+- `picture.c` writes a picture to a file. With `REFERENCE` set to a folder with the library of wgpu-native, both have to write the same.
+- `layout.h` has the sizes of all structs, and where their fields are. The headers and Blood have to agree with it.
+- `bench.c` says what calls cost. `run.sh` does not run it.
 
 ## How it is made
 
-`tools/native-abi.py` reads both headers and writes `abi.blood`, with the structs and numbers, and `exports.blood`, with the functions. What a function does is
-in the `do_...` function of its name in the other files. A pointer that C gets is a small record that is read without a lock, and `object.blood` says what is behind
-it. The steps of passes are written down, and bgpu gets them 256 at a time: that is in `steps.blood`.
+`tools/native-abi.py` reads both headers and writes `abi.blood`, with the structs and numbers, `exports.blood`, with the functions, `procs.c`, with their names
+for `wgpuGetProcAddress`, and the sizes for the tests. What a function does is in the `do_...` function of its name in the other files. A pointer that C gets is a
+small record that is read without a lock, and `object.blood` says what is behind it. The steps of passes are written down, and bgpu gets them 256 at a time: that
+is in `steps.blood`. `log.c` holds what belongs to the whole program, which Blood has no place for.

@@ -108,7 +108,7 @@ fn do_device_create_texture(device: u64, descriptor: u64) -> u64 needs { Native 
 fn texture_of(h: u64) -> bgpu.Texture needs { C, std.Unsafe } {
     let t = thing_of(h)
     match t {
-        .Texture(x) | .Frame(x) => x
+        .Texture(x) | .Frame(x, _) => x
         _ => { is_another("a texture"); assert false }
     }
 }

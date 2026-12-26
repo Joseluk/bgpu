@@ -42,8 +42,8 @@ those comparisons, and wgpu's GPU tests with every back end, on virtual or softw
   which have no ray tracing or mesh shaders, so those are not tested there.
 - **API, working:** what wgpu's users know, and windows on Windows, macOS, X11 and Wayland. wgpu's
   examples are here, those with ray tracing too, and draw the same pixels as in Rust.
-- **For C, new:** the library of `bgpu-native` runs programs made for wgpu-native without changing them. 184 of its 228 functions are
-  here, and it has only run on Windows.
+- **For C, new:** the library of `bgpu-native` runs programs made for wgpu-native without changing them. All of its 228
+  functions are here, and it runs on Windows and Linux.
 - **Missing:** `wgpu::custom`, which puts a program's own implementation behind the API, DXC linked into the program,
   a log of every call, and `--version` and `--block-ctx-dir` of naga's command line. We looked up each of the 10,519
   public items of wgpu, wgpu-core, wgpu-hal, wgpu-types and naga to know. There is nothing for the web, iOS or Android.

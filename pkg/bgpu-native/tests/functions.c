@@ -7,6 +7,7 @@ static WGPUAdapter A;
 static WGPUDevice D;
 static WGPUQueue Q;
 static Heard ERRORS, LOST;
+static int IS_GL;
 
 static void on_scope(WGPUPopErrorScopeStatus s, WGPUErrorType t, WGPUStringView m, void *p, void *q) { UNUSED(q); hear(p, (int)s, m); ((Heard *)p)->kind = (int)t; }
 static void on_lost(WGPUDevice const *d, WGPUDeviceLostReason r, WGPUStringView m, void *p, void *q) { UNUSED(q); hear(p, (int)r, m); ((Heard *)p)->made = *d; }
@@ -99,6 +100,7 @@ static void instances(WGPUBackendType which) {
     wgpuInstanceRequestAdapter(I, &o, (WGPURequestAdapterCallbackInfo){ .callback = on_adapter, .userdata1 = &h });
     CHECK(h.calls == 1 && h.status != WGPURequestAdapterStatus_Success && !h.made && h.text[0]);
     A = get_adapter(I, which);
+    IS_GL = which == WGPUBackendType_OpenGL;
 }
 
 static WGPUFeatureName WANTED[] = {
@@ -301,14 +303,15 @@ static void read_texture(WGPUTexture t, uint32_t w, uint32_t h, uint32_t *to) {
 
 static void textures(void) {
     WGPUTextureBindingViewDimension as = { .chain = { .sType = WGPUSType_TextureBindingViewDimension }, .textureBindingViewDimension = WGPUTextureViewDimension_2DArray };
-    WGPUTextureFormat other = WGPUTextureFormat_RGBA8UnormSrgb;
+    // OpenGL has no views in another format.
+    WGPUTextureFormat other = IS_GL ? WGPUTextureFormat_RGBA8Unorm : WGPUTextureFormat_RGBA8UnormSrgb;
     WGPUTextureDescriptor d = WGPU_TEXTURE_DESCRIPTOR_INIT;
     d.nextInChain = &as.chain;
     d.size = (WGPUExtent3D){ 16, 8, 3 };
     d.mipLevelCount = 2;
     d.format = WGPUTextureFormat_RGBA8Unorm;
     d.usage = WGPUTextureUsage_CopySrc | WGPUTextureUsage_CopyDst | WGPUTextureUsage_TextureBinding;
-    d.viewFormatCount = 1;
+    d.viewFormatCount = !IS_GL;
     d.viewFormats = &other;
     WGPUTexture t = NULL;
     WORKS(t = wgpuDeviceCreateTexture(D, &d));

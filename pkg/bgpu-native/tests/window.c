@@ -1,0 +1,106 @@
+// Shows frames in a window, with the functions of surfaces. `window [vulkan|dx12|gl]`. The window is Win32's, or Xlib's elsewhere.
+#include "common.h"
+#ifndef _WIN32
+#include <X11/Xlib.h>
+#endif
+
+int main(int n, char **v) {
+#ifdef _WIN32
+    HINSTANCE self = GetModuleHandleA(NULL);
+    WNDCLASSA c = { .lpfnWndProc = DefWindowProcA, .hInstance = self, .lpszClassName = "bgpu-native" };
+    RegisterClassA(&c);
+    HWND w = CreateWindowExA(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, "bgpu-native", "bgpu-native", WS_POPUP, 0, 0, 320, 200, NULL, NULL, self, NULL);
+    ShowWindow(w, SW_SHOWNOACTIVATE);
+    WGPUSurfaceSourceWindowsHWND from = { .chain = { .sType = WGPUSType_SurfaceSourceWindowsHWND }, .hinstance = self, .hwnd = w };
+#else
+    Display *x = XOpenDisplay(NULL);
+    if (!x) { puts("no display"); return 77; }
+    Window w = XCreateSimpleWindow(x, DefaultRootWindow(x), 0, 0, 320, 200, 0, 0, 0);
+    XMapWindow(x, w);
+    XSync(x, False);
+    WGPUSurfaceSourceXlibWindow from = { .chain = { .sType = WGPUSType_SurfaceSourceXlibWindow }, .display = x, .window = w };
+#endif
+    WGPUInstanceExtras ix = { .chain = { .sType = (WGPUSType)WGPUSType_InstanceExtras }, .flags = WGPUInstanceFlag_Default };
+#ifndef _WIN32
+    ix.displayHandle.type = WGPUNativeDisplayHandleType_Xlib;
+    ix.displayHandle.data.xlib.display = x;
+#endif
+    WGPUInstance i = wgpuCreateInstance(&(WGPUInstanceDescriptor){ .nextInChain = &ix.chain });
+    WGPUSurface s = wgpuInstanceCreateSurface(i, &(WGPUSurfaceDescriptor){ .nextInChain = &from.chain });
+    CHECK(s != NULL);
+    if (!s) return 1;
+    wgpuSurfaceAddRef(s);
+    wgpuSurfaceRelease(s);
+    wgpuSurfaceSetLabel(s, S("a surface"));
+    Heard h = { 0 }, errors = { 0 };
+    WGPURequestAdapterOptions o = { .compatibleSurface = s, .backendType = backend_named(n > 1 ? v[1] : "vulkan") };
+    wgpuInstanceRequestAdapter(i, &o, (WGPURequestAdapterCallbackInfo){ .callback = on_adapter, .userdata1 = &h });
+    if (!h.made) { printf("no adapter: %s\n", h.text); return 77; }
+    WGPUAdapter a = h.made;
+    WGPUDevice d = get_device(a, NULL, 0, NULL, &errors);
+    WGPUQueue q = wgpuDeviceGetQueue(d);
+
+    WGPUSurfaceCapabilities can = WGPU_SURFACE_CAPABILITIES_INIT;
+    CHECK(wgpuSurfaceGetCapabilities(s, a, &can) == WGPUStatus_Success);
+    CHECK(can.formatCount > 0 && can.presentModeCount > 0 && can.alphaModeCount > 0 && (can.usages & WGPUTextureUsage_RenderAttachment));
+    int has_fifo = 0;
+    for (size_t k = 0; k < can.presentModeCount; k++) has_fifo |= can.presentModes[k] == WGPUPresentMode_Fifo;
+    CHECK(has_fifo);
+    WGPUTextureFormat format = can.formats[0];
+    wgpuSurfaceCapabilitiesFreeMembers(can);
+
+    // Nothing is configured yet.
+    WGPUSurfaceTexture t = WGPU_SURFACE_TEXTURE_INIT;
+    wgpuSurfaceGetCurrentTexture(s, &t);
+    CHECK(!t.texture && t.status == WGPUSurfaceGetCurrentTextureStatus_Error);
+    CHECK(wgpuSurfacePresent(s) == WGPUStatus_Error);
+
+    WGPUSurfaceConfigurationExtras cx = { .chain = { .sType = (WGPUSType)WGPUSType_SurfaceConfigurationExtras }, .desiredMaximumFrameLatency = 1 };
+    WGPUSurfaceConfiguration config = { .nextInChain = &cx.chain, .device = d, .format = format, .usage = WGPUTextureUsage_RenderAttachment, .width = 320, .height = 200, .presentMode = WGPUPresentMode_Fifo };
+    wgpuSurfaceConfigure(s, &config);
+    int shown = 0;
+    for (int k = 0; k < 12; k++) {
+        if (k == 6) { config.width = 160; wgpuSurfaceConfigure(s, &config); }
+        t = (WGPUSurfaceTexture)WGPU_SURFACE_TEXTURE_INIT;
+        wgpuSurfaceGetCurrentTexture(s, &t);
+        if (t.status == WGPUSurfaceGetCurrentTextureStatus_Outdated) { wgpuSurfaceConfigure(s, &config); continue; }
+        CHECK(t.texture && (t.status == WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal || t.status == WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal), " but %d", (int)t.status);
+        if (!t.texture) continue;
+        CHECK(wgpuTextureGetHeight(t.texture) == 200 && wgpuTextureGetFormat(t.texture) == format);
+        WGPUTextureView view = wgpuTextureCreateView(t.texture, NULL);
+        WGPURenderPassColorAttachment ca = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+        ca.view = view;
+        ca.loadOp = WGPULoadOp_Clear;
+        ca.storeOp = WGPUStoreOp_Store;
+        ca.clearValue = (WGPUColor){ k / 12.0, 0, 0, 1 };
+        WGPUCommandEncoder e = wgpuDeviceCreateCommandEncoder(d, NULL);
+        WGPURenderPassEncoder r = wgpuCommandEncoderBeginRenderPass(e, &(WGPURenderPassDescriptor){ .colorAttachmentCount = 1, .colorAttachments = &ca });
+        wgpuRenderPassEncoderEnd(r);
+        wgpuRenderPassEncoderRelease(r);
+        submit(d, q, e);
+        wgpuTextureViewRelease(view);
+        // One frame is given up and not shown. Vulkan only has it back when the surface is configured again, which is next.
+        if (k != 5) { CHECK(wgpuSurfacePresent(s) == WGPUStatus_Success); shown++; }
+        wgpuTextureRelease(t.texture);
+    }
+    CHECK(shown >= 9, " but %d", shown);
+    CHECK(errors.calls == 0, " but %s", errors.text);
+    WGPUGlobalReport r;
+    wgpuGenerateReport(i, &r);
+    CHECK(r.surfaces.numAllocated == 1);
+    wgpuSurfaceUnconfigure(s);
+    wgpuSurfaceGetCurrentTexture(s, &t);
+    CHECK(!t.texture && t.status == WGPUSurfaceGetCurrentTextureStatus_Error);
+    wgpuSurfaceRelease(s);
+    wgpuGenerateReport(i, &r);
+    CHECK(r.surfaces.numAllocated == 0);
+    wgpuQueueRelease(q);
+    wgpuDeviceRelease(d);
+    wgpuAdapterRelease(a);
+    wgpuInstanceRelease(i);
+#ifndef _WIN32
+    XCloseDisplay(x);
+#endif
+    printf("%d frames, %d checks, %d wrong\n", shown, CHECKS, WRONG);
+    return WRONG != 0;
+}

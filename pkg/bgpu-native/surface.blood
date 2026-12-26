@@ -106,7 +106,8 @@ fn do_surface_get_current_texture(surface: u64, surface_texture: u64) needs { Na
             let (t, late) = (f.texture(), f.is_suboptimal())
             s.rest[0].frame.push_linear(move f)
             give_back(surface, move s)
-            put(surface_texture, SurfaceTexture { texture: made(device, .Frame(t)), status: if late { SURFACE_GET_CURRENT_TEXTURE_STATUS_SUCCESS_SUBOPTIMAL } else { SURFACE_GET_CURRENT_TEXTURE_STATUS_SUCCESS_OPTIMAL }, ..was })
+            add_ref(surface)
+            put(surface_texture, SurfaceTexture { texture: made(device, .Frame(t, surface)), status: if late { SURFACE_GET_CURRENT_TEXTURE_STATUS_SUCCESS_SUBOPTIMAL } else { SURFACE_GET_CURRENT_TEXTURE_STATUS_SUCCESS_OPTIMAL }, ..was })
         }
         .Err(e) => {
             give_back(surface, move s)
