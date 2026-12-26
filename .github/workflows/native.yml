@@ -71,6 +71,14 @@ jobs:
           [ "$RUNNER_OS" != Linux ] || screen="xvfb-run -a"
           REFERENCE=target/theirs/lib $screen sh pkg/bgpu-native/tests/run.sh target/theirs/include target/native/${{ matrix.library }} ${{ matrix.apis }}
       - run: sh tools/native-package.sh target/theirs/include target/native target/bgpu-native-${{ matrix.system }}
+      - name: Test the static library
+        if: runner.os == 'Linux'
+        run: |
+          lib=target/bgpu-native-${{ matrix.system }}/lib/libwgpu_native.a
+          others=$(nm "$lib" | grep -E ' [TDBRVWu] ' | grep -v ' wgpu' || true)
+          [ -z "$others" ] || { echo "$others" | head; exit 1; }
+          clang -std=gnu11 -O1 -w -pthread -Itarget/theirs/include pkg/bgpu-native/tests/functions.c "$lib" -lm -o target/functions-static
+          target/functions-static vulkan
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bgpu-native-${{ matrix.system }}

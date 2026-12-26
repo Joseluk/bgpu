@@ -21,6 +21,8 @@ blood build bgpu_native --emit cdylib --release -o libwgpu_native.so
 ```
 
 On Windows that writes `wgpu_native.lib` too, to link with. The headers are those of wgpu-native.
+`--emit staticlib` makes a static library, and [`tools/native-package.sh`](../../tools/native-package.sh) lays all of it out and leaves only the names of the
+headers in it.
 
 ## Use
 
