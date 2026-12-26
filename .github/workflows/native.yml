@@ -58,7 +58,7 @@ jobs:
         run: |
           curl -fsSL --retry 5 -o headers.zip "$WGPU_NATIVE/${{ matrix.headers }}"
           echo "${{ matrix.headers-sha256 }} *headers.zip" | sha256sum -c -
-          unzip -q headers.zip -d target/theirs
+          $(command -v python || command -v python3) -m zipfile -e headers.zip target/theirs
       - name: Install Mesa, X11 and a screen to draw on
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -qy mesa-vulkan-drivers libegl1 libgl1-mesa-dri libgles2 libx11-dev xvfb
