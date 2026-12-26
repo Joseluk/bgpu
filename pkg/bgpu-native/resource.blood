@@ -30,9 +30,13 @@ fn do_buffer_get_map_state(buffer: u64) -> u32 needs { Native } {
 fn do_buffer_map_async(buffer: u64, mode: u64, offset: u64, size: u64, move callback_info: BufferMapCallbackInfo) -> Future needs { Native } {
     let b = buffer_of(buffer)
     let lent = lend(buffer)
+    // Another mapping, which this one does not change.
+    let has_other = lent.device().map_status(b) is .Pending | .Mapped(_)
     let submission = lent.device().map_async(b, if mode & MAP_MODE_WRITE != 0 { .Write } else { .Read }, offset, given(size))
+    let is_asked = lent.device().map_status(b) is .Pending | .Mapped(_)
     lent.close()
-    let id = wait_for(buffer, .Map(b), submission, callback_info.callback, callback_info.userdata1, callback_info.userdata2)
+    let what: Awaited = if has_other || !is_asked { .Refused } else { .Map(b) }
+    let id = wait_for(buffer, what, submission, callback_info.callback, callback_info.userdata1, callback_info.userdata2)
     settle(buffer)
     Future { id }
 }
@@ -284,8 +288,18 @@ priv fn shader_from(device: u64, descriptor: u64, checks: bgpu_types.ShaderRunti
 }
 @cold priv fn not_utf8(device: u64) needs { Native } { wrong(device, "the source is not UTF-8", "Device::create_shader_module") }
 priv fn shader_with(device: u64, label: str, source: bgpu.ShaderSource, checks: bgpu_types.ShaderRuntimeChecks) -> u64 needs { Native } {
+    // naga 29, which programs for wgpu-native 29 are written for, has these without asking.
+    let enabled = bnaga.wgsl.Extensions {}
+    for x in [bnaga.wgsl.Extension.BindingArray, .PerVertex, .F64, .Int16, .Int64] { enabled.add(x) }
     let d = device_of(device)
-    let m = d.create_shader_module_trusted(bgpu.ShaderModuleDescriptor { label: label.clone(), source }, checks)
+    let scope = d.push_error_scope(.Validation)
+    let m = d.create_shader_module_trusted(bgpu.ShaderModuleDescriptor { label: label.clone(), source, enabled }, checks)
+    if scope.pop(d) is .Some(e) {
+        // The error only says that there is more to know. Programs in C show this text, so it has to have all.
+        let info = d.get_compilation_info(m)
+        let message = if info.messages.is_empty() { e.message } else { info.messages[0].message.clone() }
+        d.as_core().report_error(message, "", "Device::create_shader_module")
+    }
     d.close()
     lend(device).finish(.Shader(m))
 }
@@ -589,8 +603,9 @@ priv fn tell_of_pipeline(device: u64, pipeline: u64, scopes: [u32; 3], callback:
     let (status, message) = (CREATE_PIPELINE_ASYNC_STATUS_SUCCESS, "")
     let lent = lend(device)
     for i in 0..3u64 {
-        let caught = try { lent.device().as_core().pop_error_scope_checked(scopes[2 - i])? } catch { _ => .None }
-        if caught is .Some(e) {
+        // The scopes were pushed by this thread just now, so there is no way to fail.
+        let popped = try { lent.device().as_core().pop_error_scope_checked(scopes[2 - i])? }
+        if popped is .Ok(caught) && caught is .Some(e) {
             status = if e.error_type() is .Validation { CREATE_PIPELINE_ASYNC_STATUS_VALIDATION_ERROR } else { CREATE_PIPELINE_ASYNC_STATUS_INTERNAL_ERROR }
             message = e.text()
         }

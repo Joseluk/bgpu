@@ -92,7 +92,8 @@ if what == "layout":
         known[n.removeprefix("WGPU")] = ((at + most - 1) // most * most, most)
         rows.append((n, known[n.removeprefix("WGPU")][0], [(snake(a), c, p) for (a, _), c, p in zip(f, c_names, places)]))
     if sys.argv[3] == "c":
-        print("// Where everything is in the structs of the headers. Written by tools/native-abi.py: change that and not this.\n#include <stddef.h>")
+        print("// Where everything is in the structs of the headers, and the names of all functions. Written by tools/native-abi.py: change that and not this.\n#include <stddef.h>")
+        print("static const char *const NAMES[] = { " + ", ".join(f'"{n}"' for n in sorted(n for _, n, _ in functions)) + " };")
         for n, size, places in rows:
             print(f'_Static_assert(sizeof({n}) == {size}, "{n}");')
             for _, c, p in places: print(f'_Static_assert(offsetof({n}, {c}) == {p}, "{n}.{c}");')

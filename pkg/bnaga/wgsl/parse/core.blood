@@ -9,6 +9,8 @@ pub struct Options {
     pub docs: bool = false
     /// `CAP_*` bits. An `enable` directive that needs others is an error.
     pub capabilities: u64 = bnaga.CAP_ALL
+    /// What a module has without an `enable`, for those that were written before it was asked for.
+    pub enabled: Extensions = Extensions {}
 }
 
 /// Parses a module.
@@ -20,7 +22,7 @@ pub fn parse(src: str, o: Options) -> Ast fails { Error } {
     let ast = Ast {
         src: src.clone(), symbols: t.symbols, numbers: t.numbers, exprs: Vec.with_capacity(n / 3), expr_spans: Vec.with_capacity(n / 3),
         names: Vec.with_capacity(n / 4), stmts: Vec.with_capacity(n / 12), locals: Vec.with_capacity(n / 20), lists: Vec.with_capacity(n / 5),
-        deps: Vec.with_capacity(n / 9),
+        deps: Vec.with_capacity(n / 9), extensions: o.enabled,
     }
     let p = Parser {
         ast,

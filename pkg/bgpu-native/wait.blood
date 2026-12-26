@@ -19,6 +19,11 @@ fn wait_for(h: u64, what: Awaited, submission: Option<u64>, callback: u64, a: u6
     })
     id
 }
+/// Whoever calls this looks at what is done itself, and at whether the device is lost.
+priv fn poll(d: bgpu.Device, how: bgpu_types.PollType<u64>) needs { Native } {
+    let polled = try { d.poll(how)? }
+    if polled is .Err(e) { std.Log.debug(e.text()) }
+}
 /// Nobody has the device any more but what waits for it, which nobody will ask for: it is waited for here.
 fn finish_waits(device: u64) needs { Native } {
     // It has to stay until all are called.
@@ -26,7 +31,7 @@ fn finish_waits(device: u64) needs { Native } {
     let i = instance_handle(device)
     add_ref(i)
     let d = device_of(device)
-    let _ = try { d.poll()? }
+    poll(d, bgpu.WAIT)
     d.close()
     call_back(i, [], device)
     let o = taken(device)
@@ -46,12 +51,13 @@ fn call_back(instance: u64, only: [u64], device: u64) needs { Native } {
             if !only.is_empty() && !is_in(only, w.id) || device != 0 && w.device != device { left.push(w); continue }
             let lent = lend(w.device)
             match w.what {
-                .Map(b) => match lent.device().map_status(b) {
+                .Map(b) => match lent.device().as_core().map_status(b.as_core()) {
                     .Pending => left.push(w)
                     .Mapped(_) => ready.push((w, MAP_ASYNC_STATUS_SUCCESS, ""))
-                    .Failed(why) => ready.push((w, MAP_ASYNC_STATUS_ERROR, why.clone()))
+                    .Failed(why) => ready.push((w, if why is .MapAborted { MAP_ASYNC_STATUS_ABORTED } else { MAP_ASYNC_STATUS_ERROR }, why.text()))
                     .Unmapped => ready.push((w, MAP_ASYNC_STATUS_ABORTED, "the buffer was unmapped before it was mapped"))
                 }
+                .Refused => ready.push((w, MAP_ASYNC_STATUS_ERROR, "the buffer cannot be mapped, or not now, and the error says why"))
                 .Work => if w.submission is .None || w.submission is .Some(s) && lent.device().is_done(s) || !lent.device().as_core().is_valid() { ready.push((w, QUEUE_WORK_DONE_STATUS_SUCCESS, "")) } else { left.push(w) }
             }
             lent.close()
@@ -103,7 +109,7 @@ fn do_instance_process_events(instance: u64) needs { Native } {
     let all = awaited(instance, [])
     for x in all {
         let d = device_of(x.0)
-        let _ = try { d.poll(.Poll)? }
+        poll(d, .Poll)
         let is_lost = !d.as_core().is_valid()
         d.close()
         settle(x.0)
@@ -170,7 +176,7 @@ priv fn wait_a_little(instance: u64, ids: [u64], left: u64, is_endless: bool) ne
             else { how = .Wait { submission_index: x.1, timeout: .Some(std.time.nanos(std.num.min(left, if is_alone { FAR } else { MILLISECOND }))) } }
         }
         let d = device_of(x.0)
-        let _ = try { d.poll(how)? }
+        poll(d, how)
         let is_lost = !d.as_core().is_valid()
         d.close()
         settle(x.0)

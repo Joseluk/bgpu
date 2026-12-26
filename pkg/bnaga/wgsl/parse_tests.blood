@@ -158,6 +158,13 @@ test "refuses extensions that are off, unknown or late" {
     assert refused("diagnostic(off, derivative_uniformity); diagnostic(error, derivative_uniformity);") == "1:1: found conflicting `diagnostic(…)` rule(s)"
 }
 
+test "an extension can be on without a directive" {
+    let on = Extensions {}
+    on.add(.F16)
+    assert (try { parse("const x = 1.0h;", Options { enabled: on })? }) is .Ok(_)
+    assert (try { parse("const x = 1.0h;", Options {})? }) is .Err(_)
+}
+
 test "refuses input nested too deeply to parse safely" {
     let deep = "${"(".repeat(5000)}1"
     assert refused("const x = $deep;") == "0:0: internal WGSL front end error"

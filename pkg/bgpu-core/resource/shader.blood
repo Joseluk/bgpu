@@ -14,6 +14,8 @@ pub enum ShaderSource {
 @derive(Copy) pub struct ShaderModuleDescriptor {
     pub label: view str = ""
     pub runtime_checks: bgpu_types.ShaderRuntimeChecks = bgpu_types.ShaderRuntimeChecks {}
+    /// The extensions of WGSL that need no `enable`.
+    pub enabled: bnaga.wgsl.Extensions = bnaga.wgsl.Extensions {}
 }
 
 struct ShaderModule {
@@ -64,7 +66,7 @@ pub fn Device.create_shader_module(d: Device, desc: ShaderModuleDescriptor, move
     // It can take long, so others can use the device meanwhile.
     let traced: Option<TracedCode> = if is_traced { .Some(TracedCode.of(source)) } else { .None }
     let info = bgpu_types.CompilationInfo {}
-    let made = move try { read_shader(rules, desc.label, move source, mut info)? }
+    let made = move try { read_shader(rules, desc, move source, mut info)? }
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> ShaderModuleId {
         let file = if traced is .Some(code) && l.state[0].trace.is_on { l.state[0].trace.add_file(code.kind, code.data) } else { "" }
         let i = add_shader(mut l.state[0], mut l.gear[0], desc, move made, move info)
@@ -88,13 +90,14 @@ priv fn add_shader(mut s: State, mut g: Gear, desc: ShaderModuleDescriptor, move
 }
 
 /// `info` learns what is wrong.
-priv fn read_shader(rules: ShaderRules, label: view str, move source: ShaderSource, mut info: bgpu_types.CompilationInfo) -> bgpu_hal.NagaShader fails { CreateShaderModuleError } {
+priv fn read_shader(rules: ShaderRules, desc: ShaderModuleDescriptor, move source: ShaderSource, mut info: bgpu_types.CompilationInfo) -> bgpu_hal.NagaShader fails { CreateShaderModuleError } {
     if !rules.valid { fail CreateShaderModuleError.Device(.Lost) }
+    let label = desc.label
     let text = ""
     let module = match move source {
         .Wgsl(code) => {
             text = move code
-            try { bnaga.lower(bnaga.wgsl.parse(text, bnaga.wgsl.Options { capabilities: rules.capabilities })?)? } catch { e => {
+            try { bnaga.lower(bnaga.wgsl.parse(text, bnaga.wgsl.Options { capabilities: rules.capabilities, enabled: desc.enabled })?)? } catch { e => {
                 info.messages.push(error_message("\nShader '$label' parsing ${e.emit_to_string(text)}", of_bnaga(e.location(text))))
                 fail CreateShaderModuleError.Parsing { label: label.to_owned() }
             } }

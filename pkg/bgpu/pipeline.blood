@@ -5,6 +5,8 @@ namespace bgpu
 pub struct ShaderModuleDescriptor {
     pub label: str = ""
     pub source: ShaderSource
+    /// The extensions of WGSL that need no `enable`.
+    pub enabled: bnaga.wgsl.Extensions = bnaga.wgsl.Extensions {}
 }
 
 /// A shader, in one of the languages that are read.
@@ -38,16 +40,16 @@ priv fn Device.shader_of(d: Device, desc: ShaderModuleDescriptor, checks: bgpu_t
         // The clip space is as SPIR-V says, and not that of WebGPU, as in wgpu.
         .SpirV(words) => .SpirV(words, bnaga.spv_in.Options { adjust_coordinate_space: false }),
     }
-    d.add_shader(desc.label, checks, move source)
+    d.add_shader(bgpu_core.ShaderModuleDescriptor { label: desc.label, runtime_checks: checks, enabled: desc.enabled }, move source)
 }
 
 /// The same from a module of `bnaga`.
 pub fn Device.create_shader_module_from_naga(d: Device, label: str, move module: bnaga.Module) -> ShaderModule needs { Gpu } {
-    d.add_shader(label, bgpu_types.ShaderRuntimeChecks {}, .Naga(move module))
+    d.add_shader(bgpu_core.ShaderModuleDescriptor { label }, .Naga(move module))
 }
 
-priv fn Device.add_shader(d: Device, label: view str, runtime_checks: bgpu_types.ShaderRuntimeChecks, move source: bgpu_core.ShaderSource) -> ShaderModule needs { Gpu } {
-    let id = d.core.create_shader_module(bgpu_core.ShaderModuleDescriptor { label, runtime_checks }, move source)
+priv fn Device.add_shader(d: Device, desc: bgpu_core.ShaderModuleDescriptor, move source: bgpu_core.ShaderSource) -> ShaderModule needs { Gpu } {
+    let id = d.core.create_shader_module(desc, move source)
     d.check()
     ShaderModule { id }
 }

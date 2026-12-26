@@ -96,7 +96,11 @@ pub struct Events {
     pub submission: Option<u64>
     pub callback: u64, pub a: u64, pub b: u64
 }
-@derive(Copy) pub enum Awaited { Map(bgpu.Buffer), Work }
+@derive(Copy) pub enum Awaited {
+    Map(bgpu.Buffer), Work
+    /// A buffer that cannot be mapped, or not now.
+    Refused
+}
 
 pub fn empty() -> Rest {
     Rest {
