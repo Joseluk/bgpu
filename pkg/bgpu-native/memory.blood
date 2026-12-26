@@ -43,7 +43,8 @@ pub fn text(v: StringView) -> str needs { C, std.Unsafe } {
         while nth<u8>(v.data, n) != 0 { n += 1 }
     }
     let raw = bytes(v.data, n)
-    try { raw.view_of().to_str()?.clone() } catch { _ => "" }
+    let read = try { raw.view_of().to_str()?.clone() }
+    if read is .Ok(s) { s.clone() } else { "" }
 }
 /// A text for C, which gives it back with the function that frees what holds it.
 pub fn text_for_c(s: str) -> StringView needs { C } {

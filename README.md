@@ -42,6 +42,8 @@ those comparisons, and wgpu's GPU tests with every back end, on virtual or softw
   which have no ray tracing or mesh shaders, so those are not tested there.
 - **API, working:** what wgpu's users know, and windows on Windows, macOS, X11 and Wayland. wgpu's
   examples are here, those with ray tracing too, and draw the same pixels as in Rust.
+- **For C, new:** the library of `bgpu-native` runs programs made for wgpu-native without changing them. 184 of its 228 functions are
+  here, and it has only run on Windows.
 - **Missing:** `wgpu::custom`, which puts a program's own implementation behind the API, DXC linked into the program,
   a log of every call, and `--version` and `--block-ctx-dir` of naga's command line. We looked up each of the 10,519
   public items of wgpu, wgpu-core, wgpu-hal, wgpu-types and naga to know. There is nothing for the web, iOS or Android.
@@ -125,6 +127,7 @@ triangle.wgsl:3:23: error: expected `;`, found "}"
   its command line. It is pure Blood, so any project can [install it alone](pkg/bnaga/#install).
 - [`bgpu-player`](pkg/bgpu-player/) plays traces: all that a program asked a device for, written down by bgpu or by
   wgpu. It is the counterpart of player. [`bgpu-info`](pkg/bgpu-info/) says what the GPUs of a machine can do, as wgpu-info does.
+- [`bgpu-native`](pkg/bgpu-native/) is bgpu for C, with the interface of `webgpu.h`: a library to use in the place of wgpu-native.
 - [`bgpu-types`](pkg/bgpu-types/) has the types that every layer shares, the counterpart of wgpu-types.
 - [`bgpu-core`](pkg/bgpu-core/) validates, tracks and keeps resources alive, the counterpart of wgpu-core.
 - [`bgpu-hal`](pkg/bgpu-hal/) is the interface to each graphics API, the counterpart of wgpu-hal.

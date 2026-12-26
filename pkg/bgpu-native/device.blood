@@ -298,8 +298,10 @@ fn do_instance_process_events(instance: u64) needs { Native } {
         if seen.contains(w.device) { continue }
         seen.push(w.device)
         let d = device_of(w.device)
-        let _ = try { d.poll(.Poll)? }
+        let polled = try { d.poll(.Poll)? }
         d.close()
+        // A device that is lost has nothing more to say than what `call_back` finds.
+        if polled is .Err(_) { continue }
     }
     call_back(instance)
 }
