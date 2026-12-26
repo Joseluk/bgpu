@@ -83,7 +83,7 @@ be used. Put bgpu in your workspace instead:
 
 ```sh
 git submodule add https://github.com/Joseluk/bgpu vendor/bgpu
-git -C vendor/bgpu checkout v0.1.1
+git -C vendor/bgpu checkout v0.1.2
 ```
 
 ```blood
