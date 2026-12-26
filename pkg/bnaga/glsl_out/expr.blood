@@ -68,6 +68,7 @@ priv fn put_expr(mut w: Writer, c: Ctx, e: bnaga.ExprId) fails { Error } {
         .AccessIndex { base, index } => put_member(mut w, c, base, index)?
         .Binary { op, left, right } => put_binary(mut w, c, op, left, right)?
         .Swizzle { size, vector, pattern } => put_swizzle(mut w, c, size, vector, pattern)?
+        .Unary { op, expr } => put_unary(mut w, c, op, expr)?
         _ => put_other(mut w, c, e)?
     }
 }
@@ -109,14 +110,7 @@ priv fn put_other(mut w: Writer, c: Ctx, e: bnaga.ExprId) fails { Error } {
         }
         .ImageLoad { image, coordinate, array_index, sample, level } => put_image_load(mut w, c, e, Fetch { image, coordinate, array_index, sample, level })?
         .ImageQuery { image, query } => put_image_query(mut w, c, image, query)?
-        .Unary { op, expr } => {
-            let name = match op {
-                .Negate => "-("
-                .LogicalNot => if type_at(c, expr) is .Vector { .. } { "not(" } else { "!(" }
-                .BitwiseNot => "~("
-            }
-            put_call(mut w, c, name, [expr], ")")?
-        }
+        .Unary { op, expr } => put_unary(mut w, c, op, expr)?
         .Binary { op, left, right } => put_binary(mut w, c, op, left, right)?
         .Select { condition, accept, reject } => put_select(mut w, c, condition, accept, reject)?
         .Derivative { axis, ctrl, expr } => {
@@ -147,6 +141,16 @@ priv fn put_other(mut w: Writer, c: Ctx, e: bnaga.ExprId) fails { Error } {
         }
         .CooperativeLoad { .. } | .CooperativeMultiplyAdd { .. } => fail unsupported("cooperative matrices")
     }
+}
+
+@inline(never)
+priv fn put_unary(mut w: Writer, c: Ctx, op: bnaga.UnaryOp, e: bnaga.ExprId) fails { Error } {
+    let name = match op {
+        .Negate => "-("
+        .LogicalNot => if type_at(c, e) is .Vector { .. } { "not(" } else { "!(" }
+        .BitwiseNot => "~("
+    }
+    put_call(mut w, c, name, [e], ")")?
 }
 
 @inline(never)

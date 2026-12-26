@@ -35,6 +35,8 @@ priv enum BadId {
     Missing { index: u32, kind: HandleKind }
     Range { start: u64, end: u64, kind: HandleKind }
     Forward { subject: u32, dependency: u32, kind: HandleKind }
+    /// Statement `index` lies in too many others.
+    TooDeep { index: u32 }
     /// A doc comment on a member that type `ty` does not have.
     NoMember { ty: u32 }
 }
@@ -48,6 +50,7 @@ priv fn handle_error(m: Module, b: BadId) -> ValidationError {
             because(invalid("Type [$ty] '$name' is invalid"), invalid("Expected data type, found [$ty]"))
         }
         .Missing { index, kind } => invalid("Handle $index of ${kind.path()} is either not present, or inaccessible yet")
+        .TooDeep { index } => invalid("Statement [$index] lies in more than $MAX_BLOCK_LEVELS blocks")
         .Range { start, end, kind } => invalid("Handle range [$start..$end] of ${kind.path()} is either not present, or inaccessible yet")
         .Forward { subject, dependency, kind } => {
             let path = kind.path()
@@ -55,6 +58,10 @@ priv fn handle_error(m: Module, b: BadId) -> ValidationError {
         }
     }
 }
+
+/// How deep blocks may nest. All that comes after goes down them by recursion, so this decides how much stack they take.
+/// The highest tree that WGSL may have stays below it.
+priv const MAX_BLOCK_LEVELS: u32 = 1200
 
 /// `index` is below `len`.
 @inline
@@ -259,7 +266,7 @@ priv fn check_function_handles(m: Module, n: Counts, f: Function, current: Optio
     }
     // A block that holds itself is met more often than there are statements.
     let left = f.body.stmts.len()
-    check_block_handles(n, f, f.body.root, current, mut left)?
+    check_block_handles(n, f, f.body.root, current, 1, mut left)?
     if f.filter is .Some(x) { handle_within(x, n.filters, .Filter)? }
 }
 
@@ -286,7 +293,7 @@ priv fn expr_sound(n: Counts, e: Exprs, at: u32, f: Function, current: Option<u3
         .Access { base, index } => std.num.max(base.ix, index.ix)
         .Binary { left, right, .. } => std.num.max(left.ix, right.ix)
         _ => {
-            try { check_expr_handles(n, e, at, f, current)? } catch { BadId.Missing { .. } | BadId.Range { .. } | BadId.Forward { .. } | BadId.NoMember { .. } => return false }
+            try { check_expr_handles(n, e, at, f, current)? } catch { BadId.Missing { .. } | BadId.Range { .. } | BadId.Forward { .. } | BadId.TooDeep { .. } | BadId.NoMember { .. } => return false }
             return true
         }
     }
@@ -398,7 +405,7 @@ priv fn handle_optionally_used(x: Option<ExprId>, len: u64) fails { BadId } {
     if x is .Some(e) { handle_within(e.ix, len, .Expression)? }
 }
 
-priv fn check_block_handles(n: Counts, f: Function, block: Run, current: Option<u32>, mut left: u64) fails { BadId } {
+priv fn check_block_handles(n: Counts, f: Function, block: Run, current: Option<u32>, level: u32, mut left: u64) fails { BadId } {
     let body = f.body
     let len = f.exprs.items.len()
     run_within(block, body.lists.len(), .Statement)?
@@ -407,24 +414,25 @@ priv fn check_block_handles(n: Counts, f: Function, block: Run, current: Option<
         handle_within(at, body.stmts.len(), .Statement)?
         if left == 0 { fail .Missing { index: at, kind: .Statement } }
         left -= 1
+        if level > MAX_BLOCK_LEVELS { fail .TooDeep { index: at } }
         match body.stmts[at.to_u64()] {
             .Emit { start, end } => {
                 if start > end || (start < end && end.to_u64() > len) { fail .Range { start: start.to_u64(), end: end.to_u64(), kind: .Expression } }
             }
-            .Block(inner) => check_block_handles(n, f, inner, current, mut left)?
+            .Block(inner) => check_block_handles(n, f, inner, current, level + 1, mut left)?
             .If { condition, accept, reject } => {
                 handle_used(condition, len)?
-                check_block_handles(n, f, accept, current, mut left)?
-                check_block_handles(n, f, reject, current, mut left)?
+                check_block_handles(n, f, accept, current, level + 1, mut left)?
+                check_block_handles(n, f, reject, current, level + 1, mut left)?
             }
             .Switch { selector, cases } => {
                 handle_used(selector, len)?
                 run_within(cases, body.cases.len(), .Statement)?
-                for c in cases.start..cases.start + cases.len { check_block_handles(n, f, body.cases[c.to_u64()].body, current, mut left)? }
+                for c in cases.start..cases.start + cases.len { check_block_handles(n, f, body.cases[c.to_u64()].body, current, level + 1, mut left)? }
             }
             .Loop { body: inner, continuing, break_if } => {
-                check_block_handles(n, f, inner, current, mut left)?
-                check_block_handles(n, f, continuing, current, mut left)?
+                check_block_handles(n, f, inner, current, level + 1, mut left)?
+                check_block_handles(n, f, continuing, current, level + 1, mut left)?
                 handle_optionally_used(break_if, len)?
             }
             .Return { value } => handle_optionally_used(value, len)?

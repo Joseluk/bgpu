@@ -47,6 +47,7 @@ priv fn find_baked(mut w: Writer, c: Ctx) {
             _ => {}
         }
     }
+    bnaga.back.cut_chains(c.m, c.f, c.info, mut w.baked)
 }
 
 priv fn statement(c: Ctx, block: bnaga.Run, i: u32) -> bnaga.Stmt { c.f.body.stmts[c.f.body.lists[(block.start + i).to_u64()].to_u64()] }

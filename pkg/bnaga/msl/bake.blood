@@ -31,6 +31,7 @@ priv fn start_function(mut w: Writer, c: Ctx) {
         if w.source_names[i] > 0 && c.m.types.resolve(ty).space().is_none() { w.bakes[i] = true }
         if x is .Math { fun, arg, arg1, arg2, .. } { mark_repeated(mut w.bakes, c, fun, arg, arg1, arg2) }
     }
+    bnaga.back.cut_chains(c.m, c.f, c.i, mut w.bakes)
 }
 
 /// Marks the arguments that a function writes more than once.

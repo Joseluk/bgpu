@@ -32,7 +32,7 @@ priv fn write_emit(mut w: Writer, fx: Context, start: u32, end: u32, level: u32)
         } else {
             let x = fx.f.exprs.get(e)
             let required = x is .ImageLoad { .. } | .ImageQuery { .. } | .ImageSample { .. }
-            if !required && bnaga.back.bake_count(x) > fx.info.exprs[at].refs { continue }
+            if !required && !w.cut[at] && bnaga.back.bake_count(x) > fx.info.exprs[at].refs { continue }
             name = baked(e)
         }
         put_indent(mut w, level)

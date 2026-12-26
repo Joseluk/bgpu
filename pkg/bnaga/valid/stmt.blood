@@ -79,14 +79,8 @@ priv fn need_at(c: Checker, cap: u64, span: Span) fails { ValidationError } {
 }
 
 priv fn check_stmt(mut c: Checker, m: Module, f: Function, s: Scope, x: Stmt, span: Span, jumps: Jumps) -> u16 fails { ValidationError } {
-    let t = m.types
     let stages = STAGE_ALL
     match x {
-        .Emit { start, end } => for i in start..end {
-            let id = ExprId { ix: i }
-            if is_result(f.exprs.get(id)) { fail invalid_expr(f.exprs, id, "Emit statement should not cover \"result\" expressions like [$i]") }
-            emit(mut c, f, id)?
-        }
         .Block(b) => stages = check_block(mut c, m, f, s, b, jumps)?
         .If { condition, accept, reject } => {
             if !is_bool(ready_inner(c, m, f, s, condition)?) { fail bad_condition(f, condition) }
@@ -106,6 +100,24 @@ priv fn check_stmt(mut c: Checker, m: Module, f: Function, s: Scope, x: Stmt, sp
             if break_if is .Some(e) && !is_bool(ready_inner(c, m, f, s, e)?) { fail bad_condition(f, e) }
             leave(mut c, base)
         }
+        _ => stages = check_simple_stmt(mut c, m, f, s, x, span, jumps)?
+    }
+    stages
+}
+
+/// [[check_stmt]] for a statement without blocks, apart because the others nest deeply and need little of this.
+@inline(never)
+priv fn check_simple_stmt(mut c: Checker, m: Module, f: Function, s: Scope, x: Stmt, span: Span, jumps: Jumps) -> u16 fails { ValidationError } {
+    let t = m.types
+    let stages = STAGE_ALL
+    match x {
+        .Emit { start, end } => for i in start..end {
+            let id = ExprId { ix: i }
+            if is_result(f.exprs.get(id)) { fail invalid_expr(f.exprs, id, "Emit statement should not cover \"result\" expressions like [$i]") }
+            emit(mut c, f, id)?
+        }
+        // [[check_stmt]] keeps these.
+        .Block(_) | .If { .. } | .Switch { .. } | .Loop { .. } => {}
         .Break => if !jumps.breaks { fail invalid_at(span, "invalid break", "The `break` is used outside of a `loop` or `switch` context") }
         .Continue => if !jumps.continues { fail invalid_at(span, "invalid continue", "The `continue` is used outside of a `loop` context") }
         .Return { value } => {

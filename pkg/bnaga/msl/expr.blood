@@ -20,6 +20,7 @@ priv fn put_expr(mut w: Writer, c: Ctx, e: bnaga.ExprId, scoped: bool) fails { E
         .Access { base, .. } | .AccessIndex { base, .. } => put_access(mut w, c, e, base, scoped)?
         .Binary { op, left, right } => put_binary(mut w, c, e, op, left, right, scoped)?
         .Swizzle { size, vector, pattern } => put_swizzle(mut w, c, size, vector, pattern)?
+        .Unary { op, expr } => put_unary(mut w, c, op, expr)?
         _ => put_other(mut w, c, e, scoped)?
     }
 }
@@ -51,15 +52,7 @@ priv fn put_other(mut w: Writer, c: Ctx, e: bnaga.ExprId, scoped: bool) fails { 
                 w.out.push(match query { .NumLevels => ".get_num_mip_levels()", .NumLayers => ".get_array_size()", _ => ".get_num_samples()" })
             }
         }
-        .Unary { op, expr } => {
-            w.out.push(match op {
-                .Negate => if kind_at(c, expr) is .Some(.Sint) { "naga_neg(" } else { "-(" }
-                .LogicalNot => "!("
-                .BitwiseNot => "~("
-            })
-            put_expr(mut w, c, expr, false)?
-            w.out.push(")")
-        }
+        .Unary { op, expr } => put_unary(mut w, c, op, expr)?
         .Binary { op, left, right } => put_binary(mut w, c, e, op, left, right, scoped)?
         .Select { condition, accept, reject } => put_select(mut w, c, condition, accept, reject, scoped)?
         .Derivative { axis, expr, .. } => put_call(mut w, c, match axis { .X => "metal::dfdx(", .Y => "metal::dfdy(", .Width => "metal::fwidth(" }, [expr])?
@@ -117,6 +110,17 @@ priv fn put_other(mut w: Writer, c: Ctx, e: bnaga.ExprId, scoped: bool) fails { 
 }
 
 priv fn component_name(x: bnaga.Component) -> str { match x { .X => "x", .Y => "y", .Z => "z", .W => "w" } }
+
+@inline(never)
+priv fn put_unary(mut w: Writer, c: Ctx, op: bnaga.UnaryOp, e: bnaga.ExprId) fails { Error } {
+    w.out.push(match op {
+        .Negate => if kind_at(c, e) is .Some(.Sint) { "naga_neg(" } else { "-(" }
+        .LogicalNot => "!("
+        .BitwiseNot => "~("
+    })
+    put_expr(mut w, c, e, false)?
+    w.out.push(")")
+}
 
 @inline(never)
 priv fn put_swizzle(mut w: Writer, c: Ctx, size: bnaga.VectorSize, vector: bnaga.ExprId, pattern: bnaga.Pattern) fails { Error } {

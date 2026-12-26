@@ -13,6 +13,8 @@ priv struct Writer {
     named: Vec<str> = []
     /// The name the source gave each, as an index into the function's `named` plus one, or 0.
     given: Vec<u32> = []
+    /// The expressions that get a name because they are part of a long chain.
+    cut: Vec<bool> = []
     /// Indices into [[polyfill_text]], in the order first used.
     polyfills: Vec<u32> = []
 }
@@ -256,6 +258,8 @@ priv fn write_function(mut w: Writer, m: bnaga.Module, f: bnaga.Function, info: 
     w.named = Vec.filled(count, "")
     w.given = Vec.filled(count, 0)
     for i in 0..f.named.len() { w.given[f.named[i].expr.ix.to_u64()] = i.to_u32() + 1 }
+    w.cut = Vec.filled(count, false)
+    bnaga.back.cut_chains(m, f, info, mut w.cut)
 
     put(mut w, "fn ")
     w.out.push(w.names.of(o).name)

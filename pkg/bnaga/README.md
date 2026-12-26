@@ -65,8 +65,8 @@ modules: the same modules, the same output and the same errors.
   parentheses, and SPIR-V that needs more than about four million expressions in one function, are refused.
 - **Long chains:** WGSL whose syntax tree has more than 1024 levels is refused, since the steps after the parser need stack
   for each. Every link of `a + b + c`, `a.b.c` or `else if` is a level. For GLSL input the limit is 1000 levels in one
-  expression. Types nested more than 1000 deep are refused too. SPIR-V input has no such limit yet, so a chain of
-  thousands of operations can still run out of stack when it is written as text.
+  expression. Types nested more than 1000 deep are refused too, and so are blocks nested more than 1200 deep, which only
+  SPIR-V can have. In text, a chain of more than 500 operations is split by a variable that naga does not have.
 - **Hex floats:** a literal with too many significant digits is an error. naga drops the high digits past 128 bits, so
   `const x: f32 = 0x1000000000000000000000000000000001p0;` compiles to `1.0`.
 - **Errors about operands:** where naga prints its internal description of a type, bnaga prints the type as WGSL

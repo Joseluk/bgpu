@@ -157,6 +157,43 @@ priv fn write_plain(mut w: Writer, fx: Context, id: bnaga.ExprId, indirection: I
         w.out.push(w.named[id.ix.to_u64()])
         return
     }
+    match fx.f.exprs.get(id) {
+        .Binary { op, left, right } => write_binary(mut w, fx, op, left, right)?
+        .Swizzle { size, vector, pattern } => write_swizzle(mut w, fx, size, vector, pattern)?
+        .Unary { op, expr } => write_unary(mut w, fx, op, expr)?
+        _ => write_other(mut w, fx, id, indirection)?
+    }
+}
+
+@inline(never)
+priv fn write_binary(mut w: Writer, fx: Context, op: bnaga.BinaryOp, left: bnaga.ExprId, right: bnaga.ExprId) fails { Error } {
+    put(mut w, "(")
+    write_expr(mut w, fx, left)?
+    put(mut w, " ")
+    let text = bnaga.back.binary_text(op)
+    put(mut w, text)
+    put(mut w, " ")
+    write_expr(mut w, fx, right)?
+    put(mut w, ")")
+}
+
+@inline(never)
+priv fn write_swizzle(mut w: Writer, fx: Context, size: bnaga.VectorSize, vector: bnaga.ExprId, pattern: bnaga.Pattern) fails { Error } {
+    write_expr(mut w, fx, vector)?
+    put(mut w, ".")
+    let parts = [pattern.x, pattern.y, pattern.z, pattern.w]
+    for i in 0..size.count().to_u64() { put_component(mut w, parts[i].index()) }
+}
+
+@inline(never)
+priv fn write_unary(mut w: Writer, fx: Context, op: bnaga.UnaryOp, expr: bnaga.ExprId) fails { Error } {
+    let text: str = match op { .Negate => "-", .LogicalNot => "!", .BitwiseNot => "~" }
+    write_call(mut w, fx, text, expr)?
+}
+
+/// The rest of [[write_plain]], apart because calls to it nest deeply and most need little of this.
+@inline(never)
+priv fn write_other(mut w: Writer, fx: Context, id: bnaga.ExprId, indirection: Indirection) fails { Error } {
     let x = fx.f.exprs.get(id)
     match x {
         .Literal(_) | .Constant(_) | .ZeroValue(_) | .Override(_) => write_const(mut w, fx.m, fx.f.exprs, id)?
@@ -175,16 +212,7 @@ priv fn write_plain(mut w: Writer, fx: Context, id: bnaga.ExprId, indirection: I
             write_call(mut w, fx, "", value)?
         }
         .FunctionArgument(i) => w.out.push(w.names.of(fx.o).arguments[i.to_u64()])
-        .Binary { op, left, right } => {
-            put(mut w, "(")
-            write_expr(mut w, fx, left)?
-            put(mut w, " ")
-            let text = bnaga.back.binary_text(op)
-            put(mut w, text)
-            put(mut w, " ")
-            write_expr(mut w, fx, right)?
-            put(mut w, ")")
-        }
+        .Binary { op, left, right } => write_binary(mut w, fx, op, left, right)?
         .Access { base, index } => {
             write_indirected(mut w, fx, base, indirection)?
             put(mut w, "[")
@@ -232,16 +260,8 @@ priv fn write_plain(mut w: Writer, fx: Context, id: bnaga.ExprId, indirection: I
         .LocalVariable(l) => w.out.push(w.names.of(fx.o).locals[l.ix.to_u64()])
         .ArrayLength(a) => write_call(mut w, fx, "arrayLength", a)?
         .Math { .. } => write_math(mut w, fx, x)?
-        .Swizzle { size, vector, pattern } => {
-            write_expr(mut w, fx, vector)?
-            put(mut w, ".")
-            let parts = [pattern.x, pattern.y, pattern.z, pattern.w]
-            for i in 0..size.count().to_u64() { put_component(mut w, parts[i].index()) }
-        }
-        .Unary { op, expr } => {
-            let text: str = match op { .Negate => "-", .LogicalNot => "!", .BitwiseNot => "~" }
-            write_call(mut w, fx, text, expr)?
-        }
+        .Swizzle { size, vector, pattern } => write_swizzle(mut w, fx, size, vector, pattern)?
+        .Unary { op, expr } => write_unary(mut w, fx, op, expr)?
         .Select { condition, accept, reject } => {
             put(mut w, "select(")
             write_expr(mut w, fx, reject)?
