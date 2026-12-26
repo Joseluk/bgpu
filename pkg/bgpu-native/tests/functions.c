@@ -70,7 +70,7 @@ static void instances(WGPUBackendType which) {
     // Only Vulkan was asked for, and there may be none when the tests are for another API.
     size_t n = wgpuInstanceEnumerateAdapters(I, NULL, NULL);
     WGPUAdapter all[32] = { 0 };
-    CHECK((n > 0 ||  != WGPUBackendType_Vulkan) && n <= 32 && wgpuInstanceEnumerateAdapters(I, NULL, all) == n);
+    CHECK((n > 0 || which != WGPUBackendType_Vulkan) && n <= 32 && wgpuInstanceEnumerateAdapters(I, NULL, all) == n);
     for (size_t i = 0; i < n; i++) {
         WGPUAdapterInfo v = WGPU_ADAPTER_INFO_INIT;
         CHECK(wgpuAdapterGetInfo(all[i], &v) == WGPUStatus_Success && v.backendType == WGPUBackendType_Vulkan && v.device.length > 0);
