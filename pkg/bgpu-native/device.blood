@@ -11,9 +11,9 @@ fn do_create_instance(descriptor: u64) -> u64 needs { Native } {
             if x.backends != 0 { desc.backends = backends_of(x.backends) }
         }
     }
-    let o = empty(.Instance, 0)
+    let o = empty()
     o.instance.push_linear(bgpu.Instance.new(desc))
-    boxed(move o)
+    boxed(.Instance, 0, move o)
 }
 priv fn backends_of(x: u64) -> u32 {
     let b: u32 = 0
@@ -43,7 +43,7 @@ fn do_instance_request_adapter(instance: u64, options: u64, move callback_info: 
         }
     }
     let o = taken(instance)
-    let found = try { o.instance[0].request_adapter(want)? }
+    let found = try { o.rest[0].instance[0].request_adapter(want)? }
     give_back(instance, move o)
     match move found {
         .Ok(a) => C.found(callback_info.callback, REQUEST_ADAPTER_STATUS_SUCCESS, new_adapter(instance, move a), NOTHING, callback_info.userdata1, callback_info.userdata2)
@@ -52,9 +52,9 @@ fn do_instance_request_adapter(instance: u64, options: u64, move callback_info: 
     Future { id: 1 }
 }
 priv fn new_adapter(instance: u64, move a: bgpu.Adapter) -> u64 needs { Native } {
-    let o = empty(.Adapter, instance)
+    let o = empty()
     o.adapter.push_linear(move a)
-    boxed(move o)
+    boxed(.Adapter, instance, move o)
 }
 fn do_instance_enumerate_adapters(instance: u64, options: u64, adapters: u64) -> u64 needs { Native } {
     let backends = bgpu_types.Backends.ALL_BITS
@@ -63,7 +63,7 @@ fn do_instance_enumerate_adapters(instance: u64, options: u64, adapters: u64) ->
         if c.backends != 0 { backends = backends_of(c.backends) }
     }
     let o = taken(instance)
-    let all = o.instance[0].enumerate_adapters(backends)
+    let all = o.rest[0].instance[0].enumerate_adapters(backends)
     give_back(instance, move o)
     let n = all.len_linear()
     let i: u64 = 0
@@ -87,15 +87,15 @@ priv fn info_for_c(i: bgpu_types.AdapterInfo, to: u64) needs { Native } {
 }
 fn do_adapter_get_info(adapter: u64, info: u64) -> u32 needs { Native } {
     let o = taken(adapter)
-    let i = o.adapter[0].get_info().to_owned()
+    let i = o.rest[0].adapter[0].get_info().to_owned()
     give_back(adapter, move o)
     info_for_c(i, info)
     STATUS_SUCCESS
 }
 fn do_device_get_adapter_info(device: u64, adapter_info: u64) -> u32 needs { Native } {
-    let d = device_of(device)
-    info_for_c(d.adapter_info(), adapter_info)
-    d.close()
+    let lent = lend(device)
+    info_for_c(lent.device().adapter_info(), adapter_info)
+    lent.close()
     STATUS_SUCCESS
 }
 fn do_adapter_info_free_members(move adapter_info: AdapterInfo) needs { Native } { for v in [adapter_info.vendor, adapter_info.architecture, adapter_info.device, adapter_info.description] { C.free(v.data) } }
@@ -110,41 +110,41 @@ priv fn has(f: bgpu_types.Features, feature: u32) -> u32 {
     for (number, one) in FEATURES { if number == feature { return if f.contains(one) { 1 } else { 0 } } }
     0
 }
-priv fn adapter_features(adapter: u64) -> bgpu_types.Features {
+priv fn adapter_features(adapter: u64) -> bgpu_types.Features needs { std.Unsafe } {
     let o = taken(adapter)
-    let f = o.adapter[0].features()
+    let f = o.rest[0].adapter[0].features()
     give_back(adapter, move o)
     f
 }
 priv fn device_features(device: u64) -> bgpu_types.Features needs { Native } {
-    let d = device_of(device)
-    let f = d.features()
-    d.close()
+    let lent = lend(device)
+    let f = lent.device().features()
+    lent.close()
     f
 }
 fn do_adapter_get_features(adapter: u64, features: u64) needs { Native } { features_for_c(adapter_features(adapter), features) }
-fn do_adapter_has_feature(adapter: u64, feature: u32) -> u32 { has(adapter_features(adapter), feature) }
+fn do_adapter_has_feature(adapter: u64, feature: u32) -> u32 needs { Native } { has(adapter_features(adapter), feature) }
 fn do_device_get_features(device: u64, features: u64) needs { Native } { features_for_c(device_features(device), features) }
 fn do_device_has_feature(device: u64, feature: u32) -> u32 needs { Native } { has(device_features(device), feature) }
 fn do_supported_features_free_members(move supported_features: SupportedFeatures) needs { Native } { C.free(supported_features.features) }
 
 fn do_adapter_get_limits(adapter: u64, limits: u64) -> u32 needs { Native } {
     let o = taken(adapter)
-    let l = o.adapter[0].limits().to_owned()
+    let l = o.rest[0].adapter[0].limits().to_owned()
     give_back(adapter, move o)
     limits_for_c(l, limits)
     STATUS_SUCCESS
 }
 fn do_device_get_limits(device: u64, limits: u64) -> u32 needs { Native } {
-    let d = device_of(device)
-    limits_for_c(d.limits(), limits)
-    d.close()
+    let lent = lend(device)
+    limits_for_c(lent.device().limits(), limits)
+    lent.close()
     STATUS_SUCCESS
 }
 
 fn do_adapter_request_device(adapter: u64, descriptor: u64, move callback_info: RequestDeviceCallbackInfo) -> Future needs { Native } {
     let desc = bgpu_types.DeviceDescriptor { required_limits: bgpu_types.Limits.defaults(), experimental_features: .enabled() }
-    let o = empty(.Device, adapter)
+    let o = empty()
     if descriptor != 0 {
         let c = at<DeviceDescriptor>(descriptor)
         desc.label = text(c.label)
@@ -156,18 +156,17 @@ fn do_adapter_request_device(adapter: u64, descriptor: u64, move callback_info: 
         o.uncaptured = c.uncaptured_error_callback_info
     }
     let from_ = taken(adapter)
-    let found = try { from_.adapter[0].request_device(desc)? }
+    let found = try { from_.rest[0].adapter[0].request_device(desc)? }
     give_back(adapter, move from_)
     match move found {
         .Ok(d) => {
             // This library tells the program about errors, and does not stop it by itself.
             d.keep_errors()
             o.device.push_linear(move d)
-            C.found(callback_info.callback, REQUEST_DEVICE_STATUS_SUCCESS, boxed(move o), NOTHING, callback_info.userdata1, callback_info.userdata2)
+            C.found(callback_info.callback, REQUEST_DEVICE_STATUS_SUCCESS, boxed(.Device, adapter, move o), NOTHING, callback_info.userdata1, callback_info.userdata2)
         }
         .Err(e) => {
-            o.owner = 0
-            close(move o)
+            close_rest(move o)
             with_text(e.message, { m => C.found(callback_info.callback, REQUEST_DEVICE_STATUS_ERROR, 0, m, callback_info.userdata1, callback_info.userdata2) })
         }
     }
@@ -175,20 +174,20 @@ fn do_adapter_request_device(adapter: u64, descriptor: u64, move callback_info: 
 }
 fn do_device_get_queue(device: u64) -> u64 needs { Native } { made(device, .Queue) }
 fn do_device_destroy(device: u64) needs { Native } {
-    let d = device_of(device)
-    d.destroy_device()
-    d.close()
+    let lent = lend(device)
+    lent.device().destroy_device()
+    lent.close()
 }
 
 /// Tells the program of the errors that no scope caught. Without a callback they end it, as in wgpu.
 fn settle(h: u64) needs { Native } {
     let device = device_handle(h)
-    let d = device_of(device)
-    let errors = d.take_errors()
-    d.close()
+    let lent = lend(device)
+    let errors = lent.device().take_errors()
+    lent.close()
     if errors.is_empty() { return }
     let o = taken(device)
-    let who = o.uncaptured
+    let who = o.rest[0].uncaptured
     give_back(device, move o)
     for e in errors {
         if who.callback == 0 {
@@ -205,14 +204,14 @@ priv fn error_number(k: bgpu.ErrorKind) -> u32 { match k { .Validation => ERROR_
 
 fn do_device_push_error_scope(device: u64, filter: u32) needs { Native } {
     let o = taken(device_handle(device))
-    o.scopes.push(o.device[0].as_core().push_error_scope(match filter { ERROR_FILTER_OUT_OF_MEMORY => .OutOfMemory, ERROR_FILTER_INTERNAL => .Internal, _ => .Validation }))
+    o.rest[0].scopes.push(o.rest[0].device[0].as_core().push_error_scope(match filter { ERROR_FILTER_OUT_OF_MEMORY => .OutOfMemory, ERROR_FILTER_INTERNAL => .Internal, _ => .Validation }))
     give_back(device, move o)
 }
 fn do_device_pop_error_scope(device: u64, move callback_info: PopErrorScopeCallbackInfo) -> Future needs { Native } {
     let o = taken(device_handle(device))
     let (status, kind, message) = (POP_ERROR_SCOPE_STATUS_ERROR, ERROR_TYPE_NO_ERROR, "")
-    if (try { o.scopes.pop()? }) is .Ok(index) {
-        match (try { o.device[0].as_core().pop_error_scope_checked(index)? }) {
+    if (try { o.rest[0].scopes.pop()? }) is .Ok(index) {
+        match (try { o.rest[0].device[0].as_core().pop_error_scope_checked(index)? }) {
             .Ok(caught) => {
                 status = POP_ERROR_SCOPE_STATUS_SUCCESS
                 if caught is .Some(e) {
@@ -237,32 +236,32 @@ fn wait_for(h: u64, what: Awaited, callback: u64, a: u64, b: u64) needs { Native
     let i = instance_handle(device)
     add_ref(device)
     let o = taken(i)
-    o.waits.push(Wait { device, what, callback, a, b })
+    o.rest[0].waits.push(Wait { device, what, callback, a, b })
     give_back(i, move o)
 }
 /// Calls whoever waited for what is done now.
 fn call_back(instance: u64) needs { Native } {
     let o = taken(instance)
-    let all = std.mem.take(mut o.waits)
+    let all = std.mem.take(mut o.rest[0].waits)
     give_back(instance, move o)
     if all.is_empty() { return }
     let left: Vec<Wait> = []
     let ready: Vec<(Wait, u32, str)> = []
     for w in all {
-        let d = device_of(w.device)
+        let lent = lend(w.device)
         match w.what {
-            .Map(b) => match d.map_status(b) {
+            .Map(b) => match lent.device().map_status(b) {
                 .Pending => left.push(w)
                 .Mapped(_) => ready.push((w, MAP_ASYNC_STATUS_SUCCESS, ""))
                 .Failed(why) => ready.push((w, MAP_ASYNC_STATUS_ERROR, why.clone()))
                 .Unmapped => ready.push((w, MAP_ASYNC_STATUS_ABORTED, "the buffer was unmapped before it was mapped"))
             }
-            .Work(submission) => if submission is .None || submission is .Some(s) && d.is_done(s) { ready.push((w, QUEUE_WORK_DONE_STATUS_SUCCESS, "")) } else { left.push(w) }
+            .Work(submission) => if submission is .None || submission is .Some(s) && lent.device().is_done(s) { ready.push((w, QUEUE_WORK_DONE_STATUS_SUCCESS, "")) } else { left.push(w) }
         }
-        d.close()
+        lent.close()
     }
     let o = taken(instance)
-    for w in left { o.waits.push(w) }
+    for w in left { o.rest[0].waits.push(w) }
     give_back(instance, move o)
     for r in ready {
         with_text(r.2, { m => C.done(r.0.callback, r.1, m, r.0.a, r.0.b) })
@@ -281,7 +280,7 @@ fn do_device_poll(device: u64, wait: u32, submission_index: u64) -> u32 needs { 
 }
 fn do_instance_process_events(instance: u64) needs { Native } {
     let o = taken(instance)
-    let all = o.waits.clone()
+    let all = o.rest[0].waits.clone()
     give_back(instance, move o)
     let seen: Vec<u64> = []
     for w in all {
@@ -301,9 +300,9 @@ fn do_queue_on_submitted_work_done(queue: u64, move callback_info: QueueWorkDone
     Future { id: 1 }
 }
 fn do_queue_get_timestamp_period(queue: u64) -> f32 needs { Native } {
-    let d = device_of(queue)
-    let p = d.get_timestamp_period()
-    d.close()
+    let lent = lend(queue)
+    let p = lent.device().get_timestamp_period()
+    lent.close()
     p
 }
 fn do_queue_submit(queue: u64, command_count: u64, commands: u64) needs { Native } { let _ = do_queue_submit_for_index(queue, command_count, commands) }
@@ -312,8 +311,8 @@ fn do_queue_submit_for_index(queue: u64, command_count: u64, commands: u64) -> u
     for i in 0..command_count {
         let h = nth<u64>(commands, i)
         let o = taken(h)
-        if o.thing is .Commands(c) { list.push(c) }
-        o.thing = .Spent
+        if thing_of(h) is .Commands(c) && !o.rest[0].is_spent { list.push(c) }
+        o.rest[0].is_spent = true
         give_back(h, move o)
     }
     let d = device_of(queue)

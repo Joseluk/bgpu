@@ -9,64 +9,64 @@ namespace bgpu_native
 @export("wgpuAdapterGetFeatures") pub fn adapter_get_features(adapter: u64, features: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_adapter_get_features(adapter, features) } } }
 @export("wgpuAdapterGetInfo") pub fn adapter_get_info(adapter: u64, info: u64) -> u32 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_adapter_get_info(adapter, info) } } }
 @export("wgpuAdapterGetLimits") pub fn adapter_get_limits(adapter: u64, limits: u64) -> u32 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_adapter_get_limits(adapter, limits) } } }
-@export("wgpuAdapterHasFeature") pub fn adapter_has_feature(adapter: u64, feature: u32) -> u32 { do_adapter_has_feature(adapter, feature) }
+@export("wgpuAdapterHasFeature") pub fn adapter_has_feature(adapter: u64, feature: u32) -> u32 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_adapter_has_feature(adapter, feature) } } }
 @export("wgpuAdapterRequestDevice") pub fn adapter_request_device(adapter: u64, descriptor: u64, move callback_info: RequestDeviceCallbackInfo) -> Future { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_adapter_request_device(adapter, descriptor, move callback_info) } } }
-@export("wgpuAdapterAddRef") pub fn adapter_add_ref(adapter: u64) { add_ref(adapter) }
+@export("wgpuAdapterAddRef") pub fn adapter_add_ref(adapter: u64) { provide { std.Unsafe } { add_ref(adapter) } }
 @export("wgpuAdapterRelease") pub fn adapter_release(adapter: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { release(adapter) } } }
 @export("wgpuAdapterInfoFreeMembers") pub fn adapter_info_free_members(move adapter_info: AdapterInfo) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_adapter_info_free_members(move adapter_info) } } }
 @export("wgpuBindGroupSetLabel") pub fn bind_group_set_label(bind_group: u64, move label: StringView) {}
-@export("wgpuBindGroupAddRef") pub fn bind_group_add_ref(bind_group: u64) { add_ref(bind_group) }
+@export("wgpuBindGroupAddRef") pub fn bind_group_add_ref(bind_group: u64) { provide { std.Unsafe } { add_ref(bind_group) } }
 @export("wgpuBindGroupRelease") pub fn bind_group_release(bind_group: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { release(bind_group) } } }
 @export("wgpuBindGroupLayoutSetLabel") pub fn bind_group_layout_set_label(bind_group_layout: u64, move label: StringView) {}
-@export("wgpuBindGroupLayoutAddRef") pub fn bind_group_layout_add_ref(bind_group_layout: u64) { add_ref(bind_group_layout) }
+@export("wgpuBindGroupLayoutAddRef") pub fn bind_group_layout_add_ref(bind_group_layout: u64) { provide { std.Unsafe } { add_ref(bind_group_layout) } }
 @export("wgpuBindGroupLayoutRelease") pub fn bind_group_layout_release(bind_group_layout: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { release(bind_group_layout) } } }
 @export("wgpuBufferDestroy") pub fn buffer_destroy(buffer: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_buffer_destroy(buffer) } } }
 @export("wgpuBufferGetConstMappedRange") pub fn buffer_get_const_mapped_range(buffer: u64, offset: u64, size: u64) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_buffer_get_const_mapped_range(buffer, offset, size) } } }
 @export("wgpuBufferGetMappedRange") pub fn buffer_get_mapped_range(buffer: u64, offset: u64, size: u64) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_buffer_get_mapped_range(buffer, offset, size) } } }
 @export("wgpuBufferGetMapState") pub fn buffer_get_map_state(buffer: u64) -> u32 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_buffer_get_map_state(buffer) } } }
-@export("wgpuBufferGetSize") pub fn buffer_get_size(buffer: u64) -> u64 { do_buffer_get_size(buffer) }
-@export("wgpuBufferGetUsage") pub fn buffer_get_usage(buffer: u64) -> u64 { do_buffer_get_usage(buffer) }
+@export("wgpuBufferGetSize") pub fn buffer_get_size(buffer: u64) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_buffer_get_size(buffer) } } }
+@export("wgpuBufferGetUsage") pub fn buffer_get_usage(buffer: u64) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_buffer_get_usage(buffer) } } }
 @export("wgpuBufferMapAsync") pub fn buffer_map_async(buffer: u64, mode: u64, offset: u64, size: u64, move callback_info: BufferMapCallbackInfo) -> Future { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_buffer_map_async(buffer, mode, offset, size, move callback_info) } } }
 @export("wgpuBufferReadMappedRange") pub fn buffer_read_mapped_range(buffer: u64, offset: u64, data: u64, size: u64) -> u32 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_buffer_read_mapped_range(buffer, offset, data, size) } } }
 @export("wgpuBufferSetLabel") pub fn buffer_set_label(buffer: u64, move label: StringView) {}
 @export("wgpuBufferUnmap") pub fn buffer_unmap(buffer: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_buffer_unmap(buffer) } } }
 @export("wgpuBufferWriteMappedRange") pub fn buffer_write_mapped_range(buffer: u64, offset: u64, data: u64, size: u64) -> u32 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_buffer_write_mapped_range(buffer, offset, data, size) } } }
-@export("wgpuBufferAddRef") pub fn buffer_add_ref(buffer: u64) { add_ref(buffer) }
+@export("wgpuBufferAddRef") pub fn buffer_add_ref(buffer: u64) { provide { std.Unsafe } { add_ref(buffer) } }
 @export("wgpuBufferRelease") pub fn buffer_release(buffer: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { release(buffer) } } }
 @export("wgpuCommandBufferSetLabel") pub fn command_buffer_set_label(command_buffer: u64, move label: StringView) {}
-@export("wgpuCommandBufferAddRef") pub fn command_buffer_add_ref(command_buffer: u64) { add_ref(command_buffer) }
+@export("wgpuCommandBufferAddRef") pub fn command_buffer_add_ref(command_buffer: u64) { provide { std.Unsafe } { add_ref(command_buffer) } }
 @export("wgpuCommandBufferRelease") pub fn command_buffer_release(command_buffer: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { release(command_buffer) } } }
 @export("wgpuCommandEncoderBeginComputePass") pub fn command_encoder_begin_compute_pass(command_encoder: u64, descriptor: u64) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_command_encoder_begin_compute_pass(command_encoder, descriptor) } } }
 @export("wgpuCommandEncoderBeginRenderPass") pub fn command_encoder_begin_render_pass(command_encoder: u64, descriptor: u64) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_command_encoder_begin_render_pass(command_encoder, descriptor) } } }
-@export("wgpuCommandEncoderClearBuffer") pub fn command_encoder_clear_buffer(command_encoder: u64, buffer: u64, offset: u64, size: u64) { do_command_encoder_clear_buffer(command_encoder, buffer, offset, size) }
-@export("wgpuCommandEncoderCopyBufferToBuffer") pub fn command_encoder_copy_buffer_to_buffer(command_encoder: u64, source: u64, source_offset: u64, destination: u64, destination_offset: u64, size: u64) { do_command_encoder_copy_buffer_to_buffer(command_encoder, source, source_offset, destination, destination_offset, size) }
+@export("wgpuCommandEncoderClearBuffer") pub fn command_encoder_clear_buffer(command_encoder: u64, buffer: u64, offset: u64, size: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_command_encoder_clear_buffer(command_encoder, buffer, offset, size) } } }
+@export("wgpuCommandEncoderCopyBufferToBuffer") pub fn command_encoder_copy_buffer_to_buffer(command_encoder: u64, source: u64, source_offset: u64, destination: u64, destination_offset: u64, size: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_command_encoder_copy_buffer_to_buffer(command_encoder, source, source_offset, destination, destination_offset, size) } } }
 @export("wgpuCommandEncoderCopyBufferToTexture") pub fn command_encoder_copy_buffer_to_texture(command_encoder: u64, source: u64, destination: u64, copy_size: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_command_encoder_copy_buffer_to_texture(command_encoder, source, destination, copy_size) } } }
 @export("wgpuCommandEncoderCopyTextureToBuffer") pub fn command_encoder_copy_texture_to_buffer(command_encoder: u64, source: u64, destination: u64, copy_size: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_command_encoder_copy_texture_to_buffer(command_encoder, source, destination, copy_size) } } }
 @export("wgpuCommandEncoderCopyTextureToTexture") pub fn command_encoder_copy_texture_to_texture(command_encoder: u64, source: u64, destination: u64, copy_size: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_command_encoder_copy_texture_to_texture(command_encoder, source, destination, copy_size) } } }
 @export("wgpuCommandEncoderFinish") pub fn command_encoder_finish(command_encoder: u64, descriptor: u64) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_command_encoder_finish(command_encoder, descriptor) } } }
 @export("wgpuCommandEncoderInsertDebugMarker") pub fn command_encoder_insert_debug_marker(command_encoder: u64, move marker_label: StringView) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_command_encoder_insert_debug_marker(command_encoder, move marker_label) } } }
-@export("wgpuCommandEncoderPopDebugGroup") pub fn command_encoder_pop_debug_group(command_encoder: u64) { do_command_encoder_pop_debug_group(command_encoder) }
+@export("wgpuCommandEncoderPopDebugGroup") pub fn command_encoder_pop_debug_group(command_encoder: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_command_encoder_pop_debug_group(command_encoder) } } }
 @export("wgpuCommandEncoderPushDebugGroup") pub fn command_encoder_push_debug_group(command_encoder: u64, move group_label: StringView) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_command_encoder_push_debug_group(command_encoder, move group_label) } } }
-@export("wgpuCommandEncoderResolveQuerySet") pub fn command_encoder_resolve_query_set(command_encoder: u64, query_set: u64, first_query: u32, query_count: u32, destination: u64, destination_offset: u64) { do_command_encoder_resolve_query_set(command_encoder, query_set, first_query, query_count, destination, destination_offset) }
+@export("wgpuCommandEncoderResolveQuerySet") pub fn command_encoder_resolve_query_set(command_encoder: u64, query_set: u64, first_query: u32, query_count: u32, destination: u64, destination_offset: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_command_encoder_resolve_query_set(command_encoder, query_set, first_query, query_count, destination, destination_offset) } } }
 @export("wgpuCommandEncoderSetLabel") pub fn command_encoder_set_label(command_encoder: u64, move label: StringView) {}
-@export("wgpuCommandEncoderWriteTimestamp") pub fn command_encoder_write_timestamp(command_encoder: u64, query_set: u64, query_index: u32) { do_command_encoder_write_timestamp(command_encoder, query_set, query_index) }
-@export("wgpuCommandEncoderAddRef") pub fn command_encoder_add_ref(command_encoder: u64) { add_ref(command_encoder) }
+@export("wgpuCommandEncoderWriteTimestamp") pub fn command_encoder_write_timestamp(command_encoder: u64, query_set: u64, query_index: u32) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_command_encoder_write_timestamp(command_encoder, query_set, query_index) } } }
+@export("wgpuCommandEncoderAddRef") pub fn command_encoder_add_ref(command_encoder: u64) { provide { std.Unsafe } { add_ref(command_encoder) } }
 @export("wgpuCommandEncoderRelease") pub fn command_encoder_release(command_encoder: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { release(command_encoder) } } }
-@export("wgpuComputePassEncoderDispatchWorkgroups") pub fn compute_pass_encoder_dispatch_workgroups(compute_pass_encoder: u64, workgroup_count_x: u32, workgroup_count_y: u32, workgroup_count_z: u32) { do_compute_pass_encoder_dispatch_workgroups(compute_pass_encoder, workgroup_count_x, workgroup_count_y, workgroup_count_z) }
-@export("wgpuComputePassEncoderDispatchWorkgroupsIndirect") pub fn compute_pass_encoder_dispatch_workgroups_indirect(compute_pass_encoder: u64, indirect_buffer: u64, indirect_offset: u64) { do_compute_pass_encoder_dispatch_workgroups_indirect(compute_pass_encoder, indirect_buffer, indirect_offset) }
+@export("wgpuComputePassEncoderDispatchWorkgroups") pub fn compute_pass_encoder_dispatch_workgroups(compute_pass_encoder: u64, workgroup_count_x: u32, workgroup_count_y: u32, workgroup_count_z: u32) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_compute_pass_encoder_dispatch_workgroups(compute_pass_encoder, workgroup_count_x, workgroup_count_y, workgroup_count_z) } } }
+@export("wgpuComputePassEncoderDispatchWorkgroupsIndirect") pub fn compute_pass_encoder_dispatch_workgroups_indirect(compute_pass_encoder: u64, indirect_buffer: u64, indirect_offset: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_compute_pass_encoder_dispatch_workgroups_indirect(compute_pass_encoder, indirect_buffer, indirect_offset) } } }
 @export("wgpuComputePassEncoderEnd") pub fn compute_pass_encoder_end(compute_pass_encoder: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_compute_pass_encoder_end(compute_pass_encoder) } } }
 @export("wgpuComputePassEncoderInsertDebugMarker") pub fn compute_pass_encoder_insert_debug_marker(compute_pass_encoder: u64, move marker_label: StringView) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_compute_pass_encoder_insert_debug_marker(compute_pass_encoder, move marker_label) } } }
-@export("wgpuComputePassEncoderPopDebugGroup") pub fn compute_pass_encoder_pop_debug_group(compute_pass_encoder: u64) { do_compute_pass_encoder_pop_debug_group(compute_pass_encoder) }
+@export("wgpuComputePassEncoderPopDebugGroup") pub fn compute_pass_encoder_pop_debug_group(compute_pass_encoder: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_compute_pass_encoder_pop_debug_group(compute_pass_encoder) } } }
 @export("wgpuComputePassEncoderPushDebugGroup") pub fn compute_pass_encoder_push_debug_group(compute_pass_encoder: u64, move group_label: StringView) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_compute_pass_encoder_push_debug_group(compute_pass_encoder, move group_label) } } }
 @export("wgpuComputePassEncoderSetBindGroup") pub fn compute_pass_encoder_set_bind_group(compute_pass_encoder: u64, group_index: u32, group: u64, dynamic_offset_count: u64, dynamic_offsets: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_compute_pass_encoder_set_bind_group(compute_pass_encoder, group_index, group, dynamic_offset_count, dynamic_offsets) } } }
-@export("wgpuComputePassEncoderSetImmediates") pub fn compute_pass_encoder_set_immediates(compute_pass_encoder: u64, offset: u32, data: [u8]) { do_compute_pass_encoder_set_immediates(compute_pass_encoder, offset, data) }
+@export("wgpuComputePassEncoderSetImmediates") pub fn compute_pass_encoder_set_immediates(compute_pass_encoder: u64, offset: u32, data: [u8]) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_compute_pass_encoder_set_immediates(compute_pass_encoder, offset, data) } } }
 @export("wgpuComputePassEncoderSetLabel") pub fn compute_pass_encoder_set_label(compute_pass_encoder: u64, move label: StringView) {}
-@export("wgpuComputePassEncoderSetPipeline") pub fn compute_pass_encoder_set_pipeline(compute_pass_encoder: u64, pipeline: u64) { do_compute_pass_encoder_set_pipeline(compute_pass_encoder, pipeline) }
-@export("wgpuComputePassEncoderAddRef") pub fn compute_pass_encoder_add_ref(compute_pass_encoder: u64) { add_ref(compute_pass_encoder) }
+@export("wgpuComputePassEncoderSetPipeline") pub fn compute_pass_encoder_set_pipeline(compute_pass_encoder: u64, pipeline: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_compute_pass_encoder_set_pipeline(compute_pass_encoder, pipeline) } } }
+@export("wgpuComputePassEncoderAddRef") pub fn compute_pass_encoder_add_ref(compute_pass_encoder: u64) { provide { std.Unsafe } { add_ref(compute_pass_encoder) } }
 @export("wgpuComputePassEncoderRelease") pub fn compute_pass_encoder_release(compute_pass_encoder: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { release(compute_pass_encoder) } } }
 @export("wgpuComputePipelineGetBindGroupLayout") pub fn compute_pipeline_get_bind_group_layout(compute_pipeline: u64, group_index: u32) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_compute_pipeline_get_bind_group_layout(compute_pipeline, group_index) } } }
 @export("wgpuComputePipelineSetLabel") pub fn compute_pipeline_set_label(compute_pipeline: u64, move label: StringView) {}
-@export("wgpuComputePipelineAddRef") pub fn compute_pipeline_add_ref(compute_pipeline: u64) { add_ref(compute_pipeline) }
+@export("wgpuComputePipelineAddRef") pub fn compute_pipeline_add_ref(compute_pipeline: u64) { provide { std.Unsafe } { add_ref(compute_pipeline) } }
 @export("wgpuComputePipelineRelease") pub fn compute_pipeline_release(compute_pipeline: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { release(compute_pipeline) } } }
 @export("wgpuDeviceCreateBindGroup") pub fn device_create_bind_group(device: u64, descriptor: u64) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_device_create_bind_group(device, descriptor) } } }
 @export("wgpuDeviceCreateBindGroupLayout") pub fn device_create_bind_group_layout(device: u64, descriptor: u64) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_device_create_bind_group_layout(device, descriptor) } } }
@@ -92,10 +92,10 @@ namespace bgpu_native
 @export("wgpuDevicePopErrorScope") pub fn device_pop_error_scope(device: u64, move callback_info: PopErrorScopeCallbackInfo) -> Future { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_device_pop_error_scope(device, move callback_info) } } }
 @export("wgpuDevicePushErrorScope") pub fn device_push_error_scope(device: u64, filter: u32) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_device_push_error_scope(device, filter) } } }
 @export("wgpuDeviceSetLabel") pub fn device_set_label(device: u64, move label: StringView) {}
-@export("wgpuDeviceAddRef") pub fn device_add_ref(device: u64) { add_ref(device) }
+@export("wgpuDeviceAddRef") pub fn device_add_ref(device: u64) { provide { std.Unsafe } { add_ref(device) } }
 @export("wgpuDeviceRelease") pub fn device_release(device: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { release(device) } } }
 @export("wgpuExternalTextureSetLabel") pub fn external_texture_set_label(external_texture: u64, move label: StringView) {}
-@export("wgpuExternalTextureAddRef") pub fn external_texture_add_ref(external_texture: u64) { add_ref(external_texture) }
+@export("wgpuExternalTextureAddRef") pub fn external_texture_add_ref(external_texture: u64) { provide { std.Unsafe } { add_ref(external_texture) } }
 @export("wgpuExternalTextureRelease") pub fn external_texture_release(external_texture: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { release(external_texture) } } }
 @export("wgpuInstanceCreateSurface") pub fn instance_create_surface(instance: u64, descriptor: u64) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_instance_create_surface(instance, descriptor) } } }
 @export("wgpuInstanceGetWGSLLanguageFeatures") pub fn instance_get_wgsllanguage_features(instance: u64, features: u64) { provide { std.Unsafe } { provide { bgpu.Gpu } { missing("wgpuInstanceGetWGSLLanguageFeatures") } } }
@@ -103,26 +103,26 @@ namespace bgpu_native
 @export("wgpuInstanceProcessEvents") pub fn instance_process_events(instance: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_instance_process_events(instance) } } }
 @export("wgpuInstanceRequestAdapter") pub fn instance_request_adapter(instance: u64, options: u64, move callback_info: RequestAdapterCallbackInfo) -> Future { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_instance_request_adapter(instance, options, move callback_info) } } }
 @export("wgpuInstanceWaitAny") pub fn instance_wait_any(instance: u64, future_count: u64, futures: u64, timeout_ns: u64) -> u32 { provide { std.Unsafe } { provide { bgpu.Gpu } { missing("wgpuInstanceWaitAny") } }; 0 }
-@export("wgpuInstanceAddRef") pub fn instance_add_ref(instance: u64) { add_ref(instance) }
+@export("wgpuInstanceAddRef") pub fn instance_add_ref(instance: u64) { provide { std.Unsafe } { add_ref(instance) } }
 @export("wgpuInstanceRelease") pub fn instance_release(instance: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { release(instance) } } }
 @export("wgpuPipelineLayoutSetLabel") pub fn pipeline_layout_set_label(pipeline_layout: u64, move label: StringView) {}
-@export("wgpuPipelineLayoutAddRef") pub fn pipeline_layout_add_ref(pipeline_layout: u64) { add_ref(pipeline_layout) }
+@export("wgpuPipelineLayoutAddRef") pub fn pipeline_layout_add_ref(pipeline_layout: u64) { provide { std.Unsafe } { add_ref(pipeline_layout) } }
 @export("wgpuPipelineLayoutRelease") pub fn pipeline_layout_release(pipeline_layout: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { release(pipeline_layout) } } }
 @export("wgpuQuerySetDestroy") pub fn query_set_destroy(query_set: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_query_set_destroy(query_set) } } }
-@export("wgpuQuerySetGetCount") pub fn query_set_get_count(query_set: u64) -> u32 { do_query_set_get_count(query_set) }
-@export("wgpuQuerySetGetType") pub fn query_set_get_type(query_set: u64) -> u32 { do_query_set_get_type(query_set) }
+@export("wgpuQuerySetGetCount") pub fn query_set_get_count(query_set: u64) -> u32 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_query_set_get_count(query_set) } } }
+@export("wgpuQuerySetGetType") pub fn query_set_get_type(query_set: u64) -> u32 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_query_set_get_type(query_set) } } }
 @export("wgpuQuerySetSetLabel") pub fn query_set_set_label(query_set: u64, move label: StringView) {}
-@export("wgpuQuerySetAddRef") pub fn query_set_add_ref(query_set: u64) { add_ref(query_set) }
+@export("wgpuQuerySetAddRef") pub fn query_set_add_ref(query_set: u64) { provide { std.Unsafe } { add_ref(query_set) } }
 @export("wgpuQuerySetRelease") pub fn query_set_release(query_set: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { release(query_set) } } }
 @export("wgpuQueueOnSubmittedWorkDone") pub fn queue_on_submitted_work_done(queue: u64, move callback_info: QueueWorkDoneCallbackInfo) -> Future { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_queue_on_submitted_work_done(queue, move callback_info) } } }
 @export("wgpuQueueSetLabel") pub fn queue_set_label(queue: u64, move label: StringView) {}
 @export("wgpuQueueSubmit") pub fn queue_submit(queue: u64, command_count: u64, commands: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_queue_submit(queue, command_count, commands) } } }
 @export("wgpuQueueWriteBuffer") pub fn queue_write_buffer(queue: u64, buffer: u64, buffer_offset: u64, data: [u8]) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_queue_write_buffer(queue, buffer, buffer_offset, data) } } }
 @export("wgpuQueueWriteTexture") pub fn queue_write_texture(queue: u64, destination: u64, data: [u8], data_layout: u64, write_size: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_queue_write_texture(queue, destination, data, data_layout, write_size) } } }
-@export("wgpuQueueAddRef") pub fn queue_add_ref(queue: u64) { add_ref(queue) }
+@export("wgpuQueueAddRef") pub fn queue_add_ref(queue: u64) { provide { std.Unsafe } { add_ref(queue) } }
 @export("wgpuQueueRelease") pub fn queue_release(queue: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { release(queue) } } }
 @export("wgpuRenderBundleSetLabel") pub fn render_bundle_set_label(render_bundle: u64, move label: StringView) {}
-@export("wgpuRenderBundleAddRef") pub fn render_bundle_add_ref(render_bundle: u64) { add_ref(render_bundle) }
+@export("wgpuRenderBundleAddRef") pub fn render_bundle_add_ref(render_bundle: u64) { provide { std.Unsafe } { add_ref(render_bundle) } }
 @export("wgpuRenderBundleRelease") pub fn render_bundle_release(render_bundle: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { release(render_bundle) } } }
 @export("wgpuRenderBundleEncoderDraw") pub fn render_bundle_encoder_draw(render_bundle_encoder: u64, vertex_count: u32, instance_count: u32, first_vertex: u32, first_instance: u32) { provide { std.Unsafe } { provide { bgpu.Gpu } { missing("wgpuRenderBundleEncoderDraw") } } }
 @export("wgpuRenderBundleEncoderDrawIndexed") pub fn render_bundle_encoder_draw_indexed(render_bundle_encoder: u64, index_count: u32, instance_count: u32, first_index: u32, base_vertex: i32, first_instance: u32) { provide { std.Unsafe } { provide { bgpu.Gpu } { missing("wgpuRenderBundleEncoderDrawIndexed") } } }
@@ -138,41 +138,41 @@ namespace bgpu_native
 @export("wgpuRenderBundleEncoderSetLabel") pub fn render_bundle_encoder_set_label(render_bundle_encoder: u64, move label: StringView) {}
 @export("wgpuRenderBundleEncoderSetPipeline") pub fn render_bundle_encoder_set_pipeline(render_bundle_encoder: u64, pipeline: u64) { provide { std.Unsafe } { provide { bgpu.Gpu } { missing("wgpuRenderBundleEncoderSetPipeline") } } }
 @export("wgpuRenderBundleEncoderSetVertexBuffer") pub fn render_bundle_encoder_set_vertex_buffer(render_bundle_encoder: u64, slot: u32, buffer: u64, offset: u64, size: u64) { provide { std.Unsafe } { provide { bgpu.Gpu } { missing("wgpuRenderBundleEncoderSetVertexBuffer") } } }
-@export("wgpuRenderBundleEncoderAddRef") pub fn render_bundle_encoder_add_ref(render_bundle_encoder: u64) { add_ref(render_bundle_encoder) }
+@export("wgpuRenderBundleEncoderAddRef") pub fn render_bundle_encoder_add_ref(render_bundle_encoder: u64) { provide { std.Unsafe } { add_ref(render_bundle_encoder) } }
 @export("wgpuRenderBundleEncoderRelease") pub fn render_bundle_encoder_release(render_bundle_encoder: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { release(render_bundle_encoder) } } }
-@export("wgpuRenderPassEncoderBeginOcclusionQuery") pub fn render_pass_encoder_begin_occlusion_query(render_pass_encoder: u64, query_index: u32) { do_render_pass_encoder_begin_occlusion_query(render_pass_encoder, query_index) }
-@export("wgpuRenderPassEncoderDraw") pub fn render_pass_encoder_draw(render_pass_encoder: u64, vertex_count: u32, instance_count: u32, first_vertex: u32, first_instance: u32) { do_render_pass_encoder_draw(render_pass_encoder, vertex_count, instance_count, first_vertex, first_instance) }
-@export("wgpuRenderPassEncoderDrawIndexed") pub fn render_pass_encoder_draw_indexed(render_pass_encoder: u64, index_count: u32, instance_count: u32, first_index: u32, base_vertex: i32, first_instance: u32) { do_render_pass_encoder_draw_indexed(render_pass_encoder, index_count, instance_count, first_index, base_vertex, first_instance) }
-@export("wgpuRenderPassEncoderDrawIndexedIndirect") pub fn render_pass_encoder_draw_indexed_indirect(render_pass_encoder: u64, indirect_buffer: u64, indirect_offset: u64) { do_render_pass_encoder_draw_indexed_indirect(render_pass_encoder, indirect_buffer, indirect_offset) }
-@export("wgpuRenderPassEncoderDrawIndirect") pub fn render_pass_encoder_draw_indirect(render_pass_encoder: u64, indirect_buffer: u64, indirect_offset: u64) { do_render_pass_encoder_draw_indirect(render_pass_encoder, indirect_buffer, indirect_offset) }
+@export("wgpuRenderPassEncoderBeginOcclusionQuery") pub fn render_pass_encoder_begin_occlusion_query(render_pass_encoder: u64, query_index: u32) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_render_pass_encoder_begin_occlusion_query(render_pass_encoder, query_index) } } }
+@export("wgpuRenderPassEncoderDraw") pub fn render_pass_encoder_draw(render_pass_encoder: u64, vertex_count: u32, instance_count: u32, first_vertex: u32, first_instance: u32) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_render_pass_encoder_draw(render_pass_encoder, vertex_count, instance_count, first_vertex, first_instance) } } }
+@export("wgpuRenderPassEncoderDrawIndexed") pub fn render_pass_encoder_draw_indexed(render_pass_encoder: u64, index_count: u32, instance_count: u32, first_index: u32, base_vertex: i32, first_instance: u32) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_render_pass_encoder_draw_indexed(render_pass_encoder, index_count, instance_count, first_index, base_vertex, first_instance) } } }
+@export("wgpuRenderPassEncoderDrawIndexedIndirect") pub fn render_pass_encoder_draw_indexed_indirect(render_pass_encoder: u64, indirect_buffer: u64, indirect_offset: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_render_pass_encoder_draw_indexed_indirect(render_pass_encoder, indirect_buffer, indirect_offset) } } }
+@export("wgpuRenderPassEncoderDrawIndirect") pub fn render_pass_encoder_draw_indirect(render_pass_encoder: u64, indirect_buffer: u64, indirect_offset: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_render_pass_encoder_draw_indirect(render_pass_encoder, indirect_buffer, indirect_offset) } } }
 @export("wgpuRenderPassEncoderEnd") pub fn render_pass_encoder_end(render_pass_encoder: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_render_pass_encoder_end(render_pass_encoder) } } }
-@export("wgpuRenderPassEncoderEndOcclusionQuery") pub fn render_pass_encoder_end_occlusion_query(render_pass_encoder: u64) { do_render_pass_encoder_end_occlusion_query(render_pass_encoder) }
+@export("wgpuRenderPassEncoderEndOcclusionQuery") pub fn render_pass_encoder_end_occlusion_query(render_pass_encoder: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_render_pass_encoder_end_occlusion_query(render_pass_encoder) } } }
 @export("wgpuRenderPassEncoderExecuteBundles") pub fn render_pass_encoder_execute_bundles(render_pass_encoder: u64, bundle_count: u64, bundles: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_render_pass_encoder_execute_bundles(render_pass_encoder, bundle_count, bundles) } } }
 @export("wgpuRenderPassEncoderInsertDebugMarker") pub fn render_pass_encoder_insert_debug_marker(render_pass_encoder: u64, move marker_label: StringView) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_render_pass_encoder_insert_debug_marker(render_pass_encoder, move marker_label) } } }
-@export("wgpuRenderPassEncoderPopDebugGroup") pub fn render_pass_encoder_pop_debug_group(render_pass_encoder: u64) { do_render_pass_encoder_pop_debug_group(render_pass_encoder) }
+@export("wgpuRenderPassEncoderPopDebugGroup") pub fn render_pass_encoder_pop_debug_group(render_pass_encoder: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_render_pass_encoder_pop_debug_group(render_pass_encoder) } } }
 @export("wgpuRenderPassEncoderPushDebugGroup") pub fn render_pass_encoder_push_debug_group(render_pass_encoder: u64, move group_label: StringView) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_render_pass_encoder_push_debug_group(render_pass_encoder, move group_label) } } }
 @export("wgpuRenderPassEncoderSetBindGroup") pub fn render_pass_encoder_set_bind_group(render_pass_encoder: u64, group_index: u32, group: u64, dynamic_offset_count: u64, dynamic_offsets: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_render_pass_encoder_set_bind_group(render_pass_encoder, group_index, group, dynamic_offset_count, dynamic_offsets) } } }
 @export("wgpuRenderPassEncoderSetBlendConstant") pub fn render_pass_encoder_set_blend_constant(render_pass_encoder: u64, color: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_render_pass_encoder_set_blend_constant(render_pass_encoder, color) } } }
-@export("wgpuRenderPassEncoderSetImmediates") pub fn render_pass_encoder_set_immediates(render_pass_encoder: u64, offset: u32, data: [u8]) { do_render_pass_encoder_set_immediates(render_pass_encoder, offset, data) }
-@export("wgpuRenderPassEncoderSetIndexBuffer") pub fn render_pass_encoder_set_index_buffer(render_pass_encoder: u64, buffer: u64, format: u32, offset: u64, size: u64) { do_render_pass_encoder_set_index_buffer(render_pass_encoder, buffer, format, offset, size) }
+@export("wgpuRenderPassEncoderSetImmediates") pub fn render_pass_encoder_set_immediates(render_pass_encoder: u64, offset: u32, data: [u8]) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_render_pass_encoder_set_immediates(render_pass_encoder, offset, data) } } }
+@export("wgpuRenderPassEncoderSetIndexBuffer") pub fn render_pass_encoder_set_index_buffer(render_pass_encoder: u64, buffer: u64, format: u32, offset: u64, size: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_render_pass_encoder_set_index_buffer(render_pass_encoder, buffer, format, offset, size) } } }
 @export("wgpuRenderPassEncoderSetLabel") pub fn render_pass_encoder_set_label(render_pass_encoder: u64, move label: StringView) {}
-@export("wgpuRenderPassEncoderSetPipeline") pub fn render_pass_encoder_set_pipeline(render_pass_encoder: u64, pipeline: u64) { do_render_pass_encoder_set_pipeline(render_pass_encoder, pipeline) }
-@export("wgpuRenderPassEncoderSetScissorRect") pub fn render_pass_encoder_set_scissor_rect(render_pass_encoder: u64, x: u32, y: u32, width: u32, height: u32) { do_render_pass_encoder_set_scissor_rect(render_pass_encoder, x, y, width, height) }
-@export("wgpuRenderPassEncoderSetStencilReference") pub fn render_pass_encoder_set_stencil_reference(render_pass_encoder: u64, reference: u32) { do_render_pass_encoder_set_stencil_reference(render_pass_encoder, reference) }
-@export("wgpuRenderPassEncoderSetVertexBuffer") pub fn render_pass_encoder_set_vertex_buffer(render_pass_encoder: u64, slot: u32, buffer: u64, offset: u64, size: u64) { do_render_pass_encoder_set_vertex_buffer(render_pass_encoder, slot, buffer, offset, size) }
-@export("wgpuRenderPassEncoderSetViewport") pub fn render_pass_encoder_set_viewport(render_pass_encoder: u64, x: f32, y: f32, width: f32, height: f32, min_depth: f32, max_depth: f32) { do_render_pass_encoder_set_viewport(render_pass_encoder, x, y, width, height, min_depth, max_depth) }
-@export("wgpuRenderPassEncoderAddRef") pub fn render_pass_encoder_add_ref(render_pass_encoder: u64) { add_ref(render_pass_encoder) }
+@export("wgpuRenderPassEncoderSetPipeline") pub fn render_pass_encoder_set_pipeline(render_pass_encoder: u64, pipeline: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_render_pass_encoder_set_pipeline(render_pass_encoder, pipeline) } } }
+@export("wgpuRenderPassEncoderSetScissorRect") pub fn render_pass_encoder_set_scissor_rect(render_pass_encoder: u64, x: u32, y: u32, width: u32, height: u32) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_render_pass_encoder_set_scissor_rect(render_pass_encoder, x, y, width, height) } } }
+@export("wgpuRenderPassEncoderSetStencilReference") pub fn render_pass_encoder_set_stencil_reference(render_pass_encoder: u64, reference: u32) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_render_pass_encoder_set_stencil_reference(render_pass_encoder, reference) } } }
+@export("wgpuRenderPassEncoderSetVertexBuffer") pub fn render_pass_encoder_set_vertex_buffer(render_pass_encoder: u64, slot: u32, buffer: u64, offset: u64, size: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_render_pass_encoder_set_vertex_buffer(render_pass_encoder, slot, buffer, offset, size) } } }
+@export("wgpuRenderPassEncoderSetViewport") pub fn render_pass_encoder_set_viewport(render_pass_encoder: u64, x: f32, y: f32, width: f32, height: f32, min_depth: f32, max_depth: f32) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_render_pass_encoder_set_viewport(render_pass_encoder, x, y, width, height, min_depth, max_depth) } } }
+@export("wgpuRenderPassEncoderAddRef") pub fn render_pass_encoder_add_ref(render_pass_encoder: u64) { provide { std.Unsafe } { add_ref(render_pass_encoder) } }
 @export("wgpuRenderPassEncoderRelease") pub fn render_pass_encoder_release(render_pass_encoder: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { release(render_pass_encoder) } } }
 @export("wgpuRenderPipelineGetBindGroupLayout") pub fn render_pipeline_get_bind_group_layout(render_pipeline: u64, group_index: u32) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_render_pipeline_get_bind_group_layout(render_pipeline, group_index) } } }
 @export("wgpuRenderPipelineSetLabel") pub fn render_pipeline_set_label(render_pipeline: u64, move label: StringView) {}
-@export("wgpuRenderPipelineAddRef") pub fn render_pipeline_add_ref(render_pipeline: u64) { add_ref(render_pipeline) }
+@export("wgpuRenderPipelineAddRef") pub fn render_pipeline_add_ref(render_pipeline: u64) { provide { std.Unsafe } { add_ref(render_pipeline) } }
 @export("wgpuRenderPipelineRelease") pub fn render_pipeline_release(render_pipeline: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { release(render_pipeline) } } }
 @export("wgpuSamplerSetLabel") pub fn sampler_set_label(sampler: u64, move label: StringView) {}
-@export("wgpuSamplerAddRef") pub fn sampler_add_ref(sampler: u64) { add_ref(sampler) }
+@export("wgpuSamplerAddRef") pub fn sampler_add_ref(sampler: u64) { provide { std.Unsafe } { add_ref(sampler) } }
 @export("wgpuSamplerRelease") pub fn sampler_release(sampler: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { release(sampler) } } }
 @export("wgpuShaderModuleGetCompilationInfo") pub fn shader_module_get_compilation_info(shader_module: u64, move callback_info: CompilationInfoCallbackInfo) -> Future { provide { std.Unsafe } { provide { bgpu.Gpu } { missing("wgpuShaderModuleGetCompilationInfo") } }; Future { id: 0 } }
 @export("wgpuShaderModuleSetLabel") pub fn shader_module_set_label(shader_module: u64, move label: StringView) {}
-@export("wgpuShaderModuleAddRef") pub fn shader_module_add_ref(shader_module: u64) { add_ref(shader_module) }
+@export("wgpuShaderModuleAddRef") pub fn shader_module_add_ref(shader_module: u64) { provide { std.Unsafe } { add_ref(shader_module) } }
 @export("wgpuShaderModuleRelease") pub fn shader_module_release(shader_module: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { release(shader_module) } } }
 @export("wgpuSupportedFeaturesFreeMembers") pub fn supported_features_free_members(move supported_features: SupportedFeatures) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_supported_features_free_members(move supported_features) } } }
 @export("wgpuSupportedInstanceFeaturesFreeMembers") pub fn supported_instance_features_free_members(move supported_instance_features: SupportedInstanceFeatures) { provide { std.Unsafe } { provide { bgpu.Gpu } { missing("wgpuSupportedInstanceFeaturesFreeMembers") } } }
@@ -183,25 +183,25 @@ namespace bgpu_native
 @export("wgpuSurfacePresent") pub fn surface_present(surface: u64) -> u32 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_surface_present(surface) } } }
 @export("wgpuSurfaceSetLabel") pub fn surface_set_label(surface: u64, move label: StringView) {}
 @export("wgpuSurfaceUnconfigure") pub fn surface_unconfigure(surface: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_surface_unconfigure(surface) } } }
-@export("wgpuSurfaceAddRef") pub fn surface_add_ref(surface: u64) { add_ref(surface) }
+@export("wgpuSurfaceAddRef") pub fn surface_add_ref(surface: u64) { provide { std.Unsafe } { add_ref(surface) } }
 @export("wgpuSurfaceRelease") pub fn surface_release(surface: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { release(surface) } } }
 @export("wgpuSurfaceCapabilitiesFreeMembers") pub fn surface_capabilities_free_members(move surface_capabilities: SurfaceCapabilities) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_surface_capabilities_free_members(move surface_capabilities) } } }
 @export("wgpuTextureCreateView") pub fn texture_create_view(texture: u64, descriptor: u64) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_texture_create_view(texture, descriptor) } } }
 @export("wgpuTextureDestroy") pub fn texture_destroy(texture: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_texture_destroy(texture) } } }
-@export("wgpuTextureGetDepthOrArrayLayers") pub fn texture_get_depth_or_array_layers(texture: u64) -> u32 { do_texture_get_depth_or_array_layers(texture) }
-@export("wgpuTextureGetDimension") pub fn texture_get_dimension(texture: u64) -> u32 { do_texture_get_dimension(texture) }
-@export("wgpuTextureGetFormat") pub fn texture_get_format(texture: u64) -> u32 { do_texture_get_format(texture) }
-@export("wgpuTextureGetHeight") pub fn texture_get_height(texture: u64) -> u32 { do_texture_get_height(texture) }
-@export("wgpuTextureGetMipLevelCount") pub fn texture_get_mip_level_count(texture: u64) -> u32 { do_texture_get_mip_level_count(texture) }
-@export("wgpuTextureGetSampleCount") pub fn texture_get_sample_count(texture: u64) -> u32 { do_texture_get_sample_count(texture) }
+@export("wgpuTextureGetDepthOrArrayLayers") pub fn texture_get_depth_or_array_layers(texture: u64) -> u32 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_texture_get_depth_or_array_layers(texture) } } }
+@export("wgpuTextureGetDimension") pub fn texture_get_dimension(texture: u64) -> u32 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_texture_get_dimension(texture) } } }
+@export("wgpuTextureGetFormat") pub fn texture_get_format(texture: u64) -> u32 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_texture_get_format(texture) } } }
+@export("wgpuTextureGetHeight") pub fn texture_get_height(texture: u64) -> u32 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_texture_get_height(texture) } } }
+@export("wgpuTextureGetMipLevelCount") pub fn texture_get_mip_level_count(texture: u64) -> u32 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_texture_get_mip_level_count(texture) } } }
+@export("wgpuTextureGetSampleCount") pub fn texture_get_sample_count(texture: u64) -> u32 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_texture_get_sample_count(texture) } } }
 @export("wgpuTextureGetTextureBindingViewDimension") pub fn texture_get_texture_binding_view_dimension(texture: u64) -> u32 { provide { std.Unsafe } { provide { bgpu.Gpu } { missing("wgpuTextureGetTextureBindingViewDimension") } }; 0 }
-@export("wgpuTextureGetUsage") pub fn texture_get_usage(texture: u64) -> u64 { do_texture_get_usage(texture) }
-@export("wgpuTextureGetWidth") pub fn texture_get_width(texture: u64) -> u32 { do_texture_get_width(texture) }
+@export("wgpuTextureGetUsage") pub fn texture_get_usage(texture: u64) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_texture_get_usage(texture) } } }
+@export("wgpuTextureGetWidth") pub fn texture_get_width(texture: u64) -> u32 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_texture_get_width(texture) } } }
 @export("wgpuTextureSetLabel") pub fn texture_set_label(texture: u64, move label: StringView) {}
-@export("wgpuTextureAddRef") pub fn texture_add_ref(texture: u64) { add_ref(texture) }
+@export("wgpuTextureAddRef") pub fn texture_add_ref(texture: u64) { provide { std.Unsafe } { add_ref(texture) } }
 @export("wgpuTextureRelease") pub fn texture_release(texture: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { release(texture) } } }
 @export("wgpuTextureViewSetLabel") pub fn texture_view_set_label(texture_view: u64, move label: StringView) {}
-@export("wgpuTextureViewAddRef") pub fn texture_view_add_ref(texture_view: u64) { add_ref(texture_view) }
+@export("wgpuTextureViewAddRef") pub fn texture_view_add_ref(texture_view: u64) { provide { std.Unsafe } { add_ref(texture_view) } }
 @export("wgpuTextureViewRelease") pub fn texture_view_release(texture_view: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { release(texture_view) } } }
 @export("wgpuGenerateReport") pub fn generate_report(instance: u64, report: u64) { provide { std.Unsafe } { provide { bgpu.Gpu } { missing("wgpuGenerateReport") } } }
 @export("wgpuInstanceEnumerateAdapters") pub fn instance_enumerate_adapters(instance: u64, options: u64, adapters: u64) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_instance_enumerate_adapters(instance, options, adapters) } } }
@@ -223,8 +223,8 @@ namespace bgpu_native
 @export("wgpuComputePassEncoderEndPipelineStatisticsQuery") pub fn compute_pass_encoder_end_pipeline_statistics_query(compute_pass_encoder: u64) { provide { std.Unsafe } { provide { bgpu.Gpu } { missing("wgpuComputePassEncoderEndPipelineStatisticsQuery") } } }
 @export("wgpuRenderPassEncoderBeginPipelineStatisticsQuery") pub fn render_pass_encoder_begin_pipeline_statistics_query(render_pass_encoder: u64, query_set: u64, query_index: u32) { provide { std.Unsafe } { provide { bgpu.Gpu } { missing("wgpuRenderPassEncoderBeginPipelineStatisticsQuery") } } }
 @export("wgpuRenderPassEncoderEndPipelineStatisticsQuery") pub fn render_pass_encoder_end_pipeline_statistics_query(render_pass_encoder: u64) { provide { std.Unsafe } { provide { bgpu.Gpu } { missing("wgpuRenderPassEncoderEndPipelineStatisticsQuery") } } }
-@export("wgpuComputePassEncoderWriteTimestamp") pub fn compute_pass_encoder_write_timestamp(compute_pass_encoder: u64, query_set: u64, query_index: u32) { do_compute_pass_encoder_write_timestamp(compute_pass_encoder, query_set, query_index) }
-@export("wgpuRenderPassEncoderWriteTimestamp") pub fn render_pass_encoder_write_timestamp(render_pass_encoder: u64, query_set: u64, query_index: u32) { do_render_pass_encoder_write_timestamp(render_pass_encoder, query_set, query_index) }
+@export("wgpuComputePassEncoderWriteTimestamp") pub fn compute_pass_encoder_write_timestamp(compute_pass_encoder: u64, query_set: u64, query_index: u32) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_compute_pass_encoder_write_timestamp(compute_pass_encoder, query_set, query_index) } } }
+@export("wgpuRenderPassEncoderWriteTimestamp") pub fn render_pass_encoder_write_timestamp(render_pass_encoder: u64, query_set: u64, query_index: u32) { provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, C } { do_render_pass_encoder_write_timestamp(render_pass_encoder, query_set, query_index) } } }
 @export("wgpuDeviceStartGraphicsDebuggerCapture") pub fn device_start_graphics_debugger_capture(device: u64) -> u32 { provide { std.Unsafe } { provide { bgpu.Gpu } { missing("wgpuDeviceStartGraphicsDebuggerCapture") } }; 0 }
 @export("wgpuDeviceStopGraphicsDebuggerCapture") pub fn device_stop_graphics_debugger_capture(device: u64) { provide { std.Unsafe } { provide { bgpu.Gpu } { missing("wgpuDeviceStopGraphicsDebuggerCapture") } } }
 @export("wgpuCommandEncoderClearTexture") pub fn command_encoder_clear_texture(command_encoder: u64, texture: u64, range: u64) { provide { std.Unsafe } { provide { bgpu.Gpu } { missing("wgpuCommandEncoderClearTexture") } } }

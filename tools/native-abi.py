@@ -67,7 +67,7 @@ if len(sys.argv) > 2:
         if name in written:
             call = f"do_{name}({', '.join(c)})"
             inside = f"provide {{ std.Unsafe }} {{ provide {{ bgpu.Gpu, std.Log.Null, C }} {{ {call} }} }}" if "needs" in written[name] else call
-        elif name.endswith("_add_ref"): inside = f"add_ref({c[0]})"
+        elif name.endswith("_add_ref"): inside = f"provide {{ std.Unsafe }} {{ add_ref({c[0]}) }}"
         elif name.endswith("_release"): inside = f"provide {{ std.Unsafe }} {{ provide {{ bgpu.Gpu, std.Log.Null, C }} {{ release({c[0]}) }} }}"
         elif name.endswith("_set_label"): inside = ""
         else:

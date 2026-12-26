@@ -12,13 +12,13 @@ fn do_instance_create_surface(instance: u64, descriptor: u64) -> u64 needs { Nat
     if layer != 0 { target = .Some(metal_target(at<SurfaceSourceMetalLayer>(layer))) }
     let .Some(window) = target else { return 0 }
     let i = taken(instance)
-    let s = try { i.instance[0].create_surface(window)? }
+    let s = try { i.rest[0].instance[0].create_surface(window)? }
     give_back(instance, move i)
     match move s {
         .Ok(x) => {
-            let o = empty(.Surface, instance)
+            let o = empty()
             o.surface.push_linear(move x)
-            boxed(move o)
+            boxed(.Surface, instance, move o)
         }
         .Err(_) => 0
     }
@@ -32,7 +32,7 @@ priv fn list_for_c(all: [u32]) -> u64 needs { Native } {
 }
 fn do_surface_get_capabilities(surface: u64, adapter: u64, capabilities: u64) -> u32 needs { Native } {
     let (s, a) = (taken(surface), taken(adapter))
-    let c = s.surface[0].get_capabilities(a.adapter[0])
+    let c = s.rest[0].surface[0].get_capabilities(a.rest[0].adapter[0])
     give_back(adapter, move a)
     give_back(surface, move s)
     let formats: Vec<u32> = [format_number(f) for f in c.formats]
@@ -52,10 +52,10 @@ fn do_surface_configure(surface: u64, config: u64) needs { Native } {
     for i in 0..c.view_format_count { if format_of(nth<u32>(c.view_formats, i)) is .Some(f) { views.push(f) } }
     let d = device_of(c.device)
     let s = taken(surface)
-    s.surface[0].configure(d, format: format, usage: c.usage.to_u32(), width: c.width, height: c.height, present_mode: present_mode_of(c.present_mode), alpha_mode: alpha_mode_of(c.alpha_mode), view_formats: views)
-    let was = s.other
-    s.other = device_handle(c.device)
-    add_ref(s.other)
+    s.rest[0].surface[0].configure(d, format: format, usage: c.usage.to_u32(), width: c.width, height: c.height, present_mode: present_mode_of(c.present_mode), alpha_mode: alpha_mode_of(c.alpha_mode), view_formats: views)
+    let was = s.rest[0].other
+    s.rest[0].other = device_handle(c.device)
+    add_ref(s.rest[0].other)
     give_back(surface, move s)
     release(was)
     d.close()
@@ -64,15 +64,15 @@ fn do_surface_configure(surface: u64, config: u64) needs { Native } {
 fn do_surface_get_current_texture(surface: u64, surface_texture: u64) needs { Native } {
     let was = at<SurfaceTexture>(surface_texture)
     let s = taken(surface)
-    let device = s.other
+    let device = s.rest[0].other
     if device == 0 { give_back(surface, move s); put(surface_texture, SurfaceTexture { texture: 0, status: SURFACE_GET_CURRENT_TEXTURE_STATUS_ERROR, ..was }); return }
     let d = device_of(device)
-    let got = try { s.surface[0].get_current_texture(d)? }
+    let got = try { s.rest[0].surface[0].get_current_texture(d)? }
     d.close()
     match move got {
         .Ok(f) => {
             let (t, late) = (f.texture(), f.is_suboptimal())
-            s.frame.push_linear(move f)
+            s.rest[0].frame.push_linear(move f)
             give_back(surface, move s)
             put(surface_texture, SurfaceTexture { texture: made(device, .Frame(t)), status: if late { SURFACE_GET_CURRENT_TEXTURE_STATUS_SUCCESS_SUBOPTIMAL } else { SURFACE_GET_CURRENT_TEXTURE_STATUS_SUCCESS_OPTIMAL }, ..was })
         }
@@ -86,11 +86,11 @@ fn do_surface_get_current_texture(surface: u64, surface_texture: u64) needs { Na
 }
 fn do_surface_present(surface: u64) -> u32 needs { Native } {
     let s = taken(surface)
-    let device = s.other
-    if s.frame.len_linear() == 0 { give_back(surface, move s); return STATUS_ERROR }
+    let device = s.rest[0].other
+    if s.rest[0].frame.len_linear() == 0 { give_back(surface, move s); return STATUS_ERROR }
     let d = device_of(device)
-    let all = std.mem.take(mut s.frame)
-    all.drain_with(|move f: bgpu.SurfaceTexture| { f.present(s.surface[0], d) })
+    let all = std.mem.take(mut s.rest[0].frame)
+    all.drain_with(|move f: bgpu.SurfaceTexture| { f.present(s.rest[0].surface[0], d) })
     give_back(surface, move s)
     d.close()
     settle(device)
@@ -98,14 +98,14 @@ fn do_surface_present(surface: u64) -> u32 needs { Native } {
 }
 fn do_surface_unconfigure(surface: u64) needs { Native } {
     let s = taken(surface)
-    let was = s.other
-    if s.frame.len_linear() > 0 {
+    let was = s.rest[0].other
+    if s.rest[0].frame.len_linear() > 0 {
         let d = device_of(was)
-        let all = std.mem.take(mut s.frame)
-        all.drain_with(|move f: bgpu.SurfaceTexture| { f.discard(s.surface[0], d) })
+        let all = std.mem.take(mut s.rest[0].frame)
+        all.drain_with(|move f: bgpu.SurfaceTexture| { f.discard(s.rest[0].surface[0], d) })
         d.close()
     }
-    s.other = 0
+    s.rest[0].other = 0
     give_back(surface, move s)
     release(was)
 }
