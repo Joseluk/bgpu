@@ -231,6 +231,9 @@ pub fn DeviceTextureTracker.set_single(mut t: DeviceTextureTracker, use_: Textur
     t.set.update(i, use_.extent, state, parts)
 }
 
+/// Whether all of a tracked texture is in a state.
+pub fn DeviceTextureTracker.is_all(t: DeviceTextureTracker, index: u32, state: u32) -> bool { t.set.state[index.to_u64()] == state }
+
 /// Follows the commands of a command buffer, all of whose textures must be tracked. The barriers go before it.
 pub fn DeviceTextureTracker.set_from_tracker(mut t: DeviceTextureTracker, other: TextureTracker) {
     t.advance(other.owned, other.start, other.end, false)

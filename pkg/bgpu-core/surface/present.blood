@@ -154,6 +154,8 @@ priv fn make_presentable(mut s: State, mut g: Gear, i: u32) needs { bgpu_hal.Gpu
         let cleared: Vec<bgpu_hal.IndexRange> = []
         s.textures.items[i.to_u64()].init.drain(mut cleared, 0, all.layers)
     }
+    // The submission that drew on it left it ready, and another would only make the GPU and the screen wait.
+    if !is_new && s.texture_uses.is_all(i, bgpu_types.TextureUses.PRESENT) { return }
     s.texture_uses.set_single(s.shown_use(i))
     if s.texture_uses.barriers.is_empty() { return }
     let e = activate(mut s, mut g)?
