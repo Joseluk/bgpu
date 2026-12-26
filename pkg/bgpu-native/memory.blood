@@ -1,0 +1,76 @@
+/// Memory that C gives and takes.
+namespace bgpu_native
+
+/// The C library, and functions of the program by their addresses.
+pub extern service C {
+    fn malloc(n: u64) -> u64 = "malloc"
+    fn free(p: u64) = "free"
+    fn read(@ptr mut to: [u8], from_: u64, n: u64) -> u64 = "memcpy"
+    fn write(to: u64, @ptr from_: [u8], n: u64) -> u64 = "memcpy"
+    fn copy(to: u64, from_: u64, n: u64) -> u64 = "memcpy"
+    fn abort() = "abort"
+    @indirect fn found(fp: u64, status: u32, handle: u64, move message: StringView, a: u64, b: u64)
+    @indirect fn done(fp: u64, status: u32, move message: StringView, a: u64, b: u64)
+    @indirect fn popped(fp: u64, status: u32, kind: u32, move message: StringView, a: u64, b: u64)
+    @indirect fn trouble(fp: u64, device: std.ffi.Ptr<u64>, kind: u32, move message: StringView, a: u64, b: u64)
+    @indirect fn compiled(fp: u64, status: u32, info: std.ffi.Ptr<CompilationInfo>, a: u64, b: u64)
+}
+/// What every function of `webgpu.h` may use.
+pub bundle Native = { bgpu.Gpu, std.Log, C, std.Unsafe }
+
+/// `SIZE_MAX`, `UINT64_MAX` and `UINT32_MAX` say that something was left out.
+pub const ALL: u64 = 0xffffffffffffffff
+pub const NONE: u32 = 0xffffffff
+pub const NOTHING: StringView = StringView { data: 0, length: 0 }
+
+/// What a pointer points at.
+@inline pub fn at<T: std.Copy>(p: u64) -> T needs { std.Unsafe } { std.ffi.Ptr.from_raw<T>(p).read() }
+/// One of a list.
+@inline pub fn nth<T: std.Copy>(p: u64, i: u64) -> T needs { std.Unsafe } { std.ffi.Ptr.from_raw<T>(p).add(i).read() }
+@inline pub fn put<T: std.Copy>(p: u64, move x: T) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<T>(p).write(move x) }
+/// A copy of `n` bytes.
+pub fn bytes(p: u64, n: u64) -> Vec<u8> needs { C } {
+    let out = Vec.filled(n, 0u8)
+    if n > 0 { let _ = C.read(mut out, p, n) }
+    out
+}
+/// A copy of a text, which may end with a zero. Empty if there is none, or if it is not UTF-8.
+pub fn text(v: StringView) -> str needs { C, std.Unsafe } {
+    if v.data == 0 || v.length == 0 { return "" }
+    let n = v.length
+    if n == ALL {
+        n = 0
+        while nth<u8>(v.data, n) != 0 { n += 1 }
+    }
+    let raw = bytes(v.data, n)
+    try { raw.view_of().to_str()?.clone() } catch { _ => "" }
+}
+/// A text for C, which gives it back with the function that frees what holds it.
+pub fn text_for_c(s: str) -> StringView needs { C } {
+    let raw = std.bytes.of_str(s)
+    let p = C.malloc(raw.len() + 1)
+    let _ = C.write(p, raw, raw.len())
+    let _ = C.write(p + raw.len(), [0u8], 1)
+    StringView { data: p, length: raw.len() }
+}
+/// Calls with a text that is only good while it is called.
+pub fn with_text(s: str, f: |StringView| -> () from { f }) needs { C } {
+    let v = text_for_c(s)
+    f(v)
+    C.free(v.data)
+}
+/// `.None` if it was left out.
+@inline pub fn given(x: u64) -> Option<u64> { if x == ALL { .None } else { .Some(x) } }
+@inline pub fn given32(x: u32) -> Option<u32> { if x == NONE { .None } else { .Some(x) } }
+/// Finds one kind of struct in a chain, by its `sType`.
+pub fn in_chain(next: u64, s_type: u32) -> u64 needs { std.Unsafe } {
+    let p = next
+    while p != 0 {
+        let c = at<ChainedStruct>(p)
+        if c.s_type == s_type { return p }
+        p = c.next
+    }
+    0
+}
+/// For the functions that nobody has written yet.
+@cold pub fn missing(name: str) needs { bgpu.Gpu } { bgpu_vk.print_error("bgpu-native does not have $name yet\n") }

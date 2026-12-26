@@ -1,0 +1,14 @@
+/// `bgpu-native`: bgpu for C, with the interface of `webgpu.h`.
+Package {
+    name: "bgpu_native"
+    src: "."
+    deps: [
+        Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu_core", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu_types", caps: [.Env] }
+        Dep { name: "bgpu_vk", allow_ffi: true }
+        Dep { name: "bnaga" }
+    ]
+    caps: [.Env]
+    ffi: Ffi { symbols: ["wgpu*", "@indirect", "malloc", "free", "memcpy", "abort"] }
+}

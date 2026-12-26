@@ -1,0 +1,177 @@
+/// What a pointer of C stands for. Each object lives in a box of `std.hot`, and its number is the pointer.
+namespace bgpu_native
+
+/// Everything that has a handle in `webgpu.h`. What has to be closed is in lists with one thing or none, as those can be looked into.
+pub linear struct Object {
+    pub refs: u32
+    /// What it came from, which stays as long as this does: the instance of an adapter, the adapter of a device, and the device of all else.
+    pub owner: u64
+    pub thing: Thing
+    pub instance: Vec<bgpu.Instance>
+    pub adapter: Vec<bgpu.Adapter>
+    pub device: Vec<bgpu.Device>
+    pub encoder: Vec<bgpu.CommandEncoder>
+    pub compute: Vec<bgpu.ComputePass>
+    pub render: Vec<bgpu.RenderPass>
+    pub bundle: Vec<bgpu.RenderBundleEncoder>
+    pub surface: Vec<bgpu.Surface>
+    pub frame: Vec<bgpu.SurfaceTexture>
+    /// Of a pass, the encoder. Of a surface, the device that it was configured with.
+    pub other: u64
+    /// Of an instance, what the program waits for.
+    pub waits: Vec<Wait>
+    /// Of a device, who hears of errors and of its loss, and the scopes that are open.
+    pub uncaptured: UncapturedErrorCallbackInfo
+    pub scopes: Vec<u32>
+}
+
+/// What copies, as bgpu has it.
+@derive(Copy) pub enum Thing {
+    Instance, Adapter, Device, Queue, Encoder, ComputePass, RenderPass, BundleEncoder, Surface,
+    /// Commands that were submitted.
+    Spent,
+    Buffer(bgpu.Buffer),
+    Texture(bgpu.Texture),
+    /// Of a surface, which has it.
+    Frame(bgpu.Texture),
+    View(bgpu.TextureView),
+    Sampler(bgpu.Sampler),
+    Shader(bgpu.ShaderModule),
+    BindGroupLayout(bgpu.BindGroupLayout),
+    PipelineLayout(bgpu.PipelineLayout),
+    BindGroup(bgpu.BindGroup),
+    ComputePipeline(bgpu.ComputePipeline),
+    RenderPipeline(bgpu.RenderPipeline),
+    QuerySet(bgpu.QuerySet),
+    Commands(bgpu.CommandBuffer),
+    Bundle(bgpu.RenderBundle),
+}
+
+/// A callback that waits for the GPU.
+@derive(Copy) pub struct Wait { pub device: u64, pub what: Awaited, pub callback: u64, pub a: u64, pub b: u64 }
+@derive(Copy) pub enum Awaited { Map(bgpu.Buffer), Work(Option<u64>) }
+
+pub fn empty(thing: Thing, owner: u64) -> Object {
+    Object {
+        refs: 1, owner, thing, instance: Vec.new_linear(), adapter: Vec.new_linear(), device: Vec.new_linear(), encoder: Vec.new_linear(), compute: Vec.new_linear(),
+        render: Vec.new_linear(), bundle: Vec.new_linear(), surface: Vec.new_linear(), frame: Vec.new_linear(), other: 0, waits: [], scopes: [],
+        uncaptured: UncapturedErrorCallbackInfo { next_in_chain: 0, callback: 0, userdata1: 0, userdata2: 0 },
+    }
+}
+
+/// A new pointer, with one owner. 0 if there is no room for more.
+pub fn boxed(move o: Object) -> u64 needs { Native } {
+    if o.owner != 0 { add_ref(o.owner) }
+    match std.hot.try_box_new_shared(move o) {
+        .Ok(h) => h
+        .Err(o) => { close(move o); 0 }
+    }
+}
+/// For something that a device made. `h` is the device, or what came from it.
+pub fn made(h: u64, thing: Thing) -> u64 needs { Native } { boxed(empty(thing, device_handle(h))) }
+
+/// The object itself. If another thread has it, this waits. [[give_back]] has to follow.
+pub fn taken(h: u64) -> Object {
+    loop {
+        match std.hot.try_box_claim<Object>(h) {
+            .Claimed { value } => return move value
+            .Busy => {}
+            // Not a pointer of ours, or one that was released. This stops the call, and C gets 0.
+            .Invalid => { assert false }
+        }
+    }
+}
+@inline pub fn give_back(h: u64, move o: Object) { std.hot.box_put(h, move o) }
+
+/// What it is.
+pub fn thing_of(h: u64) -> Thing {
+    let o = taken(h)
+    let t = o.thing
+    give_back(h, move o)
+    t
+}
+fn owner_of(h: u64) -> u64 {
+    let o = taken(h)
+    let owner = o.owner
+    give_back(h, move o)
+    owner
+}
+
+/// Another owner.
+pub fn add_ref(h: u64) {
+    if h == 0 { return }
+    let o = taken(h)
+    o.refs += 1
+    give_back(h, move o)
+}
+
+/// One owner less. The last one takes it with it.
+pub fn release(h: u64) needs { Native } {
+    if h == 0 { return }
+    let o = taken(h)
+    o.refs -= 1
+    let left = o.refs
+    give_back(h, move o)
+    if left == 0 { close(std.hot.box_into_inner<Object>(h)) }
+}
+
+fn close(move o: Object) needs { Native } {
+    let Object { refs: _, owner, thing, instance, adapter, device, encoder, compute, render, bundle, surface, frame, other, waits, .. } = move o
+    // A pass that was not ended, before its encoder.
+    compute.drain_with(|move p: bgpu.ComputePass| { end_compute(move p, other) })
+    render.drain_with(|move p: bgpu.RenderPass| { end_render(move p, other) })
+    encoder.drain_with(|move e: bgpu.CommandEncoder| { e.discard() })
+    bundle.drain_with(|move e: bgpu.RenderBundleEncoder| { e.discard() })
+    if owner != 0 && !(thing is .Adapter | .Device | .Surface) {
+        let d = device_of(owner)
+        match thing {
+            .Buffer(x) => d.drop(x), .Texture(x) => d.drop(x), .View(x) => d.drop(x), .Sampler(x) => d.drop(x), .Shader(x) => d.drop(x)
+            .BindGroupLayout(x) => d.drop(x), .PipelineLayout(x) => d.drop(x), .BindGroup(x) => d.drop(x), .ComputePipeline(x) => d.drop(x), .RenderPipeline(x) => d.drop(x)
+            .QuerySet(x) => d.drop(x), .Commands(x) => d.drop(x), .Bundle(x) => d.drop(x)
+            _ => {}
+        }
+        d.close()
+    }
+    frame.drain_with(|move f: bgpu.SurfaceTexture| {
+        let d = device_of(other)
+        f.discard(surface[0], d)
+        d.close()
+    })
+    surface.drain_with(|move s: bgpu.Surface| { s.close() })
+    device.drain_with(|move d: bgpu.Device| { d.close() })
+    adapter.drain_with(|move a: bgpu.Adapter| { a.close() })
+    instance.drain_with(|move i: bgpu.Instance| { i.close() })
+    for w in waits { release(w.device) }
+    release(other)
+    release(owner)
+}
+
+pub fn end_compute(move p: bgpu.ComputePass, encoder: u64) needs { Native } {
+    let e = taken(encoder)
+    p.end(mut e.encoder[0])
+    give_back(encoder, move e)
+}
+pub fn end_render(move p: bgpu.RenderPass, encoder: u64) needs { Native } {
+    let e = taken(encoder)
+    p.end(mut e.encoder[0])
+    give_back(encoder, move e)
+}
+
+/// The handle of the device: of itself, or of what came from it.
+pub fn device_handle(h: u64) -> u64 {
+    let o = taken(h)
+    let d = if o.device.len_linear() > 0 { h } else { o.owner }
+    give_back(h, move o)
+    d
+}
+/// The device, to use while the object is free for other threads. It has to be closed.
+pub fn device_of(h: u64) -> bgpu.Device {
+    let at_ = device_handle(h)
+    let o = taken(at_)
+    assert o.device.len_linear() == 1
+    let d = o.device[0].share()
+    give_back(at_, move o)
+    d
+}
+/// The instance that a device came from.
+pub fn instance_handle(device: u64) -> u64 { owner_of(owner_of(device_handle(device))) }

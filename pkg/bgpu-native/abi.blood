@@ -1,0 +1,676 @@
+/// The C interface of `webgpu.h` and `wgpu.h` as it lies in memory: every pointer is its address, and 0 is `NULL`.
+/// Written by `tools/native-abi.py`: change that and not this.
+namespace bgpu_native
+
+@repr(C) @derive(Copy) pub struct StringView { pub data: u64, pub length: u64 }
+@repr(C) @derive(Copy) pub struct ChainedStruct { pub next: u64, pub s_type: u32 }
+@repr(C) @derive(Copy) pub struct BufferMapCallbackInfo { pub next_in_chain: u64, pub mode: u32, pub callback: u64, pub userdata1: u64, pub userdata2: u64 }
+@repr(C) @derive(Copy) pub struct CompilationInfoCallbackInfo { pub next_in_chain: u64, pub mode: u32, pub callback: u64, pub userdata1: u64, pub userdata2: u64 }
+@repr(C) @derive(Copy) pub struct CreateComputePipelineAsyncCallbackInfo { pub next_in_chain: u64, pub mode: u32, pub callback: u64, pub userdata1: u64, pub userdata2: u64 }
+@repr(C) @derive(Copy) pub struct CreateRenderPipelineAsyncCallbackInfo { pub next_in_chain: u64, pub mode: u32, pub callback: u64, pub userdata1: u64, pub userdata2: u64 }
+@repr(C) @derive(Copy) pub struct DeviceLostCallbackInfo { pub next_in_chain: u64, pub mode: u32, pub callback: u64, pub userdata1: u64, pub userdata2: u64 }
+@repr(C) @derive(Copy) pub struct PopErrorScopeCallbackInfo { pub next_in_chain: u64, pub mode: u32, pub callback: u64, pub userdata1: u64, pub userdata2: u64 }
+@repr(C) @derive(Copy) pub struct QueueWorkDoneCallbackInfo { pub next_in_chain: u64, pub mode: u32, pub callback: u64, pub userdata1: u64, pub userdata2: u64 }
+@repr(C) @derive(Copy) pub struct RequestAdapterCallbackInfo { pub next_in_chain: u64, pub mode: u32, pub callback: u64, pub userdata1: u64, pub userdata2: u64 }
+@repr(C) @derive(Copy) pub struct RequestDeviceCallbackInfo { pub next_in_chain: u64, pub mode: u32, pub callback: u64, pub userdata1: u64, pub userdata2: u64 }
+@repr(C) @derive(Copy) pub struct UncapturedErrorCallbackInfo { pub next_in_chain: u64, pub callback: u64, pub userdata1: u64, pub userdata2: u64 }
+@repr(C) @derive(Copy) pub struct AdapterInfo { pub next_in_chain: u64, pub vendor: StringView, pub architecture: StringView, pub device: StringView, pub description: StringView, pub backend_type: u32, pub adapter_type: u32, pub vendor_id: u32, pub device_id: u32, pub subgroup_min_size: u32, pub subgroup_max_size: u32 }
+@repr(C) @derive(Copy) pub struct BlendComponent { pub operation: u32, pub src_factor: u32, pub dst_factor: u32 }
+@repr(C) @derive(Copy) pub struct BufferBindingLayout { pub next_in_chain: u64, pub ty: u32, pub has_dynamic_offset: u32, pub min_binding_size: u64 }
+@repr(C) @derive(Copy) pub struct BufferDescriptor { pub next_in_chain: u64, pub label: StringView, pub usage: u64, pub size: u64, pub mapped_at_creation: u32 }
+@repr(C) @derive(Copy) pub struct Color { pub r: f64, pub g: f64, pub b: f64, pub a: f64 }
+@repr(C) @derive(Copy) pub struct CommandBufferDescriptor { pub next_in_chain: u64, pub label: StringView }
+@repr(C) @derive(Copy) pub struct CommandEncoderDescriptor { pub next_in_chain: u64, pub label: StringView }
+@repr(C) @derive(Copy) pub struct CompatibilityModeLimits { pub chain: ChainedStruct, pub max_storage_buffers_in_vertex_stage: u32, pub max_storage_textures_in_vertex_stage: u32, pub max_storage_buffers_in_fragment_stage: u32, pub max_storage_textures_in_fragment_stage: u32 }
+@repr(C) @derive(Copy) pub struct CompilationMessage { pub next_in_chain: u64, pub message: StringView, pub ty: u32, pub line_num: u64, pub line_pos: u64, pub offset: u64, pub length: u64 }
+@repr(C) @derive(Copy) pub struct ConstantEntry { pub next_in_chain: u64, pub key: StringView, pub value: f64 }
+@repr(C) @derive(Copy) pub struct Extent3D { pub width: u32, pub height: u32, pub depth_or_array_layers: u32 }
+@repr(C) @derive(Copy) pub struct ExternalTextureBindingEntry { pub chain: ChainedStruct, pub external_texture: u64 }
+@repr(C) @derive(Copy) pub struct ExternalTextureBindingLayout { pub chain: ChainedStruct }
+@repr(C) @derive(Copy) pub struct Future { pub id: u64 }
+@repr(C) @derive(Copy) pub struct InstanceLimits { pub next_in_chain: u64, pub timed_wait_any_max_count: u64 }
+@repr(C) @derive(Copy) pub struct MultisampleState { pub next_in_chain: u64, pub count: u32, pub mask: u32, pub alpha_to_coverage_enabled: u32 }
+@repr(C) @derive(Copy) pub struct Origin3D { pub x: u32, pub y: u32, pub z: u32 }
+@repr(C) @derive(Copy) pub struct PassTimestampWrites { pub next_in_chain: u64, pub query_set: u64, pub beginning_of_pass_write_index: u32, pub end_of_pass_write_index: u32 }
+@repr(C) @derive(Copy) pub struct PipelineLayoutDescriptor { pub next_in_chain: u64, pub label: StringView, pub bind_group_layout_count: u64, pub bind_group_layouts: u64, pub immediate_size: u32 }
+@repr(C) @derive(Copy) pub struct PrimitiveState { pub next_in_chain: u64, pub topology: u32, pub strip_index_format: u32, pub front_face: u32, pub cull_mode: u32, pub unclipped_depth: u32 }
+@repr(C) @derive(Copy) pub struct QuerySetDescriptor { pub next_in_chain: u64, pub label: StringView, pub ty: u32, pub count: u32 }
+@repr(C) @derive(Copy) pub struct QueueDescriptor { pub next_in_chain: u64, pub label: StringView }
+@repr(C) @derive(Copy) pub struct RenderBundleDescriptor { pub next_in_chain: u64, pub label: StringView }
+@repr(C) @derive(Copy) pub struct RenderBundleEncoderDescriptor { pub next_in_chain: u64, pub label: StringView, pub color_format_count: u64, pub color_formats: u64, pub depth_stencil_format: u32, pub sample_count: u32, pub depth_read_only: u32, pub stencil_read_only: u32 }
+@repr(C) @derive(Copy) pub struct RenderPassDepthStencilAttachment { pub next_in_chain: u64, pub view_: u64, pub depth_load_op: u32, pub depth_store_op: u32, pub depth_clear_value: f32, pub depth_read_only: u32, pub stencil_load_op: u32, pub stencil_store_op: u32, pub stencil_clear_value: u32, pub stencil_read_only: u32 }
+@repr(C) @derive(Copy) pub struct RenderPassMaxDrawCount { pub chain: ChainedStruct, pub max_draw_count: u64 }
+@repr(C) @derive(Copy) pub struct RequestAdapterWebXROptions { pub chain: ChainedStruct, pub xr_compatible: u32 }
+@repr(C) @derive(Copy) pub struct SamplerBindingLayout { pub next_in_chain: u64, pub ty: u32 }
+@repr(C) @derive(Copy) pub struct SamplerDescriptor { pub next_in_chain: u64, pub label: StringView, pub address_mode_u: u32, pub address_mode_v: u32, pub address_mode_w: u32, pub mag_filter: u32, pub min_filter: u32, pub mipmap_filter: u32, pub lod_min_clamp: f32, pub lod_max_clamp: f32, pub compare: u32, pub max_anisotropy: u16 }
+@repr(C) @derive(Copy) pub struct ShaderSourceSPIRV { pub chain: ChainedStruct, pub code_size: u32, pub code: u64 }
+@repr(C) @derive(Copy) pub struct ShaderSourceWGSL { pub chain: ChainedStruct, pub code: StringView }
+@repr(C) @derive(Copy) pub struct StencilFaceState { pub compare: u32, pub fail_op: u32, pub depth_fail_op: u32, pub pass_op: u32 }
+@repr(C) @derive(Copy) pub struct StorageTextureBindingLayout { pub next_in_chain: u64, pub access: u32, pub format: u32, pub view_dimension: u32 }
+@repr(C) @derive(Copy) pub struct SupportedFeatures { pub feature_count: u64, pub features: u64 }
+@repr(C) @derive(Copy) pub struct SupportedInstanceFeatures { pub feature_count: u64, pub features: u64 }
+@repr(C) @derive(Copy) pub struct SupportedWGSLLanguageFeatures { pub feature_count: u64, pub features: u64 }
+@repr(C) @derive(Copy) pub struct SurfaceCapabilities { pub next_in_chain: u64, pub usages: u64, pub format_count: u64, pub formats: u64, pub present_mode_count: u64, pub present_modes: u64, pub alpha_mode_count: u64, pub alpha_modes: u64 }
+@repr(C) @derive(Copy) pub struct SurfaceColorManagement { pub chain: ChainedStruct, pub color_space: u32, pub tone_mapping_mode: u32 }
+@repr(C) @derive(Copy) pub struct SurfaceConfiguration { pub next_in_chain: u64, pub device: u64, pub format: u32, pub usage: u64, pub width: u32, pub height: u32, pub view_format_count: u64, pub view_formats: u64, pub alpha_mode: u32, pub present_mode: u32 }
+@repr(C) @derive(Copy) pub struct SurfaceSourceAndroidNativeWindow { pub chain: ChainedStruct, pub window: u64 }
+@repr(C) @derive(Copy) pub struct SurfaceSourceMetalLayer { pub chain: ChainedStruct, pub layer: u64 }
+@repr(C) @derive(Copy) pub struct SurfaceSourceWaylandSurface { pub chain: ChainedStruct, pub display: u64, pub surface: u64 }
+@repr(C) @derive(Copy) pub struct SurfaceSourceWindowsHWND { pub chain: ChainedStruct, pub hinstance: u64, pub hwnd: u64 }
+@repr(C) @derive(Copy) pub struct SurfaceSourceXCBWindow { pub chain: ChainedStruct, pub connection: u64, pub window: u32 }
+@repr(C) @derive(Copy) pub struct SurfaceSourceXlibWindow { pub chain: ChainedStruct, pub display: u64, pub window: u64 }
+@repr(C) @derive(Copy) pub struct SurfaceTexture { pub next_in_chain: u64, pub texture: u64, pub status: u32 }
+@repr(C) @derive(Copy) pub struct TexelCopyBufferLayout { pub offset: u64, pub bytes_per_row: u32, pub rows_per_image: u32 }
+@repr(C) @derive(Copy) pub struct TextureBindingLayout { pub next_in_chain: u64, pub sample_type: u32, pub view_dimension: u32, pub multisampled: u32 }
+@repr(C) @derive(Copy) pub struct TextureBindingViewDimension { pub chain: ChainedStruct, pub texture_binding_view_dimension: u32 }
+@repr(C) @derive(Copy) pub struct TextureComponentSwizzle { pub r: u32, pub g: u32, pub b: u32, pub a: u32 }
+@repr(C) @derive(Copy) pub struct VertexAttribute { pub next_in_chain: u64, pub format: u32, pub offset: u64, pub shader_location: u32 }
+@repr(C) @derive(Copy) pub struct BindGroupEntry { pub next_in_chain: u64, pub binding: u32, pub buffer: u64, pub offset: u64, pub size: u64, pub sampler: u64, pub texture_view: u64 }
+@repr(C) @derive(Copy) pub struct BindGroupLayoutEntry { pub next_in_chain: u64, pub binding: u32, pub visibility: u64, pub binding_array_size: u32, pub buffer: BufferBindingLayout, pub sampler: SamplerBindingLayout, pub texture: TextureBindingLayout, pub storage_texture: StorageTextureBindingLayout }
+@repr(C) @derive(Copy) pub struct BlendState { pub color: BlendComponent, pub alpha: BlendComponent }
+@repr(C) @derive(Copy) pub struct CompilationInfo { pub next_in_chain: u64, pub message_count: u64, pub messages: u64 }
+@repr(C) @derive(Copy) pub struct ComputePassDescriptor { pub next_in_chain: u64, pub label: StringView, pub timestamp_writes: u64 }
+@repr(C) @derive(Copy) pub struct ComputeState { pub next_in_chain: u64, pub module: u64, pub entry_point: StringView, pub constant_count: u64, pub constants: u64 }
+@repr(C) @derive(Copy) pub struct DepthStencilState { pub next_in_chain: u64, pub format: u32, pub depth_write_enabled: u32, pub depth_compare: u32, pub stencil_front: StencilFaceState, pub stencil_back: StencilFaceState, pub stencil_read_mask: u32, pub stencil_write_mask: u32, pub depth_bias: i32, pub depth_bias_slope_scale: f32, pub depth_bias_clamp: f32 }
+@repr(C) @derive(Copy) pub struct FutureWaitInfo { pub future: Future, pub completed: u32 }
+@repr(C) @derive(Copy) pub struct InstanceDescriptor { pub next_in_chain: u64, pub required_feature_count: u64, pub required_features: u64, pub required_limits: u64 }
+@repr(C) @derive(Copy) pub struct Limits { pub next_in_chain: u64, pub max_texture_dimension1_d: u32, pub max_texture_dimension2_d: u32, pub max_texture_dimension3_d: u32, pub max_texture_array_layers: u32, pub max_bind_groups: u32, pub max_bind_groups_plus_vertex_buffers: u32, pub max_bindings_per_bind_group: u32, pub max_dynamic_uniform_buffers_per_pipeline_layout: u32, pub max_dynamic_storage_buffers_per_pipeline_layout: u32, pub max_sampled_textures_per_shader_stage: u32, pub max_samplers_per_shader_stage: u32, pub max_storage_buffers_per_shader_stage: u32, pub max_storage_textures_per_shader_stage: u32, pub max_uniform_buffers_per_shader_stage: u32, pub max_uniform_buffer_binding_size: u64, pub max_storage_buffer_binding_size: u64, pub min_uniform_buffer_offset_alignment: u32, pub min_storage_buffer_offset_alignment: u32, pub max_vertex_buffers: u32, pub max_buffer_size: u64, pub max_vertex_attributes: u32, pub max_vertex_buffer_array_stride: u32, pub max_inter_stage_shader_variables: u32, pub max_color_attachments: u32, pub max_color_attachment_bytes_per_sample: u32, pub max_compute_workgroup_storage_size: u32, pub max_compute_invocations_per_workgroup: u32, pub max_compute_workgroup_size_x: u32, pub max_compute_workgroup_size_y: u32, pub max_compute_workgroup_size_z: u32, pub max_compute_workgroups_per_dimension: u32, pub max_immediate_size: u32 }
+@repr(C) @derive(Copy) pub struct RenderPassColorAttachment { pub next_in_chain: u64, pub view_: u64, pub depth_slice: u32, pub resolve_target: u64, pub load_op: u32, pub store_op: u32, pub clear_value: Color }
+@repr(C) @derive(Copy) pub struct RequestAdapterOptions { pub next_in_chain: u64, pub feature_level: u32, pub power_preference: u32, pub force_fallback_adapter: u32, pub backend_type: u32, pub compatible_surface: u64 }
+@repr(C) @derive(Copy) pub struct ShaderModuleDescriptor { pub next_in_chain: u64, pub label: StringView }
+@repr(C) @derive(Copy) pub struct SurfaceDescriptor { pub next_in_chain: u64, pub label: StringView }
+@repr(C) @derive(Copy) pub struct TexelCopyBufferInfo { pub layout: TexelCopyBufferLayout, pub buffer: u64 }
+@repr(C) @derive(Copy) pub struct TexelCopyTextureInfo { pub texture: u64, pub mip_level: u32, pub origin: Origin3D, pub aspect: u32 }
+@repr(C) @derive(Copy) pub struct TextureComponentSwizzleDescriptor { pub chain: ChainedStruct, pub swizzle: TextureComponentSwizzle }
+@repr(C) @derive(Copy) pub struct TextureDescriptor { pub next_in_chain: u64, pub label: StringView, pub usage: u64, pub dimension: u32, pub size: Extent3D, pub format: u32, pub mip_level_count: u32, pub sample_count: u32, pub view_format_count: u64, pub view_formats: u64 }
+@repr(C) @derive(Copy) pub struct VertexBufferLayout { pub next_in_chain: u64, pub step_mode: u32, pub array_stride: u64, pub attribute_count: u64, pub attributes: u64 }
+@repr(C) @derive(Copy) pub struct BindGroupDescriptor { pub next_in_chain: u64, pub label: StringView, pub layout: u64, pub entry_count: u64, pub entries: u64 }
+@repr(C) @derive(Copy) pub struct BindGroupLayoutDescriptor { pub next_in_chain: u64, pub label: StringView, pub entry_count: u64, pub entries: u64 }
+@repr(C) @derive(Copy) pub struct ColorTargetState { pub next_in_chain: u64, pub format: u32, pub blend: u64, pub write_mask: u64 }
+@repr(C) @derive(Copy) pub struct ComputePipelineDescriptor { pub next_in_chain: u64, pub label: StringView, pub layout: u64, pub compute: ComputeState }
+@repr(C) @derive(Copy) pub struct DeviceDescriptor { pub next_in_chain: u64, pub label: StringView, pub required_feature_count: u64, pub required_features: u64, pub required_limits: u64, pub default_queue: QueueDescriptor, pub device_lost_callback_info: DeviceLostCallbackInfo, pub uncaptured_error_callback_info: UncapturedErrorCallbackInfo }
+@repr(C) @derive(Copy) pub struct RenderPassDescriptor { pub next_in_chain: u64, pub label: StringView, pub color_attachment_count: u64, pub color_attachments: u64, pub depth_stencil_attachment: u64, pub occlusion_query_set: u64, pub timestamp_writes: u64 }
+@repr(C) @derive(Copy) pub struct TextureViewDescriptor { pub next_in_chain: u64, pub label: StringView, pub format: u32, pub dimension: u32, pub base_mip_level: u32, pub mip_level_count: u32, pub base_array_layer: u32, pub array_layer_count: u32, pub aspect: u32, pub usage: u64 }
+@repr(C) @derive(Copy) pub struct VertexState { pub next_in_chain: u64, pub module: u64, pub entry_point: StringView, pub constant_count: u64, pub constants: u64, pub buffer_count: u64, pub buffers: u64 }
+@repr(C) @derive(Copy) pub struct FragmentState { pub next_in_chain: u64, pub module: u64, pub entry_point: StringView, pub constant_count: u64, pub constants: u64, pub target_count: u64, pub targets: u64 }
+@repr(C) @derive(Copy) pub struct RenderPipelineDescriptor { pub next_in_chain: u64, pub label: StringView, pub layout: u64, pub vertex: VertexState, pub primitive: PrimitiveState, pub depth_stencil: u64, pub multisample: MultisampleState, pub fragment: u64 }
+@repr(C) @derive(Copy) pub struct XlibDisplayHandle { pub display: u64, pub screen: i32 }
+@repr(C) @derive(Copy) pub struct XcbDisplayHandle { pub connection: u64, pub screen: i32 }
+@repr(C) @derive(Copy) pub struct WaylandDisplayHandle { pub display: u64 }
+@repr(C) @derive(Copy) pub struct NativeDisplayHandle { pub ty: u32, pub display: u64, pub screen: i32 }
+@repr(C) @derive(Copy) pub struct InstanceExtras { pub chain: ChainedStruct, pub backends: u64, pub flags: u64, pub dx12_shader_compiler: u32, pub gles3_minor_version: u32, pub gl_fence_behaviour: u32, pub dxc_path: StringView, pub dxc_max_shader_model: u32, pub dx12_presentation_system: u32, pub budget_for_device_creation: u64, pub budget_for_device_loss: u64, pub display_handle: NativeDisplayHandle }
+@repr(C) @derive(Copy) pub struct DeviceExtras { pub chain: ChainedStruct, pub trace_path: StringView }
+@repr(C) @derive(Copy) pub struct NativeLimits { pub chain: ChainedStruct, pub max_non_sampler_bindings: u32, pub max_binding_array_elements_per_shader_stage: u32, pub max_binding_array_sampler_elements_per_shader_stage: u32, pub max_multiview_view_count: u32 }
+@repr(C) @derive(Copy) pub struct ShaderDefine { pub name: StringView, pub value: StringView }
+@repr(C) @derive(Copy) pub struct ShaderSourceGLSL { pub chain: ChainedStruct, pub stage: u64, pub code: StringView, pub define_count: u32, pub defines: u64 }
+@repr(C) @derive(Copy) pub struct ShaderModuleDescriptorSpirV { pub label: StringView, pub source_size: u32, pub source: u64 }
+@repr(C) @derive(Copy) pub struct RegistryReport { pub num_allocated: u64, pub num_kept_from_user: u64, pub num_released_from_user: u64, pub element_size: u64 }
+@repr(C) @derive(Copy) pub struct HubReport { pub adapters: RegistryReport, pub devices: RegistryReport, pub queues: RegistryReport, pub pipeline_layouts: RegistryReport, pub shader_modules: RegistryReport, pub bind_group_layouts: RegistryReport, pub bind_groups: RegistryReport, pub command_buffers: RegistryReport, pub render_bundles: RegistryReport, pub render_pipelines: RegistryReport, pub compute_pipelines: RegistryReport, pub pipeline_caches: RegistryReport, pub query_sets: RegistryReport, pub buffers: RegistryReport, pub textures: RegistryReport, pub texture_views: RegistryReport, pub samplers: RegistryReport }
+@repr(C) @derive(Copy) pub struct GlobalReport { pub surfaces: RegistryReport, pub hub: HubReport }
+@repr(C) @derive(Copy) pub struct InstanceEnumerateAdapterOptions { pub next_in_chain: u64, pub backends: u64 }
+@repr(C) @derive(Copy) pub struct BindGroupEntryExtras { pub chain: ChainedStruct, pub buffers: u64, pub buffer_count: u64, pub samplers: u64, pub sampler_count: u64, pub texture_views: u64, pub texture_view_count: u64 }
+@repr(C) @derive(Copy) pub struct BindGroupLayoutEntryExtras { pub chain: ChainedStruct, pub count: u32 }
+@repr(C) @derive(Copy) pub struct QuerySetDescriptorExtras { pub chain: ChainedStruct, pub pipeline_statistics: u64, pub pipeline_statistic_count: u64 }
+@repr(C) @derive(Copy) pub struct SurfaceConfigurationExtras { pub chain: ChainedStruct, pub desired_maximum_frame_latency: u32 }
+@repr(C) @derive(Copy) pub struct SurfaceSourceSwapChainPanel { pub chain: ChainedStruct, pub panel_native: u64 }
+@repr(C) @derive(Copy) pub struct PrimitiveStateExtras { pub chain: ChainedStruct, pub polygon_mode: u32, pub conservative: u32 }
+@repr(C) @derive(Copy) pub struct ImageSubresourceRange { pub aspect: u32, pub base_mip_level: u32, pub mip_level_count: u32, pub base_array_layer: u32, pub array_layer_count: u32 }
+@repr(C) @derive(Copy) pub struct SamplerDescriptorExtras { pub chain: ChainedStruct, pub sampler_border_color: u32 }
+
+pub const ADAPTER_TYPE_DISCRETE_GPU: u32 = 1
+pub const ADAPTER_TYPE_INTEGRATED_GPU: u32 = 2
+pub const ADAPTER_TYPE_CPU: u32 = 3
+pub const ADAPTER_TYPE_UNKNOWN: u32 = 4
+pub const ADDRESS_MODE_UNDEFINED: u32 = 0
+pub const ADDRESS_MODE_CLAMP_TO_EDGE: u32 = 1
+pub const ADDRESS_MODE_REPEAT: u32 = 2
+pub const ADDRESS_MODE_MIRROR_REPEAT: u32 = 3
+pub const BACKEND_TYPE_UNDEFINED: u32 = 0
+pub const BACKEND_TYPE_NULL: u32 = 1
+pub const BACKEND_TYPE_WEB_GPU: u32 = 2
+pub const BACKEND_TYPE_D3_D11: u32 = 3
+pub const BACKEND_TYPE_D3_D12: u32 = 4
+pub const BACKEND_TYPE_METAL: u32 = 5
+pub const BACKEND_TYPE_VULKAN: u32 = 6
+pub const BACKEND_TYPE_OPEN_GL: u32 = 7
+pub const BACKEND_TYPE_OPEN_GLES: u32 = 8
+pub const BLEND_FACTOR_UNDEFINED: u32 = 0
+pub const BLEND_FACTOR_ZERO: u32 = 1
+pub const BLEND_FACTOR_ONE: u32 = 2
+pub const BLEND_FACTOR_SRC: u32 = 3
+pub const BLEND_FACTOR_ONE_MINUS_SRC: u32 = 4
+pub const BLEND_FACTOR_SRC_ALPHA: u32 = 5
+pub const BLEND_FACTOR_ONE_MINUS_SRC_ALPHA: u32 = 6
+pub const BLEND_FACTOR_DST: u32 = 7
+pub const BLEND_FACTOR_ONE_MINUS_DST: u32 = 8
+pub const BLEND_FACTOR_DST_ALPHA: u32 = 9
+pub const BLEND_FACTOR_ONE_MINUS_DST_ALPHA: u32 = 10
+pub const BLEND_FACTOR_SRC_ALPHA_SATURATED: u32 = 11
+pub const BLEND_FACTOR_CONSTANT: u32 = 12
+pub const BLEND_FACTOR_ONE_MINUS_CONSTANT: u32 = 13
+pub const BLEND_FACTOR_SRC1: u32 = 14
+pub const BLEND_FACTOR_ONE_MINUS_SRC1: u32 = 15
+pub const BLEND_FACTOR_SRC1_ALPHA: u32 = 16
+pub const BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA: u32 = 17
+pub const BLEND_OPERATION_UNDEFINED: u32 = 0
+pub const BLEND_OPERATION_ADD: u32 = 1
+pub const BLEND_OPERATION_SUBTRACT: u32 = 2
+pub const BLEND_OPERATION_REVERSE_SUBTRACT: u32 = 3
+pub const BLEND_OPERATION_MIN: u32 = 4
+pub const BLEND_OPERATION_MAX: u32 = 5
+pub const BUFFER_BINDING_TYPE_BINDING_NOT_USED: u32 = 0
+pub const BUFFER_BINDING_TYPE_UNDEFINED: u32 = 1
+pub const BUFFER_BINDING_TYPE_UNIFORM: u32 = 2
+pub const BUFFER_BINDING_TYPE_STORAGE: u32 = 3
+pub const BUFFER_BINDING_TYPE_READ_ONLY_STORAGE: u32 = 4
+pub const BUFFER_MAP_STATE_UNMAPPED: u32 = 1
+pub const BUFFER_MAP_STATE_PENDING: u32 = 2
+pub const BUFFER_MAP_STATE_MAPPED: u32 = 3
+pub const CALLBACK_MODE_WAIT_ANY_ONLY: u32 = 1
+pub const CALLBACK_MODE_ALLOW_PROCESS_EVENTS: u32 = 2
+pub const CALLBACK_MODE_ALLOW_SPONTANEOUS: u32 = 3
+pub const COMPARE_FUNCTION_UNDEFINED: u32 = 0
+pub const COMPARE_FUNCTION_NEVER: u32 = 1
+pub const COMPARE_FUNCTION_LESS: u32 = 2
+pub const COMPARE_FUNCTION_EQUAL: u32 = 3
+pub const COMPARE_FUNCTION_LESS_EQUAL: u32 = 4
+pub const COMPARE_FUNCTION_GREATER: u32 = 5
+pub const COMPARE_FUNCTION_NOT_EQUAL: u32 = 6
+pub const COMPARE_FUNCTION_GREATER_EQUAL: u32 = 7
+pub const COMPARE_FUNCTION_ALWAYS: u32 = 8
+pub const COMPILATION_INFO_REQUEST_STATUS_SUCCESS: u32 = 1
+pub const COMPILATION_INFO_REQUEST_STATUS_CALLBACK_CANCELLED: u32 = 2
+pub const COMPILATION_MESSAGE_TYPE_ERROR: u32 = 1
+pub const COMPILATION_MESSAGE_TYPE_WARNING: u32 = 2
+pub const COMPILATION_MESSAGE_TYPE_INFO: u32 = 3
+pub const COMPONENT_SWIZZLE_UNDEFINED: u32 = 0
+pub const COMPONENT_SWIZZLE_ZERO: u32 = 1
+pub const COMPONENT_SWIZZLE_ONE: u32 = 2
+pub const COMPONENT_SWIZZLE_R: u32 = 3
+pub const COMPONENT_SWIZZLE_G: u32 = 4
+pub const COMPONENT_SWIZZLE_B: u32 = 5
+pub const COMPONENT_SWIZZLE_A: u32 = 6
+pub const COMPOSITE_ALPHA_MODE_AUTO: u32 = 0
+pub const COMPOSITE_ALPHA_MODE_OPAQUE: u32 = 1
+pub const COMPOSITE_ALPHA_MODE_PREMULTIPLIED: u32 = 2
+pub const COMPOSITE_ALPHA_MODE_UNPREMULTIPLIED: u32 = 3
+pub const COMPOSITE_ALPHA_MODE_INHERIT: u32 = 4
+pub const CREATE_PIPELINE_ASYNC_STATUS_SUCCESS: u32 = 1
+pub const CREATE_PIPELINE_ASYNC_STATUS_CALLBACK_CANCELLED: u32 = 2
+pub const CREATE_PIPELINE_ASYNC_STATUS_VALIDATION_ERROR: u32 = 3
+pub const CREATE_PIPELINE_ASYNC_STATUS_INTERNAL_ERROR: u32 = 4
+pub const CULL_MODE_UNDEFINED: u32 = 0
+pub const CULL_MODE_NONE: u32 = 1
+pub const CULL_MODE_FRONT: u32 = 2
+pub const CULL_MODE_BACK: u32 = 3
+pub const DEVICE_LOST_REASON_UNKNOWN: u32 = 1
+pub const DEVICE_LOST_REASON_DESTROYED: u32 = 2
+pub const DEVICE_LOST_REASON_CALLBACK_CANCELLED: u32 = 3
+pub const DEVICE_LOST_REASON_FAILED_CREATION: u32 = 4
+pub const ERROR_FILTER_VALIDATION: u32 = 1
+pub const ERROR_FILTER_OUT_OF_MEMORY: u32 = 2
+pub const ERROR_FILTER_INTERNAL: u32 = 3
+pub const ERROR_TYPE_NO_ERROR: u32 = 1
+pub const ERROR_TYPE_VALIDATION: u32 = 2
+pub const ERROR_TYPE_OUT_OF_MEMORY: u32 = 3
+pub const ERROR_TYPE_INTERNAL: u32 = 4
+pub const ERROR_TYPE_UNKNOWN: u32 = 5
+pub const FEATURE_LEVEL_UNDEFINED: u32 = 0
+pub const FEATURE_LEVEL_COMPATIBILITY: u32 = 1
+pub const FEATURE_LEVEL_CORE: u32 = 2
+pub const FEATURE_NAME_CORE_FEATURES_AND_LIMITS: u32 = 1
+pub const FEATURE_NAME_DEPTH_CLIP_CONTROL: u32 = 2
+pub const FEATURE_NAME_DEPTH32_FLOAT_STENCIL8: u32 = 3
+pub const FEATURE_NAME_TEXTURE_COMPRESSION_BC: u32 = 4
+pub const FEATURE_NAME_TEXTURE_COMPRESSION_BCSLICED3_D: u32 = 5
+pub const FEATURE_NAME_TEXTURE_COMPRESSION_ETC2: u32 = 6
+pub const FEATURE_NAME_TEXTURE_COMPRESSION_ASTC: u32 = 7
+pub const FEATURE_NAME_TEXTURE_COMPRESSION_ASTCSLICED3_D: u32 = 8
+pub const FEATURE_NAME_TIMESTAMP_QUERY: u32 = 9
+pub const FEATURE_NAME_INDIRECT_FIRST_INSTANCE: u32 = 10
+pub const FEATURE_NAME_SHADER_F16: u32 = 11
+pub const FEATURE_NAME_RG11_B10_UFLOAT_RENDERABLE: u32 = 12
+pub const FEATURE_NAME_BGRA8_UNORM_STORAGE: u32 = 13
+pub const FEATURE_NAME_FLOAT32_FILTERABLE: u32 = 14
+pub const FEATURE_NAME_FLOAT32_BLENDABLE: u32 = 15
+pub const FEATURE_NAME_CLIP_DISTANCES: u32 = 16
+pub const FEATURE_NAME_DUAL_SOURCE_BLENDING: u32 = 17
+pub const FEATURE_NAME_SUBGROUPS: u32 = 18
+pub const FEATURE_NAME_TEXTURE_FORMATS_TIER1: u32 = 19
+pub const FEATURE_NAME_TEXTURE_FORMATS_TIER2: u32 = 20
+pub const FEATURE_NAME_PRIMITIVE_INDEX: u32 = 21
+pub const FEATURE_NAME_TEXTURE_COMPONENT_SWIZZLE: u32 = 22
+pub const FILTER_MODE_UNDEFINED: u32 = 0
+pub const FILTER_MODE_NEAREST: u32 = 1
+pub const FILTER_MODE_LINEAR: u32 = 2
+pub const FRONT_FACE_UNDEFINED: u32 = 0
+pub const FRONT_FACE_CCW: u32 = 1
+pub const FRONT_FACE_CW: u32 = 2
+pub const INDEX_FORMAT_UNDEFINED: u32 = 0
+pub const INDEX_FORMAT_UINT16: u32 = 1
+pub const INDEX_FORMAT_UINT32: u32 = 2
+pub const INSTANCE_FEATURE_NAME_TIMED_WAIT_ANY: u32 = 1
+pub const INSTANCE_FEATURE_NAME_SHADER_SOURCE_SPIRV: u32 = 2
+pub const INSTANCE_FEATURE_NAME_MULTIPLE_DEVICES_PER_ADAPTER: u32 = 3
+pub const LOAD_OP_UNDEFINED: u32 = 0
+pub const LOAD_OP_LOAD: u32 = 1
+pub const LOAD_OP_CLEAR: u32 = 2
+pub const MAP_ASYNC_STATUS_SUCCESS: u32 = 1
+pub const MAP_ASYNC_STATUS_CALLBACK_CANCELLED: u32 = 2
+pub const MAP_ASYNC_STATUS_ERROR: u32 = 3
+pub const MAP_ASYNC_STATUS_ABORTED: u32 = 4
+pub const MIPMAP_FILTER_MODE_UNDEFINED: u32 = 0
+pub const MIPMAP_FILTER_MODE_NEAREST: u32 = 1
+pub const MIPMAP_FILTER_MODE_LINEAR: u32 = 2
+pub const OPTIONAL_BOOL_FALSE: u32 = 0
+pub const OPTIONAL_BOOL_TRUE: u32 = 1
+pub const OPTIONAL_BOOL_UNDEFINED: u32 = 2
+pub const POP_ERROR_SCOPE_STATUS_SUCCESS: u32 = 1
+pub const POP_ERROR_SCOPE_STATUS_CALLBACK_CANCELLED: u32 = 2
+pub const POP_ERROR_SCOPE_STATUS_ERROR: u32 = 3
+pub const POWER_PREFERENCE_UNDEFINED: u32 = 0
+pub const POWER_PREFERENCE_LOW_POWER: u32 = 1
+pub const POWER_PREFERENCE_HIGH_PERFORMANCE: u32 = 2
+pub const PREDEFINED_COLOR_SPACE_SRGB: u32 = 1
+pub const PREDEFINED_COLOR_SPACE_DISPLAY_P3: u32 = 2
+pub const PRESENT_MODE_UNDEFINED: u32 = 0
+pub const PRESENT_MODE_FIFO: u32 = 1
+pub const PRESENT_MODE_FIFO_RELAXED: u32 = 2
+pub const PRESENT_MODE_IMMEDIATE: u32 = 3
+pub const PRESENT_MODE_MAILBOX: u32 = 4
+pub const PRIMITIVE_TOPOLOGY_UNDEFINED: u32 = 0
+pub const PRIMITIVE_TOPOLOGY_POINT_LIST: u32 = 1
+pub const PRIMITIVE_TOPOLOGY_LINE_LIST: u32 = 2
+pub const PRIMITIVE_TOPOLOGY_LINE_STRIP: u32 = 3
+pub const PRIMITIVE_TOPOLOGY_TRIANGLE_LIST: u32 = 4
+pub const PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP: u32 = 5
+pub const QUERY_TYPE_OCCLUSION: u32 = 1
+pub const QUERY_TYPE_TIMESTAMP: u32 = 2
+pub const QUEUE_WORK_DONE_STATUS_SUCCESS: u32 = 1
+pub const QUEUE_WORK_DONE_STATUS_CALLBACK_CANCELLED: u32 = 2
+pub const QUEUE_WORK_DONE_STATUS_ERROR: u32 = 3
+pub const REQUEST_ADAPTER_STATUS_SUCCESS: u32 = 1
+pub const REQUEST_ADAPTER_STATUS_CALLBACK_CANCELLED: u32 = 2
+pub const REQUEST_ADAPTER_STATUS_UNAVAILABLE: u32 = 3
+pub const REQUEST_ADAPTER_STATUS_ERROR: u32 = 4
+pub const REQUEST_DEVICE_STATUS_SUCCESS: u32 = 1
+pub const REQUEST_DEVICE_STATUS_CALLBACK_CANCELLED: u32 = 2
+pub const REQUEST_DEVICE_STATUS_ERROR: u32 = 3
+pub const SAMPLER_BINDING_TYPE_BINDING_NOT_USED: u32 = 0
+pub const SAMPLER_BINDING_TYPE_UNDEFINED: u32 = 1
+pub const SAMPLER_BINDING_TYPE_FILTERING: u32 = 2
+pub const SAMPLER_BINDING_TYPE_NON_FILTERING: u32 = 3
+pub const SAMPLER_BINDING_TYPE_COMPARISON: u32 = 4
+pub const STATUS_SUCCESS: u32 = 1
+pub const STATUS_ERROR: u32 = 2
+pub const STENCIL_OPERATION_UNDEFINED: u32 = 0
+pub const STENCIL_OPERATION_KEEP: u32 = 1
+pub const STENCIL_OPERATION_ZERO: u32 = 2
+pub const STENCIL_OPERATION_REPLACE: u32 = 3
+pub const STENCIL_OPERATION_INVERT: u32 = 4
+pub const STENCIL_OPERATION_INCREMENT_CLAMP: u32 = 5
+pub const STENCIL_OPERATION_DECREMENT_CLAMP: u32 = 6
+pub const STENCIL_OPERATION_INCREMENT_WRAP: u32 = 7
+pub const STENCIL_OPERATION_DECREMENT_WRAP: u32 = 8
+pub const STORAGE_TEXTURE_ACCESS_BINDING_NOT_USED: u32 = 0
+pub const STORAGE_TEXTURE_ACCESS_UNDEFINED: u32 = 1
+pub const STORAGE_TEXTURE_ACCESS_WRITE_ONLY: u32 = 2
+pub const STORAGE_TEXTURE_ACCESS_READ_ONLY: u32 = 3
+pub const STORAGE_TEXTURE_ACCESS_READ_WRITE: u32 = 4
+pub const STORE_OP_UNDEFINED: u32 = 0
+pub const STORE_OP_STORE: u32 = 1
+pub const STORE_OP_DISCARD: u32 = 2
+pub const STYPE_SHADER_SOURCE_SPIRV: u32 = 1
+pub const STYPE_SHADER_SOURCE_WGSL: u32 = 2
+pub const STYPE_RENDER_PASS_MAX_DRAW_COUNT: u32 = 3
+pub const STYPE_SURFACE_SOURCE_METAL_LAYER: u32 = 4
+pub const STYPE_SURFACE_SOURCE_WINDOWS_HWND: u32 = 5
+pub const STYPE_SURFACE_SOURCE_XLIB_WINDOW: u32 = 6
+pub const STYPE_SURFACE_SOURCE_WAYLAND_SURFACE: u32 = 7
+pub const STYPE_SURFACE_SOURCE_ANDROID_NATIVE_WINDOW: u32 = 8
+pub const STYPE_SURFACE_SOURCE_XCBWINDOW: u32 = 9
+pub const STYPE_SURFACE_COLOR_MANAGEMENT: u32 = 10
+pub const STYPE_REQUEST_ADAPTER_WEB_XROPTIONS: u32 = 11
+pub const STYPE_TEXTURE_COMPONENT_SWIZZLE_DESCRIPTOR: u32 = 12
+pub const STYPE_EXTERNAL_TEXTURE_BINDING_LAYOUT: u32 = 13
+pub const STYPE_EXTERNAL_TEXTURE_BINDING_ENTRY: u32 = 14
+pub const STYPE_COMPATIBILITY_MODE_LIMITS: u32 = 15
+pub const STYPE_TEXTURE_BINDING_VIEW_DIMENSION: u32 = 16
+pub const SURFACE_GET_CURRENT_TEXTURE_STATUS_SUCCESS_OPTIMAL: u32 = 1
+pub const SURFACE_GET_CURRENT_TEXTURE_STATUS_SUCCESS_SUBOPTIMAL: u32 = 2
+pub const SURFACE_GET_CURRENT_TEXTURE_STATUS_TIMEOUT: u32 = 3
+pub const SURFACE_GET_CURRENT_TEXTURE_STATUS_OUTDATED: u32 = 4
+pub const SURFACE_GET_CURRENT_TEXTURE_STATUS_LOST: u32 = 5
+pub const SURFACE_GET_CURRENT_TEXTURE_STATUS_ERROR: u32 = 6
+pub const TEXTURE_ASPECT_UNDEFINED: u32 = 0
+pub const TEXTURE_ASPECT_ALL: u32 = 1
+pub const TEXTURE_ASPECT_STENCIL_ONLY: u32 = 2
+pub const TEXTURE_ASPECT_DEPTH_ONLY: u32 = 3
+pub const TEXTURE_DIMENSION_UNDEFINED: u32 = 0
+pub const TEXTURE_DIMENSION_1_D: u32 = 1
+pub const TEXTURE_DIMENSION_2_D: u32 = 2
+pub const TEXTURE_DIMENSION_3_D: u32 = 3
+pub const TEXTURE_FORMAT_UNDEFINED: u32 = 0
+pub const TEXTURE_FORMAT_R8_UNORM: u32 = 1
+pub const TEXTURE_FORMAT_R8_SNORM: u32 = 2
+pub const TEXTURE_FORMAT_R8_UINT: u32 = 3
+pub const TEXTURE_FORMAT_R8_SINT: u32 = 4
+pub const TEXTURE_FORMAT_R16_UNORM: u32 = 5
+pub const TEXTURE_FORMAT_R16_SNORM: u32 = 6
+pub const TEXTURE_FORMAT_R16_UINT: u32 = 7
+pub const TEXTURE_FORMAT_R16_SINT: u32 = 8
+pub const TEXTURE_FORMAT_R16_FLOAT: u32 = 9
+pub const TEXTURE_FORMAT_RG8_UNORM: u32 = 10
+pub const TEXTURE_FORMAT_RG8_SNORM: u32 = 11
+pub const TEXTURE_FORMAT_RG8_UINT: u32 = 12
+pub const TEXTURE_FORMAT_RG8_SINT: u32 = 13
+pub const TEXTURE_FORMAT_R32_FLOAT: u32 = 14
+pub const TEXTURE_FORMAT_R32_UINT: u32 = 15
+pub const TEXTURE_FORMAT_R32_SINT: u32 = 16
+pub const TEXTURE_FORMAT_RG16_UNORM: u32 = 17
+pub const TEXTURE_FORMAT_RG16_SNORM: u32 = 18
+pub const TEXTURE_FORMAT_RG16_UINT: u32 = 19
+pub const TEXTURE_FORMAT_RG16_SINT: u32 = 20
+pub const TEXTURE_FORMAT_RG16_FLOAT: u32 = 21
+pub const TEXTURE_FORMAT_RGBA8_UNORM: u32 = 22
+pub const TEXTURE_FORMAT_RGBA8_UNORM_SRGB: u32 = 23
+pub const TEXTURE_FORMAT_RGBA8_SNORM: u32 = 24
+pub const TEXTURE_FORMAT_RGBA8_UINT: u32 = 25
+pub const TEXTURE_FORMAT_RGBA8_SINT: u32 = 26
+pub const TEXTURE_FORMAT_BGRA8_UNORM: u32 = 27
+pub const TEXTURE_FORMAT_BGRA8_UNORM_SRGB: u32 = 28
+pub const TEXTURE_FORMAT_RGB10_A2_UINT: u32 = 29
+pub const TEXTURE_FORMAT_RGB10_A2_UNORM: u32 = 30
+pub const TEXTURE_FORMAT_RG11_B10_UFLOAT: u32 = 31
+pub const TEXTURE_FORMAT_RGB9_E5_UFLOAT: u32 = 32
+pub const TEXTURE_FORMAT_RG32_FLOAT: u32 = 33
+pub const TEXTURE_FORMAT_RG32_UINT: u32 = 34
+pub const TEXTURE_FORMAT_RG32_SINT: u32 = 35
+pub const TEXTURE_FORMAT_RGBA16_UNORM: u32 = 36
+pub const TEXTURE_FORMAT_RGBA16_SNORM: u32 = 37
+pub const TEXTURE_FORMAT_RGBA16_UINT: u32 = 38
+pub const TEXTURE_FORMAT_RGBA16_SINT: u32 = 39
+pub const TEXTURE_FORMAT_RGBA16_FLOAT: u32 = 40
+pub const TEXTURE_FORMAT_RGBA32_FLOAT: u32 = 41
+pub const TEXTURE_FORMAT_RGBA32_UINT: u32 = 42
+pub const TEXTURE_FORMAT_RGBA32_SINT: u32 = 43
+pub const TEXTURE_FORMAT_STENCIL8: u32 = 44
+pub const TEXTURE_FORMAT_DEPTH16_UNORM: u32 = 45
+pub const TEXTURE_FORMAT_DEPTH24_PLUS: u32 = 46
+pub const TEXTURE_FORMAT_DEPTH24_PLUS_STENCIL8: u32 = 47
+pub const TEXTURE_FORMAT_DEPTH32_FLOAT: u32 = 48
+pub const TEXTURE_FORMAT_DEPTH32_FLOAT_STENCIL8: u32 = 49
+pub const TEXTURE_FORMAT_BC1_RGBAUNORM: u32 = 50
+pub const TEXTURE_FORMAT_BC1_RGBAUNORM_SRGB: u32 = 51
+pub const TEXTURE_FORMAT_BC2_RGBAUNORM: u32 = 52
+pub const TEXTURE_FORMAT_BC2_RGBAUNORM_SRGB: u32 = 53
+pub const TEXTURE_FORMAT_BC3_RGBAUNORM: u32 = 54
+pub const TEXTURE_FORMAT_BC3_RGBAUNORM_SRGB: u32 = 55
+pub const TEXTURE_FORMAT_BC4_RUNORM: u32 = 56
+pub const TEXTURE_FORMAT_BC4_RSNORM: u32 = 57
+pub const TEXTURE_FORMAT_BC5_RGUNORM: u32 = 58
+pub const TEXTURE_FORMAT_BC5_RGSNORM: u32 = 59
+pub const TEXTURE_FORMAT_BC6_HRGBUFLOAT: u32 = 60
+pub const TEXTURE_FORMAT_BC6_HRGBFLOAT: u32 = 61
+pub const TEXTURE_FORMAT_BC7_RGBAUNORM: u32 = 62
+pub const TEXTURE_FORMAT_BC7_RGBAUNORM_SRGB: u32 = 63
+pub const TEXTURE_FORMAT_ETC2_RGB8_UNORM: u32 = 64
+pub const TEXTURE_FORMAT_ETC2_RGB8_UNORM_SRGB: u32 = 65
+pub const TEXTURE_FORMAT_ETC2_RGB8_A1_UNORM: u32 = 66
+pub const TEXTURE_FORMAT_ETC2_RGB8_A1_UNORM_SRGB: u32 = 67
+pub const TEXTURE_FORMAT_ETC2_RGBA8_UNORM: u32 = 68
+pub const TEXTURE_FORMAT_ETC2_RGBA8_UNORM_SRGB: u32 = 69
+pub const TEXTURE_FORMAT_EACR11_UNORM: u32 = 70
+pub const TEXTURE_FORMAT_EACR11_SNORM: u32 = 71
+pub const TEXTURE_FORMAT_EACRG11_UNORM: u32 = 72
+pub const TEXTURE_FORMAT_EACRG11_SNORM: u32 = 73
+pub const TEXTURE_FORMAT_ASTC4X4_UNORM: u32 = 74
+pub const TEXTURE_FORMAT_ASTC4X4_UNORM_SRGB: u32 = 75
+pub const TEXTURE_FORMAT_ASTC5X4_UNORM: u32 = 76
+pub const TEXTURE_FORMAT_ASTC5X4_UNORM_SRGB: u32 = 77
+pub const TEXTURE_FORMAT_ASTC5X5_UNORM: u32 = 78
+pub const TEXTURE_FORMAT_ASTC5X5_UNORM_SRGB: u32 = 79
+pub const TEXTURE_FORMAT_ASTC6X5_UNORM: u32 = 80
+pub const TEXTURE_FORMAT_ASTC6X5_UNORM_SRGB: u32 = 81
+pub const TEXTURE_FORMAT_ASTC6X6_UNORM: u32 = 82
+pub const TEXTURE_FORMAT_ASTC6X6_UNORM_SRGB: u32 = 83
+pub const TEXTURE_FORMAT_ASTC8X5_UNORM: u32 = 84
+pub const TEXTURE_FORMAT_ASTC8X5_UNORM_SRGB: u32 = 85
+pub const TEXTURE_FORMAT_ASTC8X6_UNORM: u32 = 86
+pub const TEXTURE_FORMAT_ASTC8X6_UNORM_SRGB: u32 = 87
+pub const TEXTURE_FORMAT_ASTC8X8_UNORM: u32 = 88
+pub const TEXTURE_FORMAT_ASTC8X8_UNORM_SRGB: u32 = 89
+pub const TEXTURE_FORMAT_ASTC10X5_UNORM: u32 = 90
+pub const TEXTURE_FORMAT_ASTC10X5_UNORM_SRGB: u32 = 91
+pub const TEXTURE_FORMAT_ASTC10X6_UNORM: u32 = 92
+pub const TEXTURE_FORMAT_ASTC10X6_UNORM_SRGB: u32 = 93
+pub const TEXTURE_FORMAT_ASTC10X8_UNORM: u32 = 94
+pub const TEXTURE_FORMAT_ASTC10X8_UNORM_SRGB: u32 = 95
+pub const TEXTURE_FORMAT_ASTC10X10_UNORM: u32 = 96
+pub const TEXTURE_FORMAT_ASTC10X10_UNORM_SRGB: u32 = 97
+pub const TEXTURE_FORMAT_ASTC12X10_UNORM: u32 = 98
+pub const TEXTURE_FORMAT_ASTC12X10_UNORM_SRGB: u32 = 99
+pub const TEXTURE_FORMAT_ASTC12X12_UNORM: u32 = 100
+pub const TEXTURE_FORMAT_ASTC12X12_UNORM_SRGB: u32 = 101
+pub const TEXTURE_SAMPLE_TYPE_BINDING_NOT_USED: u32 = 0
+pub const TEXTURE_SAMPLE_TYPE_UNDEFINED: u32 = 1
+pub const TEXTURE_SAMPLE_TYPE_FLOAT: u32 = 2
+pub const TEXTURE_SAMPLE_TYPE_UNFILTERABLE_FLOAT: u32 = 3
+pub const TEXTURE_SAMPLE_TYPE_DEPTH: u32 = 4
+pub const TEXTURE_SAMPLE_TYPE_SINT: u32 = 5
+pub const TEXTURE_SAMPLE_TYPE_UINT: u32 = 6
+pub const TEXTURE_VIEW_DIMENSION_UNDEFINED: u32 = 0
+pub const TEXTURE_VIEW_DIMENSION_1_D: u32 = 1
+pub const TEXTURE_VIEW_DIMENSION_2_D: u32 = 2
+pub const TEXTURE_VIEW_DIMENSION_2_DARRAY: u32 = 3
+pub const TEXTURE_VIEW_DIMENSION_CUBE: u32 = 4
+pub const TEXTURE_VIEW_DIMENSION_CUBE_ARRAY: u32 = 5
+pub const TEXTURE_VIEW_DIMENSION_3_D: u32 = 6
+pub const TONE_MAPPING_MODE_STANDARD: u32 = 1
+pub const TONE_MAPPING_MODE_EXTENDED: u32 = 2
+pub const VERTEX_FORMAT_UINT8: u32 = 1
+pub const VERTEX_FORMAT_UINT8X2: u32 = 2
+pub const VERTEX_FORMAT_UINT8X4: u32 = 3
+pub const VERTEX_FORMAT_SINT8: u32 = 4
+pub const VERTEX_FORMAT_SINT8X2: u32 = 5
+pub const VERTEX_FORMAT_SINT8X4: u32 = 6
+pub const VERTEX_FORMAT_UNORM8: u32 = 7
+pub const VERTEX_FORMAT_UNORM8X2: u32 = 8
+pub const VERTEX_FORMAT_UNORM8X4: u32 = 9
+pub const VERTEX_FORMAT_SNORM8: u32 = 10
+pub const VERTEX_FORMAT_SNORM8X2: u32 = 11
+pub const VERTEX_FORMAT_SNORM8X4: u32 = 12
+pub const VERTEX_FORMAT_UINT16: u32 = 13
+pub const VERTEX_FORMAT_UINT16X2: u32 = 14
+pub const VERTEX_FORMAT_UINT16X4: u32 = 15
+pub const VERTEX_FORMAT_SINT16: u32 = 16
+pub const VERTEX_FORMAT_SINT16X2: u32 = 17
+pub const VERTEX_FORMAT_SINT16X4: u32 = 18
+pub const VERTEX_FORMAT_UNORM16: u32 = 19
+pub const VERTEX_FORMAT_UNORM16X2: u32 = 20
+pub const VERTEX_FORMAT_UNORM16X4: u32 = 21
+pub const VERTEX_FORMAT_SNORM16: u32 = 22
+pub const VERTEX_FORMAT_SNORM16X2: u32 = 23
+pub const VERTEX_FORMAT_SNORM16X4: u32 = 24
+pub const VERTEX_FORMAT_FLOAT16: u32 = 25
+pub const VERTEX_FORMAT_FLOAT16X2: u32 = 26
+pub const VERTEX_FORMAT_FLOAT16X4: u32 = 27
+pub const VERTEX_FORMAT_FLOAT32: u32 = 28
+pub const VERTEX_FORMAT_FLOAT32X2: u32 = 29
+pub const VERTEX_FORMAT_FLOAT32X3: u32 = 30
+pub const VERTEX_FORMAT_FLOAT32X4: u32 = 31
+pub const VERTEX_FORMAT_UINT32: u32 = 32
+pub const VERTEX_FORMAT_UINT32X2: u32 = 33
+pub const VERTEX_FORMAT_UINT32X3: u32 = 34
+pub const VERTEX_FORMAT_UINT32X4: u32 = 35
+pub const VERTEX_FORMAT_SINT32: u32 = 36
+pub const VERTEX_FORMAT_SINT32X2: u32 = 37
+pub const VERTEX_FORMAT_SINT32X3: u32 = 38
+pub const VERTEX_FORMAT_SINT32X4: u32 = 39
+pub const VERTEX_FORMAT_UNORM10_10_10_2: u32 = 40
+pub const VERTEX_FORMAT_UNORM8X4_BGRA: u32 = 41
+pub const VERTEX_STEP_MODE_UNDEFINED: u32 = 0
+pub const VERTEX_STEP_MODE_VERTEX: u32 = 1
+pub const VERTEX_STEP_MODE_INSTANCE: u32 = 2
+pub const WAIT_STATUS_SUCCESS: u32 = 1
+pub const WAIT_STATUS_TIMED_OUT: u32 = 2
+pub const WAIT_STATUS_ERROR: u32 = 3
+pub const WGSLLANGUAGE_FEATURE_NAME_READONLY_AND_READWRITE_STORAGE_TEXTURES: u32 = 1
+pub const WGSLLANGUAGE_FEATURE_NAME_PACKED4X8_INTEGER_DOT_PRODUCT: u32 = 2
+pub const WGSLLANGUAGE_FEATURE_NAME_UNRESTRICTED_POINTER_PARAMETERS: u32 = 3
+pub const WGSLLANGUAGE_FEATURE_NAME_POINTER_COMPOSITE_ACCESS: u32 = 4
+pub const WGSLLANGUAGE_FEATURE_NAME_UNIFORM_BUFFER_STANDARD_LAYOUT: u32 = 5
+pub const WGSLLANGUAGE_FEATURE_NAME_SUBGROUP_ID: u32 = 6
+pub const WGSLLANGUAGE_FEATURE_NAME_TEXTURE_AND_SAMPLER_LET: u32 = 7
+pub const WGSLLANGUAGE_FEATURE_NAME_SUBGROUP_UNIFORMITY: u32 = 8
+pub const WGSLLANGUAGE_FEATURE_NAME_TEXTURE_FORMATS_TIER1: u32 = 9
+pub const WGSLLANGUAGE_FEATURE_NAME_LINEAR_INDEXING: u32 = 10
+pub const STYPE_DEVICE_EXTRAS: u32 = 196609
+pub const STYPE_NATIVE_LIMITS: u32 = 196610
+pub const STYPE_SHADER_SOURCE_GLSL: u32 = 196611
+pub const STYPE_INSTANCE_EXTRAS: u32 = 196612
+pub const STYPE_BIND_GROUP_ENTRY_EXTRAS: u32 = 196613
+pub const STYPE_BIND_GROUP_LAYOUT_ENTRY_EXTRAS: u32 = 196614
+pub const STYPE_QUERY_SET_DESCRIPTOR_EXTRAS: u32 = 196615
+pub const STYPE_SURFACE_CONFIGURATION_EXTRAS: u32 = 196616
+pub const STYPE_SURFACE_SOURCE_SWAP_CHAIN_PANEL: u32 = 196617
+pub const STYPE_PRIMITIVE_STATE_EXTRAS: u32 = 196618
+pub const STYPE_SAMPLER_DESCRIPTOR_EXTRAS: u32 = 196619
+pub const SURFACE_GET_CURRENT_TEXTURE_STATUS_OCCLUDED: u32 = 196609
+pub const NATIVE_FEATURE_IMMEDIATES: u32 = 196609
+pub const NATIVE_FEATURE_TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES: u32 = 196610
+pub const NATIVE_FEATURE_MULTI_DRAW_INDIRECT_COUNT: u32 = 196612
+pub const NATIVE_FEATURE_VERTEX_WRITABLE_STORAGE: u32 = 196613
+pub const NATIVE_FEATURE_TEXTURE_BINDING_ARRAY: u32 = 196614
+pub const NATIVE_FEATURE_SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING: u32 = 196615
+pub const NATIVE_FEATURE_PIPELINE_STATISTICS_QUERY: u32 = 196616
+pub const NATIVE_FEATURE_STORAGE_RESOURCE_BINDING_ARRAY: u32 = 196617
+pub const NATIVE_FEATURE_PARTIALLY_BOUND_BINDING_ARRAY: u32 = 196618
+pub const NATIVE_FEATURE_TEXTURE_FORMAT16BIT_NORM: u32 = 196619
+pub const NATIVE_FEATURE_TEXTURE_COMPRESSION_ASTC_HDR: u32 = 196620
+pub const NATIVE_FEATURE_MAPPABLE_PRIMARY_BUFFERS: u32 = 196622
+pub const NATIVE_FEATURE_BUFFER_BINDING_ARRAY: u32 = 196623
+pub const NATIVE_FEATURE_STORAGE_TEXTURE_ARRAY_NON_UNIFORM_INDEXING: u32 = 196624
+pub const NATIVE_FEATURE_ADDRESS_MODE_CLAMP_TO_ZERO: u32 = 196625
+pub const NATIVE_FEATURE_ADDRESS_MODE_CLAMP_TO_BORDER: u32 = 196626
+pub const NATIVE_FEATURE_POLYGON_MODE_LINE: u32 = 196627
+pub const NATIVE_FEATURE_POLYGON_MODE_POINT: u32 = 196628
+pub const NATIVE_FEATURE_CONSERVATIVE_RASTERIZATION: u32 = 196629
+pub const NATIVE_FEATURE_CLEAR_TEXTURE: u32 = 196630
+pub const NATIVE_FEATURE_MULTIVIEW: u32 = 196632
+pub const NATIVE_FEATURE_VERTEX_ATTRIBUTE64BIT: u32 = 196633
+pub const NATIVE_FEATURE_TEXTURE_FORMAT_NV12: u32 = 196634
+pub const NATIVE_FEATURE_RAY_QUERY: u32 = 196636
+pub const NATIVE_FEATURE_SHADER_F64: u32 = 196637
+pub const NATIVE_FEATURE_SHADER_I16: u32 = 196638
+pub const NATIVE_FEATURE_SHADER_EARLY_DEPTH_TEST: u32 = 196640
+pub const NATIVE_FEATURE_SUBGROUP: u32 = 196641
+pub const NATIVE_FEATURE_SUBGROUP_VERTEX: u32 = 196642
+pub const NATIVE_FEATURE_SUBGROUP_BARRIER: u32 = 196643
+pub const NATIVE_FEATURE_TIMESTAMP_QUERY_INSIDE_ENCODERS: u32 = 196644
+pub const NATIVE_FEATURE_TIMESTAMP_QUERY_INSIDE_PASSES: u32 = 196645
+pub const NATIVE_FEATURE_SHADER_INT64: u32 = 196646
+pub const NATIVE_FEATURE_SHADER_FLOAT32_ATOMIC: u32 = 196647
+pub const NATIVE_FEATURE_TEXTURE_ATOMIC: u32 = 196648
+pub const NATIVE_FEATURE_TEXTURE_FORMAT_P010: u32 = 196649
+pub const NATIVE_FEATURE_PIPELINE_CACHE: u32 = 196651
+pub const NATIVE_FEATURE_SHADER_INT64_ATOMIC_MIN_MAX: u32 = 196652
+pub const NATIVE_FEATURE_SHADER_INT64_ATOMIC_ALL_OPS: u32 = 196653
+pub const NATIVE_FEATURE_TEXTURE_INT64_ATOMIC: u32 = 196656
+pub const NATIVE_FEATURE_SHADER_BARYCENTRICS: u32 = 196663
+pub const NATIVE_FEATURE_SELECTIVE_MULTIVIEW: u32 = 196664
+pub const NATIVE_FEATURE_MULTISAMPLE_ARRAY: u32 = 196666
+pub const NATIVE_FEATURE_COOPERATIVE_MATRIX: u32 = 196667
+pub const NATIVE_FEATURE_SHADER_PER_VERTEX: u32 = 196668
+pub const NATIVE_FEATURE_SHADER_DRAW_INDEX: u32 = 196669
+pub const NATIVE_FEATURE_ACCELERATION_STRUCTURE_BINDING_ARRAY: u32 = 196670
+pub const NATIVE_FEATURE_MEMORY_DECORATION_COHERENT: u32 = 196671
+pub const NATIVE_FEATURE_MEMORY_DECORATION_VOLATILE: u32 = 196672
+pub const LOG_LEVEL_OFF: u32 = 0
+pub const LOG_LEVEL_ERROR: u32 = 1
+pub const LOG_LEVEL_WARN: u32 = 2
+pub const LOG_LEVEL_INFO: u32 = 3
+pub const LOG_LEVEL_DEBUG: u32 = 4
+pub const LOG_LEVEL_TRACE: u32 = 5
+pub const DX12_COMPILER_UNDEFINED: u32 = 0
+pub const DX12_COMPILER_FXC: u32 = 1
+pub const DX12_COMPILER_DXC: u32 = 2
+pub const GLES3_MINOR_VERSION_AUTOMATIC: u32 = 0
+pub const GLES3_MINOR_VERSION_VERSION0: u32 = 1
+pub const GLES3_MINOR_VERSION_VERSION1: u32 = 2
+pub const GLES3_MINOR_VERSION_VERSION2: u32 = 3
+pub const PIPELINE_STATISTIC_NAME_VERTEX_SHADER_INVOCATIONS: u32 = 0
+pub const PIPELINE_STATISTIC_NAME_CLIPPER_INVOCATIONS: u32 = 1
+pub const PIPELINE_STATISTIC_NAME_CLIPPER_PRIMITIVES_OUT: u32 = 2
+pub const PIPELINE_STATISTIC_NAME_FRAGMENT_SHADER_INVOCATIONS: u32 = 3
+pub const PIPELINE_STATISTIC_NAME_COMPUTE_SHADER_INVOCATIONS: u32 = 4
+pub const NATIVE_QUERY_TYPE_PIPELINE_STATISTICS: u32 = 196608
+pub const DXC_MAX_SHADER_MODEL_V6_0: u32 = 0
+pub const DXC_MAX_SHADER_MODEL_V6_1: u32 = 1
+pub const DXC_MAX_SHADER_MODEL_V6_2: u32 = 2
+pub const DXC_MAX_SHADER_MODEL_V6_3: u32 = 3
+pub const DXC_MAX_SHADER_MODEL_V6_4: u32 = 4
+pub const DXC_MAX_SHADER_MODEL_V6_5: u32 = 5
+pub const DXC_MAX_SHADER_MODEL_V6_6: u32 = 6
+pub const DXC_MAX_SHADER_MODEL_V6_7: u32 = 7
+pub const GLFENCE_BEHAVIOUR_NORMAL: u32 = 0
+pub const GLFENCE_BEHAVIOUR_AUTO_FINISH: u32 = 1
+pub const DX12_SWAPCHAIN_KIND_UNDEFINED: u32 = 0
+pub const DX12_SWAPCHAIN_KIND_DXGI_FROM_HWND: u32 = 1
+pub const DX12_SWAPCHAIN_KIND_DXGI_FROM_VISUAL: u32 = 2
+pub const NATIVE_DISPLAY_HANDLE_TYPE_NONE: u32 = 0
+pub const NATIVE_DISPLAY_HANDLE_TYPE_XLIB: u32 = 1
+pub const NATIVE_DISPLAY_HANDLE_TYPE_XCB: u32 = 2
+pub const NATIVE_DISPLAY_HANDLE_TYPE_WAYLAND: u32 = 3
+pub const POLYGON_MODE_FILL: u32 = 0
+pub const POLYGON_MODE_LINE: u32 = 1
+pub const POLYGON_MODE_POINT: u32 = 2
+pub const NATIVE_TEXTURE_FORMAT_NV12: u32 = 196615
+pub const NATIVE_TEXTURE_FORMAT_P010: u32 = 196616
+pub const NATIVE_ADDRESS_MODE_CLAMP_TO_BORDER: u32 = 4
+pub const SAMPLER_BORDER_COLOR_UNDEFINED: u32 = 0
+pub const SAMPLER_BORDER_COLOR_TRANSPARENT_BLACK: u32 = 1
+pub const SAMPLER_BORDER_COLOR_OPAQUE_BLACK: u32 = 2
+pub const SAMPLER_BORDER_COLOR_OPAQUE_WHITE: u32 = 3
+pub const SAMPLER_BORDER_COLOR_ZERO: u32 = 4
+pub const BUFFER_USAGE_NONE: u64 = 0
+pub const BUFFER_USAGE_MAP_READ: u64 = 1
+pub const BUFFER_USAGE_MAP_WRITE: u64 = 2
+pub const BUFFER_USAGE_COPY_SRC: u64 = 4
+pub const BUFFER_USAGE_COPY_DST: u64 = 8
+pub const BUFFER_USAGE_INDEX: u64 = 16
+pub const BUFFER_USAGE_VERTEX: u64 = 32
+pub const BUFFER_USAGE_UNIFORM: u64 = 64
+pub const BUFFER_USAGE_STORAGE: u64 = 128
+pub const BUFFER_USAGE_INDIRECT: u64 = 256
+pub const BUFFER_USAGE_QUERY_RESOLVE: u64 = 512
+pub const COLOR_WRITE_MASK_NONE: u64 = 0
+pub const COLOR_WRITE_MASK_RED: u64 = 1
+pub const COLOR_WRITE_MASK_GREEN: u64 = 2
+pub const COLOR_WRITE_MASK_BLUE: u64 = 4
+pub const COLOR_WRITE_MASK_ALPHA: u64 = 8
+pub const COLOR_WRITE_MASK_ALL: u64 = 15
+pub const MAP_MODE_NONE: u64 = 0
+pub const MAP_MODE_READ: u64 = 1
+pub const MAP_MODE_WRITE: u64 = 2
+pub const SHADER_STAGE_NONE: u64 = 0
+pub const SHADER_STAGE_VERTEX: u64 = 1
+pub const SHADER_STAGE_FRAGMENT: u64 = 2
+pub const SHADER_STAGE_COMPUTE: u64 = 4
+pub const TEXTURE_USAGE_NONE: u64 = 0
+pub const TEXTURE_USAGE_COPY_SRC: u64 = 1
+pub const TEXTURE_USAGE_COPY_DST: u64 = 2
+pub const TEXTURE_USAGE_TEXTURE_BINDING: u64 = 4
+pub const TEXTURE_USAGE_STORAGE_BINDING: u64 = 8
+pub const TEXTURE_USAGE_RENDER_ATTACHMENT: u64 = 16
+pub const TEXTURE_USAGE_TRANSIENT_ATTACHMENT: u64 = 32
+pub const INSTANCE_BACKEND_ALL: u64 = 0
+pub const INSTANCE_BACKEND_FORCE32: u64 = 2147483647
+pub const INSTANCE_FLAG_EMPTY: u64 = 0
+pub const INSTANCE_FLAG_FORCE32: u64 = 2147483647
+pub const SHADER_RUNTIME_CHECKS_NONE: u64 = 0
+pub const SHADER_RUNTIME_CHECKS_BOUNDS_CHECKS: u64 = 1
+pub const SHADER_RUNTIME_CHECKS_FORCE_LOOP_BOUNDING: u64 = 2
+pub const SHADER_RUNTIME_CHECKS_RAY_QUERY_INITIALIZATION_TRACKING: u64 = 4
+pub const SHADER_RUNTIME_CHECKS_TASK_SHADER_DISPATCH_TRACKING: u64 = 8
+pub const SHADER_RUNTIME_CHECKS_MESH_SHADER_PRIMITIVE_INDICES_CLAMP: u64 = 16

@@ -1,0 +1,116 @@
+/// Windows to draw in.
+namespace bgpu_native
+
+fn do_instance_create_surface(instance: u64, descriptor: u64) -> u64 needs { Native } {
+    let next = at<SurfaceDescriptor>(descriptor).next_in_chain
+    let target: Option<bgpu_core.WindowHandle> = .None
+    let (win, x11, way, xcb, layer) = (in_chain(next, STYPE_SURFACE_SOURCE_WINDOWS_HWND), in_chain(next, STYPE_SURFACE_SOURCE_XLIB_WINDOW), in_chain(next, STYPE_SURFACE_SOURCE_WAYLAND_SURFACE), in_chain(next, STYPE_SURFACE_SOURCE_XCBWINDOW), in_chain(next, STYPE_SURFACE_SOURCE_METAL_LAYER))
+    if win != 0 { target = .Some(windows_target(at<SurfaceSourceWindowsHWND>(win))) }
+    if x11 != 0 { target = .Some(xlib_target(at<SurfaceSourceXlibWindow>(x11))) }
+    if way != 0 { target = .Some(wayland_target(at<SurfaceSourceWaylandSurface>(way))) }
+    if xcb != 0 { target = .Some(xcb_target(at<SurfaceSourceXCBWindow>(xcb))) }
+    if layer != 0 { target = .Some(metal_target(at<SurfaceSourceMetalLayer>(layer))) }
+    let .Some(window) = target else { return 0 }
+    let i = taken(instance)
+    let s = try { i.instance[0].create_surface(window)? }
+    give_back(instance, move i)
+    match move s {
+        .Ok(x) => {
+            let o = empty(.Surface, instance)
+            o.surface.push_linear(move x)
+            boxed(move o)
+        }
+        .Err(_) => 0
+    }
+}
+priv fn present_number(m: bgpu_types.PresentMode) -> u32 { match m { .FifoRelaxed => PRESENT_MODE_FIFO_RELAXED, .Immediate | .AutoNoVsync => PRESENT_MODE_IMMEDIATE, .Mailbox => PRESENT_MODE_MAILBOX, .Fifo | .AutoVsync => PRESENT_MODE_FIFO } }
+priv fn alpha_number(m: bgpu_types.CompositeAlphaMode) -> u32 { match m { .Auto => 0, .Opaque => 1, .PreMultiplied => 2, .PostMultiplied => 3, .Inherit => 4 } }
+priv fn list_for_c(all: [u32]) -> u64 needs { Native } {
+    let p = C.malloc(4 * all.len() + 4)
+    for i in 0..all.len() { put(p + 4 * i, all[i]) }
+    p
+}
+fn do_surface_get_capabilities(surface: u64, adapter: u64, capabilities: u64) -> u32 needs { Native } {
+    let (s, a) = (taken(surface), taken(adapter))
+    let c = s.surface[0].get_capabilities(a.adapter[0])
+    give_back(adapter, move a)
+    give_back(surface, move s)
+    let formats: Vec<u32> = [format_number(f) for f in c.formats]
+    let modes: Vec<u32> = [present_number(m) for m in c.present_modes]
+    let alphas: Vec<u32> = [alpha_number(m) for m in c.alpha_modes]
+    put(capabilities, SurfaceCapabilities {
+        usages: c.usages.to_u64(), format_count: formats.len(), formats: list_for_c(formats), present_mode_count: modes.len(), present_modes: list_for_c(modes), alpha_mode_count: alphas.len()
+        alpha_modes: list_for_c(alphas), ..at<SurfaceCapabilities>(capabilities)
+    })
+    STATUS_SUCCESS
+}
+fn do_surface_capabilities_free_members(move surface_capabilities: SurfaceCapabilities) needs { Native } { for p in [surface_capabilities.formats, surface_capabilities.present_modes, surface_capabilities.alpha_modes] { C.free(p) } }
+fn do_surface_configure(surface: u64, config: u64) needs { Native } {
+    let c = at<SurfaceConfiguration>(config)
+    let .Some(format) = format_of(c.format) else { return }
+    let views: Vec<bgpu_types.TextureFormat> = []
+    for i in 0..c.view_format_count { if format_of(nth<u32>(c.view_formats, i)) is .Some(f) { views.push(f) } }
+    let d = device_of(c.device)
+    let s = taken(surface)
+    s.surface[0].configure(d, format: format, usage: c.usage.to_u32(), width: c.width, height: c.height, present_mode: present_mode_of(c.present_mode), alpha_mode: alpha_mode_of(c.alpha_mode), view_formats: views)
+    let was = s.other
+    s.other = device_handle(c.device)
+    add_ref(s.other)
+    give_back(surface, move s)
+    release(was)
+    d.close()
+    settle(c.device)
+}
+fn do_surface_get_current_texture(surface: u64, surface_texture: u64) needs { Native } {
+    let was = at<SurfaceTexture>(surface_texture)
+    let s = taken(surface)
+    let device = s.other
+    if device == 0 { give_back(surface, move s); put(surface_texture, SurfaceTexture { texture: 0, status: SURFACE_GET_CURRENT_TEXTURE_STATUS_ERROR, ..was }); return }
+    let d = device_of(device)
+    let got = try { s.surface[0].get_current_texture(d)? }
+    d.close()
+    match move got {
+        .Ok(f) => {
+            let (t, late) = (f.texture(), f.is_suboptimal())
+            s.frame.push_linear(move f)
+            give_back(surface, move s)
+            put(surface_texture, SurfaceTexture { texture: made(device, .Frame(t)), status: if late { SURFACE_GET_CURRENT_TEXTURE_STATUS_SUCCESS_SUBOPTIMAL } else { SURFACE_GET_CURRENT_TEXTURE_STATUS_SUCCESS_OPTIMAL }, ..was })
+        }
+        .Err(e) => {
+            give_back(surface, move s)
+            let status = match e { .Timeout => SURFACE_GET_CURRENT_TEXTURE_STATUS_TIMEOUT, .Occluded => SURFACE_GET_CURRENT_TEXTURE_STATUS_OCCLUDED, .Outdated => SURFACE_GET_CURRENT_TEXTURE_STATUS_OUTDATED, .Lost => SURFACE_GET_CURRENT_TEXTURE_STATUS_LOST, .Validation => SURFACE_GET_CURRENT_TEXTURE_STATUS_ERROR }
+            put(surface_texture, SurfaceTexture { texture: 0, status, ..was })
+        }
+    }
+    settle(device)
+}
+fn do_surface_present(surface: u64) -> u32 needs { Native } {
+    let s = taken(surface)
+    let device = s.other
+    if s.frame.len_linear() == 0 { give_back(surface, move s); return STATUS_ERROR }
+    let d = device_of(device)
+    let all = std.mem.take(mut s.frame)
+    all.drain_with(|move f: bgpu.SurfaceTexture| { f.present(s.surface[0], d) })
+    give_back(surface, move s)
+    d.close()
+    settle(device)
+    STATUS_SUCCESS
+}
+fn do_surface_unconfigure(surface: u64) needs { Native } {
+    let s = taken(surface)
+    let was = s.other
+    if s.frame.len_linear() > 0 {
+        let d = device_of(was)
+        let all = std.mem.take(mut s.frame)
+        all.drain_with(|move f: bgpu.SurfaceTexture| { f.discard(s.surface[0], d) })
+        d.close()
+    }
+    s.other = 0
+    give_back(surface, move s)
+    release(was)
+}
+priv fn windows_target(s: SurfaceSourceWindowsHWND) -> bgpu_core.WindowHandle { bgpu_core.WindowHandle { display: .Some(.Windows), window: .Win32 { hwnd: s.hwnd, hinstance: s.hinstance } } }
+priv fn xlib_target(s: SurfaceSourceXlibWindow) -> bgpu_core.WindowHandle { bgpu_core.WindowHandle { display: .Some(.Xlib { display: s.display, screen: 0 }), window: .Xlib { window: s.window } } }
+priv fn wayland_target(s: SurfaceSourceWaylandSurface) -> bgpu_core.WindowHandle { bgpu_core.WindowHandle { display: .Some(.Wayland { display: s.display }), window: .Wayland { surface: s.surface } } }
+priv fn xcb_target(s: SurfaceSourceXCBWindow) -> bgpu_core.WindowHandle { bgpu_core.WindowHandle { display: .Some(.Xcb { connection: s.connection, screen: 0 }), window: .Xcb { window: s.window } } }
+priv fn metal_target(s: SurfaceSourceMetalLayer) -> bgpu_core.WindowHandle { bgpu_core.WindowHandle { display: .Some(.AppKit), window: .AppKit { ns_view: s.layer } } }

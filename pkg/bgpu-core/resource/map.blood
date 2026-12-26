@@ -223,6 +223,15 @@ priv fn within(s: State, g: Gear, r: MappedRange, at: u64, n: u64, mode: bgpu_ty
     m
 }
 
+/// Where the CPU sees part of a buffer that is mapped, for callers that cannot do with a copy, such as C. It is good until the buffer is unmapped,
+/// and nothing checks that.
+pub fn Device.mapped_address(d: Device, id: BufferId, offset: u64, size: Option<u64>) -> u64 needs { bgpu_hal.Gpu, std.Unsafe } fails { BufferAccessError } {
+    std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> u64 {
+        let (m, _, _) = mapped_at(l.state[0], l.gear[0], id, offset, size)?
+        m.ptr.addr
+    })
+}
+
 /// What `n` bytes of the range are, from `at`. It must be mapped to read.
 pub fn Device.read_mapped(d: Device, r: MappedRange, at: u64, n: u64) -> Vec<u8> needs { bgpu_hal.Gpu } fails { BufferAccessError } {
     if n == 0 { return [] }
