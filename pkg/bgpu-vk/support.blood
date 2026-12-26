@@ -140,6 +140,17 @@ pub fn find_in_chain(chain: Ptr, s_type: StructureType) -> Ptr needs { std.Unsaf
 
 /// Copies between Blood's memory and memory Vulkan has mapped.
 pub shareable extern service Memory {
+    // On wasm there is no C: `bgpu.js` has these, for addresses of 32 bits.
+    @target(os: "wasm") priv fn web_put_u8(to: u32, @ptr xs: [u8], bytes: u32) = "bgpu_web_copy"
+    @target(os: "wasm") priv fn web_put_u32(to: u32, @ptr xs: [u32], bytes: u32) = "bgpu_web_copy"
+    @target(os: "wasm") priv fn web_put_f32(to: u32, @ptr xs: [f32], bytes: u32) = "bgpu_web_copy"
+    @target(os: "wasm") priv fn web_get_u8(@ptr mut xs: [u8], from_: u32, bytes: u32) = "bgpu_web_copy"
+    @target(os: "wasm") priv fn web_get_u32(@ptr mut xs: [u32], from_: u32, bytes: u32) = "bgpu_web_copy"
+    @target(os: "wasm") priv fn web_get_f32(@ptr mut xs: [f32], from_: u32, bytes: u32) = "bgpu_web_copy"
+    @target(os: "wasm") priv fn web_move(to: u32, from_: u32, bytes: u32) = "bgpu_web_copy"
+    @target(os: "wasm") priv fn web_fill(to: u32, value: u32, bytes: u32) = "bgpu_web_fill"
+    @target(os: "wasm") priv fn web_alloc(bytes: u32) -> u32 = "bgpu_web_alloc"
+    @target(os: "wasm") priv fn web_free(at: u32) = "bgpu_web_free"
     priv fn put_u8(to: Ptr, @ptr xs: [u8], bytes: u64) -> Ptr = "memcpy"
     priv fn put_u32(to: Ptr, @ptr xs: [u32], bytes: u64) -> Ptr = "memcpy"
     priv fn put_f32(to: Ptr, @ptr xs: [f32], bytes: u64) -> Ptr = "memcpy"
@@ -153,19 +164,22 @@ pub shareable extern service Memory {
 }
 
 /// `bytes` zeros that C's heap keeps until `free_heap`, or null if it has no room.
-pub fn Ptr.alloc_zeroed(bytes: u64) -> Ptr needs { Memory } { Memory.calloc(std.num.max(bytes, 1), 1) }
-pub fn Ptr.free_heap(p: Ptr) needs { Memory } { Memory.free(p) }
+pub fn Ptr.alloc_zeroed(bytes: u64) -> Ptr needs { Memory } {
+    if std.os.target() is .Wasm { return Ptr { addr: Memory.web_alloc(std.num.max(bytes, 1).to_u32()).to_u64() } }
+    Memory.calloc(std.num.max(bytes, 1), 1)
+}
+pub fn Ptr.free_heap(p: Ptr) needs { Memory } { if std.os.target() is .Wasm { Memory.web_free(p.addr.to_u32()) } else { Memory.free(p) } }
 
 /// Copies `bytes` bytes between two places, which may overlap.
-pub fn Ptr.copy_from(p: Ptr, source: Ptr, bytes: u64) needs { Memory } { let _ = Memory.move_bytes(p, source, bytes) }
-pub fn Ptr.fill(p: Ptr, value: u8, bytes: u64) needs { Memory } { let _ = Memory.set_bytes(p, value.to_i32(), bytes) }
+pub fn Ptr.copy_from(p: Ptr, source: Ptr, bytes: u64) needs { Memory } { if std.os.target() is .Wasm { Memory.web_move(p.addr.to_u32(), source.addr.to_u32(), bytes.to_u32()) } else { let _ = Memory.move_bytes(p, source, bytes) } }
+pub fn Ptr.fill(p: Ptr, value: u8, bytes: u64) needs { Memory } { if std.os.target() is .Wasm { Memory.web_fill(p.addr.to_u32(), value.to_u32(), bytes.to_u32()) } else { let _ = Memory.set_bytes(p, value.to_i32(), bytes) } }
 
 /// Copies `xs` to mapped memory, which must have room for it.
-pub fn Ptr.upload_u8(p: Ptr, xs: [u8]) needs { Memory } { let _ = Memory.put_u8(p, xs, xs.len()) }
-pub fn Ptr.upload_u32(p: Ptr, xs: [u32]) needs { Memory } { let _ = Memory.put_u32(p, xs, xs.len() * 4) }
-pub fn Ptr.upload_f32(p: Ptr, xs: [f32]) needs { Memory } { let _ = Memory.put_f32(p, xs, xs.len() * 4) }
+pub fn Ptr.upload_u8(p: Ptr, xs: [u8]) needs { Memory } { if std.os.target() is .Wasm { Memory.web_put_u8(p.addr.to_u32(), xs, xs.len().to_u32()) } else { let _ = Memory.put_u8(p, xs, xs.len()) } }
+pub fn Ptr.upload_u32(p: Ptr, xs: [u32]) needs { Memory } { if std.os.target() is .Wasm { Memory.web_put_u32(p.addr.to_u32(), xs, xs.len().to_u32() * 4) } else { let _ = Memory.put_u32(p, xs, xs.len() * 4) } }
+pub fn Ptr.upload_f32(p: Ptr, xs: [f32]) needs { Memory } { if std.os.target() is .Wasm { Memory.web_put_f32(p.addr.to_u32(), xs, xs.len().to_u32() * 4) } else { let _ = Memory.put_f32(p, xs, xs.len() * 4) } }
 
 /// Fills `xs` from mapped memory, which must hold as much.
-pub fn Ptr.download_u8(p: Ptr, mut xs: [u8]) needs { Memory } { let n = xs.len(); let _ = Memory.get_u8(mut xs, p, n) }
-pub fn Ptr.download_u32(p: Ptr, mut xs: [u32]) needs { Memory } { let n = xs.len() * 4; let _ = Memory.get_u32(mut xs, p, n) }
-pub fn Ptr.download_f32(p: Ptr, mut xs: [f32]) needs { Memory } { let n = xs.len() * 4; let _ = Memory.get_f32(mut xs, p, n) }
+pub fn Ptr.download_u8(p: Ptr, mut xs: [u8]) needs { Memory } { let n = xs.len(); if std.os.target() is .Wasm { Memory.web_get_u8(mut xs, p.addr.to_u32(), n.to_u32()) } else { let _ = Memory.get_u8(mut xs, p, n) } }
+pub fn Ptr.download_u32(p: Ptr, mut xs: [u32]) needs { Memory } { let n = xs.len() * 4; if std.os.target() is .Wasm { Memory.web_get_u32(mut xs, p.addr.to_u32(), n.to_u32()) } else { let _ = Memory.get_u32(mut xs, p, n) } }
+pub fn Ptr.download_f32(p: Ptr, mut xs: [f32]) needs { Memory } { let n = xs.len() * 4; if std.os.target() is .Wasm { Memory.web_get_f32(mut xs, p.addr.to_u32(), n.to_u32()) } else { let _ = Memory.get_f32(mut xs, p, n) } }

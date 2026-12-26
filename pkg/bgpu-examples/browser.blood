@@ -1,0 +1,44 @@
+/// The examples in a page, which starts them by number. `pkg/bgpu-examples-web` is the program.
+namespace bgpu_examples
+
+/// The time of the page, as Blood has no clock on wasm.
+layer PageClock: std.sys.Clock needs { Site } {
+    fn now() -> u64 { (Site.now() * 1_000_000.0).to_u64() }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) {}
+}
+
+priv fn tell(line: str) needs { Site } {
+    let bytes = std.bytes.of_str(line)
+    Site.print(bytes)
+}
+
+/// Draws one frame of a picture off screen and shows its pixels, or draws in a canvas until its window is closed. Gives 0 if it
+/// did, 1 if something went wrong, 2 if the adapter lacks something and 3 if there is no picture with that number.
+pub fn run_in_page(which: u32, in_window: bool) -> u8 needs { bgpu.Gpu, bgpu_window.System, std.Log, std.sys.Fs, Site } {
+    let all = pictures()
+    if which.to_u64() >= all.len() { return 3 }
+    provide { std.sys.Env.Empty, PageClock } {
+        try {
+            let p = all[which.to_u64()]
+            tell(p.name)
+            if in_window {
+                draw_in_window(p)?
+                return 0
+            }
+            let .Some(pixels) = draw_off_screen(p)? else { return 2 }
+            Site.show(pixels, p.width, p.height)
+            0
+        } catch {
+            bgpu.Error { message, .. } => {
+                tell("failed: $message")
+                1
+            }
+            bgpu_window.Error { message } => {
+                tell("failed: $message")
+                1
+            }
+        }
+    }
+}

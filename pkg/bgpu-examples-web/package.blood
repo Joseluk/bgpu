@@ -1,0 +1,14 @@
+/// `bgpu-examples-web`: the examples as a module of WebAssembly, for a page. `tools/web.sh` builds it and runs it.
+Package {
+    name: "bgpu-examples-web"
+    src: "."
+    entry: "bgpu_examples_web.run"
+    deps: [
+        Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu-examples", allow_ffi: true, caps: [.Env, .Fs, .Clock, .Stdio] }
+        Dep { name: "bgpu_window", allow_ffi: true, caps: [.Env] }
+    ]
+    caps: [.Env, .Fs, .Clock, .Stdio]
+    // What JavaScript gives is not there when this is linked.
+    ffi: Ffi { symbols: ["bgpu_examples_run"], common: Link { ld_flags: ["--allow-undefined"] } }
+}

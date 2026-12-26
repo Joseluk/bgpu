@@ -14,6 +14,7 @@ namespace bgpu_types
     UiKit,
     /// An open file of the GPU, to show things without a window system.
     Drm { fd: i32 },
+    Web,
 }
 
 /// A window of that system.
@@ -27,4 +28,6 @@ namespace bgpu_types
     AppKit { ns_view: u64 },
     UiKit { ui_view: u64 },
     Drm { plane: u32 },
+    /// A canvas of the page: `id` is its `data-raw-handle`.
+    Web { id: u32 },
 }

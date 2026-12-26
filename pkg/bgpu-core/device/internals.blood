@@ -108,7 +108,8 @@ priv fn State.build_own_buffers(mut s: State, g: Gear) needs { bgpu_hal.Gpu, std
 
 priv fn State.checks_indirect_calls(s: State) -> bool {
     let needed = bgpu_types.DownlevelFlags.INDIRECT_EXECUTION | bgpu_types.DownlevelFlags.COMPUTE_SHADERS
-    s.facts.flags & bgpu_types.InstanceFlags.VALIDATION_INDIRECT_CALL != 0 && s.facts.downlevel & needed == needed
+    // A browser does it by itself.
+    s.facts.flags & bgpu_types.InstanceFlags.VALIDATION_INDIRECT_CALL != 0 && s.facts.downlevel & needed == needed && !(s.facts.info.backend is .BrowserWebGpu)
         && s.facts.adapter_limits.max_storage_buffers_per_shader_stage >= 2
 }
 
