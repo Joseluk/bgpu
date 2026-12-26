@@ -1,0 +1,66 @@
+name: Prebuilt tools
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths: [.github/workflows/tools.yml, tools/package-cli.sh, tools/CLI.md, tools/web-demo.html, tools/web-package.mjs]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      BLOOD_VERSION: 0.0.23
+      BLOOD_SHA256: 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: sh tools/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - name: Package the offline examples
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy clang lld
+          export BLOOD_CC="$(command -v clang)" BLOOD_WASM_LD="$(command -v wasm-ld)"
+          mkdir -p target/web
+          blood build bgpu_examples_web.run --target wasm32-unknown-unknown --emit cdylib -o target/web/examples.wasm
+          node tools/web-package.mjs target/web/examples.wasm target/bgpu-web
+          cd target/bgpu-web
+          zip ../bgpu-web.zip index.html LICENSE THIRD-PARTY-NOTICES.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: bgpu-web
+          path: target/bgpu-web.zip
+          if-no-files-found: error
+
+  tools:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            package: bgpu-linux-x86_64
+            sha: 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
+          - os: windows-2025
+            package: bgpu-windows-x86_64
+            sha: 5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc
+    defaults:
+      run:
+        shell: bash
+    env:
+      BLOOD_VERSION: 0.0.23
+      BLOOD_SHA256: ${{ matrix.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: sh tools/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - run: sh tools/package-cli.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ matrix.package }}
+          path: target/${{ matrix.package }}.*
+          if-no-files-found: error

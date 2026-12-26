@@ -7,7 +7,7 @@ on:
     tags: [bgpu-native-v*]
     paths: [pkg/**, tools/native-*, .github/workflows/native.yml]
   pull_request:
-    paths: [pkg/bgpu-native/**, tools/native-*, .github/workflows/native.yml]
+    paths: [pkg/**, tools/native-*, .github/workflows/native.yml]
   workflow_dispatch:
 
 permissions:

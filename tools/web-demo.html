@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bgpu · WebGPU examples</title>
+<style>
+  :root { color-scheme: dark; font: 16px/1.5 system-ui,sans-serif; background:#161419; color:#f8f6f7 }
+  body { margin:auto; width:min(94%, 1080px); padding:3vh 0 }
+  header,footer { display:flex; align-items:center; justify-content:space-between; gap:1em; flex-wrap:wrap }
+  header { margin-bottom:2vh }
+  img { width:46px }
+  label { display:flex; align-items:center; gap:1em; font-weight:550 }
+  select,button { padding:.55em .9em; border:1px solid #625960; border-radius:.4em; font:inherit; background:#29252c }
+  select:hover,button:hover { border-color:#ff93ae; cursor:pointer }
+  :focus-visible { outline:2px solid #ff93ae; outline-offset:3px }
+  main { display:grid; place-items:center; background:#0b0a0c; aspect-ratio:4/3; max-height:72vh; margin:auto }
+  canvas { display:block; width:100%; height:auto; max-height:72vh; object-fit:contain }
+  canvas:focus { outline:none }
+  footer { margin-top:1rem; color:#cec8cd }
+  p { margin:0; max-width:60ch }
+  #message { padding:1.5rem; text-align:center }
+  @media(max-width:600px) { label { flex:1; justify-content:end } header { gap:.6rem } }
+</style>
+<header>
+  <img src="data:image/svg+xml;base64,@@logo@@" alt="bgpu">
+  <label>WebGPU <select id="example">
+    <option value="water">Water</option>
+    <option value="boids">Boids</option>
+    <option value="shadow">Shadows</option>
+    <option value="cube">Cube</option>
+    <option value="msaa-line">Multisampling</option>
+  </select></label>
+</header>
+<main><p id="message" role="status">Starting WebGPU…</p></main>
+<footer><p id="caption"></p><button hidden>Pause</button></footer>
+<script type="module">
+import { Host } from 'data:text/javascript;base64,@@host@@'
+import { windows } from 'data:text/javascript;base64,@@windows@@'
+const examples = @@names@@
+const menu = document.querySelector('select'), button = document.querySelector('button')
+const stage = document.querySelector('main'), message = document.querySelector('#message')
+const captions = {
+  water: 'The hills render twice, once upside down for the reflection.',
+  boids: 'A compute shader moves 1,500 birds. Each bird is a single triangle.',
+  shadow: 'Two lights render depth maps before the camera draws the cubes.',
+  cube: 'A procedural texture wraps around the six faces of a cube.',
+  'msaa-line': 'Focus the canvas and use the left and right arrow keys to change the sample count.'
+}
+const choice = location.hash.slice(1)
+if ([...menu.options].some(o => o.value === choice)) menu.value = choice
+const name = menu.value
+document.querySelector('#caption').textContent = captions[name]
+menu.onchange = () => { location.hash = menu.value }
+addEventListener('hashchange', () => location.reload())
+let paused = matchMedia('(prefers-reduced-motion: reduce)').matches, resume
+function update() { button.textContent = paused ? 'Resume' : 'Pause' }
+button.onclick = () => { paused = !paused; update(); if (!paused) resume?.() }
+update()
+try {
+  if (!navigator.gpu || !WebAssembly.Suspending || !WebAssembly.promising)
+    throw Error('Open this file in Chrome or Edge with WebGPU, WebAssembly JSPI and hardware acceleration enabled.')
+  const host = new Host()
+  let reason = ''
+  const env = { ...host.imports(), ...windows(host, stage),
+    bgpu_example_now: () => performance.now(),
+    bgpu_example_print: (p, n) => { reason = host.text(p, n) },
+    bgpu_example_fetch: () => 0, bgpu_example_take() {}, bgpu_example_show() {},
+    bgpu_web_next_frame: new WebAssembly.Suspending(async () => {
+      message.hidden = true
+      button.hidden = false
+      if (paused) await new Promise(resolve => { resume = resolve })
+      await new Promise(requestAnimationFrame)
+    })
+  }
+  const bytes = Uint8Array.from(atob('@@module@@'), c => c.charCodeAt(0))
+  const { instance } = await WebAssembly.instantiate(bytes, { env })
+  host.program = instance.exports
+  const result = await WebAssembly.promising(instance.exports.bgpu_examples_run)(examples.indexOf(name), 1)
+  if (result === 2) throw Error('This GPU lacks a feature the example needs. Choose another example.')
+  if (result !== 0) throw Error(reason || 'Unable to draw this example.')
+  message.textContent = 'Example stopped.'
+  button.textContent = 'Restart'
+  button.onclick = () => location.reload()
+} catch (error) {
+  stage.querySelector('canvas')?.remove()
+  button.hidden = true
+  message.textContent = error.message
+}
+message.hidden = false
+</script>
+</html>

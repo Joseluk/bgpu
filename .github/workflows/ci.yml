@@ -26,6 +26,7 @@ jobs:
         run: sh tools/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
       - run: blood check
       - run: blood lint
+      - run: node --experimental-default-type=module --test tools/web-queue.test.mjs
       - run: blood test --release
 
   # bnaga says that it works with older versions of Blood. To look at one package, Blood reads all of them.
