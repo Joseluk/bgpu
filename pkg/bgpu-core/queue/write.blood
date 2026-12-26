@@ -56,19 +56,30 @@ priv fn put_buffer(mut s: State, mut g: Gear, id: BufferId, offset: u64, data: [
     try { check_write(s, i, offset, size)? } catch { e => fail QueueWriteError.Transfer(move e) }
 }
 
-/// Some bytes to a buffer that is there. As in wgpu, running out of memory is noticed before what is wrong with the call.
+/// A pending clear or initial upload must stay ahead of this write. Otherwise WebGPU can take
+/// the bytes directly. Keep the same tracking for mapping, destruction and the next submission.
 fn put_bytes(mut s: State, mut g: Gear, i: u32, offset: u64, data: [u8]) needs { bgpu_hal.Gpu, std.Log } fails { QueueWriteError } {
     let size = data.len()
-    let staging = try { new_staging(mut s, g, size)? } catch { e => fail QueueWriteError.Queue(move e) }
-    staging.mapping.write(0, data)
-    staging.flush(g)
-    // It goes with the next submission even if there is nothing to copy.
-    s.pending.staging.push(staging.raw)
+    let direct = std.os.target() is .Wasm && g.queue.backend() is .Web && !s.buffers.items[i.to_u64()].is_pending
+    let staged: Option<bgpu_hal.Buffer> = .None
+    if !direct {
+        // As in wgpu, staging can run out of memory before the call is checked.
+        let staging = try { new_staging(mut s, g, size)? } catch { e => fail QueueWriteError.Queue(move e) }
+        staging.mapping.write(0, data)
+        staging.flush(g)
+        s.pending.staging.push(staging.raw)
+        staged = .Some(staging.raw)
+    }
     if s.buffers.is_destroyed(i) { fail QueueWriteError.DestroyedResource(DestroyedResource { res: s.buffer_ident(i) }) }
     try { check_write(s, i, offset, size)? } catch { e => fail QueueWriteError.Transfer(move e) }
     let e = try { activate(mut s, mut g)? } catch { x => fail QueueWriteError.Queue(move x) }
     transition_pending_buffer(mut s, mut g, i, e)
-    g.encoders[e].copy_buffer_to_buffer(staging.raw, s.buffers.items[i.to_u64()].raw, [bgpu_hal.BufferCopy { dst_offset: offset, size }])
+    let target_buffer = s.buffers.items[i.to_u64()].raw
+    if staged is .Some(source) {
+        g.encoders[e].copy_buffer_to_buffer(source, target_buffer, [bgpu_hal.BufferCopy { dst_offset: offset, size }])
+    } else {
+        g.queue.web_write_buffer(target_buffer, offset, data)
+    }
     s.note_pending_buffer(i)
     let written: Vec<bgpu_hal.MemoryRange> = []
     s.buffers.items[i.to_u64()].init.drain(mut written, bgpu_hal.MemoryRange { start: offset, end: offset + size })

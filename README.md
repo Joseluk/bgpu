@@ -17,9 +17,10 @@
   <a href="https://joseluk.github.io/bgpu/"><img alt="The report" src="https://img.shields.io/badge/report-joseluk.github.io%2Fbgpu-dc1f3a?style=flat-square"></a>
 </p>
 
-bgpu is a port of [wgpu](https://github.com/gfx-rs/wgpu) from Rust to
-[Blood](https://github.com/anomalyco/blood). It is written in Blood and checked against the original
-at every step. Only the packages that call graphics drivers or the system use `unsafe`.
+bgpu reimplements [wgpu](https://github.com/gfx-rs/wgpu) in
+[Blood](https://github.com/anomalyco/blood). It checks behavior against the original as it goes.
+The same core validates commands on desktop and in the browser. Each back end chooses how to get
+the work to its GPU. Only the packages that call graphics drivers or the system use `unsafe`.
 
 > [!NOTE]
 > bgpu is new and moves fast. It draws with Vulkan, Direct3D 12, Metal, OpenGL and WebGPU, and its API may still change.
@@ -92,7 +93,8 @@ sh tools/web.sh ../wgpu window
 ```
 
 [Blood on Web Workers](tools/web-threads/) is a separate experiment. It splits a simulation across
-workers and can feed the results to a compute shader through bgpu.
+workers and can feed the results to a compute shader through bgpu. Run `sh tools/web-threads/run.sh gpu`
+to check the GPU result against the CPU. The experiment also needs `rustc` for a linker helper.
 
 ### In your own project
 

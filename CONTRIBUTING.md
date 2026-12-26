@@ -65,6 +65,7 @@ and forward slashes in paths. Set `CHROME` to the executable to test another Chr
 ```sh
 sh tools/web-tests.sh                         # all ordinary GPU tests
 sh tools/web-tests.sh draw_indirect::         # names containing this text
+node --test tools/web-queue.test.mjs          # submission order and timeouts, without a GPU
 sh tools/web.sh ../wgpu window                # 60 frames per example
 sh tools/web.sh ../wgpu off                   # off-screen RGBA files
 ```

@@ -34,8 +34,7 @@ export class Host {
   text(at, n) { return new TextDecoder().decode(this.bytes(at, n)) }
   json(at, n) { return JSON.parse(this.text(at, n), (_, v) => (v !== null && typeof v === 'object' && '$' in v ? this.things[v.$] : v)) }
 
-  imports() {
-    const waits = f => new WebAssembly.Suspending(f)
+  imports(waits = f => new WebAssembly.Suspending(f)) {
     const t = this.things
     return {
       bgpu_web_alloc: n => {
@@ -87,14 +86,31 @@ export class Host {
       },
 
       bgpu_web_write_buffer: (device, buffer, offset, from, size) => { t[device].queue.writeBuffer(t[buffer], offset, this.program.memory.buffer, from >>> 0, size) },
+      bgpu_web_prepare_read: (buffer, offset, size) => {
+        const b = t[buffer]
+        if (!size) {
+          if (b.pendingRead) b.unmap()
+          b.pendingRead = undefined
+          return
+        }
+        // Handle rejection now, even when a pending read is cancelled before the next poll.
+        b.pendingRead = b.mapAsync(GPUMapMode.READ, offset, size >>> 0).then(() => null, e => e)
+      },
       bgpu_web_read_buffer: waits(async (buffer, offset, to, size) => {
         const b = t[buffer]
         // A mapping starts at a multiple of 8.
         const start = offset - (offset % 8)
-        try { await b.mapAsync(GPUMapMode.READ, start, offset - start + size) } catch (e) { console.error('bgpu:', e.message); return 0 }
-        this.bytes(to, size).set(new Uint8Array(b.getMappedRange(start, offset - start + size), offset - start))
-        b.unmap()
-        return 1
+        const pending = b.pendingRead
+        b.pendingRead = undefined
+        try {
+          if (pending) {
+            const error = await pending
+            if (error) throw error
+          } else await b.mapAsync(GPUMapMode.READ, start, offset - start + size)
+          this.bytes(to, size).set(new Uint8Array(b.getMappedRange(start, offset - start + size), offset - start))
+          return 1
+        } catch (e) { console.error('bgpu:', e.message); return 0 }
+        finally { if (b.mapState === 'mapped') b.unmap() }
       }),
       bgpu_web_record: (device, at, n) => this.keep(record(t[device], t, new Uint32Array(this.program.memory.buffer, at >>> 0, n >>> 0))),
       bgpu_web_submit: (device, at, n, fence, value) => {
@@ -102,18 +118,27 @@ export class Host {
         queue.submit(Array.from(ids, id => t[id]))
         for (const id of ids) { t[id] = null; this.free.push(id) }
         const f = t[fence]
-        f.last = queue.onSubmittedWorkDone().then(() => { f.value = Math.max(f.value, value) })
+        const done = queue.onSubmittedWorkDone().then(() => {
+          f.value = Math.max(f.value, value)
+          f.pending.delete(value)
+        })
+        f.pending.set(value, done)
       },
-      bgpu_web_fence: () => this.keep({ value: 0, last: Promise.resolve() }),
+      bgpu_web_fence: () => this.keep({ value: 0, pending: new Map() }),
       bgpu_web_fence_value: fence => t[fence].value,
       bgpu_web_wait: waits(async (fence, value, limit) => {
         const f = t[fence]
         if (f.value >= value) return 1
+        // A failed submission can leave a gap. Wait for the first successful one covering it,
+        // even if more work has been submitted in the meantime.
+        let done
+        for (const [index, promise] of f.pending) if (index >= value) { done = promise; break }
+        if (!done || limit === 0) return 0
         // The largest Blood duration exceeds the signed 32-bit delay of setTimeout.
-        if (limit < 0 || limit > 0x7fffffff) await f.last
+        if (limit < 0 || limit > 0x7fffffff) await done
         else {
           let timer
-          try { await Promise.race([f.last, new Promise(r => { timer = setTimeout(r, limit) })]) }
+          try { await Promise.race([done, new Promise(r => { timer = setTimeout(r, limit) })]) }
           finally { clearTimeout(timer) }
         }
         return f.value >= value ? 1 : 0
