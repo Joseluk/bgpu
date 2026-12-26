@@ -1,0 +1,99 @@
+name: bgpu-native
+
+# Builds the library for C, and runs its tests in C. A tag `bgpu-native-v*` also leaves a draft of its release, with what was built and tested here.
+on:
+  push:
+    branches: [main]
+    tags: [bgpu-native-v*]
+    paths: [pkg/**, tools/native-*, .github/workflows/native.yml]
+  pull_request:
+    paths: [pkg/bgpu-native/**, tools/native-*, .github/workflows/native.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BLOOD_VERSION: 0.0.23
+  # The headers, and the pictures to compare with, are those of wgpu-native.
+  WGPU_NATIVE: https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1
+
+jobs:
+  build:
+    name: ${{ matrix.system }}
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: linux-x86_64
+            runs-on: ubuntu-24.04
+            blood: 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
+            headers: wgpu-linux-x86_64-release.zip
+            headers-sha256: 95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a
+            library: libwgpu_native.so
+            apis: vulkan gl
+          - system: windows-x86_64
+            runs-on: windows-2025
+            blood: 5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc
+            headers: wgpu-windows-x86_64-msvc-release.zip
+            headers-sha256: 7e67d7445c42aeb85e30f88930fd8d7d83ee769e3390aeb1ada75ebf3cf78132
+            library: wgpu_native.dll
+            apis: dx12
+    env:
+      BLOOD_SHA256: ${{ matrix.blood }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Blood
+        run: sh tools/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - name: Get the headers
+        run: |
+          curl -fsSL --retry 5 -o headers.zip "$WGPU_NATIVE/${{ matrix.headers }}"
+          echo "${{ matrix.headers-sha256 }} *headers.zip" | sha256sum -c -
+          unzip -q headers.zip -d target/theirs
+      - name: Install Mesa, X11 and a screen to draw on
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -qy mesa-vulkan-drivers libegl1 libgl1-mesa-dri libgles2 libx11-dev xvfb
+      - name: Build
+        run: |
+          blood build bgpu_native --emit cdylib --release -o target/native/${{ matrix.library }}
+          [ "$RUNNER_OS" != Linux ] || blood build bgpu_native --emit staticlib --release -o target/native/libwgpu_native.a
+      - name: Test
+        run: |
+          [ "$RUNNER_OS" != Linux ] || screen="xvfb-run -a"
+          REFERENCE=target/theirs/lib $screen sh pkg/bgpu-native/tests/run.sh target/theirs/include target/native/${{ matrix.library }} ${{ matrix.apis }}
+      - run: sh tools/native-package.sh target/theirs/include target/native target/bgpu-native-${{ matrix.system }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bgpu-native-${{ matrix.system }}
+          path: target/bgpu-native-${{ matrix.system }}
+          if-no-files-found: error
+
+  draft:
+    name: draft the release
+    if: startsWith(github.ref, 'refs/tags/bgpu-native-v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: built
+      - name: Draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd built
+          for d in *; do (cd "$d" && zip -qr "../$d.zip" .); done
+          sha256sum *.zip | tee SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --draft --title "bgpu-native ${GITHUB_REF_NAME#bgpu-native-v}" --notes "" *.zip SHA256SUMS

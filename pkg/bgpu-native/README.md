@@ -6,6 +6,11 @@ not change and is not built again.
 
 It is new. What works is said under [Status](#status).
 
+## Get it
+
+The [releases](https://github.com/Joseluk/bgpu/releases) named `bgpu-native` have it built for Windows and Linux on x86-64, laid out as the packages of
+wgpu-native. GitHub builds and tests them: see [the workflow](../../.github/workflows/native.yml).
+
 ## Build
 
 With Blood 0.0.23, on Windows and on Linux:

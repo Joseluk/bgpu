@@ -1,0 +1,20 @@
+#!/bin/sh
+# Lays out a built bgpu-native as the packages of wgpu-native are, so that one can take the place of the other.
+#
+#   sh tools/native-package.sh INCLUDE BUILT OUT
+#
+# INCLUDE has webgpu/webgpu.h and webgpu/wgpu.h, and BUILT has the libraries.
+set -eu
+include=$1 built=$2 out=$3
+root=$(cd "$(dirname "$0")/.." && pwd)
+rm -rf "$out"
+mkdir -p "$out/include/webgpu" "$out/lib"
+cp "$include/webgpu/webgpu.h" "$include/webgpu/wgpu.h" "$out/include/webgpu/"
+if [ -f "$built/wgpu_native.dll" ]; then
+    cp "$built/wgpu_native.dll" "$out/lib/"
+    cp "$built/wgpu_native.lib" "$out/lib/wgpu_native.dll.lib"
+else
+    cp "$built/libwgpu_native.so" "$built/libwgpu_native.a" "$out/lib/"
+fi
+cp "$root/pkg/bgpu-native/README.md" "$root/LICENSE" "$root/THIRD-PARTY-NOTICES.md" "$out/"
+find "$out" -type f | sort

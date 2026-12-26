@@ -313,4 +313,5 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
 The functions that wgpu-native adds are those of its `wgpu.h`, from [wgpu-native](https://github.com/gfx-rs/wgpu-native), which is available under the MIT
-License or the Apache License 2.0. bgpu uses it under the MIT License, whose text is above, under wgpu and naga.
+License or the Apache License 2.0. bgpu uses it under the MIT License, Copyright (c) 2021 The gfx-rs developers, whose text is above, under wgpu and naga.
+The packages of bgpu-native come with both headers.
