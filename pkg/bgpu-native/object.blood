@@ -4,8 +4,10 @@ namespace bgpu_native
 /// What never changes while the object is there.
 @derive(Copy) pub struct Head {
     pub magic: u64
-    /// The number of the [[Object]].
+    /// The number of the [[Object]], or 0 for what is only a name in the device: its owners are counted after this head, under the lock of the device.
     pub box: u64
+    /// Of a pass, where its next steps wait: see `steps.blood`.
+    pub steps: u64
     /// What it came from, which stays as long as this does: the instance of an adapter, the adapter of a device, and the device of all else.
     pub owner: u64
     pub thing: Thing
@@ -36,6 +38,8 @@ pub linear struct Rest {
     /// Of a device, who hears of errors, and the scopes that are open.
     pub uncaptured: UncapturedErrorCallbackInfo
     pub scopes: Vec<u32>
+    /// Of a device, its passes that are open.
+    pub open: Vec<u64>
     /// Of commands, whether they were submitted.
     pub is_spent: bool
 }
@@ -67,31 +71,55 @@ pub linear struct Rest {
 pub fn empty() -> Rest {
     Rest {
         instance: Vec.new_linear(), adapter: Vec.new_linear(), device: Vec.new_linear(), encoder: Vec.new_linear(), compute: Vec.new_linear(), render: Vec.new_linear(), bundle: Vec.new_linear()
-        surface: Vec.new_linear(), frame: Vec.new_linear(), other: 0, waits: [], scopes: [], is_spent: false
+        surface: Vec.new_linear(), frame: Vec.new_linear(), other: 0, waits: [], scopes: [], open: [], is_spent: false
         uncaptured: UncapturedErrorCallbackInfo { next_in_chain: 0, callback: 0, userdata1: 0, userdata2: 0 }
     }
 }
 
 /// A new pointer, with one owner. 0 if there is no room for more.
-fn pointer(thing: Thing, owner: u64, move rest: Vec<Rest>) -> u64 needs { Native } {
+fn pointer(thing: Thing, owner: u64, steps: u64, move rest: Vec<Rest>) -> u64 needs { Native } {
     if owner != 0 { add_ref(owner) }
     match std.hot.try_box_new_shared(Object { refs: 1, rest: move rest }) {
         .Ok(n) => {
             let h = C.malloc(std.mem.size_of<Head>())
-            put(h, Head { magic: MAGIC, box: n, owner, thing })
+            put(h, Head { magic: MAGIC, box: n, steps, owner, thing })
             h
         }
-        .Err(o) => { close(Head { magic: MAGIC, box: 0, owner, thing }, move o); 0 }
+        .Err(o) => { close(Head { magic: MAGIC, box: 0, steps, owner, thing }, move o); 0 }
     }
 }
 /// For what has more than its [[Thing]].
 pub fn boxed(thing: Thing, owner: u64, move rest: Rest) -> u64 needs { Native } {
     let list: Vec<Rest> = Vec.new_linear()
     list.push_linear(move rest)
-    pointer(thing, owner, move list)
+    pointer(thing, owner, 0, move list)
 }
-/// For something that a device made. `h` is the device, or what came from it.
-pub fn made(h: u64, thing: Thing) -> u64 needs { Native } { pointer(thing, device_handle(h), Vec.new_linear()) }
+/// The same for a pass, which keeps its next steps.
+pub fn boxed_pass(thing: Thing, owner: u64, move rest: Rest) -> u64 needs { Native } {
+    let list: Vec<Rest> = Vec.new_linear()
+    list.push_linear(move rest)
+    let h = pointer(thing, owner, new_steps(), move list)
+    let l = lend(owner)
+    l.object.rest[0].open.push(h)
+    l.close()
+    h
+}
+/// For something that a device made and that is only a name in it, while the device is lent.
+pub fn Lent.made(mut l: Lent, thing: Thing) -> u64 needs { Native } {
+    l.object.refs += 1
+    let h = C.malloc(std.mem.size_of<Head>() + 8)
+    put(h, Head { magic: MAGIC, box: 0, steps: 0, owner: l.h, thing })
+    put(h + std.mem.size_of<Head>(), 1u32)
+    h
+}
+
+/// The same, when nothing else is asked of the device.
+pub fn made(h: u64, thing: Thing) -> u64 needs { Native } {
+    let l = lend(h)
+    let p = l.made(thing)
+    l.close()
+    p
+}
 
 /// What never changes. If this is not a pointer of ours, or one that was released, the call ends here, and C gets 0.
 @inline pub fn head(h: u64) -> Head needs { std.Unsafe } {
@@ -117,44 +145,74 @@ fn taken_box(n: u64) -> Object {
 /// Another owner.
 pub fn add_ref(h: u64) needs { std.Unsafe } {
     if h == 0 { return }
-    let o = taken(h)
+    let x = head(h)
+    if x.box == 0 {
+        let l = lend(x.owner)
+        let refs = h + std.mem.size_of<Head>()
+        put(refs, at<u32>(refs) + 1)
+        l.close()
+        return
+    }
+    let o = taken_box(x.box)
     o.refs += 1
-    give_back(h, move o)
+    std.hot.box_put(x.box, move o)
 }
 
 /// One owner less. The last one takes it with it.
 pub fn release(h: u64) needs { Native } {
     if h == 0 { return }
     let x = head(h)
+    if x.box == 0 { release_name(h, x); return }
     let o = taken_box(x.box)
     o.refs -= 1
     let left = o.refs
     std.hot.box_put(x.box, move o)
-    if left > 0 { return }
+    if left == 0 { finish(h, x) }
+}
+fn finish(h: u64, x: Head) needs { Native } {
     put(h, Head { magic: 0, ..x })
     C.free(h)
     close(x, std.hot.box_into_inner<Object>(x.box))
+    if x.steps != 0 { C.free(x.steps) }
+}
+/// What is only a name in the device.
+fn release_name(h: u64, x: Head) needs { Native } {
+    let l = lend(x.owner)
+    let refs = h + std.mem.size_of<Head>()
+    let left = at<u32>(refs) - 1
+    put(refs, left)
+    if left > 0 { l.close(); return }
+    if !l.object.rest[0].open.is_empty() {
+        // A pass may still have steps that name it.
+        let open = l.object.rest[0].open.clone()
+        l.close()
+        for p in open { flush(p) }
+        l = lend(x.owner)
+    }
+    match x.thing {
+        .Buffer(t) => l.device().drop(t), .Texture(t) => l.device().drop(t), .View(t) => l.device().drop(t), .Sampler(t) => l.device().drop(t), .Shader(t) => l.device().drop(t)
+        .BindGroupLayout(t) => l.device().drop(t), .PipelineLayout(t) => l.device().drop(t), .BindGroup(t) => l.device().drop(t), .ComputePipeline(t) => l.device().drop(t)
+        .RenderPipeline(t) => l.device().drop(t), .QuerySet(t) => l.device().drop(t), .Bundle(t) => l.device().drop(t)
+        _ => {}
+    }
+    l.object.refs -= 1
+    let owners = l.object.refs
+    l.close()
+    put(h, Head { magic: 0, ..x })
+    C.free(h)
+    if owners == 0 { finish(x.owner, head(x.owner)) }
 }
 
 fn close(x: Head, move o: Object) needs { Native } {
     let Object { refs: _, rest } = move o
     let is_spent = rest.len_linear() > 0 && rest[0].is_spent
     rest.drain_with(|move r: Rest| { close_rest(move r) })
-    if x.owner != 0 {
-        match x.thing {
-            .Buffer(t) => drop(x.owner, t), .Texture(t) => drop(x.owner, t), .View(t) => drop(x.owner, t), .Sampler(t) => drop(x.owner, t), .Shader(t) => drop(x.owner, t)
-            .BindGroupLayout(t) => drop(x.owner, t), .PipelineLayout(t) => drop(x.owner, t), .BindGroup(t) => drop(x.owner, t), .ComputePipeline(t) => drop(x.owner, t)
-            .RenderPipeline(t) => drop(x.owner, t), .QuerySet(t) => drop(x.owner, t), .Bundle(t) => drop(x.owner, t)
-            .Commands(t) => if !is_spent { drop(x.owner, t) }
-            _ => {}
-        }
+    if x.thing is .Commands(t) && !is_spent {
+        let l = lend(x.owner)
+        l.device().drop(t)
+        l.close()
     }
     release(x.owner)
-}
-priv fn drop<T: bgpu.Resource>(device: u64, t: T) needs { Native } {
-    let lent = lend(device)
-    lent.device().drop(t)
-    lent.close()
 }
 fn close_rest(move r: Rest) needs { Native } {
     let Rest { instance, adapter, device, encoder, compute, render, bundle, surface, frame, other, waits, .. } = move r

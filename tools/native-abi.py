@@ -9,6 +9,7 @@ owners is the same for all, and what nobody has written yet says so when it is c
 import glob, re, sys
 
 here = sys.argv[1]
+sys.stdout.reconfigure(encoding="utf8", newline="\n")
 text = "".join(open(f"{here}/{n}", encoding="utf8").read() + "\n" for n in ("webgpu.h", "wgpu.h"))
 text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
 text = re.sub(r"//[^\n]*", "", text)

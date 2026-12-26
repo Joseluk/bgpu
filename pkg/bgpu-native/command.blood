@@ -88,34 +88,41 @@ fn do_command_encoder_begin_compute_pass(command_encoder: u64, descriptor: u64) 
     give_back(command_encoder, move e)
     add_ref(command_encoder)
     o.other = command_encoder
-    boxed(.ComputePass, device_handle(command_encoder), move o)
+    boxed_pass(.ComputePass, device_handle(command_encoder), move o)
 }
 @inline priv fn compute(h: u64, f: |mut bgpu.ComputePass| -> () from { f }) needs { Native } {
+    flush(h)
     let o = taken(h)
     if o.rest[0].compute.len_linear() > 0 { f(mut o.rest[0].compute[0]) }
     give_back(h, move o)
 }
 fn do_compute_pass_encoder_end(compute_pass_encoder: u64) needs { Native } {
+    flush(compute_pass_encoder)
+    no_longer_open(compute_pass_encoder)
     let o = taken(compute_pass_encoder)
     let (p, encoder) = (std.mem.take(mut o.rest[0].compute), o.rest[0].other)
     give_back(compute_pass_encoder, move o)
     p.drain_with(|move x: bgpu.ComputePass| { end_compute(move x, encoder) })
 }
-fn do_compute_pass_encoder_set_pipeline(compute_pass_encoder: u64, pipeline: u64) needs { Native } {
-    if thing_of(pipeline) is .ComputePipeline(x) { compute(compute_pass_encoder, |mut p: bgpu.ComputePass| { p.set_pipeline(x) }) }
-}
+fn do_compute_pass_encoder_set_pipeline(compute_pass_encoder: u64, pipeline: u64) needs { Native } { if thing_of(pipeline) is .ComputePipeline(x) { step(compute_pass_encoder, .ComputePipeline(x)) } }
 priv fn offsets_of(p: u64, n: u64) -> Vec<u32> needs { std.Unsafe } { [nth<u32>(p, i) for i in 0..n] }
 priv fn group_of(h: u64) -> Option<bgpu.BindGroup> needs { std.Unsafe } {
     if h == 0 { return .None }
     if thing_of(h) is .BindGroup(g) { .Some(g) } else { .None }
 }
 fn do_compute_pass_encoder_set_bind_group(compute_pass_encoder: u64, group_index: u32, group: u64, dynamic_offset_count: u64, dynamic_offsets: u64) needs { Native } {
+    if dynamic_offset_count <= 4 {
+        let few: [u32; 4] = [0; 4]
+        for i in 0..dynamic_offset_count { few[i] = nth<u32>(dynamic_offsets, i) }
+        step(compute_pass_encoder, .BindGroup { index: group_index, group: group_of(group), count: dynamic_offset_count.to_u32(), offsets: few })
+        return
+    }
     let (g, offsets) = (group_of(group), offsets_of(dynamic_offsets, dynamic_offset_count))
     compute(compute_pass_encoder, |mut p: bgpu.ComputePass| { if g is .Some(x) { p.set_bind_group(group_index, x, offsets) } else { p.unset_bind_group(group_index) } })
 }
 fn do_compute_pass_encoder_set_immediates(compute_pass_encoder: u64, offset: u32, data: [u8]) needs { Native } { compute(compute_pass_encoder, |mut p: bgpu.ComputePass| { p.set_immediates(offset, data) }) }
 fn do_compute_pass_encoder_dispatch_workgroups(compute_pass_encoder: u64, workgroup_count_x: u32, workgroup_count_y: u32, workgroup_count_z: u32) needs { Native } {
-    compute(compute_pass_encoder, |mut p: bgpu.ComputePass| { p.dispatch_workgroups(workgroup_count_x, workgroup_count_y, workgroup_count_z) })
+    step(compute_pass_encoder, .Dispatch { x: workgroup_count_x, y: workgroup_count_y, z: workgroup_count_z })
 }
 fn do_compute_pass_encoder_dispatch_workgroups_indirect(compute_pass_encoder: u64, indirect_buffer: u64, indirect_offset: u64) needs { Native } {
     let b = buffer_of(indirect_buffer)
@@ -130,6 +137,7 @@ fn do_compute_pass_encoder_insert_debug_marker(compute_pass_encoder: u64, move m
     compute(compute_pass_encoder, |mut p: bgpu.ComputePass| { p.insert_debug_marker(s) })
 }
 fn do_compute_pass_encoder_pop_debug_group(compute_pass_encoder: u64) needs { Native } {
+    flush(compute_pass_encoder)
     let o = taken(compute_pass_encoder)
     if o.rest[0].compute.len_linear() > 0 { o.rest[0].compute[0].pop_debug_group() }
     give_back(compute_pass_encoder, move o)
@@ -178,14 +186,17 @@ fn do_command_encoder_begin_render_pass(command_encoder: u64, descriptor: u64) -
     give_back(command_encoder, move e)
     add_ref(command_encoder)
     o.other = command_encoder
-    boxed(.RenderPass, device_handle(command_encoder), move o)
+    boxed_pass(.RenderPass, device_handle(command_encoder), move o)
 }
 @inline priv fn draw(h: u64, f: |mut bgpu.RenderPass| -> () from { f }) needs { Native } {
+    flush(h)
     let o = taken(h)
     if o.rest[0].render.len_linear() > 0 { f(mut o.rest[0].render[0]) }
     give_back(h, move o)
 }
 fn do_render_pass_encoder_end(render_pass_encoder: u64) needs { Native } {
+    flush(render_pass_encoder)
+    no_longer_open(render_pass_encoder)
     let o = taken(render_pass_encoder)
     let (p, encoder) = (std.mem.take(mut o.rest[0].render), o.rest[0].other)
     give_back(render_pass_encoder, move o)
@@ -193,21 +204,23 @@ fn do_render_pass_encoder_end(render_pass_encoder: u64) needs { Native } {
 }
 fn index_format_of(x: u32) -> bgpu_types.IndexFormat { if x == INDEX_FORMAT_UINT32 { .Uint32 } else { .Uint16 } }
 fn range_of(first: u32, n: u32) -> std.Range { first.to_u64()..first.to_u64() + n.to_u64() }
-fn do_render_pass_encoder_set_pipeline(render_pass_encoder: u64, pipeline: u64) needs { Native } {
-    if thing_of(pipeline) is .RenderPipeline(x) { draw(render_pass_encoder, |mut p: bgpu.RenderPass| { p.set_pipeline(x) }) }
-}
+fn do_render_pass_encoder_set_pipeline(render_pass_encoder: u64, pipeline: u64) needs { Native } { if thing_of(pipeline) is .RenderPipeline(x) { step(render_pass_encoder, .RenderPipeline(x)) } }
 fn do_render_pass_encoder_set_bind_group(render_pass_encoder: u64, group_index: u32, group: u64, dynamic_offset_count: u64, dynamic_offsets: u64) needs { Native } {
+    if dynamic_offset_count <= 4 {
+        let few: [u32; 4] = [0; 4]
+        for i in 0..dynamic_offset_count { few[i] = nth<u32>(dynamic_offsets, i) }
+        step(render_pass_encoder, .BindGroup { index: group_index, group: group_of(group), count: dynamic_offset_count.to_u32(), offsets: few })
+        return
+    }
     let (g, offsets) = (group_of(group), offsets_of(dynamic_offsets, dynamic_offset_count))
     draw(render_pass_encoder, |mut p: bgpu.RenderPass| { if g is .Some(x) { p.set_bind_group(group_index, x, offsets) } else { p.unset_bind_group(group_index) } })
 }
 fn do_render_pass_encoder_set_vertex_buffer(render_pass_encoder: u64, slot: u32, buffer: u64, offset: u64, size: u64) needs { Native } {
     if buffer == 0 { draw(render_pass_encoder, |mut p: bgpu.RenderPass| { p.unset_vertex_buffer(slot) }); return }
-    let b = buffer_of(buffer)
-    draw(render_pass_encoder, |mut p: bgpu.RenderPass| { p.set_vertex_buffer(slot, b, offset, given(size)) })
+    step(render_pass_encoder, .VertexBuffer { slot, buffer: buffer_of(buffer), offset, size })
 }
 fn do_render_pass_encoder_set_index_buffer(render_pass_encoder: u64, buffer: u64, format: u32, offset: u64, size: u64) needs { Native } {
-    let b = buffer_of(buffer)
-    draw(render_pass_encoder, |mut p: bgpu.RenderPass| { p.set_index_buffer(b, index_format_of(format), offset, given(size)) })
+    step(render_pass_encoder, .IndexBuffer { buffer: buffer_of(buffer), format: index_format_of(format), offset, size })
 }
 fn do_render_pass_encoder_set_immediates(render_pass_encoder: u64, offset: u32, data: [u8]) needs { Native } { draw(render_pass_encoder, |mut p: bgpu.RenderPass| { p.set_immediates(offset, data) }) }
 fn do_render_pass_encoder_set_viewport(render_pass_encoder: u64, x: f32, y: f32, width: f32, height: f32, min_depth: f32, max_depth: f32) needs { Native } {
@@ -220,10 +233,10 @@ fn do_render_pass_encoder_set_blend_constant(render_pass_encoder: u64, color: u6
 }
 fn do_render_pass_encoder_set_stencil_reference(render_pass_encoder: u64, reference: u32) needs { Native } { draw(render_pass_encoder, |mut p: bgpu.RenderPass| { p.set_stencil_reference(reference) }) }
 fn do_render_pass_encoder_draw(render_pass_encoder: u64, vertex_count: u32, instance_count: u32, first_vertex: u32, first_instance: u32) needs { Native } {
-    draw(render_pass_encoder, |mut p: bgpu.RenderPass| { p.draw(range_of(first_vertex, vertex_count), range_of(first_instance, instance_count)) })
+    step(render_pass_encoder, .Draw { vertices: vertex_count, instances: instance_count, first_vertex, first_instance })
 }
 fn do_render_pass_encoder_draw_indexed(render_pass_encoder: u64, index_count: u32, instance_count: u32, first_index: u32, base_vertex: i32, first_instance: u32) needs { Native } {
-    draw(render_pass_encoder, |mut p: bgpu.RenderPass| { p.draw_indexed(range_of(first_index, index_count), base_vertex, range_of(first_instance, instance_count)) })
+    step(render_pass_encoder, .DrawIndexed { indices: index_count, instances: instance_count, first_index, base_vertex, first_instance })
 }
 fn do_render_pass_encoder_draw_indirect(render_pass_encoder: u64, indirect_buffer: u64, indirect_offset: u64) needs { Native } {
     let b = buffer_of(indirect_buffer)
@@ -235,6 +248,7 @@ fn do_render_pass_encoder_draw_indexed_indirect(render_pass_encoder: u64, indire
 }
 fn do_render_pass_encoder_begin_occlusion_query(render_pass_encoder: u64, query_index: u32) needs { Native } { draw(render_pass_encoder, |mut p: bgpu.RenderPass| { p.begin_occlusion_query(query_index) }) }
 fn do_render_pass_encoder_end_occlusion_query(render_pass_encoder: u64) needs { Native } {
+    flush(render_pass_encoder)
     let o = taken(render_pass_encoder)
     if o.rest[0].render.len_linear() > 0 { o.rest[0].render[0].end_occlusion_query() }
     give_back(render_pass_encoder, move o)
@@ -253,6 +267,7 @@ fn do_render_pass_encoder_insert_debug_marker(render_pass_encoder: u64, move mar
     draw(render_pass_encoder, |mut p: bgpu.RenderPass| { p.insert_debug_marker(s) })
 }
 fn do_render_pass_encoder_pop_debug_group(render_pass_encoder: u64) needs { Native } {
+    flush(render_pass_encoder)
     let o = taken(render_pass_encoder)
     if o.rest[0].render.len_linear() > 0 { o.rest[0].render[0].pop_debug_group() }
     give_back(render_pass_encoder, move o)

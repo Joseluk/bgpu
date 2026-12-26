@@ -172,7 +172,12 @@ fn do_adapter_request_device(adapter: u64, descriptor: u64, move callback_info: 
     }
     Future { id: 1 }
 }
-fn do_device_get_queue(device: u64) -> u64 needs { Native } { made(device, .Queue) }
+fn do_device_get_queue(device: u64) -> u64 needs { Native } {
+    let lent = lend(device)
+    let h = lent.made(.Queue)
+    lent.close()
+    h
+}
 fn do_device_destroy(device: u64) needs { Native } {
     let lent = lend(device)
     lent.device().destroy_device()
@@ -180,15 +185,21 @@ fn do_device_destroy(device: u64) needs { Native } {
 }
 
 /// Tells the program of the errors that no scope caught. Without a callback they end it, as in wgpu.
-fn settle(h: u64) needs { Native } {
-    let device = device_handle(h)
-    let lent = lend(device)
-    let errors = lent.device().take_errors()
-    lent.close()
-    if errors.is_empty() { return }
-    let o = taken(device)
-    let who = o.rest[0].uncaptured
-    give_back(device, move o)
+fn settle(h: u64) needs { Native } { lend(h).close_and_tell() }
+/// Gives the device back, and tells of what went wrong.
+pub fn Lent.close_and_tell(move l: Lent) needs { Native } {
+    let errors = l.device().take_errors()
+    let (device, who) = (l.h, l.object.rest[0].uncaptured)
+    l.close()
+    if !errors.is_empty() { tell(device, who, errors) }
+}
+/// The same, after making something that is only a name. Gives its pointer.
+pub fn Lent.finish(move l: Lent, thing: Thing) -> u64 needs { Native } {
+    let h = l.made(thing)
+    l.close_and_tell()
+    h
+}
+@cold priv fn tell(device: u64, who: UncapturedErrorCallbackInfo, errors: Vec<bgpu.Error>) needs { Native } {
     for e in errors {
         if who.callback == 0 {
             bgpu_vk.print_error("wgpu error: ${e.message}\n")
