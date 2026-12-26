@@ -1,0 +1,9 @@
+namespace moves
+
+/// Advance the worker's slice by 16 ms. Each entity has four lanes that turn around at either end of the range.
+@export("moves_step") pub fn step(mut places: [f32], mut speeds: [f32]) {
+    for i in 0..places.len() {
+        let next = places[i] + speeds[i] * 0.016
+        if next > 100.0 || next < -100.0 { speeds[i] = -speeds[i] } else { places[i] = next }
+    }
+}

@@ -1,0 +1,5 @@
+Package {
+    name: "moves"
+    entry: "moves.step"
+    ffi: Ffi { symbols: ["moves_step"] }
+}

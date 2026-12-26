@@ -1,0 +1,87 @@
+<!doctype html><meta charset="utf-8"><title>Blood workers</title><script type="module">
+const post = (path, body) => fetch(path, { method: 'POST', body })
+const counts = [1, 2, 4, 8], steps = 120, lanes = 4, entities = 1_000_000, n = lanes * entities
+const workers = []
+function call(worker, data) {
+  return new Promise((resolve, reject) => {
+    worker.onmessage = resolve
+    worker.onerror = e => reject(Error(e.message))
+    worker.postMessage(data)
+  })
+}
+
+// Check the first bounce independently before trusting the one-worker run as our reference.
+function checkBounce(place, speed) {
+  let x = -90, v = -20
+  for (let step = 0; step < steps; step++) {
+    const next = Math.fround(x + Math.fround(v * Math.fround(0.016)))
+    if (Math.abs(next) > 100) v = -v
+    else x = next
+  }
+  if (x !== place || v !== speed) throw Error('First entity did not bounce as expected')
+}
+
+let code = 1
+try {
+  if (!crossOriginIsolated) throw Error('Shared memory needs COOP and COEP. Run sh tools/web-threads/run.sh')
+  const module = await WebAssembly.compileStreaming(fetch('moves.wasm'))
+  const memory = new WebAssembly.Memory({ initial: 1024, maximum: 1024, shared: true })
+  // Initialize the module once, then reserve a 1 MiB stack per worker above its static data.
+  const instance = await WebAssembly.instantiate(module, { env: { memory } })
+  let base = instance.exports.__heap_base.value
+  for (let i = 0; i < Math.max(...counts); i++) {
+    const worker = new Worker('worker.js')
+    workers.push(worker)
+    base += 1 << 20
+    await call(worker, { module, memory, stack: base })
+  }
+  const places = new Float32Array(memory.buffer, base, n)
+  const speeds = new Float32Array(memory.buffer, base + places.byteLength, n)
+  const bits = new Uint32Array(memory.buffer, base, n * 2)
+  let expected
+  await post('/log', `${entities} entities, ${steps} steps per run, median of three`)
+  for (const batch of [1, steps]) {
+    let baseline
+    await post('/log', batch === 1 ? 'Wait after each step' : 'Wait only after the last step')
+    for (const count of counts) {
+      const jobs = workers.slice(0, count).map((worker, i) => {
+        const first = Math.floor(entities * i / count) * lanes
+        const length = Math.floor(entities * (i + 1) / count) * lanes - first
+        const data = { places: places.byteOffset + 4 * first, speeds: speeds.byteOffset + 4 * first, length, batch }
+        return () => call(worker, data)
+      })
+      const times = []
+      for (let run = 0; run < 3; run++) {
+        for (let i = 0; i < n; i++) {
+          places[i] = i % 180 - 90
+          speeds[i] = i * 7919 % 41 - 20
+        }
+        const start = performance.now()
+        for (let step = 0; step < steps; step += batch) await Promise.all(jobs.map(job => job()))
+        times.push((performance.now() - start) / steps)
+        if (!expected) {
+          checkBounce(places[0], speeds[0])
+          expected = bits.slice()
+        } else {
+          for (let i = 0; i < bits.length; i++) {
+            if (bits[i] !== expected[i]) throw Error(`${count} workers, run ${run + 1}, word ${i} differs from one worker`)
+          }
+        }
+      }
+      const median = times.sort((a, b) => a - b)[1]
+      baseline ??= median
+      await post('/log', `${count} worker(s): ${median.toFixed(2)} ms/step, ${(baseline / median).toFixed(2)}x, ${bits.length} words match`)
+    }
+  }
+  if (new URLSearchParams(location.search).has('gpu')) {
+    const { checkGpu } = await import('./gpu.js')
+    await post('/log', await checkGpu(places))
+  }
+  code = 0
+} catch (e) {
+  await post('/log', 'FAILED ' + e.stack)
+} finally {
+  for (const worker of workers) worker.terminate()
+  await post('/done', String(code))
+}
+</script>
