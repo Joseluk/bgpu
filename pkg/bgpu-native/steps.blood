@@ -15,12 +15,14 @@ namespace bgpu_native
 }
 const ROOM: u64 = 256
 
-/// How many there are, and then the steps.
+/// How many there are, whether the pass is open, and then the steps.
 fn new_steps() -> u64 needs { Native } {
     let p = C.malloc(16 + ROOM * std.mem.size_of<Step>())
     put(p, 0u64)
+    put(p + 8, 1u64)
     p
 }
+fn is_open(steps: u64) -> bool needs { C, std.Unsafe } { at<u64>(steps + 8) == 1 }
 @inline(always) pub fn step(h: u64, move s: Step) needs { Native } {
     let p = head(h).steps
     let n = at<u64>(p)
@@ -28,19 +30,27 @@ fn new_steps() -> u64 needs { Native } {
     put(p, n + 1)
     if n + 1 == ROOM { flush(h) }
 }
-/// Gives bgpu what waits.
+/// Gives bgpu what waits. Only the thread that uses the pass does this.
 pub fn flush(h: u64) needs { Native } {
     let p = head(h).steps
     if p == 0 { return }
     let n = at<u64>(p)
     if n == 0 { return }
+    if !is_open(p) {
+        // See [[no_longer_open]].
+        put(p, ROOM - 1)
+        if n == ROOM { has_ended(h) }
+        return
+    }
     let o = taken(h)
     if o.rest[0].render.len_linear() > 0 { draw_steps(mut o.rest[0].render[0], p + 16, n) }
     if o.rest[0].compute.len_linear() > 0 { compute_steps(mut o.rest[0].compute[0], p + 16, n) }
+    if o.rest[0].bundle.len_linear() > 0 { bundle_steps(mut o.rest[0].bundle[0], p + 16, n) }
     put(p, 0u64)
     give_back(h, move o)
 }
-priv fn draw_steps(mut r: bgpu.RenderPass, from_: u64, n: u64) needs { std.Unsafe } {
+@cold pub fn has_ended(h: u64) needs { Native } { wrong(h, "Encoding must not have ended", if head(h).thing is .BundleEncoder { "RenderBundleEncoder" } else { "PassEncoder" }) }
+priv fn draw_steps(mut r: bgpu.RenderPass, from_: u64, n: u64) needs { C, std.Unsafe } {
     for i in 0..n {
         match nth<Step>(from_, i) {
             .Draw { vertices, instances, first_vertex, first_instance } => r.draw(range_of(first_vertex, vertices), range_of(first_instance, instances))
@@ -53,7 +63,7 @@ priv fn draw_steps(mut r: bgpu.RenderPass, from_: u64, n: u64) needs { std.Unsaf
         }
     }
 }
-priv fn compute_steps(mut c: bgpu.ComputePass, from_: u64, n: u64) needs { std.Unsafe } {
+priv fn compute_steps(mut c: bgpu.ComputePass, from_: u64, n: u64) needs { C, std.Unsafe } {
     for i in 0..n {
         match nth<Step>(from_, i) {
             .Dispatch { x, y, z } => c.dispatch_workgroups(x, y, z)
@@ -63,10 +73,35 @@ priv fn compute_steps(mut c: bgpu.ComputePass, from_: u64, n: u64) needs { std.U
         }
     }
 }
-/// Of a pass that ends.
+priv fn bundle_steps(mut r: bgpu.RenderBundleEncoder, from_: u64, n: u64) needs { C, std.Unsafe } {
+    for i in 0..n {
+        match nth<Step>(from_, i) {
+            .Draw { vertices, instances, first_vertex, first_instance } => r.draw(range_of(first_vertex, vertices), range_of(first_instance, instances))
+            .DrawIndexed { indices, instances, first_index, base_vertex, first_instance } => r.draw_indexed(range_of(first_index, indices), base_vertex, range_of(first_instance, instances))
+            .BindGroup { index, group, count, offsets } => if group is .Some(g) { r.set_bind_group(index, g, offsets[0..count.to_u64()]) } else { r.unset_bind_group(index) }
+            .RenderPipeline(x) => r.set_pipeline(x)
+            .VertexBuffer { slot, buffer, offset, size } => r.set_vertex_buffer(slot, buffer, offset, given(size))
+            .IndexBuffer { buffer, format, offset, size } => r.set_index_buffer(buffer, format, offset, given(size))
+            .ComputePipeline(_) | .Dispatch { .. } => {}
+        }
+    }
+}
+/// Of a pass that ends, once bgpu has all its steps. From now on there is room for one step only, so that the first that still comes is told of.
 pub fn no_longer_open(h: u64) needs { Native } {
+    let p = head(h).steps
+    if !is_open(p) { return }
+    put(p + 8, 0u64)
+    put(p, ROOM - 1)
+}
+/// The same for its device, once the pass has ended in bgpu: what was released while it was open can go.
+pub fn forget_pass(h: u64) needs { Native } {
     let l = lend(h)
-    let left: Vec<u64> = [x for x in l.object.rest[0].open if x != h]
+    let left: Vec<Open> = [x for x in l.object.rest[0].open if x.pass != h]
+    let first = if left.is_empty() { ALL } else { left[0].number }
     l.object.rest[0].open = left
+    if !l.object.rest[0].later.is_empty() {
+        let all = std.mem.take(mut l.object.rest[0].later)
+        for x in all { if x.number <= first { drop_thing(l.device(), x.thing) } else { l.object.rest[0].later.push(x) } }
+    }
     l.close()
 }

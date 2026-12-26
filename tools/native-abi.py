@@ -2,9 +2,13 @@
 
     python tools/native-abi.py INCLUDE_DIR > pkg/bgpu-native/abi.blood
     python tools/native-abi.py INCLUDE_DIR exports > pkg/bgpu-native/exports.blood
+    python tools/native-abi.py INCLUDE_DIR procs > pkg/bgpu-native/procs.c
+    python tools/native-abi.py INCLUDE_DIR layout blood > pkg/bgpu-native/layout_tests.blood
+    python tools/native-abi.py INCLUDE_DIR layout c > pkg/bgpu-native/tests/layout.h
 
 The second writes a function for each of the headers. What it does is in the `do_...` function of the same name in the other files of the package. Adding and releasing
-owners is the same for all, and what nobody has written yet says so when it is called.
+owners and giving labels is the same for all, and what nobody has written yet says so when it is called. The third is the table of `wgpuGetProcAddress`. The last two hold
+the sizes of all structs, and where their fields are, against the same numbers: those of a 64-bit system.
 """
 import glob, re, sys
 
@@ -42,7 +46,63 @@ def fields(body):
 functions = [(r.strip(), n, [a.strip() for a in args.split(",") if a.strip() not in ("", "void")]) for r, n, args in re.findall(r"WGPU_EXPORT\s+([^;()]*?)(\w+)\(([^)]*)\)", text)]
 functions += [(r.strip(), n, [a.strip() for a in args.split(",") if a.strip() not in ("", "void")]) for r, n, args in re.findall(r"^(?!WGPU_EXPORT|typedef)([\w \*]+?)\b(wgpu\w+)\(([^)]*)\)\s*;", text, re.M)]
 
-if len(sys.argv) > 2:
+what = sys.argv[2] if len(sys.argv) > 2 else "abi"
+ALL = "bgpu.Gpu, C, NativeLog"
+if what == "procs":
+    all = sorted(n for _, n, _ in functions)
+    print("// The table of wgpuGetProcAddress. Written by tools/native-abi.py: change that and not this.\n#include <stddef.h>\n#include <string.h>")
+    print("\n".join(f"void {n}(void);" for n in all))
+    print("static const struct { const char *name; void (*proc)(void); } PROCS[] = {")
+    print("\n".join(f'    {{ "{n}", {n} }},' for n in all))
+    print("""};
+
+// The names are in order, so half of what is left goes each time.
+void *bgpu_native_proc(const char *name, size_t length) {
+    size_t from = 0, to = sizeof PROCS / sizeof PROCS[0];
+    while (from < to) {
+        size_t at = (from + to) / 2;
+        int order = strncmp(name, PROCS[at].name, length);
+        if (order == 0 && PROCS[at].name[length] != 0) order = -1;
+        if (order == 0) return (void *)PROCS[at].proc;
+        if (order < 0) to = at; else from = at + 1;
+    }
+    return NULL;
+}""")
+    raise SystemExit
+if what == "layout":
+    SIZE = {"u64": 8, "f64": 8, "u32": 4, "i32": 4, "f32": 4, "u16": 2, "u8": 1}
+    known, rows = {}, []
+    def measure(t):
+        if t in SIZE: return SIZE[t], SIZE[t]
+        if t[0] == "[":
+            one, n = t[1:-1].split("; ")
+            size, align = measure(one)
+            return size * int(n), align
+        return known[t]
+    for n, body in structs:
+        if "union" in body: f, c_names = [("ty", "u32"), ("display", "u64"), ("screen", "i32")], ["type", "data.xlib.display", "data.xlib.screen"]
+        else: f = list(fields(body)); c_names = [{"ty": "type", "view_": "view"}.get(a, a) for a, _ in f]
+        if not f: continue
+        at, most, places = 0, 1, []
+        for a, t in f:
+            size, align = measure(t)
+            at = (at + align - 1) // align * align
+            places.append(at)
+            at, most = at + size, max(most, align)
+        known[n.removeprefix("WGPU")] = ((at + most - 1) // most * most, most)
+        rows.append((n, known[n.removeprefix("WGPU")][0], [(snake(a), c, p) for (a, _), c, p in zip(f, c_names, places)]))
+    if sys.argv[3] == "c":
+        print("// Where everything is in the structs of the headers. Written by tools/native-abi.py: change that and not this.\n#include <stddef.h>")
+        for n, size, places in rows:
+            print(f'_Static_assert(sizeof({n}) == {size}, "{n}");')
+            for _, c, p in places: print(f'_Static_assert(offsetof({n}, {c}) == {p}, "{n}.{c}");')
+    else:
+        print("/// The sizes of the structs. `tests/layout.h` holds those of the headers against the same numbers. Written by `tools/native-abi.py`: change that and not this.")
+        print("namespace bgpu_native\n\ntest \"every struct is as large as in C\" {")
+        for n, size, _ in rows: print(f"    assert std.mem.size_of<{n.removeprefix('WGPU')}>() == {size}")
+        print("}")
+    raise SystemExit
+if what == "exports":
     written = {}
     for f in glob.glob("pkg/bgpu-native/*.blood"):
         for n, sig in re.findall(r"^fn do_(\w+)\(.*?\)( -> \w+)?( needs \{ [^}]* \})? \{", open(f, encoding="utf8").read(), re.M) and [(m[1], m[0]) for m in re.finditer(r"^fn do_(\w+)\(.*$", open(f, encoding="utf8").read(), re.M)]:
@@ -67,10 +127,10 @@ if len(sys.argv) > 2:
         head = f'@export("{n}") pub fn {name}({", ".join(a)}){back}'
         if name in written:
             call = f"do_{name}({', '.join(c)})"
-            inside = f"provide {{ std.Unsafe }} {{ provide {{ bgpu.Gpu, std.Log.Null, C }} {{ {call} }} }}" if "needs" in written[name] else call
-        elif name.endswith("_add_ref"): inside = f"provide {{ std.Unsafe }} {{ add_ref({c[0]}) }}"
-        elif name.endswith("_release"): inside = f"provide {{ std.Unsafe }} {{ provide {{ bgpu.Gpu, std.Log.Null, C }} {{ release({c[0]}) }} }}"
-        elif name.endswith("_set_label"): inside = ""
+            inside = f"provide {{ std.Unsafe }} {{ provide {{ {ALL}{', std.sys.SystemEnv, std.sys.Clock.Live' if 'Hosted' in written[name] else ''} }} {{ {call} }} }}" if "needs" in written[name] else call
+        elif name.endswith("_add_ref"): inside = f"provide {{ std.Unsafe }} {{ provide {{ C }} {{ add_ref({c[0]}) }} }}"
+        elif name.endswith("_release"): inside = f"provide {{ std.Unsafe }} {{ provide {{ {ALL} }} {{ release({c[0]}) }} }}"
+        elif name.endswith("_set_label"): inside = f"provide {{ std.Unsafe }} {{ provide {{ {ALL} }} {{ set_label({c[0]}, {c[1]}) }} }}"
         else:
             missing.append(n)
             t = back.removeprefix(" -> ")
@@ -94,5 +154,6 @@ for n, items in enums.items():
         out.append(f"pub const {snake(a.removeprefix('WGPU')).upper()}: u32 = {int(v, 0)}")
 for t, a, v in bits:
     v = v.strip()
-    if re.fullmatch(r"0x[0-9A-Fa-f]+|\d+", v): out.append(f"pub const {snake(a.removeprefix('WGPU')).upper()}: u64 = {int(v, 0)}")
+    # Numbers, and shifts and sums of them.
+    if re.fullmatch(r"[0-9A-Fa-fx<|() ]+", v): out.append(f"pub const {snake(a.removeprefix('WGPU')).upper()}: u64 = {eval(v)}")
 print("\n".join(out))

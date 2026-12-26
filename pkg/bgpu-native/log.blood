@@ -1,0 +1,16 @@
+/// The log: what `wgpuSetLogCallback` hears.
+namespace bgpu_native
+
+fn do_set_log_callback(callback: u64, userdata: u64) needs { Native } {
+    C.set_log_callback(callback, userdata)
+    if C.log_level() == LOG_LEVEL_OFF { C.set_log_level(LOG_LEVEL_WARN) }
+}
+fn do_set_log_level(level: u32) needs { Native } { C.set_log_level(level) }
+
+pub layer NativeLog: std.Log needs { C } {
+    @inline fn enabled(level: std.log.Level, _target: str) -> bool { log_number(level) <= C.log_level() }
+    fn emit(level: std.log.Level, _target: str, _ctx: Option<std.log.SpanContext>, msg: str, _fields: [std.log.Field]) { C.log(log_number(level), std.bytes.of_str(msg)) }
+    @inline fn begin_span(_level: std.log.Level, _target: str, _parent: Option<std.log.SpanContext>, _name: str, _fields: [std.log.Field]) -> Option<std.log.SpanOpen> { .None }
+    @inline fn end_span(move open: std.log.SpanOpen, _status: std.log.SpanStatus, _fields: [std.log.Field]) { let _ = std.log.SpanOpen.into_parts(move open) }
+}
+@inline priv fn log_number(l: std.log.Level) -> u32 { match l { .Error => LOG_LEVEL_ERROR, .Warn => LOG_LEVEL_WARN, .Info => LOG_LEVEL_INFO, .Debug => LOG_LEVEL_DEBUG, .Trace => LOG_LEVEL_TRACE } }

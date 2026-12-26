@@ -2,25 +2,36 @@
 namespace bgpu_native
 
 /// The C library, and functions of the program by their addresses.
-pub extern service C {
+pub shareable extern service C {
     fn malloc(n: u64) -> u64 = "malloc"
     fn free(p: u64) = "free"
     fn read(@ptr mut to: [u8], from_: u64, n: u64) -> u64 = "memcpy"
     fn write(to: u64, @ptr from_: [u8], n: u64) -> u64 = "memcpy"
     fn copy(to: u64, from_: u64, n: u64) -> u64 = "memcpy"
     fn abort() = "abort"
+    fn log_level() -> u32 = "bgpu_native_log_level"
+    fn set_log_level(level: u32) = "bgpu_native_set_log_level"
+    fn set_log_callback(callback: u64, userdata: u64) = "bgpu_native_set_log_callback"
+    fn log(level: u32, message: [u8]) = "bgpu_native_log"
+    fn stop(message: [u8]) = "bgpu_native_stop"
+    fn proc(name: [u8]) -> u64 = "bgpu_native_proc"
     @indirect fn found(fp: u64, status: u32, handle: u64, move message: StringView, a: u64, b: u64)
     @indirect fn done(fp: u64, status: u32, move message: StringView, a: u64, b: u64)
     @indirect fn popped(fp: u64, status: u32, kind: u32, move message: StringView, a: u64, b: u64)
     @indirect fn trouble(fp: u64, device: std.ffi.Ptr<u64>, kind: u32, move message: StringView, a: u64, b: u64)
+    @indirect fn made(fp: u64, status: u32, handle: u64, move message: StringView, a: u64, b: u64)
     @indirect fn compiled(fp: u64, status: u32, info: std.ffi.Ptr<CompilationInfo>, a: u64, b: u64)
 }
 /// What every function of `webgpu.h` may use.
 pub bundle Native = { bgpu.Gpu, std.Log, C, std.Unsafe }
+/// The same, with what the system has beside the GPU.
+pub bundle Hosted = { Native, std.sys.Env, std.sys.Clock }
 
 /// `SIZE_MAX`, `UINT64_MAX` and `UINT32_MAX` say that something was left out.
 pub const ALL: u64 = 0xffffffffffffffff
 pub const NONE: u32 = 0xffffffff
+/// The future of what was done at once.
+pub const DONE: Future = Future { id: 1 }
 pub const NOTHING: StringView = StringView { data: 0, length: 0 }
 
 /// What a pointer points at.
@@ -75,3 +86,18 @@ pub fn in_chain(next: u64, s_type: u32) -> u64 needs { std.Unsafe } {
 }
 /// For the functions that nobody has written yet.
 @cold pub fn missing(name: str) needs { bgpu.Gpu } { bgpu_vk.print_error("bgpu-native does not have $name yet\n") }
+/// Ends the program, for what cannot go on: a pointer that is not of this library, for one.
+@cold pub fn stop(message: str) needs { C } { C.stop(std.bytes.of_str(message)) }
+/// For a pointer to something else than what the function takes.
+@cold pub fn is_another(what: str) needs { C } { stop("a pointer is not to $what") }
+pub fn is_in(all: [u64], x: u64) -> bool {
+    for y in all { if x == y { return true } }
+    false
+}
+/// What a text of the program is, if the function was given one.
+pub fn is_text(v: StringView) -> bool { v.data != 0 && v.length != 0 }
+
+fn do_get_proc_address(move proc_name: StringView) -> u64 needs { Native } {
+    let name = text(proc_name)
+    if name.is_empty() { 0 } else { C.proc(std.bytes.of_str(name)) }
+}

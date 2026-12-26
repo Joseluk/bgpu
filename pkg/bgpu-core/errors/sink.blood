@@ -41,6 +41,8 @@ pub enum ErrorSource {
     QueueSubmit(QueueSubmitError),
     Surface(SurfaceError),
     ConfigureSurface(ConfigureSurfaceError),
+    /// What the caller found by itself: see [[Device.report_error]].
+    Caller(str),
 }
 
 pub fn ContextError.error_type(e: ContextError) -> bgpu_types.ErrorType { e.source.error_type() }
@@ -86,6 +88,7 @@ fn ErrorSource.report(e: ErrorSource, mut r: Report) {
         .QueueSubmit(x) => x.report(mut r),
         .Surface(x) => x.report(mut r),
         .ConfigureSurface(x) => x.report(mut r),
+        .Caller(x) => r.line(x.clone()),
     }
 }
 
@@ -120,6 +123,7 @@ fn ErrorSource.error_type(e: ErrorSource) -> bgpu_types.ErrorType {
         .QueueSubmit(x) => x.error_type(),
         .Surface(x) => x.error_type(),
         .ConfigureSurface(x) => x.error_type(),
+        .Caller(_) => .Validation,
     }
 }
 

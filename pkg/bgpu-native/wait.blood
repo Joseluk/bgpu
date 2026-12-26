@@ -1,0 +1,182 @@
+/// Waiting for the GPU: the callbacks that are called when it is done, and the futures that stand for them.
+namespace bgpu_native
+
+/// Futures with this bit are of the loss of a device.
+const LOSS: u64 = 1 << 63
+
+/// Calls back when the GPU is done with something, and gives the number of its future.
+fn wait_for(h: u64, what: Awaited, submission: Option<u64>, callback: u64, a: u64, b: u64) -> u64 needs { Native } {
+    let device = device_handle(h)
+    let o = taken(device)
+    o.refs += 1
+    o.rest[0].waiting += 1
+    give_back(device, move o)
+    let id: u64 = 0
+    with_events(instance_handle(device), |mut e: Events| {
+        e.last += 1
+        id = e.last
+        e.waits.push(Wait { id, device, what, submission, callback, a, b })
+    })
+    id
+}
+/// Nobody has the device any more but what waits for it, which nobody will ask for: it is waited for here.
+fn finish_waits(device: u64) needs { Native } {
+    // It has to stay until all are called.
+    add_ref(device)
+    let i = instance_handle(device)
+    add_ref(i)
+    let d = device_of(device)
+    let _ = try { d.poll()? }
+    d.close()
+    call_back(i, [], device)
+    let o = taken(device)
+    o.refs -= 1
+    let left = o.refs
+    give_back(device, move o)
+    if left == 0 { finish(device, head(device)) }
+    release(i)
+}
+/// Calls whoever waited for what is done now: all of them, or those with these futures, or those of one device.
+fn call_back(instance: u64, only: [u64], device: u64) needs { Native } {
+    let ready: Vec<(Wait, u32, str)> = []
+    with_events(instance, |mut e: Events| {
+        if e.waits.is_empty() { return }
+        let left: Vec<Wait> = []
+        for w in e.waits {
+            if !only.is_empty() && !is_in(only, w.id) || device != 0 && w.device != device { left.push(w); continue }
+            let lent = lend(w.device)
+            match w.what {
+                .Map(b) => match lent.device().map_status(b) {
+                    .Pending => left.push(w)
+                    .Mapped(_) => ready.push((w, MAP_ASYNC_STATUS_SUCCESS, ""))
+                    .Failed(why) => ready.push((w, MAP_ASYNC_STATUS_ERROR, why.clone()))
+                    .Unmapped => ready.push((w, MAP_ASYNC_STATUS_ABORTED, "the buffer was unmapped before it was mapped"))
+                }
+                .Work => if w.submission is .None || w.submission is .Some(s) && lent.device().is_done(s) || !lent.device().as_core().is_valid() { ready.push((w, QUEUE_WORK_DONE_STATUS_SUCCESS, "")) } else { left.push(w) }
+            }
+            lent.close()
+        }
+        e.waits = left
+    })
+    for r in ready {
+        if r.0.callback != 0 { with_text(r.2, { m => C.done(r.0.callback, r.1, m, r.0.a, r.0.b) }) }
+        let o = taken(r.0.device)
+        o.rest[0].waiting -= 1
+        give_back(r.0.device, move o)
+        release(r.0.device)
+    }
+}
+fn do_device_poll(device: u64, wait: u32, submission_index: u64) -> u32 needs { Native } {
+    let d = device_of(device)
+    let how: bgpu_types.PollType<u64> = if wait == 0 { .Poll } else { .Wait { submission_index: if submission_index == 0 { .None } else { .Some(at<u64>(submission_index)) }, timeout: .None } }
+    let is_empty = match (try { d.poll(how)? }) { .Ok(s) => s.is_queue_empty(), .Err(_) => true }
+    let is_lost = !d.as_core().is_valid()
+    d.close()
+    call_back(instance_handle(device), [], 0)
+    settle(device)
+    if is_lost { tell_of_loss(device, .None) }
+    if is_empty { 1 } else { 0 }
+}
+/// The devices that somebody waits for, each once, with the first submission that is waited for. Each has an owner more, so that it stays.
+priv fn awaited(instance: u64, only: [u64]) -> Vec<(u64, Option<u64>)> needs { Native } {
+    let all: Vec<(u64, Option<u64>)> = []
+    with_events(instance, |mut e: Events| {
+        for w in e.waits {
+            if !only.is_empty() && !is_in(only, w.id) { continue }
+            let is_there = false
+            for i in 0..all.len() {
+                if all[i].0 != w.device { continue }
+                is_there = true
+                if w.submission is .Some(s) { all[i].1 = .Some(if all[i].1 is .Some(t) { std.num.min(s, t) } else { s }) }
+            }
+            if !is_there {
+                add_ref(w.device)
+                all.push((w.device, w.submission))
+            }
+        }
+    })
+    all
+}
+fn do_instance_process_events(instance: u64) needs { Native } {
+    // Whatever is called may give up the instance.
+    add_ref(instance)
+    let all = awaited(instance, [])
+    for x in all {
+        let d = device_of(x.0)
+        let _ = try { d.poll(.Poll)? }
+        let is_lost = !d.as_core().is_valid()
+        d.close()
+        settle(x.0)
+        if is_lost { tell_of_loss(x.0, .None) }
+    }
+    call_back(instance, [], 0)
+    for x in all { release(x.0) }
+    release(instance)
+}
+fn do_queue_on_submitted_work_done(queue: u64, move callback_info: QueueWorkDoneCallbackInfo) -> Future needs { Native } {
+    let d = device_of(queue)
+    let s = d.on_submitted_work_done()
+    d.close()
+    Future { id: wait_for(queue, .Work, s, callback_info.callback, callback_info.userdata1, callback_info.userdata2) }
+}
+
+/// Whether nothing is to come for this future.
+priv fn is_over(e: Events, id: u64) -> bool {
+    if id & LOSS != 0 { return is_in(e.losses, id) }
+    for w in e.waits { if w.id == id { return false } }
+    true
+}
+fn do_instance_wait_any(instance: u64, future_count: u64, futures: u64, timeout_ns: u64) -> u32 needs { Hosted } {
+    if future_count == 0 { return WAIT_STATUS_SUCCESS }
+    let is_timed = false
+    with_events(instance, |mut e: Events| { is_timed = e.is_timed })
+    if timeout_ns > 0 && (!is_timed || future_count > MOST_FUTURES) {
+        std.Log.error("wgpuInstanceWaitAny: to wait takes WGPUInstanceFeatureName_TimedWaitAny, and no more than $MOST_FUTURES futures")
+        return WAIT_STATUS_ERROR
+    }
+    let ids: Vec<u64> = [nth<FutureWaitInfo>(futures, i).future.id for i in 0..future_count]
+    let start = std.perf.now_ns()
+    loop {
+        let spent = std.perf.now_ns() - start
+        wait_a_little(instance, ids, timeout_ns.saturating_sub(spent), timeout_ns == ALL)
+        call_back(instance, ids, 0)
+        let is_any = false
+        with_events(instance, |mut e: Events| {
+            for i in 0..future_count {
+                let is_done = is_over(e, ids[i])
+                put(futures + i * std.mem.size_of<FutureWaitInfo>(), FutureWaitInfo { future: Future { id: ids[i] }, completed: if is_done { 1 } else { 0 } })
+                if is_done { is_any = true }
+            }
+        })
+        if is_any { return WAIT_STATUS_SUCCESS }
+        if timeout_ns != ALL && std.perf.now_ns() - start >= timeout_ns { return WAIT_STATUS_TIMED_OUT }
+    }
+}
+/// Polls the devices of these futures. If there is one, this waits for it, for no longer than `left`. If there are more, or only losses to wait for,
+/// it waits for a millisecond at most, to look at the others too.
+priv fn wait_a_little(instance: u64, ids: [u64], left: u64, is_endless: bool) needs { Hosted } {
+    let is_over_now = false
+    with_events(instance, |mut e: Events| { for id in ids { if is_over(e, id) { is_over_now = true } } })
+    if is_over_now { return }
+    let all = awaited(instance, ids)
+    let has_loss = false
+    for id in ids { if id & LOSS != 0 { has_loss = true } }
+    let is_alone = all.len() == 1 && !has_loss
+    if all.is_empty() && left > 0 { std.time.sleep(std.time.nanos(MILLISECOND)) }
+    for x in all {
+        let how: bgpu_types.PollType<u64> = .Poll
+        if left > 0 {
+            if is_alone && is_endless { how = .Wait { submission_index: x.1, timeout: .None } }
+            else { how = .Wait { submission_index: x.1, timeout: .Some(std.time.nanos(std.num.min(left, if is_alone { FAR } else { MILLISECOND }))) } }
+        }
+        let d = device_of(x.0)
+        let _ = try { d.poll(how)? }
+        let is_lost = !d.as_core().is_valid()
+        d.close()
+        settle(x.0)
+        if is_lost { tell_of_loss(x.0, .None) }
+        release(x.0)
+    }
+}
+priv const MILLISECOND: u64 = 1_000_000
+priv const FAR: u64 = 1_000_000_000_000

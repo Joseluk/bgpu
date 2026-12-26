@@ -9,23 +9,53 @@ fn do_instance_create_surface(instance: u64, descriptor: u64) -> u64 needs { Nat
     if x11 != 0 { target = .Some(xlib_target(at<SurfaceSourceXlibWindow>(x11))) }
     if way != 0 { target = .Some(wayland_target(at<SurfaceSourceWaylandSurface>(way))) }
     if xcb != 0 { target = .Some(xcb_target(at<SurfaceSourceXCBWindow>(xcb))) }
-    if layer != 0 { target = .Some(metal_target(at<SurfaceSourceMetalLayer>(layer))) }
-    let .Some(window) = target else { return 0 }
-    let i = taken(instance)
-    let s = try { i.rest[0].instance[0].create_surface(window)? }
-    give_back(instance, move i)
-    match move s {
-        .Ok(x) => {
-            let o = empty()
-            o.surface.push_linear(move x)
-            boxed(.Surface, instance, move o)
-        }
-        .Err(_) => 0
+    let panel = in_chain(next, STYPE_SURFACE_SOURCE_SWAP_CHAIN_PANEL)
+    let o = taken(instance)
+    let i = o.rest[0].instance[0].share()
+    give_back(instance, move o)
+    let made = if target is .Some(window) { surface_of_window(i, window) } else {
+        surface_without_window(i, if layer == 0 { 0 } else { at<SurfaceSourceMetalLayer>(layer).layer }, if panel == 0 { 0 } else { at<SurfaceSourceSwapChainPanel>(panel).panel_native })
     }
+    i.close()
+    let h: u64 = 0
+    made.drain_with(|move x: bgpu.Surface| {
+        let r = empty()
+        r.surface.push_linear(move x)
+        with_events(instance, |mut e: Events| { e.surfaces += 1 })
+        h = boxed(.Surface, instance, move r)
+    })
+    h
+}
+/// One, or none if it cannot be. There is no device yet to take the error, so the log has it.
+priv fn surface_of_window(i: bgpu.Instance, window: bgpu_core.WindowHandle) -> Vec<bgpu.Surface> needs { Native } {
+    let out: Vec<bgpu.Surface> = Vec.new_linear()
+    match try { i.create_surface(window)? } {
+        .Ok(x) => out.push_linear(move x)
+        .Err(e) => std.Log.error("wgpuInstanceCreateSurface: ${e.message}")
+    }
+    out
+}
+/// Of a layer of Core Animation, if `layer` is one, and otherwise of a panel of XAML. Each belongs to one API.
+priv fn surface_without_window(i: bgpu.Instance, layer: u64, panel: u64) -> Vec<bgpu.Surface> needs { Native } {
+    let all: Vec<bgpu_hal.Surface> = Vec.new_linear()
+    i.with_hal(|mut s: bgpu_core.InstanceState| {
+        for n in 0..s.backends.len() {
+            if layer != 0 && s.backends[n] is .Metal(_) {
+                match try { bgpu_hal.metal.create_surface_from_layer(s.backends[n], bgpu_metal.CAMetalLayer { raw: layer })? } { .Ok(x) => all.push_linear(move x), .Err(e) => std.Log.error("wgpuInstanceCreateSurface: ${e.message}") }
+            }
+            if panel != 0 && s.backends[n] is .Dx12(_) {
+                match try { bgpu_hal.dx12.create_surface_from_swap_chain_panel(s.backends[n], bgpu_d3d12.ISwapChainPanelNative { raw: panel })? } { .Ok(x) => all.push_linear(move x), .Err(e) => std.Log.error("wgpuInstanceCreateSurface: ${e.message}") }
+            }
+        }
+    })
+    if all.len_linear() == 0 { std.Log.error("wgpuInstanceCreateSurface: there is no window that this library knows, or none for the APIs of the instance") }
+    let out: Vec<bgpu.Surface> = Vec.new_linear()
+    all.drain_with(|move x: bgpu_hal.Surface| { out.push_linear(i.create_surface_from_hal(move x)) })
+    out
 }
 priv fn present_number(m: bgpu_types.PresentMode) -> u32 { match m { .FifoRelaxed => PRESENT_MODE_FIFO_RELAXED, .Immediate | .AutoNoVsync => PRESENT_MODE_IMMEDIATE, .Mailbox => PRESENT_MODE_MAILBOX, .Fifo | .AutoVsync => PRESENT_MODE_FIFO } }
 priv fn alpha_number(m: bgpu_types.CompositeAlphaMode) -> u32 { match m { .Auto => 0, .Opaque => 1, .PreMultiplied => 2, .PostMultiplied => 3, .Inherit => 4 } }
-priv fn list_for_c(all: [u32]) -> u64 needs { Native } {
+fn list_for_c(all: [u32]) -> u64 needs { Native } {
     let p = C.malloc(4 * all.len() + 4)
     for i in 0..all.len() { put(p + 4 * i, all[i]) }
     p
@@ -47,12 +77,14 @@ fn do_surface_get_capabilities(surface: u64, adapter: u64, capabilities: u64) ->
 fn do_surface_capabilities_free_members(move surface_capabilities: SurfaceCapabilities) needs { Native } { for p in [surface_capabilities.formats, surface_capabilities.present_modes, surface_capabilities.alpha_modes] { C.free(p) } }
 fn do_surface_configure(surface: u64, config: u64) needs { Native } {
     let c = at<SurfaceConfiguration>(config)
-    let .Some(format) = format_of(c.format) else { return }
+    let .Some(format) = format_of(c.format) else { wrong(c.device, "there is no texture format ${c.format}", "Surface::configure"); return }
+    let extra = in_chain(c.next_in_chain, STYPE_SURFACE_CONFIGURATION_EXTRAS)
+    let latency: u32 = if extra == 0 { 2 } else { at<SurfaceConfigurationExtras>(extra).desired_maximum_frame_latency }
     let views: Vec<bgpu_types.TextureFormat> = []
     for i in 0..c.view_format_count { if format_of(nth<u32>(c.view_formats, i)) is .Some(f) { views.push(f) } }
     let d = device_of(c.device)
     let s = taken(surface)
-    s.rest[0].surface[0].configure(d, format: format, usage: c.usage.to_u32(), width: c.width, height: c.height, present_mode: present_mode_of(c.present_mode), alpha_mode: alpha_mode_of(c.alpha_mode), view_formats: views)
+    s.rest[0].surface[0].configure(d, format: format, usage: c.usage.to_u32(), width: c.width, height: c.height, present_mode: present_mode_of(c.present_mode), alpha_mode: alpha_mode_of(c.alpha_mode), view_formats: views, desired_maximum_frame_latency: latency)
     let was = s.rest[0].other
     s.rest[0].other = device_handle(c.device)
     add_ref(s.rest[0].other)
@@ -113,4 +145,3 @@ priv fn windows_target(s: SurfaceSourceWindowsHWND) -> bgpu_core.WindowHandle { 
 priv fn xlib_target(s: SurfaceSourceXlibWindow) -> bgpu_core.WindowHandle { bgpu_core.WindowHandle { display: .Some(.Xlib { display: s.display, screen: 0 }), window: .Xlib { window: s.window } } }
 priv fn wayland_target(s: SurfaceSourceWaylandSurface) -> bgpu_core.WindowHandle { bgpu_core.WindowHandle { display: .Some(.Wayland { display: s.display }), window: .Wayland { surface: s.surface } } }
 priv fn xcb_target(s: SurfaceSourceXCBWindow) -> bgpu_core.WindowHandle { bgpu_core.WindowHandle { display: .Some(.Xcb { connection: s.connection, screen: 0 }), window: .Xcb { window: s.window } } }
-priv fn metal_target(s: SurfaceSourceMetalLayer) -> bgpu_core.WindowHandle { bgpu_core.WindowHandle { display: .Some(.AppKit), window: .AppKit { ns_view: s.layer } } }

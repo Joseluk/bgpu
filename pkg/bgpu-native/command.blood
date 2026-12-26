@@ -12,9 +12,12 @@ fn do_device_create_command_encoder(device: u64, descriptor: u64) -> u64 needs {
 /// Does something with the encoder of a pointer.
 @inline priv fn encode(h: u64, f: |mut bgpu.CommandEncoder| -> () from { f }) needs { Native } {
     let o = taken(h)
-    if o.rest[0].encoder.len_linear() > 0 { f(mut o.rest[0].encoder[0]) }
+    let is_there = o.rest[0].encoder.len_linear() > 0
+    if is_there { f(mut o.rest[0].encoder[0]) }
     give_back(h, move o)
+    if !is_there { is_finished(h) }
 }
+@cold priv fn is_finished(h: u64) needs { Native } { wrong(h, "Encoding must not have ended", "CommandEncoder") }
 fn do_command_encoder_finish(command_encoder: u64, descriptor: u64) -> u64 needs { Native } {
     let label = if descriptor == 0 { "" } else { text(at<CommandBufferDescriptor>(descriptor).label) }
     let o = taken(command_encoder)
@@ -24,7 +27,9 @@ fn do_command_encoder_finish(command_encoder: u64, descriptor: u64) -> u64 needs
     give_back(command_encoder, move o)
     e.drain_with(|move x: bgpu.CommandEncoder| { done = .Some(x.finish(label)) })
     settle(device)
-    if done is .Some(c) { boxed(.Commands(c), device, empty()) } else { 0 }
+    if done is .Some(c) { return boxed(.Commands(c), device, empty()) }
+    is_finished(command_encoder)
+    0
 }
 fn do_command_encoder_copy_buffer_to_buffer(command_encoder: u64, source: u64, source_offset: u64, destination: u64, destination_offset: u64, size: u64) needs { Native } {
     let (a, b) = (buffer_of(source), buffer_of(destination))
@@ -45,6 +50,16 @@ fn do_command_encoder_copy_texture_to_texture(command_encoder: u64, source: u64,
 fn do_command_encoder_clear_buffer(command_encoder: u64, buffer: u64, offset: u64, size: u64) needs { Native } {
     let b = buffer_of(buffer)
     encode(command_encoder, |mut e: bgpu.CommandEncoder| { e.clear_buffer(b, offset, given(size)) })
+}
+fn do_command_encoder_clear_texture(command_encoder: u64, texture: u64, range: u64) needs { Native } {
+    let (t, all) = (texture_of(texture), bgpu_types.ImageSubresourceRange {})
+    if range != 0 {
+        let c = at<ImageSubresourceRange>(range)
+        all = bgpu_types.ImageSubresourceRange {
+            aspect: aspect_of(c.aspect), base_mip_level: c.base_mip_level, mip_level_count: given32(c.mip_level_count), base_array_layer: c.base_array_layer, array_layer_count: given32(c.array_layer_count)
+        }
+    }
+    encode(command_encoder, |mut e: bgpu.CommandEncoder| { e.clear_texture(t, all) })
 }
 fn do_command_encoder_resolve_query_set(command_encoder: u64, query_set: u64, first_query: u32, query_count: u32, destination: u64, destination_offset: u64) needs { Native } {
     let (q, b) = (query_set_of(query_set), buffer_of(destination))
@@ -74,6 +89,9 @@ priv fn timestamps_of(p: u64) -> Option<bgpu.PassTimestampWrites> needs { Native
     .Some(bgpu.PassTimestampWrites { query_set: query_set_of(c.query_set), beginning_of_pass_write_index: given32(c.beginning_of_pass_write_index), end_of_pass_write_index: given32(c.end_of_pass_write_index) })
 }
 
+/// What a pass can have begun.
+@derive(Copy) enum Begun { DebugGroup, OcclusionQuery, StatisticsQuery }
+
 // ---- Compute ----
 
 fn do_command_encoder_begin_compute_pass(command_encoder: u64, descriptor: u64) -> u64 needs { Native } {
@@ -93,22 +111,35 @@ fn do_command_encoder_begin_compute_pass(command_encoder: u64, descriptor: u64) 
 @inline priv fn compute(h: u64, f: |mut bgpu.ComputePass| -> () from { f }) needs { Native } {
     flush(h)
     let o = taken(h)
-    if o.rest[0].compute.len_linear() > 0 { f(mut o.rest[0].compute[0]) }
+    let is_there = o.rest[0].compute.len_linear() > 0
+    if is_there { f(mut o.rest[0].compute[0]) }
     give_back(h, move o)
+    if !is_there { has_ended(h) }
+}
+priv fn end_in_compute(h: u64, what: Begun) needs { Native } {
+    compute(h, |mut p: bgpu.ComputePass| { match what { .DebugGroup => p.pop_debug_group(), .StatisticsQuery => p.end_pipeline_statistics_query(), .OcclusionQuery => {} } })
 }
 fn do_compute_pass_encoder_end(compute_pass_encoder: u64) needs { Native } {
+    if !is_open(head(compute_pass_encoder).steps) { has_ended(compute_pass_encoder); return }
     flush(compute_pass_encoder)
     no_longer_open(compute_pass_encoder)
     let o = taken(compute_pass_encoder)
     let (p, encoder) = (std.mem.take(mut o.rest[0].compute), o.rest[0].other)
     give_back(compute_pass_encoder, move o)
     p.drain_with(|move x: bgpu.ComputePass| { end_compute(move x, encoder) })
+    forget_pass(compute_pass_encoder)
 }
-fn do_compute_pass_encoder_set_pipeline(compute_pass_encoder: u64, pipeline: u64) needs { Native } { if thing_of(pipeline) is .ComputePipeline(x) { step(compute_pass_encoder, .ComputePipeline(x)) } }
-priv fn offsets_of(p: u64, n: u64) -> Vec<u32> needs { std.Unsafe } { [nth<u32>(p, i) for i in 0..n] }
-priv fn group_of(h: u64) -> Option<bgpu.BindGroup> needs { std.Unsafe } {
+fn do_compute_pass_encoder_set_pipeline(compute_pass_encoder: u64, pipeline: u64) needs { Native } {
+    let t = thing_of(pipeline)
+    let .ComputePipeline(x) = t else { is_another("a compute pipeline"); assert false }
+    step(compute_pass_encoder, .ComputePipeline(x))
+}
+fn offsets_of(p: u64, n: u64) -> Vec<u32> needs { C, std.Unsafe } { [nth<u32>(p, i) for i in 0..n] }
+fn group_of(h: u64) -> Option<bgpu.BindGroup> needs { C, std.Unsafe } {
     if h == 0 { return .None }
-    if thing_of(h) is .BindGroup(g) { .Some(g) } else { .None }
+    let t = thing_of(h)
+    let .BindGroup(g) = t else { is_another("a bind group"); assert false }
+    .Some(g)
 }
 fn do_compute_pass_encoder_set_bind_group(compute_pass_encoder: u64, group_index: u32, group: u64, dynamic_offset_count: u64, dynamic_offsets: u64) needs { Native } {
     if dynamic_offset_count <= 4 {
@@ -136,31 +167,34 @@ fn do_compute_pass_encoder_insert_debug_marker(compute_pass_encoder: u64, move m
     let s = text(marker_label)
     compute(compute_pass_encoder, |mut p: bgpu.ComputePass| { p.insert_debug_marker(s) })
 }
-fn do_compute_pass_encoder_pop_debug_group(compute_pass_encoder: u64) needs { Native } {
-    flush(compute_pass_encoder)
-    let o = taken(compute_pass_encoder)
-    if o.rest[0].compute.len_linear() > 0 { o.rest[0].compute[0].pop_debug_group() }
-    give_back(compute_pass_encoder, move o)
-}
+fn do_compute_pass_encoder_pop_debug_group(compute_pass_encoder: u64) needs { Native } { end_in_compute(compute_pass_encoder, .DebugGroup) }
 fn do_compute_pass_encoder_write_timestamp(compute_pass_encoder: u64, query_set: u64, query_index: u32) needs { Native } {
     let q = query_set_of(query_set)
     compute(compute_pass_encoder, |mut p: bgpu.ComputePass| { p.write_timestamp(q, query_index) })
 }
+fn do_compute_pass_encoder_begin_pipeline_statistics_query(compute_pass_encoder: u64, query_set: u64, query_index: u32) needs { Native } {
+    let q = query_set_of(query_set)
+    compute(compute_pass_encoder, |mut p: bgpu.ComputePass| { p.begin_pipeline_statistics_query(q, query_index) })
+}
+fn do_compute_pass_encoder_end_pipeline_statistics_query(compute_pass_encoder: u64) needs { Native } { end_in_compute(compute_pass_encoder, .StatisticsQuery) }
 
 // ---- Drawing ----
 
-priv fn view_of_(h: u64) -> bgpu.TextureView needs { std.Unsafe } {
+priv fn view_of_(h: u64) -> bgpu.TextureView needs { C, std.Unsafe } {
     let t = thing_of(h)
-    let .View(v) = t else { assert false }
+    let .View(v) = t else { is_another("a texture view"); assert false }
     v
 }
 priv fn store_of(x: u32) -> bgpu_types.StoreOp { if x == STORE_OP_DISCARD { .Discard } else { .Store } }
+/// What a pass does not say of an attachment, but has to.
+@cold priv fn lacks(h: u64, what: str) needs { Native } { wrong(h, what, "CommandEncoder::begin_render_pass") }
 fn do_command_encoder_begin_render_pass(command_encoder: u64, descriptor: u64) -> u64 needs { Native } {
     let c = at<RenderPassDescriptor>(descriptor)
     let colors: Vec<Option<bgpu.RenderPassColorAttachment>> = []
     for i in 0..c.color_attachment_count {
         let a = nth<RenderPassColorAttachment>(c.color_attachments, i)
         if a.view_ == 0 { colors.push(.None); continue }
+        if a.load_op == LOAD_OP_UNDEFINED || a.store_op == STORE_OP_UNDEFINED { lacks(command_encoder, "color attachment $i has no load op or no store op") }
         let v = a.clear_value
         colors.push(.Some(bgpu.RenderPassColorAttachment {
             view: view_of_(a.view_), depth_slice: given32(a.depth_slice), resolve_target: if a.resolve_target == 0 { .None } else { .Some(view_of_(a.resolve_target)) }
@@ -170,6 +204,9 @@ fn do_command_encoder_begin_render_pass(command_encoder: u64, descriptor: u64) -
     let depth: Option<bgpu.RenderPassDepthStencilAttachment> = .None
     if c.depth_stencil_attachment != 0 {
         let z = at<RenderPassDepthStencilAttachment>(c.depth_stencil_attachment)
+        let format = view_of_(z.view_).texture().format()
+        if format.has_depth_aspect() && z.depth_read_only == 0 && (z.depth_load_op == LOAD_OP_UNDEFINED || z.depth_store_op == STORE_OP_UNDEFINED) { lacks(command_encoder, "the depth has no load op or no store op, and is not read-only") }
+        if format.has_stencil_aspect() && z.stencil_read_only == 0 && (z.stencil_load_op == LOAD_OP_UNDEFINED || z.stencil_store_op == STORE_OP_UNDEFINED) { lacks(command_encoder, "the stencil has no load op or no store op, and is not read-only") }
         depth = .Some(bgpu.RenderPassDepthStencilAttachment {
             view: view_of_(z.view_)
             depth_ops: if z.depth_read_only != 0 || z.depth_load_op == 0 { .None } else { .Some(bgpu_types.Operations { load: if z.depth_load_op == LOAD_OP_CLEAR { .Clear(z.depth_clear_value) } else { .Load }, store: store_of(z.depth_store_op) }) }
@@ -191,20 +228,27 @@ fn do_command_encoder_begin_render_pass(command_encoder: u64, descriptor: u64) -
 @inline priv fn draw(h: u64, f: |mut bgpu.RenderPass| -> () from { f }) needs { Native } {
     flush(h)
     let o = taken(h)
-    if o.rest[0].render.len_linear() > 0 { f(mut o.rest[0].render[0]) }
+    let is_there = o.rest[0].render.len_linear() > 0
+    if is_there { f(mut o.rest[0].render[0]) }
     give_back(h, move o)
+    if !is_there { has_ended(h) }
+}
+priv fn end_in_render(h: u64, what: Begun) needs { Native } {
+    draw(h, |mut p: bgpu.RenderPass| { match what { .DebugGroup => p.pop_debug_group(), .StatisticsQuery => p.end_pipeline_statistics_query(), .OcclusionQuery => p.end_occlusion_query() } })
 }
 fn do_render_pass_encoder_end(render_pass_encoder: u64) needs { Native } {
+    if !is_open(head(render_pass_encoder).steps) { has_ended(render_pass_encoder); return }
     flush(render_pass_encoder)
     no_longer_open(render_pass_encoder)
     let o = taken(render_pass_encoder)
     let (p, encoder) = (std.mem.take(mut o.rest[0].render), o.rest[0].other)
     give_back(render_pass_encoder, move o)
     p.drain_with(|move x: bgpu.RenderPass| { end_render(move x, encoder) })
+    forget_pass(render_pass_encoder)
 }
 fn index_format_of(x: u32) -> bgpu_types.IndexFormat { if x == INDEX_FORMAT_UINT32 { .Uint32 } else { .Uint16 } }
 fn range_of(first: u32, n: u32) -> std.Range { first.to_u64()..first.to_u64() + n.to_u64() }
-fn do_render_pass_encoder_set_pipeline(render_pass_encoder: u64, pipeline: u64) needs { Native } { if thing_of(pipeline) is .RenderPipeline(x) { step(render_pass_encoder, .RenderPipeline(x)) } }
+fn do_render_pass_encoder_set_pipeline(render_pass_encoder: u64, pipeline: u64) needs { Native } { step(render_pass_encoder, .RenderPipeline(render_pipeline_of(pipeline))) }
 fn do_render_pass_encoder_set_bind_group(render_pass_encoder: u64, group_index: u32, group: u64, dynamic_offset_count: u64, dynamic_offsets: u64) needs { Native } {
     if dynamic_offset_count <= 4 {
         let few: [u32; 4] = [0; 4]
@@ -247,15 +291,14 @@ fn do_render_pass_encoder_draw_indexed_indirect(render_pass_encoder: u64, indire
     draw(render_pass_encoder, |mut p: bgpu.RenderPass| { p.draw_indexed_indirect(b, indirect_offset) })
 }
 fn do_render_pass_encoder_begin_occlusion_query(render_pass_encoder: u64, query_index: u32) needs { Native } { draw(render_pass_encoder, |mut p: bgpu.RenderPass| { p.begin_occlusion_query(query_index) }) }
-fn do_render_pass_encoder_end_occlusion_query(render_pass_encoder: u64) needs { Native } {
-    flush(render_pass_encoder)
-    let o = taken(render_pass_encoder)
-    if o.rest[0].render.len_linear() > 0 { o.rest[0].render[0].end_occlusion_query() }
-    give_back(render_pass_encoder, move o)
-}
+fn do_render_pass_encoder_end_occlusion_query(render_pass_encoder: u64) needs { Native } { end_in_render(render_pass_encoder, .OcclusionQuery) }
 fn do_render_pass_encoder_execute_bundles(render_pass_encoder: u64, bundle_count: u64, bundles: u64) needs { Native } {
     let all: Vec<bgpu.RenderBundle> = []
-    for i in 0..bundle_count { if thing_of(nth<u64>(bundles, i)) is .Bundle(b) { all.push(b) } }
+    for i in 0..bundle_count {
+        let t = thing_of(nth<u64>(bundles, i))
+        let .Bundle(b) = t else { is_another("a render bundle"); assert false }
+        all.push(b)
+    }
     draw(render_pass_encoder, |mut p: bgpu.RenderPass| { p.execute_bundles(all) })
 }
 fn do_render_pass_encoder_push_debug_group(render_pass_encoder: u64, move group_label: StringView) needs { Native } {
@@ -266,13 +309,30 @@ fn do_render_pass_encoder_insert_debug_marker(render_pass_encoder: u64, move mar
     let s = text(marker_label)
     draw(render_pass_encoder, |mut p: bgpu.RenderPass| { p.insert_debug_marker(s) })
 }
-fn do_render_pass_encoder_pop_debug_group(render_pass_encoder: u64) needs { Native } {
-    flush(render_pass_encoder)
-    let o = taken(render_pass_encoder)
-    if o.rest[0].render.len_linear() > 0 { o.rest[0].render[0].pop_debug_group() }
-    give_back(render_pass_encoder, move o)
-}
+fn do_render_pass_encoder_pop_debug_group(render_pass_encoder: u64) needs { Native } { end_in_render(render_pass_encoder, .DebugGroup) }
 fn do_render_pass_encoder_write_timestamp(render_pass_encoder: u64, query_set: u64, query_index: u32) needs { Native } {
     let q = query_set_of(query_set)
     draw(render_pass_encoder, |mut p: bgpu.RenderPass| { p.write_timestamp(q, query_index) })
 }
+
+fn do_render_pass_encoder_multi_draw_indirect(encoder: u64, buffer: u64, offset: u64, count: u32) needs { Native } {
+    let b = buffer_of(buffer)
+    draw(encoder, |mut p: bgpu.RenderPass| { p.multi_draw_indirect(b, offset, count) })
+}
+fn do_render_pass_encoder_multi_draw_indexed_indirect(encoder: u64, buffer: u64, offset: u64, count: u32) needs { Native } {
+    let b = buffer_of(buffer)
+    draw(encoder, |mut p: bgpu.RenderPass| { p.multi_draw_indexed_indirect(b, offset, count) })
+}
+fn do_render_pass_encoder_multi_draw_indirect_count(encoder: u64, buffer: u64, offset: u64, count_buffer: u64, count_buffer_offset: u64, max_count: u32) needs { Native } {
+    let (b, n) = (buffer_of(buffer), buffer_of(count_buffer))
+    draw(encoder, |mut p: bgpu.RenderPass| { p.multi_draw_indirect_count(b, offset, n, count_buffer_offset, max_count) })
+}
+fn do_render_pass_encoder_multi_draw_indexed_indirect_count(encoder: u64, buffer: u64, offset: u64, count_buffer: u64, count_buffer_offset: u64, max_count: u32) needs { Native } {
+    let (b, n) = (buffer_of(buffer), buffer_of(count_buffer))
+    draw(encoder, |mut p: bgpu.RenderPass| { p.multi_draw_indexed_indirect_count(b, offset, n, count_buffer_offset, max_count) })
+}
+fn do_render_pass_encoder_begin_pipeline_statistics_query(render_pass_encoder: u64, query_set: u64, query_index: u32) needs { Native } {
+    let q = query_set_of(query_set)
+    draw(render_pass_encoder, |mut p: bgpu.RenderPass| { p.begin_pipeline_statistics_query(q, query_index) })
+}
+fn do_render_pass_encoder_end_pipeline_statistics_query(render_pass_encoder: u64) needs { Native } { end_in_render(render_pass_encoder, .StatisticsQuery) }

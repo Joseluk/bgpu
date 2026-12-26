@@ -1,0 +1,79 @@
+/// Render bundles: their steps wait as those of passes do.
+namespace bgpu_native
+
+fn do_device_create_render_bundle_encoder(device: u64, descriptor: u64) -> u64 needs { Native } {
+    let c = at<RenderBundleEncoderDescriptor>(descriptor)
+    let colors: Vec<Option<bgpu_types.TextureFormat>> = [format_of(nth<u32>(c.color_formats, i)) for i in 0..c.color_format_count]
+    let depth: Option<bgpu_types.RenderBundleDepthStencil> = .None
+    if format_of(c.depth_stencil_format) is .Some(format) { depth = .Some(bgpu_types.RenderBundleDepthStencil { format, depth_read_only: c.depth_read_only != 0, stencil_read_only: c.stencil_read_only != 0 }) }
+    let lent = lend(device)
+    let o = empty()
+    o.bundle.push_linear(lent.device().create_render_bundle_encoder(bgpu.RenderBundleEncoderDescriptor { label: text(c.label), color_formats: colors, depth_stencil: depth, sample_count: std.num.max(c.sample_count, 1) }))
+    lent.close_and_tell()
+    boxed_pass(.BundleEncoder, device_handle(device), move o)
+}
+@inline priv fn bundle(h: u64, f: |mut bgpu.RenderBundleEncoder| -> () from { f }) needs { Native } {
+    flush(h)
+    let o = taken(h)
+    let is_there = o.rest[0].bundle.len_linear() > 0
+    if is_there { f(mut o.rest[0].bundle[0]) }
+    give_back(h, move o)
+    if !is_there { has_ended(h) }
+}
+priv fn end_in_bundle(h: u64, what: Begun) needs { Native } { bundle(h, |mut e: bgpu.RenderBundleEncoder| { if what is .DebugGroup { e.pop_debug_group() } }) }
+fn do_render_bundle_encoder_finish(render_bundle_encoder: u64, descriptor: u64) -> u64 needs { Native } {
+    let label = if descriptor == 0 { "" } else { text(at<RenderBundleDescriptor>(descriptor).label) }
+    if !is_open(head(render_bundle_encoder).steps) { has_ended(render_bundle_encoder); return 0 }
+    flush(render_bundle_encoder)
+    no_longer_open(render_bundle_encoder)
+    let o = taken(render_bundle_encoder)
+    let e = std.mem.take(mut o.rest[0].bundle)
+    give_back(render_bundle_encoder, move o)
+    let done: Option<bgpu.RenderBundle> = .None
+    e.drain_with(|move x: bgpu.RenderBundleEncoder| { done = .Some(x.finish(label)) })
+    forget_pass(render_bundle_encoder)
+    let .Some(b) = done else { return 0 }
+    lend(render_bundle_encoder).finish(.Bundle(b))
+}
+fn do_render_bundle_encoder_set_pipeline(render_bundle_encoder: u64, pipeline: u64) needs { Native } { step(render_bundle_encoder, .RenderPipeline(render_pipeline_of(pipeline))) }
+fn do_render_bundle_encoder_set_bind_group(render_bundle_encoder: u64, group_index: u32, group: u64, dynamic_offset_count: u64, dynamic_offsets: u64) needs { Native } {
+    if dynamic_offset_count <= 4 {
+        let few: [u32; 4] = [0; 4]
+        for i in 0..dynamic_offset_count { few[i] = nth<u32>(dynamic_offsets, i) }
+        step(render_bundle_encoder, .BindGroup { index: group_index, group: group_of(group), count: dynamic_offset_count.to_u32(), offsets: few })
+        return
+    }
+    let (g, offsets) = (group_of(group), offsets_of(dynamic_offsets, dynamic_offset_count))
+    bundle(render_bundle_encoder, |mut e: bgpu.RenderBundleEncoder| { if g is .Some(x) { e.set_bind_group(group_index, x, offsets) } else { e.unset_bind_group(group_index) } })
+}
+fn do_render_bundle_encoder_set_vertex_buffer(render_bundle_encoder: u64, slot: u32, buffer: u64, offset: u64, size: u64) needs { Native } {
+    if buffer == 0 { bundle(render_bundle_encoder, |mut e: bgpu.RenderBundleEncoder| { e.unset_vertex_buffer(slot) }); return }
+    step(render_bundle_encoder, .VertexBuffer { slot, buffer: buffer_of(buffer), offset, size })
+}
+fn do_render_bundle_encoder_set_index_buffer(render_bundle_encoder: u64, buffer: u64, format: u32, offset: u64, size: u64) needs { Native } {
+    step(render_bundle_encoder, .IndexBuffer { buffer: buffer_of(buffer), format: index_format_of(format), offset, size })
+}
+fn do_render_bundle_encoder_set_immediates(render_bundle_encoder: u64, offset: u32, data: [u8]) needs { Native } { bundle(render_bundle_encoder, |mut e: bgpu.RenderBundleEncoder| { e.set_immediates(offset, data) }) }
+fn do_render_bundle_encoder_draw(render_bundle_encoder: u64, vertex_count: u32, instance_count: u32, first_vertex: u32, first_instance: u32) needs { Native } {
+    step(render_bundle_encoder, .Draw { vertices: vertex_count, instances: instance_count, first_vertex, first_instance })
+}
+fn do_render_bundle_encoder_draw_indexed(render_bundle_encoder: u64, index_count: u32, instance_count: u32, first_index: u32, base_vertex: i32, first_instance: u32) needs { Native } {
+    step(render_bundle_encoder, .DrawIndexed { indices: index_count, instances: instance_count, first_index, base_vertex, first_instance })
+}
+fn do_render_bundle_encoder_draw_indirect(render_bundle_encoder: u64, indirect_buffer: u64, indirect_offset: u64) needs { Native } {
+    let b = buffer_of(indirect_buffer)
+    bundle(render_bundle_encoder, |mut e: bgpu.RenderBundleEncoder| { e.draw_indirect(b, indirect_offset) })
+}
+fn do_render_bundle_encoder_draw_indexed_indirect(render_bundle_encoder: u64, indirect_buffer: u64, indirect_offset: u64) needs { Native } {
+    let b = buffer_of(indirect_buffer)
+    bundle(render_bundle_encoder, |mut e: bgpu.RenderBundleEncoder| { e.draw_indexed_indirect(b, indirect_offset) })
+}
+fn do_render_bundle_encoder_push_debug_group(render_bundle_encoder: u64, move group_label: StringView) needs { Native } {
+    let s = text(group_label)
+    bundle(render_bundle_encoder, |mut e: bgpu.RenderBundleEncoder| { e.push_debug_group(s) })
+}
+fn do_render_bundle_encoder_insert_debug_marker(render_bundle_encoder: u64, move marker_label: StringView) needs { Native } {
+    let s = text(marker_label)
+    bundle(render_bundle_encoder, |mut e: bgpu.RenderBundleEncoder| { e.insert_debug_marker(s) })
+}
+fn do_render_bundle_encoder_pop_debug_group(render_bundle_encoder: u64) needs { Native } { end_in_bundle(render_bundle_encoder, .DebugGroup) }
