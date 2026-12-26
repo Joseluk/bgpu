@@ -150,7 +150,7 @@ priv struct ElseIf { start: u32, condition: ExprId, accept: bnaga.Run }
 priv fn if_statement(mut p: Parser, level: u32) -> StmtKind fails { Error } {
     let condition = expression(mut p)?
     let accept_run = block(mut p, level)?
-    // A chain is a loop here, not a recursion, so its length is not limited by the stack.
+    // A chain is a loop here, not a recursion. [[check_height]] limits its length.
     let chain: Vec<ElseIf> = []
     let reject = loop {
         let start = peek(p).start

@@ -18,6 +18,8 @@ priv fn put_expr(mut w: Writer, c: Ctx, e: bnaga.ExprId, scoped: bool) fails { E
         .LocalVariable(l) => w.out.push(w.names.of(c.owner).locals[l.ix.to_u64()])
         .Load { pointer } => put_load(mut w, c, pointer, scoped)?
         .Access { base, .. } | .AccessIndex { base, .. } => put_access(mut w, c, e, base, scoped)?
+        .Binary { op, left, right } => put_binary(mut w, c, e, op, left, right, scoped)?
+        .Swizzle { size, vector, pattern } => put_swizzle(mut w, c, size, vector, pattern)?
         _ => put_other(mut w, c, e, scoped)?
     }
 }
@@ -29,12 +31,7 @@ priv fn put_other(mut w: Writer, c: Ctx, e: bnaga.ExprId, scoped: bool) fails { 
         .Literal(_) | .Constant(_) | .ZeroValue(_) | .Compose { .. } | .Splat { .. } => put_value(mut w, c, e, false)?
         .Override(_) => fail .Override
         .Access { base, .. } | .AccessIndex { base, .. } => put_access(mut w, c, e, base, scoped)?
-        .Swizzle { size, vector, pattern } => {
-            put_unpacked(mut w, c, vector, false)?
-            w.out.push(".")
-            let parts: [bnaga.Component; 4] = [pattern.x, pattern.y, pattern.z, pattern.w]
-            for i in 0..size.count().to_u64() { w.out.push(component_name(parts[i])) }
-        }
+        .Swizzle { size, vector, pattern } => put_swizzle(mut w, c, size, vector, pattern)?
         .FunctionArgument(i) => w.out.push(w.names.of(c.owner).arguments[i.to_u64()])
         .GlobalVariable(g) => w.out.push(w.names.global(g))
         .LocalVariable(l) => w.out.push(w.names.of(c.owner).locals[l.ix.to_u64()])
@@ -121,6 +118,14 @@ priv fn put_other(mut w: Writer, c: Ctx, e: bnaga.ExprId, scoped: bool) fails { 
 
 priv fn component_name(x: bnaga.Component) -> str { match x { .X => "x", .Y => "y", .Z => "z", .W => "w" } }
 
+@inline(never)
+priv fn put_swizzle(mut w: Writer, c: Ctx, size: bnaga.VectorSize, vector: bnaga.ExprId, pattern: bnaga.Pattern) fails { Error } {
+    put_unpacked(mut w, c, vector, false)?
+    w.out.push(".")
+    let parts: [bnaga.Component; 4] = [pattern.x, pattern.y, pattern.z, pattern.w]
+    for i in 0..size.count().to_u64() { w.out.push(component_name(parts[i])) }
+}
+
 /// The kind of scalar `e` is made of.
 priv fn kind_at(c: Ctx, e: bnaga.ExprId) -> Option<bnaga.ScalarKind> { if type_at(c, e).scalar() is .Some(s) { .Some(s.kind) } else { .None } }
 
@@ -154,6 +159,7 @@ priv fn put_unpacked(mut w: Writer, c: Ctx, e: bnaga.ExprId, scoped: bool) fails
     if packed.is_some() { w.out.push(")") }
 }
 
+@inline(never)
 priv fn put_binary(mut w: Writer, c: Ctx, e: bnaga.ExprId, op: bnaga.BinaryOp, left: bnaga.ExprId, right: bnaga.ExprId, scoped: bool) fails { Error } {
     let .Some(kind) = kind_at(c, left) else { fail .UnsupportedBinaryOp(op) }
     let whole = kind is .Sint | .Uint

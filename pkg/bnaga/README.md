@@ -63,6 +63,10 @@ modules: the same modules, the same output and the same errors.
 
 - **Panics:** where naga panics or runs out of stack, bnaga gives an error. Shaders with more than about 200 nested
   parentheses, and SPIR-V that needs more than about four million expressions in one function, are refused.
+- **Long chains:** WGSL whose syntax tree has more than 1024 levels is refused, since the steps after the parser need stack
+  for each. Every link of `a + b + c`, `a.b.c` or `else if` is a level. For GLSL input the limit is 1000 levels in one
+  expression. Types nested more than 1000 deep are refused too. SPIR-V input has no such limit yet, so a chain of
+  thousands of operations can still run out of stack when it is written as text.
 - **Hex floats:** a literal with too many significant digits is an error. naga drops the high digits past 128 bits, so
   `const x: f32 = 0x1000000000000000000000000000000001p0;` compiles to `1.0`.
 - **Errors about operands:** where naga prints its internal description of a type, bnaga prints the type as WGSL

@@ -35,6 +35,7 @@ pub fn parse(src: str, o: Options) -> Ast fails { Error } {
         capabilities: o.capabilities,
     }
     module(mut p)?
+    check_height(p.ast)?
     p.ast
 }
 

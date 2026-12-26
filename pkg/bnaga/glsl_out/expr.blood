@@ -64,6 +64,18 @@ priv fn put_expr(mut w: Writer, c: Ctx, e: bnaga.ExprId) fails { Error } {
         .Named(i) => return w.out.push(w.held_names[i.to_u64()])
     }
     match c.f.exprs.get(e) {
+        .Load { pointer } => put_load(mut w, c, pointer)?
+        .AccessIndex { base, index } => put_member(mut w, c, base, index)?
+        .Binary { op, left, right } => put_binary(mut w, c, op, left, right)?
+        .Swizzle { size, vector, pattern } => put_swizzle(mut w, c, size, vector, pattern)?
+        _ => put_other(mut w, c, e)?
+    }
+}
+
+/// The rest of [[put_expr]], apart because calls to it nest deeply and most need little of this.
+@inline(never)
+priv fn put_other(mut w: Writer, c: Ctx, e: bnaga.ExprId) fails { Error } {
+    match c.f.exprs.get(e) {
         .Literal(l) => put_literal(mut w.out, l)?
         .Constant(k) => put_named_constant(mut w, c, k)?
         .ZeroValue(ty) => put_zero(mut w, c, ty)?
@@ -87,12 +99,7 @@ priv fn put_expr(mut w: Writer, c: Ctx, e: bnaga.ExprId) fails { Error } {
             put_call(mut w, c, "[", [index], "]")?
         }
         .AccessIndex { base, index } => put_member(mut w, c, base, index)?
-        .Swizzle { size, vector, pattern } => {
-            put_expr(mut w, c, vector)?
-            w.out.push(".")
-            let parts: [bnaga.Component; 4] = [pattern.x, pattern.y, pattern.z, pattern.w]
-            for k in 0..size.count() { put_component(mut w.out, parts[k.to_u64()].index()) }
-        }
+        .Swizzle { size, vector, pattern } => put_swizzle(mut w, c, size, vector, pattern)?
         .FunctionArgument(i) => w.out.push(w.names.of(c.owner).arguments[i.to_u64()])
         .GlobalVariable(g) => put_global_name(mut w, c, g)?
         .LocalVariable(l) => w.out.push(w.names.of(c.owner).locals[l.ix.to_u64()])
@@ -142,6 +149,14 @@ priv fn put_expr(mut w: Writer, c: Ctx, e: bnaga.ExprId) fails { Error } {
     }
 }
 
+@inline(never)
+priv fn put_swizzle(mut w: Writer, c: Ctx, size: bnaga.VectorSize, vector: bnaga.ExprId, pattern: bnaga.Pattern) fails { Error } {
+    put_expr(mut w, c, vector)?
+    w.out.push(".")
+    let parts: [bnaga.Component; 4] = [pattern.x, pattern.y, pattern.z, pattern.w]
+    for k in 0..size.count() { put_component(mut w.out, parts[k.to_u64()].index()) }
+}
+
 /// `x`, `y`, `z` or `w`.
 priv fn put_component(mut out: str, i: u32) { out.push(match i { 0 => "x", 1 => "y", 2 => "z", _ => "w" }) }
 
@@ -180,6 +195,7 @@ priv fn put_load(mut w: Writer, c: Ctx, pointer: bnaga.ExprId) fails { Error } {
     put_expr(mut w, c, pointer)?
 }
 
+@inline(never)
 priv fn put_binary(mut w: Writer, c: Ctx, op_: bnaga.BinaryOp, left: bnaga.ExprId, right: bnaga.ExprId) fails { Error } {
     let op = op_
     let a = type_at(c, left)

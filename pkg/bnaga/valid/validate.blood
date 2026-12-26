@@ -70,6 +70,8 @@ priv fn check_module(m: Module, move o: ValidationOptions) -> ModuleInfo fails {
         let k = try { check_type(c, m, id)? } catch {
             e => fail odd_width(m, TypeId { ix: m.types.items.len().to_u32() }) ?? because(invalid_type(m, id, "Type [$i] '${m.types.items[i].name ?? ""}' is invalid"), e)
         }
+        k.levels = type_levels(c, m, m.types.items[i].inner)
+        if k.levels > MAX_TYPE_LEVELS { fail invalid_type(m, id, "Type [$i] nests more than $MAX_TYPE_LEVELS types") }
         c.info.type_flags.push(k.flags)
         c.types.push(k)
     }

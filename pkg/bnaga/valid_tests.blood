@@ -46,6 +46,13 @@ test "uses of global variables are counted through calls" {
     assert info.functions[0].global_uses == [USE_WRITE, USE_READ]
 }
 
+test "types may not nest without end" {
+    let structs = "struct S1 { a: f32 }\n"
+    for i in 2..1000u64 { structs.push("struct S$i { a: S${i - 1} }\n") }
+    assert faults("$structs var<private> s: S999;", CAP_ALL)? == "valid"
+    assert faults("$structs struct S1000 { a: S999 } var<private> s: S1000;", CAP_ALL)?.contains("nests more than 1000 types")
+}
+
 test "values print as Rust prints them" {
     assert debug("${TypeInner.Vector { size: .Tri, scalar: F32 }}") == "Vector { size: Tri, scalar: Scalar { kind: Float, width: 4 } }"
     assert debug("${TypeInner.Pointer { base: TypeId { ix: 3 }, space: .Storage { access: 3 } }}") == "Pointer { base: [3], space: Storage { access: StorageAccess(LOAD | STORE) } }"

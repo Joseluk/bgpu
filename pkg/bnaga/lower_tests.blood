@@ -58,6 +58,13 @@ test "module-scope names may be used before their declaration, but not in a cycl
     assert refusal_of("const a = b; const b = a;") == "declaration of `a` is cyclic"
 }
 
+test "a long chain of declarations takes no stack" {
+    let consts = ""
+    for i in 0..60000u64 { consts.push("const a$i = a${i + 1};\n") }
+    assert refusal_of("${consts}const a60000 = 1;") == "accepted"
+    assert refusal_of("${consts}const a60000 = a59999;").ends_with("is cyclic")
+}
+
 test "compaction drops what only constants needed" {
     let m = lower(bnaga.wgsl.parse("const a = 2; var<private> x: array<f32, a * 3>; fn f() { let y = 1 + 2; }", bnaga.wgsl.Options {})?)?
     assert m.constants.len() == 0

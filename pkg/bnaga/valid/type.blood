@@ -41,7 +41,12 @@ priv struct TypeCheck {
     uniform: Fit
     storage: Fit
     immediate: ImmediateFit = .Fits
+    /// How many types nest in it, one in another, counting itself.
+    levels: u32 = 1
 }
+
+/// How deep types may nest. Back ends go down them by recursion, so this decides how much stack they take.
+priv const MAX_TYPE_LEVELS: u32 = 1000
 
 priv const MIN_UNIFORM: u32 = 16
 
@@ -119,6 +124,19 @@ priv fn fit_member(whole: Fit, member: Fit, offset: u32, index: u32, ty: TypeId)
     let .Aligned(a) = whole else { return whole }
     let .Aligned(b) = member else { return member }
     if offset % b == 0 { .Aligned(std.num.max(a, b)) } else { .Bad { ty, why: .MemberOffset { index, offset, align: b } } }
+}
+
+/// How many types nest in `ty`, counting itself. Those before it have been checked.
+priv fn type_levels(c: Checker, m: Module, ty: TypeInner) -> u32 {
+    match ty {
+        .Pointer { base, .. } | .Array { base, .. } | .BindingArray { base, .. } => c.types[base.ix.to_u64()].levels + 1
+        .Struct { members, .. } => {
+            let most = 0u32
+            for i in 0..members.len { most = std.num.max(most, c.types[m.types.member(members, i).ty.ix.to_u64()].levels) }
+            most + 1
+        }
+        _ => 1
+    }
 }
 
 /// Checks type `id`. Those before it have been checked.

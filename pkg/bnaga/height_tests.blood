@@ -1,0 +1,38 @@
+/// The highest trees that the parsers accept, through every step after them. A step that takes too much stack crashes here.
+namespace bnaga
+
+/// Validates `m` and writes it in every language.
+priv fn write_all(m: Module) fails { ValidationError, bnaga.spv.Error, bnaga.msl.Error, bnaga.hlsl.Error, bnaga.glsl_out.Error, bnaga.wgsl_out.Error } {
+    let info = validate(m, ValidationOptions { capabilities: CAP_ALL })?
+    let _ = bnaga.spv.write(m, info, bnaga.spv.Options {}, .None)?
+    let _ = bnaga.msl.write(m, info, bnaga.msl.Options {}, bnaga.msl.PipelineOptions {})?
+    let _ = bnaga.hlsl.write(m, info, bnaga.hlsl.Options {}, bnaga.hlsl.PipelineOptions {}, .None)?
+    let entry = bnaga.glsl_out.PipelineOptions { shader_stage: .Fragment, entry_point: "main" }
+    let _ = bnaga.glsl_out.write(m, info, bnaga.glsl_out.Options { version: .Desktop(460) }, entry, bnaga.back.BoundsChecks {})?
+    let _ = bnaga.wgsl_out.write(m, info, 0)?
+    let small = m.clone()
+    compact(mut small, false)
+    assert small.entry_points.len() == 1
+}
+
+test "the highest WGSL trees go through every step" {
+    let sum = " + x".repeat(1000)
+    let half = " + x".repeat(500)
+    for body in [
+        "y = x$sum;",
+        "y = ${"*&".repeat(500)}y;",
+        "let v = vec4f(x); y = v${".xyzw".repeat(1000)}.x;",
+        "let b = x > 0.0${" && x > 1.0".repeat(1000)};",
+        "if x > 1.0 { y = 1.0; } ${"else if x > 1.0 { y = 1.0; } ".repeat(1000)}",
+        "if x > 1.0 { y = 1.0; } ${"else if x > 1.0 { y = 1.0; } ".repeat(500)} else { y = x$half; }",
+    ] {
+        let m = parse_str("@fragment fn main(@location(0) x: f32) -> @location(0) vec4f { var y = x; $body return vec4f(y); }")?
+        write_all(m)?
+    }
+}
+
+test "the highest GLSL tree goes through every step" {
+    let src = "#version 450\nlayout(location=0) in float x; layout(location=0) out float o; void main() { o = x${" + x".repeat(990)}; }"
+    let m = bnaga.glsl_in.parse(src, bnaga.glsl_in.Options { stage: .Fragment })?
+    write_all(m)?
+}

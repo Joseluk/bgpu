@@ -129,9 +129,10 @@ priv enum Lexed {
 @derive(Copy)
 priv enum DirectiveKind { Version, Extension, Pragma }
 
-/// How deeply parsing may nest, and how deep an expression tree may get.
+/// How deeply parsing may nest, and how deep an expression tree may get. All that comes after goes down the tree by
+/// recursion.
 priv const MAX_NESTING: u32 = 400
-priv const MAX_TREE_DEPTH: u32 = 2000
+priv const MAX_TREE_DEPTH: u32 = 1000
 /// Errors past this many are dropped.
 priv const MAX_ERRORS: u64 = 10000
 

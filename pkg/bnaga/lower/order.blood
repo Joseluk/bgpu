@@ -49,22 +49,40 @@ priv fn declaration_order(a: bnaga.wgsl.Ast) -> Vec<u64> fails { bnaga.wgsl.Erro
     o.out
 }
 
-priv fn visit(a: bnaga.wgsl.Ast, mut o: Orderer, i: u64) fails { bnaga.wgsl.Error } {
-    o.open[i] = true
-    let deps = a.decls[i].deps
-    for k in deps.start..deps.start + deps.len {
+/// A declaration being visited, and the next of its [[Ast]]`.deps` to look at.
+@derive(Copy)
+priv struct Visit { decl: u64, next: u32 }
+
+/// Adds `first` to the order, after all that it uses. A loop and not a recursion, so a long chain of declarations
+/// takes no stack.
+priv fn visit(a: bnaga.wgsl.Ast, mut o: Orderer, first: u64) fails { bnaga.wgsl.Error } {
+    let visits: Vec<Visit> = [Visit { decl: first, next: a.decls[first].deps.start }]
+    o.open[first] = true
+    while visits.len() > 0 {
+        let top = visits.len() - 1
+        let i = visits[top].decl
+        let k = visits[top].next
+        let deps = a.decls[i].deps
+        if k == deps.start + deps.len {
+            o.open[i] = false
+            o.out.push(i)
+            o.done[i] = true
+            visits.truncate(top)
+            // The first has no step that led to it.
+            if top > 0 { o.path.truncate(top - 1) }
+            continue
+        }
+        visits[top].next = k + 1
         let w = a.deps[k.to_u64()]
         let found = o.by_name[w.sym.to_u64()]
         if found == 0 { continue }
         let d = (found - 1).to_u64()
+        if o.done[d] { continue }
         o.path.push(Use { decl: d, at: w.span })
         if o.open[d] { fail cycle(a, o, i, d, w.span) }
-        if !o.done[d] { visit(a, mut o, d)? }
-        o.path.truncate(o.path.len() - 1)
+        o.open[d] = true
+        visits.push(Visit { decl: d, next: a.decls[d].deps.start })
     }
-    o.open[i] = false
-    o.out.push(i)
-    o.done[i] = true
 }
 
 @cold

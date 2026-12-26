@@ -163,9 +163,44 @@ test "refuses input nested too deeply to parse safely" {
     assert refused("const x = $deep;") == "0:0: internal WGSL front end error"
     let blocks = "{".repeat(5000)
     assert refused("fn f() { $blocks").ends_with("brace nesting limit reached")
-    // A long chain is not deep.
-    assert refused("const x = ${"1 + ".repeat(5000)}1;") == "accepted"
-    assert refused("fn f() { if a {} ${"else if a {} ".repeat(5000)} }") == "accepted"
+}
+
+priv const TOO_HIGH: str = ": the code is nested too deeply"
+
+test "refuses chains that make the tree too high" {
+    for n in [1000u64, 1100, 50000] {
+        let sum = "a${" + a".repeat(n)}"
+        for src in [
+            "const x = $sum;",
+            "const x = a${" && a".repeat(n)};",
+            "const x = a${".b".repeat(n)};",
+            "const x = a${"[0]".repeat(n)};",
+            "const x = ${"*&".repeat(n / 2)}a;",
+            "const x: array<f32, $sum> = a;",
+            "const x = f(1, $sum);",
+            "fn f() { a${"[0]".repeat(n)} = 1; }",
+            "fn f() { if a {} ${"else if a {} ".repeat(n)} }",
+            "fn f() { let x: array<f32, $sum> = a; }",
+            "fn f() { switch a { case 1, $sum: {} default {} } }",
+            "fn f() { for (var i = $sum; ; ) {} }",
+            "fn f() { for (; ; i += $sum) {} }",
+            "fn f() { loop { continuing { break if $sum; } } }",
+        ] {
+            let got = refused(src)
+            assert if n == 1000 { got == "accepted" } else { got.ends_with(TOO_HIGH) }
+        }
+    }
+}
+
+test "chains in chains add up" {
+    let sum = " + a".repeat(600)
+    let branches = "else if a {} ".repeat(600)
+    assert refused("const x = (a$sum) + (a$sum);") == "accepted"
+    assert refused("const x = (a$sum)$sum;").ends_with(TOO_HIGH)
+    assert refused("fn f() { if a$sum {} $branches }") == "accepted"
+    assert refused("fn f() { if a {} $branches else { return a$sum; } }").ends_with(TOO_HIGH)
+    // Any number may follow one another.
+    assert refused("fn f() { ${"if a$sum {} ".repeat(20)} }") == "accepted"
 }
 
 test "errors show the source they point at" {
