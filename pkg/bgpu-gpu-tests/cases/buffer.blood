@@ -7,6 +7,9 @@ fn buffer_tests(mut t: Tests) needs { Test } {
     if t.picks("buffer::empty_buffer_read_write", Params { failures: [everywhere()] }) { for size in [2048u64, 0] { map_nothing(t.c(), size, read | bgpu_types.BufferUsages.MAP_WRITE) } }
     if t.picks("buffer::map_offset", Params {}) { write_with_offset(t.c()) }
     if t.picks("buffer::map_without_submit", Params {}) { map_again(t.c()) }
+    // bgpu regressions for WebGPU queue writes and overlapping mapping with GPU execution.
+    if t.picks("buffer::write_before_submit", Params {}) { write_before_submit(t.c()) }
+    if t.picks("buffer::cancel_read_and_reuse", Params {}) { cancel_read_and_reuse(t.c()) }
     if t.picks("buffer::minimum_buffer_binding_size_layout", compute_params()) { too_small_a_layout(t.c()) }
     if t.picks("buffer::minimum_buffer_binding_size_dispatch", compute_params()) { too_small_a_buffer(t.c()) }
     if t.picks("buffer::clear_offset_outside_resource_bounds", Params {}) { clear_outside(t.c(), 20, .None, "Clear of 20..20 would end up overrunning the bounds of the buffer of size 16") }
@@ -27,6 +30,41 @@ fn buffer_tests(mut t: Tests) needs { Test } {
         check_same(b.size(), 1234, "the size")
         check_same(b.usage(), usage, "the usage")
     }
+}
+
+/// A write snapshots the bytes now. A later write wins, even when the first is a pending creation copy.
+priv fn write_before_submit(c: Context) needs { Test } {
+    let d = c.device
+    for mapped in [false, true] {
+        let b = d.create_buffer(size: 16, usage: bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.MAP_READ, mapped_at_creation: mapped)
+        if mapped {
+            try { d.write_mapped(b, 0, Vec.filled(16, 1u8))? } catch { e => give_up(e.message) }
+            d.unmap(b)
+        }
+        let input = Vec.filled(8, 2u8)
+        d.write_buffer(b, 4, input)
+        input[0] = 9
+        d.write_buffer(b, 8, [3, 3, 3, 3])
+        let edge: u8 = if mapped { 1 } else { 0 }
+        let expected: [u8; 16] = [edge, edge, edge, edge, 2, 2, 2, 2, 3, 3, 3, 3, edge, edge, edge, edge]
+        check_list(bytes_in(c, b), expected, "the later write and the untouched ends")
+    }
+}
+
+/// A cancelled mapping must not surface after a newer write or prevent another range from being read.
+priv fn cancel_read_and_reuse(c: Context) needs { Test } {
+    let d = c.device
+    let b = readable(c, 16)
+    d.write_buffer(b, 0, Vec.filled(16, 1u8))
+    let _ = d.map_async(b, .Read, 0, .Some(8))
+    check(d.map_status(b) == .Pending, "the read has not been polled")
+    d.unmap(b)
+    check(d.map_status(b) is .Failed(_), "unmapping cancelled the first request")
+    d.write_buffer(b, 8, [2, 3, 4, 5])
+    let expected: [u8; 4] = [2, 3, 4, 5]
+    check_list(bytes_in(c, b, 8, .Some(4)), expected, "the second mapping")
+    let all: [u8; 16] = [1, 1, 1, 1, 1, 1, 1, 1, 2, 3, 4, 5, 1, 1, 1, 1]
+    check_list(bytes_in(c, b), all, "the buffer after reuse")
 }
 
 /// Asks for the empty range at the start, waits for it, and looks at it.

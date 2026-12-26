@@ -29,14 +29,30 @@ const server = createServer(async (q, r) => {
 }).listen(0, '127.0.0.1', async () => {
   const profile = await mkdtemp(join(tmpdir(), 'bgpu-web-'))
   const binary = { win32: 'C:/Program Files/Google/Chrome/Application/chrome.exe', darwin: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' }
+  // On Windows killing the parent can leave its children holding the profile open.
+  // Ask just this browser to exit through an inherited pipe. No debugging port is opened.
+  const pipe = process.platform === 'win32'
   const chrome = spawn(process.env.CHROME ?? binary[process.platform] ?? 'google-chrome', ['--headless=new', '--no-first-run', '--disable-sync', '--no-default-browser-check',
-    `--user-data-dir=${profile}`, '--window-size=900,700', ...(process.env.CHROME_FLAGS?.split(' ') ?? []), `http://127.0.0.1:${server.address().port}/${page}`], { stdio: 'ignore' })
+    ...(pipe ? ['--remote-debugging-pipe'] : []), `--user-data-dir=${profile}`, '--window-size=900,700', ...(process.env.CHROME_FLAGS?.split(' ') ?? []),
+    `http://127.0.0.1:${server.address().port}/${page}`], { stdio: pipe ? ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] : 'ignore' })
+  if (pipe) {
+    chrome.stdio[3].on('error', () => {})
+    chrome.stdio[4].on('error', () => {}).resume()
+  }
   chrome.once('error', e => { console.error(e.message); done(1) })
   chrome.once('exit', () => done(1))
   const timer = setTimeout(() => { console.log(`timed out after ${limit} s`); done(1) }, limit * 1000)
   const code = await end
-  clearTimeout(timer); chrome.kill(); server.close(); server.closeAllConnections()
-  await new Promise(r => { chrome.exitCode !== null ? r() : chrome.on('exit', r); setTimeout(r, 3000) })
+  clearTimeout(timer); server.close(); server.closeAllConnections()
+  if (pipe && chrome.pid && chrome.exitCode === null) {
+    chrome.stdio[3].write('{"id":1,"method":"Browser.close"}\0')
+    const kill = setTimeout(() => chrome.kill(), 20000)
+    await new Promise(r => { chrome.exitCode !== null ? r() : chrome.once('exit', r); setTimeout(r, 23000) })
+    clearTimeout(kill)
+  } else if (chrome.pid && chrome.exitCode === null) {
+    chrome.kill()
+    await new Promise(r => { chrome.exitCode !== null ? r() : chrome.once('exit', r); setTimeout(r, 3000) })
+  }
   // On Windows a Chrome child can still have a file open. Retry the profile as a whole,
   // since retries at each level of a deep cache directory can take minutes.
   for (let attempt = 0; ; attempt++) {

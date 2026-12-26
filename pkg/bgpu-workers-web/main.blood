@@ -62,12 +62,15 @@ priv fn count_in_box(entities: u32, trials: u32) needs { bgpu.Gpu, std.Log, Page
 priv const COUNT: str = "
 @group(0) @binding(0) var<storage, read> positions: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read_write> count: atomic<u32>;
+var<workgroup> subtotal: atomic<u32>;
 
 @compute @workgroup_size(64)
-fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-    if (id.x >= arrayLength(&positions)) { return; }
-    if (all(abs(positions[id.x].xyz) <= vec3<f32>(50.0))) {
-        atomicAdd(&count, 1u);
+fn main(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation_index) lane: u32) {
+    if (id.x < arrayLength(&positions) && all(abs(positions[id.x].xyz) <= vec3<f32>(50.0))) {
+        atomicAdd(&subtotal, 1u);
     }
+    // Every lane reaches the barrier, even in a partial final workgroup.
+    workgroupBarrier();
+    if (lane == 0u) { atomicAdd(&count, atomicLoad(&subtotal)); }
 }
 "
