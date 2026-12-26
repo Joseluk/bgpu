@@ -127,7 +127,7 @@ triangle.wgsl:3:23: error: expected `;`, found "}"
   its command line. It is pure Blood, so any project can [install it alone](pkg/bnaga/#install).
 - [`bgpu-player`](pkg/bgpu-player/) plays traces: all that a program asked a device for, written down by bgpu or by
   wgpu. It is the counterpart of player. [`bgpu-info`](pkg/bgpu-info/) says what the GPUs of a machine can do, as wgpu-info does.
-- [`bgpu-native`](pkg/bgpu-native/) is bgpu for C, with the interface of `webgpu.h`: a library to use in the place of wgpu-native.
+- [`bgpu-native`](pkg/bgpu-native/) is bgpu behind the C interface of `webgpu.h`, written in Blood too: a library to use in the place of wgpu-native.
 - [`bgpu-types`](pkg/bgpu-types/) has the types that every layer shares, the counterpart of wgpu-types.
 - [`bgpu-core`](pkg/bgpu-core/) validates, tracks and keeps resources alive, the counterpart of wgpu-core.
 - [`bgpu-hal`](pkg/bgpu-hal/) is the interface to each graphics API, the counterpart of wgpu-hal.

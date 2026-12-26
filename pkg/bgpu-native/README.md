@@ -1,6 +1,6 @@
 # bgpu-native
 
-bgpu for C. It has the interface of [`webgpu.h`](https://github.com/webgpu-native/webgpu-headers) and of the `wgpu.h` of
+bgpu for programs that are not in Blood. It is written in Blood, like the rest, and has the C interface of [`webgpu.h`](https://github.com/webgpu-native/webgpu-headers) and of the `wgpu.h` of
 [wgpu-native](https://github.com/gfx-rs/wgpu-native) v29.0.1.1, so a program that uses wgpu-native can use this library in its place. The program does
 not change and is not built again.
 
