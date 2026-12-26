@@ -1,0 +1,12 @@
+/// The GPU tests as WebAssembly. A page runs each in a Web Worker.
+Package {
+    name: "bgpu-gpu-tests-web"
+    src: "."
+    entry: "bgpu_gpu_tests_web.run"
+    deps: [
+        Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu-gpu-tests", allow_ffi: true, caps: [.Stdio, .Env, .Clock, .Process, .Scheduler] }
+    ]
+    caps: [.Stdio, .Env, .Clock, .Process, .Scheduler]
+    ffi: Ffi { symbols: ["bgpu_gpu_tests_run"], common: Link { ld_flags: ["--allow-undefined"] } }
+}

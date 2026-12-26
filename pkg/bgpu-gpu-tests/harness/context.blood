@@ -59,7 +59,7 @@ fn instance_descriptor(p: Params, backends: u32) -> bgpu_types.InstanceDescripto
 }
 
 /// Warnings and errors go to the standard error.
-layer LogToStderr: std.Log needs { std.sys.Stdio } {
+pub layer LogToStderr: std.Log needs { std.sys.Stdio } {
     fn enabled(level: std.log.Level, _target: str) -> bool { level is .Warn | .Error }
     fn emit(level: std.log.Level, _target: str, _ctx: Option<std.log.SpanContext>, msg: str, _fields: [std.log.Field]) {
         if level is .Warn | .Error { std.sys.Stdio.eprintln("[$level] $msg") }

@@ -1,0 +1,73 @@
+/// Runs the same tests as the command line, with a Web Worker in place of each child process.
+namespace bgpu_gpu_tests
+
+pub shareable extern service Page {
+    @target(os: "wasm") fn log(bytes: [u8]) = "bgpu_test_log"
+    @target(os: "wasm") fn now() -> f64 = "bgpu_test_now"
+    @target(os: "wasm") fn wants(name: [u8]) -> u32 = "bgpu_test_wants"
+    @target(os: "wasm") fn start(number: u32) -> u32 = "bgpu_test_start"
+    @target(os: "wasm") fn size() -> u32 = "bgpu_test_size"
+    @target(os: "wasm") fn take(mut bytes: [u8]) = "bgpu_test_take"
+    @target(os: "wasm") fn report(verdict: [u8], why: [u8]) = "bgpu_test_report"
+}
+
+pub layer PageStdio: std.sys.Stdio needs { Page } {
+    fn read_in(mut _into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } { 0 }
+    fn read_in_max(mut _into: std.bytes.Bytes, _max: u64) -> u64 fails { std.sys.IoError } { 0 }
+    fn write_out(bytes: [u8]) fails { std.sys.IoError } { Page.log(bytes) }
+    fn write_err_bytes(bytes: [u8]) fails { std.sys.IoError } { Page.log(bytes) }
+    fn eprintln(s: str) { Page.log(std.bytes.of_str("$s\n")) }
+    fn is_tty(_fd: i32) -> bool { false }
+}
+
+pub layer PageClock: std.sys.Clock needs { Page } {
+    fn now() -> u64 { (Page.now() * 1_000_000.0).to_u64() }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) {}
+}
+
+pub fn run_in_page(number: u32) -> u32 needs { Test, Page } {
+    if number == 0 { return run_in_workers() }
+    let (names, params) = list_tests()
+    if number.to_u64() > names.len() { return 2 }
+    let i = number.to_u64() - 1
+    if run_case(names[i], params[i], bgpu_types.Backends.BROWSER_WEBGPU, 0) { 0 } else { 2 }
+}
+
+priv fn run_in_workers() -> u32 needs { Test, Page } {
+    let backend = bgpu_types.Backends.BROWSER_WEBGPU
+    let instance = bgpu.Instance.new(instance_descriptor(Params {}, backend))
+    let adapters = instance.enumerate_adapters(backend)
+    if adapters.len_linear() == 0 {
+        adapters.drain_with(|move a: bgpu.Adapter| { a.close() })
+        instance.close()
+        std.sys.Stdio.eprintln("No WebGPU adapter")
+        return 2
+    }
+    let info = adapters[0].get_info()
+    std.sys.Stdio.eprintln("WebGPU on ${info.name}")
+    let (names, params) = list_tests()
+    let failed = false
+    for i in 0..names.len() {
+        if names[i].contains("oom_test") || Page.wants(std.bytes.of_str(names[i])) == 0 { continue }
+        let obstacle = params[i].obstacle(adapters[0])
+        if !obstacle.is_empty() {
+            Page.report(std.bytes.of_str("Skipped"), std.bytes.of_str(obstacle))
+            continue
+        }
+        let expected: Vec<Case> = [c.clone() for c in params[i].failures if c.applies(info)]
+        let status = Page.start(i.to_u32() + 1)
+        let bytes = Vec.filled(Page.size().to_u64(), 0u8)
+        Page.take(mut bytes)
+        let said = std.text.from_utf8_lossy(bytes)
+        // A timeout or an error starting the worker is never an expected failure.
+        let (verdict, why) = if status > 1 { (Verdict.Failed, said.clone()) } else { judge(expected, failures_in(said, status == 1)) }
+        if verdict == .Failed { failed = true }
+        let word = match verdict { .Passed => "Passed", .FailedAsExpected => "FailedAsExpected", .Failed => "Failed", .Skipped => "Skipped" }
+        Page.report(std.bytes.of_str(word), std.bytes.of_str(why))
+    }
+    adapters.drain_with(|move a: bgpu.Adapter| { a.close() })
+    instance.close()
+    if failed { 1 } else { 0 }
+}

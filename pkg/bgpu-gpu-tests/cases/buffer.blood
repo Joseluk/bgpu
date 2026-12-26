@@ -13,10 +13,12 @@ fn buffer_tests(mut t: Tests) needs { Test } {
     if t.picks("buffer::clear_offset_plus_size_outside_u64_bounds", Params {}) {
         clear_outside(t.c(), std.u64.MAX - 3, .Some(4), "Clear starts at offset 18446744073709551612 with size of 4, but these added together exceed `u64::MAX`")
     }
-    if t.picks("buffer::device_destroy_while_writing_mapped_buffer", Params {}) { lose_while_mapped(t.c(), .Write, true) }
-    if t.picks("buffer::device_destroy_while_reading_mapped_buffer", Params {}) { lose_while_mapped(t.c(), .Read, true) }
-    if t.picks("buffer::buffer_destroy_while_writing_mapped_buffer", Params {}) { lose_while_mapped(t.c(), .Write, false) }
-    if t.picks("buffer::buffer_destroy_while_reading_mapped_buffer", Params {}) { lose_while_mapped(t.c(), .Read, false) }
+    // Both tasks have to make progress at once. Blood on wasm32 has only one thread.
+    let race = Params { needs_threads: true }
+    if t.picks("buffer::device_destroy_while_writing_mapped_buffer", race.clone()) { lose_while_mapped(t.c(), .Write, true) }
+    if t.picks("buffer::device_destroy_while_reading_mapped_buffer", race.clone()) { lose_while_mapped(t.c(), .Read, true) }
+    if t.picks("buffer::buffer_destroy_while_writing_mapped_buffer", race.clone()) { lose_while_mapped(t.c(), .Write, false) }
+    if t.picks("buffer::buffer_destroy_while_reading_mapped_buffer", move race) { lose_while_mapped(t.c(), .Read, false) }
     if t.picks("buffer_copy::copy_alignment", Params {}) { copy_alignment(t.c()) }
     if t.picks("cloneable_types::cloneable_buffers", Params {}) { read_what_was_written(t.c()) }
     if t.picks("resource_descriptor_accessor::buffer_size_and_usage", Params {}) {
@@ -149,6 +151,7 @@ priv fn clear_outside(c: Context, offset: u64, size: Option<u64>, message: str) 
 /// One thread goes over the mapped memory again and again while another takes the buffer or the whole device away. What is
 /// asked for afterwards may be refused, but nothing may break.
 priv fn lose_while_mapped(c: Context, mode: bgpu_types.MapMode, whole_device: bool) needs { Test } {
+    if std.os.target() is .Wasm { give_up("needs two threads"); return }
     let size: u64 = 64 * 1024 * 1024
     let b = c.device.create_buffer(label: "big buffer", size: size, usage: if mode is .Read { bgpu_types.BufferUsages.MAP_READ } else { bgpu_types.BufferUsages.MAP_WRITE })
     let _ = c.device.map_async(b, mode)

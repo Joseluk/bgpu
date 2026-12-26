@@ -15,23 +15,36 @@ const server = createServer(async (q, r) => {
   if (q.method === 'POST') {
     const parts = []; for await (const c of q) parts.push(c)
     const body = Buffer.concat(parts)
-    r.writeHead(204, head).end()
     if (path === '/log') console.log(body.toString())
-    else if (path === '/done') done(Number(body.toString()))
-    else if (path.startsWith('/save/')) { await writeFile(join(dir, basename(path)), body); console.log('saved', basename(path), body.length) }
-    return
+    else if (path === '/done') done(/^[012]$/.test(body.toString()) ? Number(body.toString()) : 1)
+    else if (path.startsWith('/save/')) {
+      try { await writeFile(join(dir, basename(path)), body); console.log('saved', basename(path), body.length) }
+      catch (e) { console.error(e); done(1); return r.writeHead(500, head).end() }
+    } else return r.writeHead(404, head).end()
+    return r.writeHead(204, head).end()
   }
   const file = resolve(join(dir, path))
   if (!file.startsWith(dir + sep)) return r.writeHead(403, head).end()
   try { const data = await readFile(file); r.writeHead(200, { ...head, 'Content-Type': types[extname(file)] ?? 'application/octet-stream' }).end(data) } catch { r.writeHead(404, head).end() }
 }).listen(0, '127.0.0.1', async () => {
   const profile = await mkdtemp(join(tmpdir(), 'bgpu-web-'))
-  const chrome = spawn(process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', ['--headless=new', '--no-first-run', '--disable-sync', '--no-default-browser-check',
+  const binary = { win32: 'C:/Program Files/Google/Chrome/Application/chrome.exe', darwin: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' }
+  const chrome = spawn(process.env.CHROME ?? binary[process.platform] ?? 'google-chrome', ['--headless=new', '--no-first-run', '--disable-sync', '--no-default-browser-check',
     `--user-data-dir=${profile}`, '--window-size=900,700', ...(process.env.CHROME_FLAGS?.split(' ') ?? []), `http://127.0.0.1:${server.address().port}/${page}`], { stdio: 'ignore' })
-  const timer = setTimeout(() => { console.log(`nothing after ${limit} s`); done(1) }, limit * 1000)
+  chrome.once('error', e => { console.error(e.message); done(1) })
+  chrome.once('exit', () => done(1))
+  const timer = setTimeout(() => { console.log(`timed out after ${limit} s`); done(1) }, limit * 1000)
   const code = await end
   clearTimeout(timer); chrome.kill(); server.close(); server.closeAllConnections()
   await new Promise(r => { chrome.exitCode !== null ? r() : chrome.on('exit', r); setTimeout(r, 3000) })
-  await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {})
+  // On Windows a Chrome child can still have a file open. Retry the profile as a whole,
+  // since retries at each level of a deep cache directory can take minutes.
+  for (let attempt = 0; ; attempt++) {
+    try { await rm(profile, { recursive: true, force: true }); break }
+    catch (e) {
+      if (attempt === 5) { console.warn('Could not remove temporary profile:', e.message); break }
+      await new Promise(r => setTimeout(r, 200 * (attempt + 1)))
+    }
+  }
   process.exit(code)
 })
