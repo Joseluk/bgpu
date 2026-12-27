@@ -54,7 +54,11 @@ priv fn load_failure(path: str) -> Option<LoadError> needs { Vk, Library } {
 test "a missing library and a library that is not Vulkan are errors" {
     provide { std.Unsafe } { provide { Driver } {
         assert load_failure("no-such-vulkan-library.dll") == .Some(LoadError.MissingLibrary)
-        let other = if std.os.target() is std.os.Os.Windows { "kernel32.dll" } else { "libc.so.6" }
+        let other = match std.os.target() {
+            .Windows => "kernel32.dll",
+            .MacOs => "/usr/lib/libSystem.B.dylib",
+            _ => "libc.so.6",
+        }
         assert load_failure(other) == .Some(LoadError.MissingFunction { name: "vkGetInstanceProcAddr" })
     } }
 }

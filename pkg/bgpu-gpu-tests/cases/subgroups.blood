@@ -4,7 +4,8 @@ namespace bgpu_gpu_tests
 fn subgroups(mut t: Tests) needs { Test } {
     let params = Params { features: bgpu_types.Features.SUBGROUP, ..plain_params() }
     let on_metal = on(METAL).panic("thread 1 failed tests: 28,\n").panic("thread 0 failed tests: 27,\nthread 1 failed tests: 27, 28,\n").panic("thread 0 failed tests: 27, 29,\nthread 1 failed tests: 27, 28, 29,\n")
-    if t.picks("subgroup_operations::subgroup_operations", Params { failures: [on_metal], ..params.clone() }) { run_masks(t.c(), SUBGROUP_SHADER, 37) }
+    // macOS 27 on M5 passes all 37 masks. Older drivers can still give the exact failures above.
+    if t.picks("subgroup_operations::subgroup_operations", Params { failures: [on_metal.flaky()], ..params.clone() }) { run_masks(t.c(), SUBGROUP_SHADER, 37) }
     if t.picks("subgroup_operations::subgroup_operations_upper_lanes", params.clone()) { run_masks(t.c(), UPPER_LANES, 14) }
     if t.picks("subgroup_ballot_find_bit::subgroup_ballot_find_bit", params) {
         let c = t.c()
