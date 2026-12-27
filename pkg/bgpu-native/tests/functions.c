@@ -1,6 +1,10 @@
 // Calls every function of webgpu.h and wgpu.h that needs no window, and checks what it does. `functions [vulkan|dx12|gl]`.
 #include "common.h"
 #include "layout.h"
+#include "../bgpu_metal.h"
+
+_Static_assert(sizeof(BGPUMetalPipelineOptions) == 32 && offsetof(BGPUMetalPipelineOptions, miss) == 24, "Metal pipeline options");
+_Static_assert(sizeof(BGPUMetalLibrary) == 24, "Metal library");
 
 static WGPUInstance I;
 static WGPUAdapter A;
@@ -968,6 +972,11 @@ static void labels(void) {
     WGPUShaderModule m = new_shader(D, "@group(0) @binding(0) var<uniform> u: vec4f;\n@compute @workgroup_size(1) fn main() { _ = u; }\n@vertex fn vs() -> @builtin(position) vec4f { return u; }\n");
     wgpuShaderModuleSetLabel(m, S("m"));
     WGPUComputePipeline p = wgpuDeviceCreateComputePipeline(D, &(WGPUComputePipelineDescriptor){ .compute = { .module = m } });
+    uint32_t miss = 1;
+    BGPUMetalPipelineOptions options = { .miss = &miss };
+    WGPUComputePipeline extra = bgpu_native_metal_compute(D, &(WGPUComputePipelineDescriptor){ .compute = { .module = m } }, &options);
+    CHECK(extra && !miss);
+    wgpuComputePipelineRelease(extra);
     wgpuComputePipelineSetLabel(p, S("p"));
     WGPUBindGroupLayout bl = wgpuComputePipelineGetBindGroupLayout(p, 0);
     wgpuBindGroupLayoutSetLabel(bl, S("bl"));

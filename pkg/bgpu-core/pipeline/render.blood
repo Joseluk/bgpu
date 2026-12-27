@@ -49,14 +49,13 @@ fn State.render_pipeline_ident(s: State, i: u32) -> ResourceIdent { ResourceIden
 pub fn Device.create_render_pipeline(d: Device, desc: RenderPipelineDescriptor) -> RenderPipelineId needs { bgpu_hal.Gpu, std.Log } {
     let c = StageCompiler {}
     let fixed = FixedState {}
-    let (m, checked) = std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> (Making, Result<(), CreatePipelineError>) {
-        let m = Making.new(l.state[0], l.gear[0])
-        let checked = try start_render_pipeline(mut l.state[0], l.gear[0], mut m, mut c, mut fixed, desc)
-        (move m, move checked)
-    })
-    let made: Result<MadeRenderPipeline, CreatePipelineError> = try {
+    let (m, checked) = d.prepare_render(desc, mut c, mut fixed)
+    let made: Result<MadeRenderPipeline<bgpu_hal.RenderPipeline>, CreatePipelineError> = try {
         (move checked)?
-        let built = std.sync.Shared.with(m.hal, |hal: bgpu_hal.Device| -> Result<MadeRenderPipeline, CreatePipelineError> { try d.build_render_pipeline(hal, m, mut c, desc, fixed) })
+        let built = std.sync.Shared.with(m.hal, |hal: bgpu_hal.Device| -> Result<MadeRenderPipeline<bgpu_hal.RenderPipeline>, CreatePipelineError> {
+            try d.build_render_pipeline(hal, m, mut c, desc, fixed,
+                |device: bgpu_hal.Device, x: bgpu_hal.RenderPipelineDescriptor| -> Result<bgpu_hal.RenderPipeline, bgpu_hal.PipelineError> { try device.create_render_pipeline(x) })
+        })
         (move built)?
     }
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> RenderPipelineId {
@@ -69,10 +68,40 @@ pub fn Device.create_render_pipeline(d: Device, desc: RenderPipelineDescriptor) 
     })
 }
 
-/// What the hal made, and what is known of it. The layout is held.
-priv struct MadeRenderPipeline { raw: bgpu_hal.RenderPipeline, settled: Settled, is_mesh: bool, has_task_shader: bool }
+/// Both creation and MSL export validate the same stages and settle the same layout.
+priv fn Device.prepare_render(d: Device, desc: RenderPipelineDescriptor, mut c: StageCompiler, mut fixed: FixedState) -> (Making, Result<(), CreatePipelineError>) needs { bgpu_hal.Gpu } {
+    std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> (Making, Result<(), CreatePipelineError>) {
+        let m = Making.new(l.state[0], l.gear[0])
+        let checked = try start_render_pipeline(mut l.state[0], l.gear[0], mut m, mut c, mut fixed, desc)
+        (move m, move checked)
+    })
+}
 
-priv fn State.add_render_pipeline(mut s: State, m: Making, move made: Result<MadeRenderPipeline, CreatePipelineError>, fixed: FixedState, desc: RenderPipelineDescriptor) -> u32 {
+pub fn Device.render_msl(d: Device, desc: RenderPipelineDescriptor) -> Vec<bgpu_hal.MetalSource> needs { bgpu_hal.Gpu, std.Log } fails { CreatePipelineError } {
+    let c = StageCompiler {}
+    let fixed = FixedState {}
+    let (m, checked) = d.prepare_render(desc, mut c, mut fixed)
+    let made: Result<MadeRenderPipeline<Vec<bgpu_hal.MetalSource>>, CreatePipelineError> = try {
+        (move checked)?
+        let built = std.sync.Shared.with(m.hal, |hal: bgpu_hal.Device| -> Result<MadeRenderPipeline<Vec<bgpu_hal.MetalSource>>, CreatePipelineError> {
+            try d.build_render_pipeline(hal, m, mut c, desc, fixed,
+                |device: bgpu_hal.Device, x: bgpu_hal.RenderPipelineDescriptor| -> Result<Vec<bgpu_hal.MetalSource>, bgpu_hal.PipelineError> { try device.render_msl(x) })
+        })
+        (move built)?
+    }
+    std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| {
+        c.finish(l.gear[0])
+        if made is .Ok(x) { release(mut l.state[0], mut l.gear[0], .PipelineLayout, x.settled.layout) }
+        m.finish(mut l.state[0], mut l.gear[0], false)
+    })
+    let MadeRenderPipeline { raw, .. } = (move made)?
+    raw
+}
+
+/// What the hal made, and what is known of it. The layout is held.
+priv struct MadeRenderPipeline<T> { raw: T, settled: Settled, is_mesh: bool, has_task_shader: bool }
+
+priv fn State.add_render_pipeline(mut s: State, m: Making, move made: Result<MadeRenderPipeline<bgpu_hal.RenderPipeline>, CreatePipelineError>, fixed: FixedState, desc: RenderPipelineDescriptor) -> u32 {
     let p = match move made {
         .Ok(p) => move p,
         .Err(e) => {
@@ -174,7 +203,7 @@ priv fn Device.compile_render_stages(d: Device, hal: bgpu_hal.Device, m: Making,
 }
 
 /// Compiles the shaders and makes the pipeline. The device is only locked in between, to settle the layout.
-priv fn Device.build_render_pipeline(d: Device, hal: bgpu_hal.Device, m: Making, mut c: StageCompiler, desc: RenderPipelineDescriptor, fixed: FixedState) -> MadeRenderPipeline needs { bgpu_hal.Gpu, std.Log } fails { CreatePipelineError } {
+priv fn Device.build_render_pipeline<T>(d: Device, hal: bgpu_hal.Device, m: Making, mut c: StageCompiler, desc: RenderPipelineDescriptor, fixed: FixedState, f: |bgpu_hal.Device, bgpu_hal.RenderPipelineDescriptor| -> Result<T, bgpu_hal.PipelineError>) -> MadeRenderPipeline<T> needs { bgpu_hal.Gpu, std.Log } fails { CreatePipelineError } {
     let stages = d.compile_render_stages(hal, m, mut c, desc, fixed)?
     let settled = std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> Settled {
         let out = settle(mut l.state[0], mut l.gear[0], m, mut c)?
@@ -187,7 +216,7 @@ priv fn Device.build_render_pipeline(d: Device, hal: bgpu_hal.Device, m: Making,
         } }
         out
     })
-    let raw = try { make_raw(hal, m, desc, fixed.targets, settled.raw, stages)? } catch { e => fail d.pipeline_failed(settled.layout, e) }
+    let raw = try { make_raw(hal, m, desc, fixed.targets, settled.raw, stages, f)? } catch { e => fail d.pipeline_failed(settled.layout, e, desc.label) }
     MadeRenderPipeline { raw, settled: move settled, is_mesh: stages.mesh.is_some(), has_task_shader: stages.task.is_some() }
 }
 
@@ -218,7 +247,7 @@ priv fn State.check_with_layout(s: State, desc: RenderPipelineDescriptor, layout
     }
 }
 
-priv fn make_raw(hal: bgpu_hal.Device, m: Making, desc: RenderPipelineDescriptor, targets: [Option<bgpu_types.ColorTargetState>], layout: bgpu_hal.PipelineLayout, stages: RenderStages) -> bgpu_hal.RenderPipeline needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.PipelineError } {
+priv fn make_raw<T>(hal: bgpu_hal.Device, m: Making, desc: RenderPipelineDescriptor, targets: [Option<bgpu_types.ColorTargetState>], layout: bgpu_hal.PipelineLayout, stages: RenderStages, f: |bgpu_hal.Device, bgpu_hal.RenderPipelineDescriptor| -> Result<T, bgpu_hal.PipelineError>) -> T fails { bgpu_hal.PipelineError } {
     let buffers: Vec<Option<bgpu_hal.VertexBufferLayout>> = []
     if desc.vertex is .Vertex(v) {
         for i in 0..v.buffers.len() {
@@ -239,8 +268,10 @@ priv fn make_raw(hal: bgpu_hal.Device, m: Making, desc: RenderPipelineDescriptor
         label: hal_label(m.flags, desc.label), layout, vertex_processor: processor,
         primitive: desc.primitive, depth_stencil: desc.depth_stencil, multisample: desc.multisample,
         fragment_stage: stages.to_hal(stages.fragment), color_targets: targets, multiview_mask: view_mask(desc), cache: m.raw_cache,
+        add_to_cache: desc.add_to_cache, fail_on_binary_archive_miss: desc.fail_on_binary_archive_miss, support_indirect_command_buffers: desc.support_indirect_command_buffers,
     }
-    hal.create_render_pipeline(hal_desc)?
+    let result = f(hal, hal_desc)
+    (move result)?
 }
 
 priv fn view_mask(d: RenderPipelineDescriptor) -> Option<u32> { if d.multiview_mask == .Some(0) { .None } else { d.multiview_mask } }

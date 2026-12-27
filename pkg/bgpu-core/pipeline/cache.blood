@@ -17,10 +17,10 @@ pub fn Device.create_pipeline_cache(d: Device, desc: PipelineCacheDescriptor) ->
     })
     // The driver goes through all of the data, so others can use the device meanwhile.
     let made: Result<bgpu_hal.PipelineCache, CreatePipelineCacheError> = try {
-        let hal_desc = bgpu_hal.PipelineCacheDescriptor { label: hal_label(flags, desc.label) }
+        let hal_desc = bgpu_hal.PipelineCacheDescriptor { path: desc.path, fallback: desc.fallback, label: hal_label(flags, desc.label) }
         if (move checked)? && desc.data is .Some(data) { hal_desc.data = .Some(data[PIPELINE_CACHE_HEADER_LENGTH..data.len()]) }
         let raw = d.unlocked(|hal: bgpu_hal.Device| -> Result<bgpu_hal.PipelineCache, bgpu_hal.PipelineCacheError> { try hal.create_pipeline_cache(hal_desc) })
-        try { (move raw)? } catch { e => match e { .Device(x) => fail CreatePipelineCacheError.Device(d.hal_failed(x)) } }
+        try { (move raw)? } catch { e => match e { .Archive(why) => fail CreatePipelineCacheError.Archive(why.clone()), .Device(x) => fail CreatePipelineCacheError.Device(d.hal_failed(x)) } }
     }
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> PipelineCacheId {
         let i = l.state[0].add_cache(desc, move made)
@@ -43,6 +43,8 @@ priv fn State.add_cache(mut s: State, desc: PipelineCacheDescriptor, move made: 
 priv fn State.check_cache(s: State, g: Gear, desc: PipelineCacheDescriptor) -> bool fails { CreatePipelineCacheError } {
     if !s.valid { fail CreatePipelineCacheError.Device(.Lost) }
     if s.lacks(bgpu_types.Features.PIPELINE_CACHE) is .Some(m) { fail CreatePipelineCacheError.MissingFeatures(m) }
+    if desc.path.is_some() && !(g.hal.backend() is .Metal) { fail CreatePipelineCacheError.Archive("Paths require Metal") }
+    if desc.data.is_some() && g.hal.backend() is .Metal { fail CreatePipelineCacheError.Archive("Metal takes a path instead of data") }
     // Without a key nobody could tell whose data it is.
     if desc.data is .Some(data) && g.hal.pipeline_cache_validation_key() is .Some(key) {
         try {
@@ -93,4 +95,23 @@ fn free_cache(mut s: State, g: Gear, i: u32) needs { bgpu_hal.Gpu } {
     let was_valid = s.caches.is_valid(i)
     let c = s.caches.remove(i, PipelineCache {})
     if was_valid { g.hal.destroy_pipeline_cache(c.raw) }
+}
+
+/// Keep the archive alive while Metal writes the file outside the device lock.
+pub fn Device.serialize_pipeline_cache(d: Device, id: PipelineCacheId, path: str) needs { bgpu_hal.Gpu } fails { bgpu_hal.PipelineCacheError } {
+    let found = std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> Option<(u32, bgpu_hal.PipelineCache)> {
+        let .Some(i) = l.state[0].cache_at(id) else { return .None }
+        if !l.state[0].valid || !l.state[0].caches.is_valid(i) { return .None }
+        l.state[0].caches.hold(i)
+        .Some((i, l.state[0].caches.items[i.to_u64()].raw))
+    })
+    let .Some((i, raw)) = found else { fail bgpu_hal.PipelineCacheError.Archive("Invalid pipeline cache") }
+    let result = d.unlocked(|hal: bgpu_hal.Device| -> Result<(), bgpu_hal.PipelineCacheError> { try hal.serialize_pipeline_cache(raw, path) })
+    std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| { release(mut l.state[0], mut l.gear[0], .PipelineCache, i) })
+    (move result)?
+}
+
+pub fn Device.set_metal_libraries(d: Device, entries: [bgpu_hal.MetalLibrary]) needs { bgpu_hal.Gpu, std.Unsafe } fails { bgpu_hal.ShaderError } {
+    let result = d.unlocked(|hal: bgpu_hal.Device| -> Result<(), bgpu_hal.ShaderError> { try hal.set_metal_libraries(entries) })
+    (move result)?
 }

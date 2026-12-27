@@ -2,6 +2,7 @@
 namespace bgpu_core
 
 pub enum CreatePipelineError {
+    BinaryArchiveMiss { label: str, why: str },
     Device(DeviceError),
     Implicit(ImplicitLayoutError),
     Stage { stage: u64, error: StageError },
@@ -25,6 +26,7 @@ pub fn CreatePipelineError.text(e: CreatePipelineError) -> str {
 fn CreatePipelineError.report(e: CreatePipelineError, mut r: Report) {
     match e {
         .Device(x) => x.report(mut r),
+        .BinaryArchiveMiss { label, why } => r.line("Metal binary archive miss for '$label': $why"),
         .Implicit(x) => {
             r.line("Unable to derive an implicit layout")
             r.enter()

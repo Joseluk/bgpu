@@ -69,6 +69,18 @@ var<storage, read_write> output: array<u32>;
 fn main() {
 $body}"
     let module = c.device.create_shader_module(label: "shader", source: .Wgsl(source))
+    if c.is_on(.Metal) {
+        let cache = c.device.create_pipeline_cache()
+        let wanted: Vec<u32> = [i.to_u32() for i in 0..256]
+        for again in [false, true] {
+            let pipeline = c.device.create_compute_pipeline(
+                label: "pipeline", module: module, entry_point: "main", cache: .Some(cache), add_to_cache: !again, fail_on_binary_archive_miss: again,
+            )
+            check_list(run_storage(c, pipeline, 1024), wanted, "the numbers with a Metal archive")
+        }
+        check(c.device.get_pipeline_cache_data(cache).is_none(), "Metal uses a file")
+        return
+    }
     let data: Option<Vec<u8>> = .None
     for turn in 0..2 {
         let cache = if data is .Some(d) { c.device.create_pipeline_cache(label: "pipeline_cache", data: .Some(d), fallback: false) } else { c.device.create_pipeline_cache(label: "pipeline_cache", data: .None, fallback: false) }

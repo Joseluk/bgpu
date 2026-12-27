@@ -256,10 +256,10 @@ priv fn Context.describe_rest(c: Context, desc: bgpu_hal.RenderPipelineDescripto
 }
 
 /// With a reference, or null.
-priv fn Context.build(c: Context, p: Descriptor, mut error: bgpu_metal.NSError) -> bgpu_metal.MTLRenderPipelineState needs { bgpu_hal.Gpu } {
+priv fn Context.build(c: Context, p: Descriptor, options: bgpu_metal.MTLPipelineOption, mut error: bgpu_metal.NSError) -> bgpu_metal.MTLRenderPipelineState needs { bgpu_hal.Gpu } {
     match p {
-        .Standard(x) => c.device.new_render_pipeline(c.objc, x, mut error),
-        .Mesh(x) => c.device.new_mesh_pipeline(c.objc, x, bgpu_metal.MTLPipelineOption {}, bgpu_metal.Ptr {}, mut error),
+        .Standard(x) => c.device.new_render_pipeline_with_options(c.objc, x, options, bgpu_metal.Ptr {}, mut error),
+        .Mesh(x) => c.device.new_mesh_pipeline(c.objc, x, options, bgpu_metal.Ptr {}, mut error),
     }
 }
 
@@ -279,18 +279,47 @@ priv fn Device.make_render_pipeline(d: Device, desc: bgpu_hal.RenderPipelineDesc
     d.c.describe_rest(desc, p)
 
     let error = bgpu_metal.NSError {}
-    let raw = d.c.build(p, mut error)
-    if raw.is_null() { fail bgpu_hal.PipelineError.Linkage { stages: bgpu_types.ShaderStages.VERTEX | bgpu_types.ShaderStages.FRAGMENT, why: "new_render_pipeline_state: ${error.text(o)}" } }
+    let stages = if p is .Mesh(_) { bgpu_types.ShaderStages.MESH } else { bgpu_types.ShaderStages.VERTEX }
+    if desc.fragment_stage.is_some() { stages |= bgpu_types.ShaderStages.FRAGMENT }
+    if desc.cache is .Some(cache) {
+        // Mesh pipelines predate their binaryArchives property by two macOS releases.
+        if p is .Mesh(x) && (!o.responds(x.raw, c"setBinaryArchives:") || !o.responds(cache.raw, c"addMeshRenderPipelineFunctionsWithDescriptor:error:")) {
+            fail bgpu_hal.PipelineError.Linkage { stages, why: "Mesh binary archives require macOS 15" }
+        }
+        let archive = bgpu_metal.MTLBinaryArchive { raw: cache.raw }
+        let archives = bgpu_metal.NSArray.array_with_objects_count(o, [cache.raw], 1)
+        if desc.add_to_cache {
+            let ok = match p {
+                .Standard(x) => archive.add_render(o, x, mut error),
+                .Mesh(x) => archive.add_mesh(o, x, mut error),
+            }
+            if !ok { fail bgpu_hal.PipelineError.Linkage { stages, why: "Adding to archive: ${error.text(o)}" } }
+        }
+        match p {
+            .Standard(x) => x.set_binary_archives(o, archives),
+            .Mesh(x) => x.set_binary_archives(o, archives),
+        }
+    } else if desc.add_to_cache { fail bgpu_hal.PipelineError.Linkage { stages, why: "Adding requires a cache" } }
+    let options = archive_options(desc.fail_on_binary_archive_miss)
+    let raw = d.c.build(p, options, mut error)
+    if raw.is_null() { fail pipeline_error(desc.fail_on_binary_archive_miss, desc.label, stages, "new_render_pipeline_state: ${error.text(o)}") }
     errdefer o.release(raw.raw)
     let r = l.record
     r.raw = raw.raw
-    if desc.multiview_mask is .None && d.icb.has(if p is .Mesh(_) { ICB_MESH } else { ICB_DRAW }) {
+    if desc.support_indirect_command_buffers && desc.multiview_mask is .None && d.icb.has(if p is .Mesh(_) { ICB_MESH } else { ICB_DRAW }) {
         match p {
             .Standard(x) => x.set_support_indirect_command_buffers(o, true),
             .Mesh(x) => x.set_support_indirect_command_buffers(o, true),
         }
-        // Metal takes none whose fragment shader reads textures. Then multi-draws are a loop.
-        r.icb_raw = d.c.build(p, mut error).raw
+        // The twin is optional. Cook it too when requested, but a rejection still leaves the loop.
+        if desc.add_to_cache && desc.cache is .Some(cache) {
+            let archive = bgpu_metal.MTLBinaryArchive { raw: cache.raw }
+            let _ = match p {
+                .Standard(x) => archive.add_render(o, x, mut error),
+                .Mesh(x) => archive.add_mesh(o, x, mut error),
+            }
+        }
+        r.icb_raw = d.c.build(p, options, mut error).raw
     }
     errdefer o.release(r.icb_raw)
     r.primitive = map_primitive_topology(desc.primitive.topology).1.raw
@@ -330,9 +359,15 @@ priv fn Device.make_compute_pipeline(d: Device, desc: bgpu_hal.ComputePipelineDe
     d.c.set_immutable(p.buffers(o), cs.immutable)
     d.c.with_label(desc.label, |s: bgpu_metal.NSString| { p.set_label(o, s) })
     let error = bgpu_metal.NSError {}
-    let raw = d.c.device.new_compute_pipeline(o, p, bgpu_metal.MTLPipelineOption {}, bgpu_metal.Ptr {}, mut error)
-    o.release(p.raw)
-    if raw.is_null() { fail bgpu_hal.PipelineError.Linkage { stages: bgpu_types.ShaderStages.COMPUTE, why: "new_compute_pipeline_state: ${error.text(o)}" } }
+    defer o.release(p.raw)
+    let stages = bgpu_types.ShaderStages.COMPUTE
+    if desc.cache is .Some(cache) {
+        let archive = bgpu_metal.MTLBinaryArchive { raw: cache.raw }
+        if desc.add_to_cache && !archive.add_compute(o, p, mut error) { fail bgpu_hal.PipelineError.Linkage { stages, why: "Adding to archive: ${error.text(o)}" } }
+        p.set_binary_archives(o, bgpu_metal.NSArray.array_with_objects_count(o, [cache.raw], 1))
+    } else if desc.add_to_cache { fail bgpu_hal.PipelineError.Linkage { stages, why: "Adding requires a cache" } }
+    let raw = d.c.device.new_compute_pipeline(o, p, archive_options(desc.fail_on_binary_archive_miss), bgpu_metal.Ptr {}, mut error)
+    if raw.is_null() { fail pipeline_error(desc.fail_on_binary_archive_miss, desc.label, stages, "new_compute_pipeline_state: ${error.text(o)}") }
     let l = Lists {}
     l.record.raw = raw.raw
     l.record.group_size = group_of(cs.group_size)
@@ -356,4 +391,30 @@ fn Device.destroy_pipeline(d: Device, raw: u64) needs { bgpu_hal.Gpu } {
     d.c.objc.release(x.icb_raw)
     d.c.objc.release(x.depth_stencil)
     forget(raw)
+}
+
+fn Device.compute_msl(d: Device, desc: bgpu_hal.ComputePipelineDescriptor) -> Vec<bgpu_hal.MetalSource> needs { std.Log } fails { bgpu_hal.PipelineError } {
+    let out = d.with_layout(desc.layout, |layout: ShaderLayout| -> Result<Vec<bgpu_hal.MetalSource>, bgpu_hal.PipelineError> {
+        try { [d.source_for(layout, StageJob { stage: desc.stage, kind: .Compute, stage_index: COMPUTE, is_points: false }, [])?] }
+    })
+    (move out)?
+}
+
+fn Device.render_msl(d: Device, desc: bgpu_hal.RenderPipelineDescriptor) -> Vec<bgpu_hal.MetalSource> needs { std.Log } fails { bgpu_hal.PipelineError } {
+    let out = d.with_layout(desc.layout, |layout: ShaderLayout| -> Result<Vec<bgpu_hal.MetalSource>, bgpu_hal.PipelineError> {
+        try {
+            let sources: Vec<bgpu_hal.MetalSource> = []
+            let is_points = desc.primitive.topology is .PointList
+            match desc.vertex_processor {
+                .Standard { vertex_buffers, vertex_stage } => sources.push(d.source_for(layout, StageJob { stage: vertex_stage, kind: .Vertex, stage_index: VERTEX, is_points }, mappings_of(vertex_buffers))?),
+                .Mesh { task_stage, mesh_stage } => {
+                    if task_stage is .Some(s) { sources.push(d.source_for(layout, StageJob { stage: s, kind: .Task, stage_index: TASK, is_points }, [])?) }
+                    sources.push(d.source_for(layout, StageJob { stage: mesh_stage, kind: .Mesh, stage_index: MESH, is_points }, [])?)
+                }
+            }
+            if desc.fragment_stage is .Some(s) { sources.push(d.source_for(layout, StageJob { stage: s, kind: .Fragment, stage_index: FRAGMENT, is_points }, [])?) }
+            sources
+        }
+    })
+    (move out)?
 }

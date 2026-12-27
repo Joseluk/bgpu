@@ -29,6 +29,7 @@ pub fn ShaderError.text(e: ShaderError) -> str {
 }
 
 @derive(Eq) pub enum PipelineError {
+    BinaryArchiveMiss { label: str, why: str },
     /// `stages` is `ShaderStages` bits.
     Linkage { stages: u64, why: str },
     EntryPoint(bnaga.ShaderStage),
@@ -38,6 +39,7 @@ pub fn ShaderError.text(e: ShaderError) -> str {
 
 pub fn PipelineError.text(e: PipelineError) -> str {
     match e {
+        .BinaryArchiveMiss { label, why } => "Metal binary archive miss for '$label': $why",
         .Linkage { stages, why } => {
             let names = bgpu_types.ShaderStages.text(stages)
             "Linkage failed for stage ShaderStages($names): $why"
@@ -68,10 +70,10 @@ priv fn stage_name(s: bnaga.ShaderStage) -> str {
     }
 }
 
-@derive(Copy, Eq, Show) pub enum PipelineCacheError { Device(DeviceError) }
+@derive(Eq, Show) pub enum PipelineCacheError { Device(DeviceError), Archive(str) }
 
 pub fn PipelineCacheError.text(e: PipelineCacheError) -> str {
-    match e { .Device(d) => d.text() }
+    match e { .Device(d) => d.text(), .Archive(why) => why.clone() }
 }
 
 @derive(Eq) pub enum SurfaceError {

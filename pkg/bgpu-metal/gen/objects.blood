@@ -43,6 +43,14 @@ namespace bgpu_metal
 @derive(Copy, Eq) @repr(transparent) pub struct MTLArgumentEncoder { pub raw: u64 = 0 }
 @inline pub fn MTLArgumentEncoder.is_null(o: MTLArgumentEncoder) -> bool { o.raw == 0 }
 
+/// The protocol `MTLBinaryArchive`.
+@derive(Copy, Eq) @repr(transparent) pub struct MTLBinaryArchive { pub raw: u64 = 0 }
+@inline pub fn MTLBinaryArchive.is_null(o: MTLBinaryArchive) -> bool { o.raw == 0 }
+
+/// The class `MTLBinaryArchiveDescriptor`.
+@derive(Copy, Eq) @repr(transparent) pub struct MTLBinaryArchiveDescriptor { pub raw: u64 = 0 }
+@inline pub fn MTLBinaryArchiveDescriptor.is_null(o: MTLBinaryArchiveDescriptor) -> bool { o.raw == 0 }
+
 /// The protocol `MTLBlitCommandEncoder`.
 @derive(Copy, Eq) @repr(transparent) pub struct MTLBlitCommandEncoder { pub raw: u64 = 0 }
 @inline pub fn MTLBlitCommandEncoder.is_null(o: MTLBlitCommandEncoder) -> bool { o.raw == 0 }
@@ -314,6 +322,10 @@ namespace bgpu_metal
 /// The class `NSString`.
 @derive(Copy, Eq) @repr(transparent) pub struct NSString { pub raw: u64 = 0 }
 @inline pub fn NSString.is_null(o: NSString) -> bool { o.raw == 0 }
+
+/// The class `NSURL`.
+@derive(Copy, Eq) @repr(transparent) pub struct NSURL { pub raw: u64 = 0 }
+@inline pub fn NSURL.is_null(o: NSURL) -> bool { o.raw == 0 }
 
 /// The class `NSView`.
 @derive(Copy, Eq) @repr(transparent) pub struct NSView { pub raw: u64 = 0 }

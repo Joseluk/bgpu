@@ -41,7 +41,11 @@ class Message:
             sys.exit(f"seeds.txt: {owner} {selector} has no {', '.join(slices)}, but {self.found.params}")
         if self.found.has_error:
             self.params.append(("error_", "mut NSError"))
-        self.ret = types.type(self.found.ret, owner) if self.found.ret else None
+        # objc2 maps BOOL with an NSError out parameter to Result<(), Retained<NSError>>.
+        if self.found.has_error and self.found.ret == "Result<(), Retained<NSError>>":
+            self.ret = "bool"
+        else:
+            self.ret = types.type(self.found.ret, owner) if self.found.ret else None
 
 
 class Bindings:

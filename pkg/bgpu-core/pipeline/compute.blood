@@ -20,14 +20,13 @@ fn State.compute_pipeline_ident(s: State, i: u32) -> ResourceIdent { ResourceIde
 /// device meanwhile, also to make pipelines.
 pub fn Device.create_compute_pipeline(d: Device, desc: ComputePipelineDescriptor) -> ComputePipelineId needs { bgpu_hal.Gpu, std.Log } {
     let c = StageCompiler {}
-    let (m, checked) = std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> (Making, Result<(), CreatePipelineError>) {
-        let m = Making.new(l.state[0], l.gear[0])
-        let checked = try start_compute_pipeline(mut l.state[0], l.gear[0], mut m, mut c, desc)
-        (move m, move checked)
-    })
-    let made: Result<MadeComputePipeline, CreatePipelineError> = try {
+    let (m, checked) = d.prepare_compute(desc, mut c)
+    let made: Result<MadeComputePipeline<bgpu_hal.ComputePipeline>, CreatePipelineError> = try {
         (move checked)?
-        let built = std.sync.Shared.with(m.hal, |hal: bgpu_hal.Device| -> Result<MadeComputePipeline, CreatePipelineError> { try d.build_compute_pipeline(hal, m, mut c, desc) })
+        let built = std.sync.Shared.with(m.hal, |hal: bgpu_hal.Device| -> Result<MadeComputePipeline<bgpu_hal.ComputePipeline>, CreatePipelineError> {
+            try d.build_compute_pipeline(hal, m, mut c, desc,
+                |device: bgpu_hal.Device, x: bgpu_hal.ComputePipelineDescriptor| -> Result<bgpu_hal.ComputePipeline, bgpu_hal.PipelineError> { try device.create_compute_pipeline(x) })
+        })
         (move built)?
     }
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> ComputePipelineId {
@@ -40,10 +39,39 @@ pub fn Device.create_compute_pipeline(d: Device, desc: ComputePipelineDescriptor
     })
 }
 
-/// What the hal made, and what is known of it. The layout is held.
-priv struct MadeComputePipeline { raw: bgpu_hal.ComputePipeline, settled: Settled }
+/// Both creation and MSL export validate the same stages and settle the same layout.
+priv fn Device.prepare_compute(d: Device, desc: ComputePipelineDescriptor, mut c: StageCompiler) -> (Making, Result<(), CreatePipelineError>) {
+    std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> (Making, Result<(), CreatePipelineError>) {
+        let m = Making.new(l.state[0], l.gear[0])
+        let checked = try start_compute_pipeline(mut l.state[0], l.gear[0], mut m, mut c, desc)
+        (move m, move checked)
+    })
+}
 
-priv fn State.add_compute_pipeline(mut s: State, m: Making, move made: Result<MadeComputePipeline, CreatePipelineError>, desc: ComputePipelineDescriptor) -> u32 {
+pub fn Device.compute_msl(d: Device, desc: ComputePipelineDescriptor) -> Vec<bgpu_hal.MetalSource> needs { bgpu_hal.Gpu, std.Log } fails { CreatePipelineError } {
+    let c = StageCompiler {}
+    let (m, checked) = d.prepare_compute(desc, mut c)
+    let made: Result<MadeComputePipeline<Vec<bgpu_hal.MetalSource>>, CreatePipelineError> = try {
+        (move checked)?
+        let built = std.sync.Shared.with(m.hal, |hal: bgpu_hal.Device| -> Result<MadeComputePipeline<Vec<bgpu_hal.MetalSource>>, CreatePipelineError> {
+            try d.build_compute_pipeline(hal, m, mut c, desc,
+                |device: bgpu_hal.Device, x: bgpu_hal.ComputePipelineDescriptor| -> Result<Vec<bgpu_hal.MetalSource>, bgpu_hal.PipelineError> { try device.compute_msl(x) })
+        })
+        (move built)?
+    }
+    std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| {
+        c.finish(l.gear[0])
+        if made is .Ok(x) { release(mut l.state[0], mut l.gear[0], .PipelineLayout, x.settled.layout) }
+        m.finish(mut l.state[0], mut l.gear[0], false)
+    })
+    let MadeComputePipeline { raw, .. } = (move made)?
+    raw
+}
+
+/// What the hal made, and what is known of it. The layout is held.
+priv struct MadeComputePipeline<T> { raw: T, settled: Settled }
+
+priv fn State.add_compute_pipeline(mut s: State, m: Making, move made: Result<MadeComputePipeline<bgpu_hal.ComputePipeline>, CreatePipelineError>, desc: ComputePipelineDescriptor) -> u32 {
     let p = match move made {
         .Ok(p) => move p,
         .Err(e) => {
@@ -71,7 +99,7 @@ priv fn start_compute_pipeline(mut s: State, g: Gear, mut m: Making, mut c: Stag
 }
 
 /// Compiles the shader and makes the pipeline. The device is only locked in between, to settle the layout.
-priv fn Device.build_compute_pipeline(d: Device, hal: bgpu_hal.Device, m: Making, mut c: StageCompiler, desc: ComputePipelineDescriptor) -> MadeComputePipeline needs { bgpu_hal.Gpu, std.Log } fails { CreatePipelineError } {
+priv fn Device.build_compute_pipeline<T>(d: Device, hal: bgpu_hal.Device, m: Making, mut c: StageCompiler, desc: ComputePipelineDescriptor, f: |bgpu_hal.Device, bgpu_hal.ComputePipelineDescriptor| -> Result<T, bgpu_hal.PipelineError>) -> MadeComputePipeline<T> needs { bgpu_hal.Gpu, std.Log } fails { CreatePipelineError } {
     let stage = d.compile_stage(hal, m, mut c, desc.stage, .Compute, .None)?
     let settled = std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> Settled {
         let out = settle(mut l.state[0], mut l.gear[0], m, mut c)?
@@ -81,8 +109,12 @@ priv fn Device.build_compute_pipeline(d: Device, hal: bgpu_hal.Device, m: Making
         } }
         out
     })
-    let hal_desc = bgpu_hal.ComputePipelineDescriptor { label: hal_label(m.flags, desc.label), layout: settled.raw, stage: stage.to_hal(), cache: m.raw_cache }
-    let raw = try { hal.create_compute_pipeline(hal_desc)? } catch { e => fail d.pipeline_failed(settled.layout, e) }
+    let hal_desc = bgpu_hal.ComputePipelineDescriptor {
+        label: hal_label(m.flags, desc.label), layout: settled.raw, stage: stage.to_hal(), cache: m.raw_cache,
+        add_to_cache: desc.add_to_cache, fail_on_binary_archive_miss: desc.fail_on_binary_archive_miss,
+    }
+    let result = f(hal, hal_desc)
+    let raw = try { (move result)? } catch { e => fail d.pipeline_failed(settled.layout, e, desc.label) }
     MadeComputePipeline { raw, settled: move settled }
 }
 

@@ -11,6 +11,7 @@ struct Device {
     icb: Icb
     group_layouts: std.sync.Shared<std.sync.Mutex<bgpu_hal.dx12.SharedTable<Vec<bgpu_types.BindGroupLayoutEntry>>>>
     pipeline_layouts: std.sync.Shared<std.sync.Mutex<bgpu_hal.dx12.SharedTable<ShaderLayout>>>
+    libraries: std.sync.Shared<std.sync.Mutex<Libraries>>
     shaders: std.sync.Shared<std.sync.Mutex<bgpu_hal.dx12.SharedTable<ShaderModule>>>
     /// How many buffers and textures there are. Metal does not say.
     counts: std.sync.Shared<std.sync.Mutex<bgpu_hal.MemoryCount>>
@@ -46,13 +47,15 @@ fn Adapter.open_with(a: Adapter, queue: bgpu_metal.MTLCommandQueue, features: bg
         c: c.share(), limits: limits.clone(), queue, line: move line, icb,
         group_layouts: std.sync.Shared.new_mutex(bgpu_hal.dx12.SharedTable.new<Vec<bgpu_types.BindGroupLayoutEntry>>()),
         pipeline_layouts: std.sync.Shared.new_mutex(bgpu_hal.dx12.SharedTable.new<ShaderLayout>()),
+        libraries: std.sync.Shared.new_mutex(Libraries {}),
         shaders: std.sync.Shared.new_mutex(bgpu_hal.dx12.SharedTable.new<ShaderModule>()), counts: std.sync.Shared.new_mutex(bgpu_hal.MemoryCount {}),
     }
     bgpu_hal.OpenDevice.new(bgpu_hal.Device.from_metal(move d), bgpu_hal.Queue.from_metal(move q))
 }
 
 fn Device.close(move d: Device) needs { bgpu_hal.Gpu } {
-    let Device { c, queue, line, group_layouts, pipeline_layouts, shaders, counts, .. } = move d
+    let Device { c, queue, line, group_layouts, pipeline_layouts, shaders, libraries, counts, .. } = move d
+    std.sync.Shared.release_mutex_with(move libraries, |move entries: Libraries| { for entry in entries.all { c.objc.release(entry.raw) } })
     std.sync.Shared.release_mutex(move counts)
     std.sync.Shared.release_mutex_with(move group_layouts, |move t: bgpu_hal.dx12.SharedTable<Vec<bgpu_types.BindGroupLayoutEntry>>| { bgpu_hal.dx12.SharedTable.close(move t) })
     std.sync.Shared.release_mutex_with(move pipeline_layouts, |move t: bgpu_hal.dx12.SharedTable<ShaderLayout>| { bgpu_hal.dx12.SharedTable.close(move t) })
@@ -66,7 +69,7 @@ fn Device.share(d: Device) -> Device needs { bgpu_hal.Gpu } {
     let _ = d.c.objc.retain(d.queue.raw)
     Device {
         c: d.c.share(), limits: d.limits.clone(), queue: d.queue, line: d.line.share(), icb: d.icb, group_layouts: d.group_layouts.share(),
-        pipeline_layouts: d.pipeline_layouts.share(), shaders: d.shaders.share(), counts: d.counts.share(),
+        pipeline_layouts: d.pipeline_layouts.share(), shaders: d.shaders.share(), libraries: d.libraries.share(), counts: d.counts.share(),
     }
 }
 

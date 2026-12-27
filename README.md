@@ -112,7 +112,7 @@ Start with a [compute shader in Blood](pkg/bgpu/) or the [window examples](pkg/b
 |---|---|
 | Windows | Direct3D 12, Vulkan, OpenGL |
 | Linux | Vulkan, OpenGL |
-| macOS 11+ | Metal, built from source |
+| macOS 11+ | Metal, built from source. [Pipeline archives and precompiled libraries](pkg/bgpu/metal.md) |
 | Browser | WebGPU via WebAssembly, single-threaded device |
 
 WebGL, iOS and Android are unsupported. GPU features depend on the adapter and driver.

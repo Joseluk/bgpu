@@ -1,0 +1,134 @@
+/// Optional entry points for bgpu_metal.h. The WebGPU descriptors keep their standard layout.
+namespace bgpu_native
+
+@repr(C) @derive(Copy) struct MetalLibrary { hash: u64, data: u64, size: u64 }
+@repr(C) @derive(Copy) struct MetalPipelineOptions {
+    archive: u64
+    add: u32
+    strict: u32
+    indirect: u32
+    miss: u64
+}
+
+priv fn options_of(p: u64) -> MetalOptions needs { std.Unsafe } {
+    if p == 0 { return MetalOptions {} }
+    let x = at<MetalPipelineOptions>(p)
+    MetalOptions { archive: x.archive, add: x.add, strict: x.strict, indirect: x.indirect, miss: x.miss }
+}
+
+@derive(Copy) struct MetalOptions {
+    archive: u64 = 0
+    add: u32 = 0
+    strict: u32 = 0
+    indirect: u32 = 0
+    miss: u64 = 0
+    source: u64 = 0
+    userdata: u64 = 0
+}
+
+fn MetalOptions.cache(o: MetalOptions) -> Option<bgpu.PipelineCache> needs { C, std.Unsafe } {
+    if o.archive == 0 { return .None }
+    let .PipelineCache(cache) = thing_of(o.archive) else { is_another("a pipeline cache"); assert false }
+    .Some(cache)
+}
+
+fn MetalOptions.watch_miss(o: MetalOptions, d: bgpu.Device) -> Option<bgpu.ErrorScope> needs { std.Unsafe } {
+    if o.miss == 0 { return .None }
+    put(o.miss, 0u32)
+    if o.strict != 0 { return .Some(d.push_error_scope(.Validation)) }
+    .None
+}
+
+fn MetalOptions.missed(o: MetalOptions, device: u64, d: bgpu.Device, move scope: Option<bgpu.ErrorScope>) -> bool needs { Native } {
+    let .Some(s) = move scope else { return false }
+    let .Some(e) = s.pop(d) else { return false }
+    if e.binary_archive_miss.is_some() {
+        put(o.miss, 1u32)
+        return true
+    }
+    wrong(device, e.message, "Metal pipeline")
+    false
+}
+
+fn MetalOptions.emit(o: MetalOptions, device: u64, sources: Result<Vec<bgpu_hal.MetalSource>, bgpu.Error>) -> u64 needs { Native } {
+    let .Ok(all) = sources else {
+        if sources is .Err(e) { wrong(device, e.message, "Metal sources") }
+        return 0
+    }
+    for s in all {
+        with_text(s.text, { text => with_text(s.entry_point, { entry => C.metal_source(o.source, s.hash(), text, entry, o.userdata) }) })
+    }
+    all.len()
+}
+
+@export("bgpu_native_metal_archive") pub fn metal_archive(device: u64, move path: StringView, fallback: u32) -> u64 {
+    provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } {
+        let d = device_of(device)
+        let file = text(path)
+        let cache = d.create_pipeline_cache(path: if path.data == 0 { .None } else { .Some(file) }, fallback: fallback != 0)
+        d.close()
+        lend(device).finish(.PipelineCache(cache))
+    } }
+}
+
+@export("bgpu_native_metal_serialize") pub fn metal_serialize(archive: u64, move path: StringView) -> u32 {
+    provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } {
+        let h = head(archive)
+        let .PipelineCache(cache) = h.thing else { return 0 }
+        let d = device_of(h.owner)
+        let result = try { d.serialize_pipeline_cache(cache, text(path))? }
+        d.close()
+        if result is .Ok { 1 } else { 0 }
+    } }
+}
+
+@export("bgpu_native_metal_release") pub fn metal_release(archive: u64) {
+    provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { release(archive) } }
+}
+
+@export("bgpu_native_metal_libraries") pub fn metal_libraries(device: u64, entries: u64, count: u64) -> u32 {
+    provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } {
+        let data: Vec<Vec<u8>> = []
+        for i in 0..count {
+            let item = nth<MetalLibrary>(entries, i)
+            data.push(bytes(item.data, item.size))
+        }
+        let table: Vec<bgpu_hal.MetalLibrary> = []
+        for i in 0..count { table.push(bgpu_hal.MetalLibrary { hash: nth<MetalLibrary>(entries, i).hash, data: data[i] }) }
+        let d = device_of(device)
+        let result = try { d.set_metal_libraries(table)? }
+        d.close()
+        if result is .Ok { 1 } else { 0 }
+    } }
+}
+
+@export("bgpu_native_metal_compute") pub fn metal_compute(device: u64, descriptor: u64, options: u64) -> u64 {
+    provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } {
+        compute_pipeline(device, descriptor, options_of(options))
+    } }
+}
+
+@export("bgpu_native_metal_compute_msl") pub fn metal_compute_msl(device: u64, descriptor: u64, callback: u64, userdata: u64) -> u64 {
+    provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } {
+        if callback == 0 { return 0 }
+        compute_pipeline(device, descriptor, MetalOptions { source: callback, userdata })
+    } }
+}
+
+@export("bgpu_native_metal_render") pub fn metal_render(device: u64, descriptor: u64, options: u64) -> u64 {
+    provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } {
+        render_with_options(device, descriptor, options_of(options))
+    } }
+}
+
+@export("bgpu_native_metal_render_msl") pub fn metal_render_msl(device: u64, descriptor: u64, callback: u64, userdata: u64) -> u64 {
+    provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } {
+        if callback == 0 { return 0 }
+        render_with_options(device, descriptor, MetalOptions { source: callback, userdata })
+    } }
+}
+
+test "Metal extension structs match bgpu_metal.h" {
+    assert std.mem.size_of<MetalLibrary>() == 24
+    assert std.mem.size_of<MetalPipelineOptions>() == 32
+}

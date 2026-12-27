@@ -5,7 +5,7 @@ from pathlib import Path
 
 CRATES = ["objc2-metal", "objc2-quartz-core", "objc2-foundation", "objc2-core-foundation", "objc2-app-kit"]
 FILES = {
-    "objc2-foundation": ["NSString", "NSError", "NSArray", "NSProcessInfo", "NSRange"],
+    "objc2-foundation": ["NSURL", "NSString", "NSError", "NSArray", "NSProcessInfo", "NSRange"],
     "objc2-app-kit": ["NSView", "NSWindow", "NSScreen"],
     "objc2-core-foundation": ["CFCGTypes", "CGGeometry"],
     "objc2-quartz-core": ["CALayer", "CAMetalLayer"],

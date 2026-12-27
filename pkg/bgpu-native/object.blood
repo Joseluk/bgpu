@@ -82,6 +82,7 @@ pub struct Events {
     BindGroupLayout(bgpu.BindGroupLayout),
     PipelineLayout(bgpu.PipelineLayout),
     BindGroup(bgpu.BindGroup),
+    PipelineCache(bgpu.PipelineCache),
     ComputePipeline(bgpu.ComputePipeline),
     RenderPipeline(bgpu.RenderPipeline),
     QuerySet(bgpu.QuerySet),
@@ -268,7 +269,7 @@ fn drop_thing(d: bgpu.Device, thing: Thing) needs { Native } {
     match thing {
         .Buffer(t) => d.drop(t), .Texture(t) => d.drop(t), .View(t) => d.drop(t), .Sampler(t) => d.drop(t), .Shader(t) => d.drop(t)
         .BindGroupLayout(t) => d.drop(t), .PipelineLayout(t) => d.drop(t), .BindGroup(t) => d.drop(t), .ComputePipeline(t) => d.drop(t)
-        .RenderPipeline(t) => d.drop(t), .QuerySet(t) => d.drop(t), .Bundle(t) => d.drop(t)
+        .PipelineCache(t) => d.drop(t), .RenderPipeline(t) => d.drop(t), .QuerySet(t) => d.drop(t), .Bundle(t) => d.drop(t)
         _ => {}
     }
 }

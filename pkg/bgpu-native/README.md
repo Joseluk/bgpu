@@ -77,3 +77,17 @@ sh pkg/bgpu-native/tests/run.sh INCLUDE libwgpu_native.so vulkan
 for `wgpuGetProcAddress`, and the sizes for the tests. What a function does is in the `do_...` function of its name in the other files. A pointer that C gets is a
 small record that is read without a lock, and `object.blood` says what is behind it. The steps of passes are written down, and bgpu gets them 256 at a time: that
 is in `steps.blood`. `log.c` holds what belongs to the whole program.
+
+## Metal pipeline archives
+
+The optional [bgpu_metal.h](bgpu_metal.h) functions are direct exports of bgpu-native. The standard WebGPU headers,
+procedure table and descriptor layouts are unchanged. Request `WGPUNativeFeature_PipelineCache` and use
+`bgpu_native_metal_archive` with a null path for an empty archive. Set `archive` and `addToCache` in
+`BGPUMetalPipelineOptions` for `bgpu_native_metal_compute` or `bgpu_native_metal_render`. Serialize once with
+`bgpu_native_metal_serialize` and release with `bgpu_native_metal_release`. Reopen the file with the same device
+configuration. On a strict lookup with a non-null `miss` pointer, a miss returns NULL and writes 1. Count the
+descriptor's label and retry with `failOnBinaryArchiveMiss` cleared. Without that pointer the error uses WebGPU scopes.
+
+The two `_msl` functions call back synchronously for each stage without building a pipeline. Compile those texts offline
+and pass the trusted bytes and matching keys to `bgpu_native_metal_libraries`. This replaces the device's table for
+both standard and extended creation calls. See the [cook guide](../bgpu/metal.md) for key semantics and limitations.

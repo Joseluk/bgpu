@@ -29,6 +29,7 @@ pub shareable extern service Msg {
     @indirect fn send_to_d(fp: u64, to: u64, selector: u64) -> f64
     @indirect fn send_to_u(fp: u64, to: u64, selector: u64) -> u64
     @indirect fn send_u(fp: u64, to: u64, selector: u64, a0: u64)
+    @indirect fn send_u_mNSError_to_b(fp: u64, to: u64, selector: u64, a0: u64, mut a1: NSError) -> bool
     @indirect fn send_u_mNSError_to_u(fp: u64, to: u64, selector: u64, a0: u64, mut a1: NSError) -> u64
     @indirect fn send_u_sMTLVertexAmplificationViewMapping(fp: u64, to: u64, selector: u64, a0: u64, @ptr a1: [MTLVertexAmplificationViewMapping])
     @indirect fn send_u_to_MTLAccelerationStructureSizes(fp: u64, to: u64, selector: u64, a0: u64) -> MTLAccelerationStructureSizes

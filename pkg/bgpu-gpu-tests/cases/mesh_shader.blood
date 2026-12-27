@@ -3,6 +3,29 @@ namespace bgpu_gpu_tests
 
 fn mesh_shader(mut t: Tests) needs { Test } {
     let nothing = bgpu_types.Features {}
+    if t.picks("mesh_shader::metal_archive", mesh_params(bgpu_types.Features.PIPELINE_CACHE)) && t.c().is_on(.Metal) {
+        let c = t.c()
+        let module = c.device.create_shader_module(source: .Wgsl(MESHES))
+        let cache = c.device.create_pipeline_cache()
+        let desc = bgpu.MeshPipelineDescriptor {
+            task: .Some(.{ module, entry_point: "ts_main" }), mesh: .{ module, entry_point: "ms_main" },
+            fragment: .Some(.{ module, entry_point: "fs_main", targets: [.Some(.{ format: .Rgba8Unorm })] }),
+            cache: .Some(cache), add_to_cache: true,
+        }
+        match move try { c.device.mesh_msl(desc)? } {
+            .Ok(sources) => check(sources.len() == 3, "task, mesh and fragment sources"),
+            .Err(e) => give_up(e.text()),
+        }
+        let errors = c.device.push_error_scope(.Internal)
+        c.device.drop(c.device.create_mesh_pipeline(desc))
+        if errors.pop(c.device) is .Some(e) {
+            check(e.message.contains("Mesh binary archives require macOS 15"), e.message)
+        } else {
+            desc.add_to_cache = false
+            desc.fail_on_binary_archive_miss = true
+            c.device.drop(c.device.create_mesh_pipeline(desc))
+        }
+    }
     if t.picks("mesh_shader::mesh_pipeline_basic_mesh", mesh_params(nothing)) { draw_meshes(t.c(), "ms_no_ts", false, .Direct) }
     if t.picks("mesh_shader::mesh_pipeline_basic_task_mesh", mesh_params(nothing)) { draw_meshes(t.c(), "ms_main", false, .Direct) }
     if t.picks("mesh_shader::mesh_pipeline_basic_mesh_frag", mesh_params(nothing)) { draw_meshes(t.c(), "ms_no_ts", true, .Direct) }

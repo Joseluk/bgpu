@@ -124,9 +124,12 @@ fn settle(mut s: State, mut g: Gear, m: Making, mut c: StageCompiler) -> Settled
 
 /// Notes what the hal said of a pipeline, and gives up the layout that was held for it.
 @cold
-fn Device.pipeline_failed(d: Device, layout: u32, e: bgpu_hal.PipelineError) -> CreatePipelineError needs { bgpu_hal.Gpu, std.Log } {
+fn Device.pipeline_failed(d: Device, layout: u32, e: bgpu_hal.PipelineError, label: view str = "") -> CreatePipelineError needs { bgpu_hal.Gpu, std.Log } {
     std.sync.Shared.with_mutex(d.link.locked, |mut l: Locked| -> CreatePipelineError {
-        let out = l.state[0].pipeline_hal_error(e)
+        // The driver label may have been discarded. Keep the application label for retries.
+        let out = if e is .BinaryArchiveMiss { why, .. } {
+            CreatePipelineError.BinaryArchiveMiss { label: label.to_owned(), why: why.clone() }
+        } else { l.state[0].pipeline_hal_error(e) }
         release(mut l.state[0], mut l.gear[0], .PipelineLayout, layout)
         out
     })

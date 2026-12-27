@@ -11,7 +11,7 @@ Package {
     ]
     // Backends and other options can come from the environment, as in wgpu.
     caps: [.Env]
-    // Tests that use a device from several threads.
-    test_caps: [.Scheduler]
+    // Concurrent device tests and Metal archive file round trips.
+    test_caps: [.Scheduler, .Clock, .Fs]
     ffi: Ffi {}
 }

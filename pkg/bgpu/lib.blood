@@ -28,7 +28,12 @@ namespace bgpu
 pub bundle Gpu = { bgpu_hal.Gpu }
 
 /// Why something failed. `text` is what wgpu would print.
-@derive(Eq) pub struct Error { pub kind: ErrorKind, pub message: str }
+@derive(Eq) pub struct Error {
+    pub kind: ErrorKind
+    pub message: str
+    /// The pipeline label for a strict Metal archive miss, even when driver labels are disabled.
+    pub binary_archive_miss: Option<str> = .None
+}
 
 /// What an error is about.
 @derive(Copy, Eq, Show) pub enum ErrorKind {
@@ -45,9 +50,14 @@ pub bundle Gpu = { bgpu_hal.Gpu }
 /// The message.
 pub fn Error.text(e: Error) -> str { e.message.clone() }
 
+fn error_kind(ty: bgpu_types.ErrorType) -> ErrorKind {
+    match ty { .Validation => .Validation, .OutOfMemory => .OutOfMemory, .Internal => .Internal, .DeviceLost => .DeviceLost }
+}
+
 fn error_of(e: bgpu_core.ContextError) -> Error {
-    let kind: ErrorKind = match e.error_type() { .Validation => .Validation, .OutOfMemory => .OutOfMemory, .Internal => .Internal, .DeviceLost => .DeviceLost }
-    Error { kind, message: e.text() }
+    let kind = error_kind(e.error_type())
+    let miss: Option<str> = if e.source is .CreatePipeline(.BinaryArchiveMiss { label, .. }) { .Some(label.clone()) } else { .None }
+    Error { kind, message: e.text(), binary_archive_miss: move miss }
 }
 
 /// The bytes of numbers, as the GPU reads them.

@@ -482,12 +482,27 @@ priv fn constants_of(p: u64, n: u64) -> Vec<bnaga.PipelineConstant> needs { Nati
 }
 /// Pipelines are made without holding on to the device, as other threads can use it while the driver compiles.
 fn do_device_create_compute_pipeline(device: u64, descriptor: u64) -> u64 needs { Native } {
+    compute_pipeline(device, descriptor, MetalOptions {})
+}
+
+fn compute_pipeline(device: u64, descriptor: u64, options: MetalOptions) -> u64 needs { Native } {
     let c = at<ComputePipelineDescriptor>(descriptor)
     let d = device_of(device)
-    let p = d.create_compute_pipeline(
+    let desc = bgpu.ComputePipelineDescriptor {
+        cache: options.cache(), add_to_cache: options.add != 0, fail_on_binary_archive_miss: options.strict != 0,
         label: text(c.label), layout: layout_or_auto(c.layout), module: shader_of(c.compute.module), entry_point: text(c.compute.entry_point), constants: constants_of(c.compute.constants, c.compute.constant_count),
-    )
+    }
+    if options.source != 0 {
+        let sources = try { d.compute_msl(desc)? }
+        d.close()
+        return options.emit(device, sources)
+    }
+    let scope = options.watch_miss(d)
+    let p = d.create_compute_pipeline(desc)
+    let missed = options.missed(device, d, move scope)
+    if missed { d.drop(p) }
     d.close()
+    if missed { return 0 }
     lend(device).finish(.ComputePipeline(p))
 }
 priv fn face_of(f: StencilFaceState) -> bgpu_types.StencilFaceState { bgpu_types.StencilFaceState { compare: compare_of(f.compare), fail_op: stencil_op_of(f.fail_op), depth_fail_op: stencil_op_of(f.depth_fail_op), pass_op: stencil_op_of(f.pass_op) } }
@@ -529,18 +544,23 @@ priv fn layouts_of(v: VertexState, attributes: [bgpu_types.VertexAttribute]) -> 
     out
 }
 fn do_device_create_render_pipeline(device: u64, descriptor: u64) -> u64 needs { Native } {
+    render_with_options(device, descriptor, MetalOptions {})
+}
+
+fn render_with_options(device: u64, descriptor: u64, options: MetalOptions) -> u64 needs { Native } {
     let c = at<RenderPipelineDescriptor>(descriptor)
     let attributes = attributes_of(c.vertex)
     if attributes.len() < attribute_count(c.vertex) { wrong(device, "a vertex attribute has a format that there is not", "Device::create_render_pipeline"); return 0 }
-    render_pipeline(device, c, attributes)
+    render_pipeline(device, c, attributes, options)
 }
 /// The attributes are of the caller, as the layouts of the buffers only look at them.
-priv fn render_pipeline(device: u64, c: RenderPipelineDescriptor, attributes: [bgpu_types.VertexAttribute]) -> u64 needs { Native } {
+priv fn render_pipeline(device: u64, c: RenderPipelineDescriptor, attributes: [bgpu_types.VertexAttribute], options: MetalOptions) -> u64 needs { Native } {
     let buffers = layouts_of(c.vertex, attributes)
     let extras = PrimitiveStateExtras { chain: ChainedStruct { next: 0, s_type: 0 }, polygon_mode: POLYGON_MODE_FILL, conservative: 0 }
     let p = in_chain(c.primitive.next_in_chain, STYPE_PRIMITIVE_STATE_EXTRAS)
     if p != 0 { extras = at<PrimitiveStateExtras>(p) }
     let desc = bgpu.RenderPipelineDescriptor {
+        cache: options.cache(), add_to_cache: options.add != 0, fail_on_binary_archive_miss: options.strict != 0, support_indirect_command_buffers: options.indirect != 0,
         label: text(c.label), layout: layout_or_auto(c.layout)
         vertex: bgpu.VertexState { module: shader_of(c.vertex.module), entry_point: text(c.vertex.entry_point), constants: constants_of(c.vertex.constants, c.vertex.constant_count), buffers: buffers }
         primitive: bgpu_types.PrimitiveState {
@@ -575,8 +595,17 @@ priv fn render_pipeline(device: u64, c: RenderPipelineDescriptor, attributes: [b
         desc.fragment = .Some(bgpu.FragmentState { module: shader_of(f.module), entry_point: text(f.entry_point), constants: constants_of(f.constants, f.constant_count), targets: targets })
     }
     let d = device_of(device)
+    if options.source != 0 {
+        let sources = try { d.render_msl(desc)? }
+        d.close()
+        return options.emit(device, sources)
+    }
+    let scope = options.watch_miss(d)
     let p = d.create_render_pipeline(desc)
+    let missed = options.missed(device, d, move scope)
+    if missed { d.drop(p) }
     d.close()
+    if missed { return 0 }
     lend(device).finish(.RenderPipeline(p))
 }
 

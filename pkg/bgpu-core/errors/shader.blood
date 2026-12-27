@@ -44,6 +44,7 @@ pub fn CreateShaderModuleError.error_type(e: CreateShaderModuleError) -> bgpu_ty
 }
 
 pub enum CreatePipelineCacheError {
+    Archive(str),
     Device(DeviceError),
     Validation(PipelineCacheValidationError),
     MissingFeatures(MissingFeatures),
@@ -58,6 +59,7 @@ pub fn CreatePipelineCacheError.text(e: CreatePipelineCacheError) -> str {
 fn CreatePipelineCacheError.report(e: CreatePipelineCacheError, mut r: Report) {
     match e {
         .Device(x) => x.report(mut r),
+        .Archive(why) => r.line("Metal archive: $why"),
         .Validation(x) => {
             r.line("Pipeline cache validation failed")
             r.enter()

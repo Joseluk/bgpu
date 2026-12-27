@@ -40,6 +40,7 @@ fn CompiledStage.to_hal(c: CompiledStage) -> bgpu_hal.ProgrammableStage from { c
 fn State.pipeline_hal_error(mut s: State, e: bgpu_hal.PipelineError) -> CreatePipelineError needs { std.Log } {
     match e {
         .Device(x) => .Device(s.hal_error(x)),
+        .BinaryArchiveMiss { label, why } => .BinaryArchiveMiss { label: label.clone(), why: why.clone() },
         .Linkage { stages, why } => .Internal { stage: stages, message: why.clone() },
         .EntryPoint(stage) => .Internal { stage: stage_bit(stage), message: "The given EntryPoint is Invalid" },
         .PipelineConstants { stages, why } => .PipelineConstants { stage: stages, message: why.clone() },

@@ -30,7 +30,17 @@ ours() {
 same() { if cmp "$1.bgpu" "$1.wgpu"; then echo "same: $2"; else failed=1; fi; }
 
 ours adapters adapters || true
-cp "$out/adapters.out" "$out/adapters.bgpu"
+# bgpu also exposes binary archives on Metal. Check that extra feature once per adapter,
+# then compare every shared fact with the oracle unchanged.
+awk '
+    $1 == "A" { adapters[$2] = 1 }
+    /^F [0-9]+ PIPELINE_CACHE$/ { caches[$2]++; next }
+    { print }
+    END {
+        for (i in adapters) if (caches[i] != 1) { print "expected one PIPELINE_CACHE on adapter " i > "/dev/stderr"; exit 1 }
+        for (i in caches) if (!(i in adapters)) exit 1
+    }
+' "$out/adapters.out" > "$out/adapters.bgpu"
 "$theirs" adapters > "$out/adapters.wgpu"
 if ! diff "$out/adapters.bgpu" "$out/adapters.wgpu" > "$out/adapters.diff"; then head -40 "$out/adapters.diff"; fi
 same "$out/adapters" "$(wc -l < "$out/adapters.wgpu" | tr -d ' ') facts of adapters"

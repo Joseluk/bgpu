@@ -70,6 +70,10 @@ pub struct ComputePipelineDescriptor {
     /// Whether workgroup memory starts as zeros. WebGPU asks for it, and it has a cost.
     pub zero_initialize_workgroup_memory: bool = true
     pub cache: Option<PipelineCache> = .None
+    /// On Metal add this descriptor's functions to the cache before creating the pipeline.
+    pub add_to_cache: bool = false
+    /// On Metal require a binary archive hit.
+    pub fail_on_binary_archive_miss: bool = false
 }
 
 /// `buffers` goes by slot.
@@ -100,6 +104,12 @@ pub struct RenderPipelineDescriptor {
     /// A bit for each layer of the attachments to draw to.
     pub multiview_mask: Option<u32> = .None
     pub cache: Option<PipelineCache> = .None
+    /// On Metal add this descriptor's functions to the cache before creating the pipeline.
+    pub add_to_cache: bool = false
+    /// On Metal require a binary archive hit.
+    pub fail_on_binary_archive_miss: bool = false
+    /// Also try to build a Metal pipeline for indirect command buffers.
+    pub support_indirect_command_buffers: bool = false
 }
 
 /// A task or a mesh shader.
@@ -122,6 +132,12 @@ pub struct MeshPipelineDescriptor {
     pub multisample: bgpu_types.MultisampleState = bgpu_types.MultisampleState {}
     pub multiview_mask: Option<u32> = .None
     pub cache: Option<PipelineCache> = .None
+    /// On Metal add this descriptor's functions to the cache before creating the pipeline.
+    pub add_to_cache: bool = false
+    /// On Metal require a binary archive hit.
+    pub fail_on_binary_archive_miss: bool = false
+    /// Also try to build a Metal pipeline for indirect command buffers.
+    pub support_indirect_command_buffers: bool = false
 }
 
 @inline
@@ -139,9 +155,7 @@ priv fn fragment_state(f: Option<FragmentState>) -> Option<bgpu_core.FragmentSta
 /// Makes a pipeline that runs a compute shader. The driver compiles it here, which can take long, but other threads can go on
 /// using the device: see [[Device.create_render_pipeline]].
 pub fn Device.create_compute_pipeline(d: Device, desc: ComputePipelineDescriptor) -> ComputePipeline needs { Gpu, std.Log } {
-    let id = d.core.create_compute_pipeline(bgpu_core.ComputePipelineDescriptor {
-        label: desc.label, layout: layout_id(desc.layout), stage: stage(desc.module, desc.entry_point, desc.constants, desc.zero_initialize_workgroup_memory), cache: cache_id(desc.cache),
-    })
+    let id = d.core.create_compute_pipeline(desc.to_core())
     d.check()
     ComputePipeline { id }
 }
@@ -155,11 +169,7 @@ pub fn Device.get_subgroup_size(d: Device, pipeline: ComputePipeline) -> Option<
 /// one thread and draw on another. What the pipeline is made of may be dropped as soon as this is called. OpenGL is the
 /// exception: it has one context, so calls that need OpenGL wait until the driver has compiled.
 pub fn Device.create_render_pipeline(d: Device, desc: RenderPipelineDescriptor) -> RenderPipeline needs { Gpu, std.Log } {
-    let id = d.core.create_render_pipeline(bgpu_core.RenderPipelineDescriptor {
-        label: desc.label, layout: layout_id(desc.layout),
-        vertex: .Vertex(bgpu_core.VertexState { stage: stage(desc.vertex.module, desc.vertex.entry_point, desc.vertex.constants, true), buffers: desc.vertex.buffers }),
-        primitive: desc.primitive, depth_stencil: desc.depth_stencil, multisample: desc.multisample, fragment: fragment_state(desc.fragment), multiview_mask: desc.multiview_mask, cache: cache_id(desc.cache),
-    })
+    let id = d.core.create_render_pipeline(desc.to_core())
     d.check()
     RenderPipeline { id }
 }
@@ -167,12 +177,7 @@ pub fn Device.create_render_pipeline(d: Device, desc: RenderPipelineDescriptor) 
 /// Makes a pipeline whose primitives come from a mesh shader. Other threads can use the device meanwhile, as with
 /// [[Device.create_render_pipeline]].
 pub fn Device.create_mesh_pipeline(d: Device, desc: MeshPipelineDescriptor) -> RenderPipeline needs { Gpu, std.Log } {
-    let task: Option<bgpu_core.ProgrammableStage> = if desc.task is .Some(t) { .Some(stage(t.module, t.entry_point, t.constants, t.zero_initialize_workgroup_memory)) } else { .None }
-    let id = d.core.create_render_pipeline(bgpu_core.RenderPipelineDescriptor {
-        label: desc.label, layout: layout_id(desc.layout),
-        vertex: .Mesh { task, mesh: stage(desc.mesh.module, desc.mesh.entry_point, desc.mesh.constants, desc.mesh.zero_initialize_workgroup_memory) },
-        primitive: desc.primitive, depth_stencil: desc.depth_stencil, multisample: desc.multisample, fragment: fragment_state(desc.fragment), multiview_mask: desc.multiview_mask, cache: cache_id(desc.cache),
-    })
+    let id = d.core.create_render_pipeline(desc.to_core())
     d.check()
     RenderPipeline { id }
 }
@@ -197,6 +202,8 @@ pub fn Device.get_bind_group_layout<P: Pipeline>(d: Device, pipeline: P, group: 
 
 /// What [[Device.create_pipeline_cache]] takes.
 pub struct PipelineCacheDescriptor {
+    /// A trusted Metal binary archive to open, or none for an empty archive.
+    pub path: Option<view str> = .None
     pub label: str = ""
     /// What [[Device.get_pipeline_cache_data]] gave in an earlier run, unchanged.
     pub data: Option<[u8]> = .None
@@ -205,11 +212,62 @@ pub struct PipelineCacheDescriptor {
 }
 
 /// Makes a cache of compiled pipelines. The driver believes `data`, so it must be what a cache gave.
-pub fn Device.create_pipeline_cache(d: Device, desc: PipelineCacheDescriptor) -> PipelineCache needs { Gpu, std.Log, std.Unsafe } {
-    let id = d.core.create_pipeline_cache(bgpu_core.PipelineCacheDescriptor { label: desc.label, data: desc.data, fallback: desc.fallback })
+pub fn Device.create_pipeline_cache(d: Device, desc: PipelineCacheDescriptor = PipelineCacheDescriptor {}) -> PipelineCache needs { Gpu, std.Log, std.Unsafe } {
+    let id = d.core.create_pipeline_cache(bgpu_core.PipelineCacheDescriptor { label: desc.label, data: desc.data, path: desc.path, fallback: desc.fallback })
     d.check()
     PipelineCache { id }
 }
 
 /// What to keep for the next run, or `.None` if there is nothing.
 pub fn Device.get_pipeline_cache_data(d: Device, cache: PipelineCache) -> Option<Vec<u8>> needs { Gpu } { d.core.pipeline_cache_data(cache.id) }
+
+/// Writes the Metal archive to a trusted destination.
+pub fn Device.serialize_pipeline_cache(d: Device, cache: PipelineCache, path: str) needs { Gpu, std.Unsafe } fails { Error } {
+    try { d.core.serialize_pipeline_cache(cache.id, path)? } catch { e => fail Error { kind: .Internal, message: e.text() } }
+}
+
+priv fn ComputePipelineDescriptor.to_core(desc: ComputePipelineDescriptor) -> bgpu_core.ComputePipelineDescriptor from { desc } {
+    bgpu_core.ComputePipelineDescriptor {
+        label: desc.label, layout: layout_id(desc.layout), stage: stage(desc.module, desc.entry_point, desc.constants, desc.zero_initialize_workgroup_memory), cache: cache_id(desc.cache),
+        add_to_cache: desc.add_to_cache, fail_on_binary_archive_miss: desc.fail_on_binary_archive_miss,
+    }
+}
+
+/// The exact Metal sources for these stages, before library or pipeline compilation.
+pub fn Device.compute_msl(d: Device, desc: ComputePipelineDescriptor) -> Vec<bgpu_hal.MetalSource> needs { Gpu, std.Log } fails { Error } {
+    try { d.core.compute_msl(desc.to_core())? } catch { e => fail Error { kind: error_kind(e.error_type()), message: e.text() } }
+}
+
+priv fn RenderPipelineDescriptor.to_core(desc: RenderPipelineDescriptor) -> bgpu_core.RenderPipelineDescriptor from { desc } {
+    bgpu_core.RenderPipelineDescriptor {
+        label: desc.label, layout: layout_id(desc.layout),
+        vertex: .Vertex(bgpu_core.VertexState { stage: stage(desc.vertex.module, desc.vertex.entry_point, desc.vertex.constants, true), buffers: desc.vertex.buffers }),
+        primitive: desc.primitive, depth_stencil: desc.depth_stencil, multisample: desc.multisample, fragment: fragment_state(desc.fragment), multiview_mask: desc.multiview_mask, support_indirect_command_buffers: desc.support_indirect_command_buffers, cache: cache_id(desc.cache),
+        add_to_cache: desc.add_to_cache, fail_on_binary_archive_miss: desc.fail_on_binary_archive_miss,
+    }
+}
+
+/// The exact Metal sources for these stages, before library or pipeline compilation.
+pub fn Device.render_msl(d: Device, desc: RenderPipelineDescriptor) -> Vec<bgpu_hal.MetalSource> needs { Gpu, std.Log } fails { Error } {
+    try { d.core.render_msl(desc.to_core())? } catch { e => fail Error { kind: error_kind(e.error_type()), message: e.text() } }
+}
+
+priv fn MeshPipelineDescriptor.to_core(desc: MeshPipelineDescriptor) -> bgpu_core.RenderPipelineDescriptor from { desc } {
+    let task: Option<bgpu_core.ProgrammableStage> = if desc.task is .Some(t) { .Some(stage(t.module, t.entry_point, t.constants, t.zero_initialize_workgroup_memory)) } else { .None }
+    bgpu_core.RenderPipelineDescriptor {
+        label: desc.label, layout: layout_id(desc.layout),
+        vertex: .Mesh { task, mesh: stage(desc.mesh.module, desc.mesh.entry_point, desc.mesh.constants, desc.mesh.zero_initialize_workgroup_memory) },
+        primitive: desc.primitive, depth_stencil: desc.depth_stencil, multisample: desc.multisample, fragment: fragment_state(desc.fragment), multiview_mask: desc.multiview_mask, support_indirect_command_buffers: desc.support_indirect_command_buffers, cache: cache_id(desc.cache),
+        add_to_cache: desc.add_to_cache, fail_on_binary_archive_miss: desc.fail_on_binary_archive_miss,
+    }
+}
+
+/// The exact Metal sources for these stages, before library or pipeline compilation.
+pub fn Device.mesh_msl(d: Device, desc: MeshPipelineDescriptor) -> Vec<bgpu_hal.MetalSource> needs { Gpu, std.Log } fails { Error } {
+    try { d.core.render_msl(desc.to_core())? } catch { e => fail Error { kind: error_kind(e.error_type()), message: e.text() } }
+}
+
+/// Replace the device's table with trusted metallibs compiled from the corresponding MSL texts.
+pub fn Device.set_metal_libraries(d: Device, entries: [bgpu_hal.MetalLibrary]) needs { Gpu, std.Unsafe } fails { Error } {
+    try { d.core.set_metal_libraries(entries)? } catch { e => fail Error { kind: .Internal, message: e.text() } }
+}

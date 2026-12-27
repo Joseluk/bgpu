@@ -442,7 +442,7 @@ pub fn Device.create_pipeline_cache(d: Device, desc: PipelineCacheDescriptor) ->
         .Vulkan => d.vulkan[0].create_pipeline_cache(desc)?,
         .Dx12 => PipelineCache {},
         .Gles => PipelineCache {},
-        .Metal => PipelineCache {},
+        .Metal => d.metal[0].create_pipeline_cache(desc)?,
     }
 }
 
@@ -465,7 +465,7 @@ pub fn Device.destroy_pipeline_cache(d: Device, cache: PipelineCache) needs { Gp
         .Vulkan => d.vulkan[0].destroy_pipeline_cache(cache),
         .Dx12 => (),
         .Gles => (),
-        .Metal => (),
+        .Metal => d.metal[0].c.objc.release(cache.raw),
     }
 }
 
@@ -702,4 +702,9 @@ pub fn Device.take_calls(d: Device) -> Vec<str> {
         .Gles => [],
         .Metal => [],
     }
+}
+
+pub fn Device.serialize_pipeline_cache(d: Device, cache: PipelineCache, path: str) needs { Gpu } fails { PipelineCacheError } {
+    if std.os.target() is .Wasm || !(d.backend is .Metal) { fail PipelineCacheError.Archive("File archives require Metal") }
+    d.metal[0].serialize_pipeline_cache(cache, path)?
 }

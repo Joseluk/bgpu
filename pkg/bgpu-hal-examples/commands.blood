@@ -124,7 +124,18 @@ priv fn dispatch(mut s: Session, mut c: Checks) needs { bgpu_hal.Gpu, std.Log } 
     let none: Vec<bnaga.PipelineConstant> = []
 
     let kept: Vec<u8> = []
-    if s.has(bgpu_types.Features.PIPELINE_CACHE) {
+    if s.has(bgpu_types.Features.PIPELINE_CACHE) && s.device.backend() is .Metal {
+        let cache = try { s.device.create_pipeline_cache(bgpu_hal.PipelineCacheDescriptor {})? } catch { e => fail .Pipeline(e.text()) }
+        defer s.device.destroy_pipeline_cache(cache)
+        for again in [false, true] {
+            let desc = bgpu_hal.ComputePipelineDescriptor {
+                layout: bound.layout, stage: stage(module, "main", none), cache: .Some(cache), add_to_cache: !again, fail_on_binary_archive_miss: again,
+            }
+            let p = try { s.device.create_compute_pipeline(desc)? } catch { e => fail .Pipeline(e.text()) }
+            s.device.destroy_compute_pipeline(p)
+        }
+        c.that("Metal archives use files", s.device.pipeline_cache_get_data(cache).is_none())
+    } else if s.has(bgpu_types.Features.PIPELINE_CACHE) {
         for again in [false, true] {
             let cache = try { s.device.create_pipeline_cache(if again { bgpu_hal.PipelineCacheDescriptor { data: .Some(kept) } } else { bgpu_hal.PipelineCacheDescriptor {} })? } catch { e => fail .Pipeline(e.text()) }
             let p = try { s.device.create_compute_pipeline(bgpu_hal.ComputePipelineDescriptor { layout: bound.layout, stage: stage(module, "main", none), cache: .Some(cache) })? } catch { e => fail .Pipeline(e.text()) }

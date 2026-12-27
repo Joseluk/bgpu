@@ -123,3 +123,11 @@ MTLAccelerationStructureInstanceOptions
 MTLPrimitiveTopologyClass
 NSWindowOcclusionState
 MTLStorageMode
+
+NSURL +fileURLWithPath:
+MTLBinaryArchiveDescriptor +new setUrl:
+MTLDevice newBinaryArchiveWithDescriptor:error:|as=new_binary_archive newRenderPipelineStateWithDescriptor:options:reflection:error:|as=new_render_pipeline_with_options
+MTLBinaryArchive addComputePipelineFunctionsWithDescriptor:error:|as=add_compute addRenderPipelineFunctionsWithDescriptor:error:|as=add_render addMeshRenderPipelineFunctionsWithDescriptor:error:|as=add_mesh serializeToURL:error:|as=serialize
+MTLRenderPipelineDescriptor setBinaryArchives:
+MTLMeshRenderPipelineDescriptor setBinaryArchives:
+MTLComputePipelineDescriptor setBinaryArchives:

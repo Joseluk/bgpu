@@ -419,7 +419,7 @@ fn Common.create_clear_program(c: Common) -> Option<ClearProgram> needs { bgpu_h
                 .None
             }
         }
-    } catch { bgpu_hal.PipelineError.Linkage { .. } | bgpu_hal.PipelineError.Device(_) | bgpu_hal.PipelineError.EntryPoint(_) | bgpu_hal.PipelineError.PipelineConstants { .. } => .None }
+    } catch { bgpu_hal.PipelineError.Linkage { .. } | bgpu_hal.PipelineError.Device(_) | bgpu_hal.PipelineError.EntryPoint(_) | bgpu_hal.PipelineError.PipelineConstants { .. } | bgpu_hal.PipelineError.BinaryArchiveMiss { .. } => .None }
     for s in shaders { g.delete_shader(s) }
     if color is .Some(at) { return .Some(ClearProgram { program, color: at }) }
     g.delete_program(program)

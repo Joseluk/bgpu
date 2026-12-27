@@ -4,14 +4,17 @@
 namespace bgpu_metal
 
 /// The selectors, in the order `Objc.selectors` has them.
-const SELECTORS: u64 = 338
-fn selector_names() -> [std.ffi.CStr; 338] {
+const SELECTORS: u64 = 347
+fn selector_names() -> [std.ffi.CStr; 347] {
     [
         c"UTF8String",
         c"accelerationStructureCommandEncoder",
         c"accelerationStructureSizesWithDescriptor:",
         c"addAllocation:",
+        c"addComputePipelineFunctionsWithDescriptor:error:",
         c"addLogHandler:",
+        c"addMeshRenderPipelineFunctionsWithDescriptor:error:",
+        c"addRenderPipelineFunctionsWithDescriptor:error:",
         c"addSublayer:",
         c"alloc",
         c"allocatedSize",
@@ -66,6 +69,7 @@ fn selector_names() -> [std.ffi.CStr; 338] {
         c"endScope",
         c"error",
         c"executeCommandsInBuffer:withRange:",
+        c"fileURLWithPath:",
         c"fillBuffer:range:value:",
         c"fragmentBuffers",
         c"gpuAddress",
@@ -94,6 +98,7 @@ fn selector_names() -> [std.ffi.CStr; 338] {
         c"new",
         c"newAccelerationStructureWithSize:",
         c"newArgumentEncoderWithBufferIndex:",
+        c"newBinaryArchiveWithDescriptor:error:",
         c"newBufferWithBytes:length:options:",
         c"newBufferWithLength:options:",
         c"newCaptureScopeWithDevice:",
@@ -109,6 +114,7 @@ fn selector_names() -> [std.ffi.CStr; 338] {
         c"newLibraryWithSource:options:error:",
         c"newLogStateWithDescriptor:error:",
         c"newRenderPipelineStateWithDescriptor:error:",
+        c"newRenderPipelineStateWithDescriptor:options:reflection:error:",
         c"newRenderPipelineStateWithMeshDescriptor:options:reflection:error:",
         c"newResidencySetWithDescriptor:error:",
         c"newSamplerStateWithDescriptor:",
@@ -141,6 +147,7 @@ fn selector_names() -> [std.ffi.CStr; 338] {
         c"sampleCount",
         c"sampleCountersInBuffer:atSampleIndex:withBarrier:",
         c"screen",
+        c"serializeToURL:error:",
         c"setAccelerationStructure:atBufferIndex:",
         c"setAllowDuplicateIntersectionFunctionInvocation:",
         c"setAllowsNextDrawableTimeout:",
@@ -150,6 +157,7 @@ fn selector_names() -> [std.ffi.CStr; 338] {
         c"setArrayLength:",
         c"setAutoresizingMask:",
         c"setBackFaceStencil:",
+        c"setBinaryArchives:",
         c"setBlendColorRed:green:blue:alpha:",
         c"setBlendingEnabled:",
         c"setBorderColor:",
@@ -291,6 +299,7 @@ fn selector_names() -> [std.ffi.CStr; 338] {
         c"setTransformationMatrixBufferOffset:",
         c"setTriangleCount:",
         c"setTriangleFillMode:",
+        c"setUrl:",
         c"setUsage:",
         c"setVertexAccelerationStructure:atBufferIndex:",
         c"setVertexAmplificationCount:viewMappings:",
@@ -349,12 +358,13 @@ fn selector_names() -> [std.ffi.CStr; 338] {
 }
 
 /// The classes, in the order `Objc.classes` has them.
-const CLASSES: u64 = 26
-fn class_names() -> [std.ffi.CStr; 26] {
+const CLASSES: u64 = 28
+fn class_names() -> [std.ffi.CStr; 28] {
     [
         c"CAMetalLayer",
         c"MTLAccelerationStructureBoundingBoxGeometryDescriptor",
         c"MTLAccelerationStructureTriangleGeometryDescriptor",
+        c"MTLBinaryArchiveDescriptor",
         c"MTLBlitPassDescriptor",
         c"MTLCaptureManager",
         c"MTLCommandQueueDescriptor",
@@ -378,32 +388,33 @@ fn class_names() -> [std.ffi.CStr; 26] {
         c"NSArray",
         c"NSProcessInfo",
         c"NSString",
+        c"NSURL",
     ]
 }
 
 /// Functions of the Objective-C runtime, and what it calls the messages and classes used here. The same for the whole process.
 pub struct Objc {
     priv send: u64 = 0
-    priv selectors: [u64; 338] = [0; 338]
-    priv classes: [u64; 26] = [0; 26]
+    priv selectors: [u64; 347] = [0; 347]
+    priv classes: [u64; 28] = [0; 28]
     priv retain: u64 = 0
     priv release: u64 = 0
     priv pool_push: u64 = 0
     priv pool_pop: u64 = 0
 }
 
-@inline fn Objc.alloc_selector(c: Objc) -> u64 { c.selectors[6] }
+@inline fn Objc.alloc_selector(c: Objc) -> u64 { c.selectors[9] }
 
-@inline fn Objc.kind_selector(c: Objc) -> u64 { c.selectors[69] }
+@inline fn Objc.kind_selector(c: Objc) -> u64 { c.selectors[73] }
 
-@inline fn Objc.responds_selector(c: Objc) -> u64 { c.selectors[129] }
+@inline fn Objc.responds_selector(c: Objc) -> u64 { c.selectors[135] }
 
-@inline fn Objc.data_selector(c: Objc) -> u64 { c.selectors[98] }
+@inline fn Objc.data_selector(c: Objc) -> u64 { c.selectors[103] }
 
 @inline fn Objc.text_selector(c: Objc) -> u64 { c.selectors[0] }
 
 /// The class itself.
-@inline pub fn NSString.class_(c: Objc) -> u64 { c.classes[25] }
+@inline pub fn NSString.class_(c: Objc) -> u64 { c.classes[26] }
 
 /// The class itself.
 @inline pub fn CAMetalLayer.class_(c: Objc) -> u64 { c.classes[0] }

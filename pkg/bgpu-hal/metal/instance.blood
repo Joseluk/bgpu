@@ -59,6 +59,7 @@ priv fn expose(move c: Context, q: Query) -> bgpu_hal.ExposedAdapter needs { bgp
     info.queue_families = [bgpu_types.QueueFamilyInfo { capabilities: bgpu_types.QueueFlags.ALL_BITS, num_queues: 1 }]
     let capabilities = q.capabilities(c.flags)
     let features = q.features(capabilities)
+    features.set(bgpu_types.Features.PIPELINE_CACHE, c.objc.responds(c.device.raw, c"newBinaryArchiveWithDescriptor:error:"))
     bgpu_hal.ExposedAdapter { adapter: .Metal(Adapter { c: move c }), info: move info, features, capabilities: move capabilities }
 }
 

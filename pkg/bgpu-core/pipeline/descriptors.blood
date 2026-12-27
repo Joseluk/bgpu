@@ -7,6 +7,10 @@ namespace bgpu_core
     pub layout: Option<PipelineLayoutId> = .None
     pub stage: ProgrammableStage
     pub cache: Option<PipelineCacheId> = .None
+    /// On Metal add this descriptor's functions to the cache before creating the pipeline.
+    pub add_to_cache: bool = false
+    /// On Metal require a binary archive hit.
+    pub fail_on_binary_archive_miss: bool = false
 }
 
 /// How the attributes of vertices, or of instances, lie in a buffer.
@@ -40,9 +44,17 @@ namespace bgpu_core
     /// A bit for each layer of the attachments to draw to. 0 is the same as none.
     pub multiview_mask: Option<u32> = .None
     pub cache: Option<PipelineCacheId> = .None
+    /// On Metal add this descriptor's functions to the cache before creating the pipeline.
+    pub add_to_cache: bool = false
+    /// On Metal require a binary archive hit.
+    pub fail_on_binary_archive_miss: bool = false
+    /// Also try to build a Metal pipeline for indirect command buffers.
+    pub support_indirect_command_buffers: bool = false
 }
 
 @derive(Copy) pub struct PipelineCacheDescriptor {
+    /// A trusted Metal binary archive to open, or none for an empty archive.
+    pub path: Option<view str> = .None
     pub label: view str = ""
     /// What [[Device.pipeline_cache_data]] gave in an earlier run.
     pub data: Option<[u8]> = .None

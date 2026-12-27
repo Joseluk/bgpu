@@ -15,6 +15,7 @@ pub shareable extern service C {
     fn log(level: u32, message: [u8]) = "bgpu_native_log"
     fn stop(message: [u8]) = "bgpu_native_stop"
     fn proc(name: [u8]) -> u64 = "bgpu_native_proc"
+    @indirect fn metal_source(fp: u64, hash: u64, move source: StringView, move entry: StringView, userdata: u64)
     @indirect fn found(fp: u64, status: u32, handle: u64, move message: StringView, a: u64, b: u64)
     @indirect fn done(fp: u64, status: u32, move message: StringView, a: u64, b: u64)
     @indirect fn popped(fp: u64, status: u32, kind: u32, move message: StringView, a: u64, b: u64)
