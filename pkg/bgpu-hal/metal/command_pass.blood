@@ -154,30 +154,35 @@ fn CommandEncoder.end_compute_pass(mut e: CommandEncoder) needs { bgpu_hal.Gpu }
 
 @inline priv fn clamp32(x: u64) -> u32 { if x > 0xFFFF_FFFF { 0xFFFF_FFFF } else { x.to_u32() } }
 
+/// Writes the sizes in the order the shader expects.
+@inline fn PassState.append_sizes(p: PassState, l: StageLists, mut words: Vec<u32>) {
+    let hint: u64 = 0
+    for i in 0..l.sized.to_u64() {
+        let at = l.sized_start.to_u64() + i * 2
+        let (group, key) = (p.lists[at], p.lists[at + 1])
+        // Bindings often come in order, but the next group may be shorter.
+        let n = p.sizes[group].len()
+        if hint >= n { hint = 0 }
+        let found: u64 = 0
+        for k in 0..n {
+            let j = if hint + k < n { hint + k } else { hint + k - n }
+            if p.sizes[group][j].key == key {
+                found = p.sizes[group][j].size
+                hint = if j + 1 < n { j + 1 } else { 0 }
+                break ()
+            }
+        }
+        words.push(clamp32(found))
+    }
+    for i in 0..l.vertex.to_u64() { words.push(clamp32(p.vertex_sizes[p.lists[l.vertex_start.to_u64() + i]])) }
+}
+
 /// Tells a stage how large its buffers are, if its shader wants to know.
 priv fn CommandEncoder.update_sizes(mut e: CommandEncoder, stage: u64) needs { bgpu_hal.Gpu } {
     let l = e.pass.pipeline.lists[stage]
     if l.sizes_slot == NO_SLOT || l.sized + l.vertex == 0 { return }
     e.temporary.clear()
-    let hint: u64 = 0
-    for i in 0..l.sized.to_u64() {
-        let at = l.sized_start.to_u64() + i * 2
-        let (group, key) = (e.pass.lists[at], e.pass.lists[at + 1])
-        // They often come in the same order in both lists.
-        let n = e.pass.sizes[group].len()
-        let found: u64 = 0
-        for k in 0..n {
-            let j = if hint + k < n { hint + k } else { hint + k - n }
-            if e.pass.sizes[group][j].key == key {
-                found = e.pass.sizes[group][j].size
-                hint = if j + 1 < n { j + 1 } else { 0 }
-                break ()
-            }
-        }
-        if n != 0 && hint >= n { hint = 0 }
-        e.temporary.push(clamp32(found))
-    }
-    for i in 0..l.vertex.to_u64() { e.temporary.push(clamp32(e.pass.vertex_sizes[e.pass.lists[l.vertex_start.to_u64() + i]])) }
+    e.pass.append_sizes(l, mut e.temporary)
     e.set_bytes(stage, e.temporary, l.sizes_slot)
 }
 
