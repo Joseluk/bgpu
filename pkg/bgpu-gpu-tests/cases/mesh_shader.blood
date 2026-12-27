@@ -3,7 +3,9 @@ namespace bgpu_gpu_tests
 
 fn mesh_shader(mut t: Tests) needs { Test } {
     let nothing = bgpu_types.Features {}
-    if t.picks("mesh_shader::metal_archive", mesh_params(bgpu_types.Features.PIPELINE_CACHE)) && t.c().is_on(.Metal) {
+    let archive = mesh_params(bgpu_types.Features.PIPELINE_CACHE)
+    archive.skips.push(on(bgpu_types.Backends.ALL_BITS & (METAL ^ std.u32.MAX)))
+    if t.picks("mesh_shader::metal_archive", move archive) {
         let c = t.c()
         let module = c.device.create_shader_module(source: .Wgsl(MESHES))
         let cache = c.device.create_pipeline_cache()

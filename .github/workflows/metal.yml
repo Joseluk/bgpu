@@ -32,6 +32,7 @@ jobs:
         run: sh tools/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
       - run: bash tools/mtl-gen/check.sh
       - run: blood test pkg/bgpu-metal
+      - run: MTL_DEBUG_LAYER=1 blood test --release pkg/bgpu/metal_tests.blood
       - run: bash tools/hal-metal.sh
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
