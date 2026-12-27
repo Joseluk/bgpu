@@ -39,6 +39,9 @@ linear struct CommandEncoder {
     /// Those it gave and did not take back.
     made: Vec<u64> = []
     pending_queries: Vec<TimerQuery> = []
+    /// Private to this command buffer, since buffers can be submitted in a different order than they were recorded.
+    resolve_event: bgpu_metal.MTLEvent = bgpu_metal.MTLEvent {}
+    resolve_value: u64 = 0
     /// Multi-draws whose commands are not written yet, the buffers that this command buffer writes, and those that each of `made`
     /// wrote.
     deferred: Vec<IcbRequest> = []
@@ -113,12 +116,18 @@ fn CommandEncoder.discard_encoding(mut e: CommandEncoder) needs { bgpu_hal.Gpu }
     e.end_render_pass()
     e.end_compute_pass()
     e.pending_queries.clear()
+    e.release_resolve_event()
     e.drop_deferred()
     e.give_back(e.raw.raw)
     e.raw = bgpu_metal.MTLCommandBuffer {}
 }
 
-fn CommandEncoder.end_encoding(mut e: CommandEncoder) -> bgpu_hal.CommandBuffer needs { bgpu_hal.Gpu } {
+fn CommandEncoder.end_encoding(mut e: CommandEncoder) -> bgpu_hal.CommandBuffer needs { bgpu_hal.Gpu } fails { bgpu_hal.DeviceError } {
+    if e.resolve_value != 0 && e.resolve_event.is_null() {
+        e.discard_encoding()
+        fail bgpu_hal.DeviceError.OutOfMemory
+    }
+    e.release_resolve_event()
     if !e.pending_queries.is_empty() {
         e.leave_blit()
         let _ = e.enter_blit()
@@ -294,15 +303,45 @@ fn CommandEncoder.write_timestamp(mut e: CommandEncoder, set: bgpu_hal.QuerySet,
     }
 }
 
+/// A signal follows all earlier work on the queue, even in another command buffer. The wait keeps later passes
+/// from running ahead of it. Both commands must be outside an encoder.
+priv fn CommandEncoder.resolve_barrier(mut e: CommandEncoder) needs { bgpu_hal.Gpu } {
+    e.leave_blit()
+    e.leave_structures()
+    e.resolve_value += 1
+    e.raw.encode_signal_event_value(e.c.objc, e.resolve_event, e.resolve_value)
+    e.raw.encode_wait_for_event_value(e.c.objc, e.resolve_event, e.resolve_value)
+}
+
+priv fn CommandEncoder.release_resolve_event(mut e: CommandEncoder) needs { bgpu_hal.Gpu } {
+    // The command buffer retains the event until it finishes.
+    if e.resolve_value == 0 { return }
+    e.c.objc.release(e.resolve_event.raw)
+    e.resolve_event = bgpu_metal.MTLEvent {}
+    e.resolve_value = 0
+}
+
 fn CommandEncoder.copy_query_results(mut e: CommandEncoder, set: bgpu_hal.QuerySet, range: bgpu_hal.IndexRange, buffer: bgpu_hal.Buffer, offset: u64) needs { bgpu_hal.Gpu } {
-    let _ = e.enter_blit()
     let x = QueryRecord.at(set.raw)
     let (start, count) = (range.start.to_u64(), (range.end - range.start).to_u64())
     let to = bgpu_metal.MTLBuffer { raw: buffer.raw }
     if x.samples == 0 {
+        let _ = e.enter_blit()
         e.blit.copy_buffer_to_buffer(e.c.objc, bgpu_metal.MTLBuffer { raw: x.buffer }, start * bgpu_hal.QUERY_SIZE, to, offset, count * bgpu_hal.QUERY_SIZE)
     } else {
+        if e.resolve_value == 0 { e.resolve_event.raw = e.c.device.new_shared_event(e.c.objc).raw }
+        if e.resolve_event.is_null() {
+            // Only end_encoding can report the allocation failure.
+            e.resolve_value = 1
+            return
+        }
+        // Metal can resolve a counter sample buffer before the pass has written it. Include deferred samples
+        // in the work before the resolve, and keep the next use of the same slots behind the resolve.
+        if !e.pending_queries.is_empty() { let _ = e.enter_blit() }
+        e.resolve_barrier()
+        let _ = e.enter_blit()
         e.blit.resolve_counters_in_range_destination_buffer_destination_offset(e.c.objc, bgpu_metal.MTLCounterSampleBuffer { raw: x.samples }, bgpu_metal.NSRange { location: start, length: count }, to, offset)
+        e.resolve_barrier()
     }
 }
 

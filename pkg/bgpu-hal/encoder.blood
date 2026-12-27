@@ -84,7 +84,7 @@ pub fn CommandEncoder.end_encoding(mut e: CommandEncoder) -> CommandBuffer needs
         .Vulkan => e.vulkan.end_encoding()?,
         .Dx12 => e.dx12.end_encoding()?,
         .Gles => e.gles.end_encoding(),
-        .Metal => e.metal[0].end_encoding(),
+        .Metal => e.metal[0].end_encoding()?,
     }
 }
 

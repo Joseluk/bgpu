@@ -42,6 +42,11 @@ fn query_tests(mut t: Tests) needs { Test } {
         check_list(q.resolve(t.c(), t.c().device.create_command_encoder()), [0, 0], "queries that were never submitted")
     }
     let timestamps = bgpu_types.Features.TIMESTAMP_QUERY
+    let metal = Params { features: timestamps, skips: [on(bgpu_types.Backends.ALL_BITS & (METAL ^ std.u32.MAX))] }
+    if t.picks("timestamp_query::resolve_in_same_encoder", metal.clone()) { render_timestamps(t.c(), .SameEncoder) }
+    if t.picks("timestamp_query::resolve_in_next_buffer", metal.clone()) { render_timestamps(t.c(), .NextBuffer) }
+    if t.picks("timestamp_query::resolve_in_next_submit", metal.clone()) { render_timestamps(t.c(), .NextSubmit) }
+    if t.picks("timestamp_query::reuse_before_poll", metal) { render_timestamps(t.c(), .ReuseBeforePoll) }
     if t.picks("resolve_query_set_init::unwritten_timestamp_resolves_to_zero", Params { features: timestamps }) {
         let q = Resolved.new(t.c(), .Timestamp, 1)
         check_list(q.resolve(t.c(), t.c().device.create_command_encoder()), [0], "a timestamp that was never written")
@@ -122,21 +127,71 @@ priv fn Resolved.resolve(q: Resolved, c: Context, move e: bgpu.CommandEncoder) -
     bgpu.to_u64s(download(c, q.buffer))
 }
 
-/// Counts the samples of a triangle that covers all.
-priv fn Resolved.write(q: Resolved, c: Context, mut e: bgpu.CommandEncoder, index: u32) needs { Test } {
+priv fn query_triangle(c: Context) -> bgpu.RenderPipeline needs { Test } {
     let module = c.device.create_shader_module(source: .Wgsl("
 @vertex fn vs(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
     var pos = array<vec2<f32>, 3>(vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
     return vec4(pos[vi], 0.0, 1.0);
 }
 @fragment fn fs() -> @location(0) vec4<f32> { return vec4(1.0); }"))
-    let pipeline = c.device.create_render_pipeline(vertex: .{ module: module }, fragment: .Some(.{ module: module, targets: [.Some(.{ format: .Rgba8Unorm })] }))
+    c.device.create_render_pipeline(vertex: .{ module: module }, fragment: .Some(.{ module: module, targets: [.Some(.{ format: .Rgba8Unorm })] }))
+}
+
+/// Counts the samples of a triangle that covers all.
+priv fn Resolved.write(q: Resolved, c: Context, mut e: bgpu.CommandEncoder, index: u32) needs { Test } {
+    let pipeline = query_triangle(c)
     let pass = e.begin_render_pass(color_attachments: [.Some(.{ view: dummy_target(c), ops: .{ load: .Clear(bgpu_types.Color.BLACK), store: .Discard } })], occlusion_query_set: .Some(q.set))
     pass.set_pipeline(pipeline)
     pass.begin_occlusion_query(index)
     pass.draw(0..3)
     pass.end_occlusion_query()
     pass.end(mut e)
+}
+
+@derive(Copy) priv enum ResolveAt { SameEncoder, NextBuffer, NextSubmit, ReuseBeforePoll }
+
+/// From the reproducer in bgpu #9. Wait after each resolve, or every eight to race reuse of the same slots.
+priv fn render_timestamps(c: Context, at: ResolveAt) needs { Test } {
+    let frames = 4000u64
+    let pipeline = query_triangle(c)
+    let target = c.device.create_texture(size: .{ width: 64, height: 64 }, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT)
+    let view = c.device.create_view(target)
+    let set = c.device.create_query_set(ty: .Timestamp, count: 2)
+    let marks = c.device.create_buffer(size: frames * 256, usage: bgpu_types.BufferUsages.QUERY_RESOLVE | bgpu_types.BufferUsages.COPY_SRC)
+    for f in 0..frames {
+        let e = c.device.create_command_encoder()
+        let pass = e.begin_render_pass(
+            color_attachments: [.Some(cleared(view))],
+            timestamp_writes: .Some(.{ query_set: set, beginning_of_pass_write_index: .Some(0), end_of_pass_write_index: .Some(1) }),
+        )
+        pass.set_pipeline(pipeline)
+        pass.draw(0..3)
+        pass.end(mut e)
+        if at is .SameEncoder || at is .ReuseBeforePoll {
+            e.resolve_query_set(set, 0..2, marks, f * 256)
+            submit(c, move e)
+        } else {
+            let draw = e.finish()
+            let r = c.device.create_command_encoder()
+            r.resolve_query_set(set, 0..2, marks, f * 256)
+            if at is .NextBuffer {
+                let _ = c.device.submit([draw, r.finish()])
+            } else {
+                let _ = c.device.submit([draw])
+                submit(c, move r)
+            }
+        }
+        if !(at is .ReuseBeforePoll) || f % 8 == 7 || f + 1 == frames { wait(c) }
+    }
+    let times = bgpu.to_u64s(download(c, marks))
+    let previous_end = 0u64
+    for f in 0..frames {
+        let (begin, end) = (times[f * 32], times[f * 32 + 1])
+        if begin <= previous_end || end < begin || end == std.u64.MAX {
+            give_up("frame $f began at $begin and ended at $end, previous end $previous_end")
+        }
+        previous_end = end
+    }
 }
 
 priv fn expect_written(got: [u64], wanted: [bool]) needs { Test } {
