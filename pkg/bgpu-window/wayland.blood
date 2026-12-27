@@ -117,35 +117,61 @@ priv fn shell_interfaces() -> Vec<Interface> {
     ]
 }
 
+priv fn write_messages(mut words: [u64], mut at: u64, name: std.ffi.CStr, signatures: [std.ffi.CStr], types: u64) {
+    for signature in signatures {
+        words[at] = name.as_ptr()
+        words[at + 1] = signature.as_ptr()
+        words[at + 2] = types
+        at += 3
+    }
+}
+
 /// Puts the interfaces where the library can read them: first the `wl_interface` of each, five words, then the types of
 /// arguments, all unknown, and then the messages.
 priv fn describe_shell() -> u64 needs { Memory } {
     let all = shell_interfaces()
     let messages: u64 = 0
     for i in all { messages += i.requests.len() + i.events.len() }
-    let types = all.len() * 5
-    let words: Vec<u64> = [0u64 for _ in 0..types + 8 + messages * 3]
+    let words: Vec<u64> = [0u64 for _ in 0..all.len() * 5 + 8 + messages * 3]
     let base: u64 = 0
     if std.os.target() is std.os.Os.Linux { base = Memory.calloc(words.len(), 8) }
+    write_interfaces(mut words, base, all)
+    if base != 0 && std.os.target() is std.os.Os.Linux { let _ = Memory.write(base, words, words.len() * 8) }
+    base
+}
+
+priv fn write_interfaces(mut words: [u64], base: u64, all: [Interface]) {
+    let types = all.len() * 5
     let at = types + 8
     for k in 0..all.len() {
         let i = all[k]
         words[k * 5] = i.name.as_ptr()
         words[k * 5 + 1] = 1 | i.requests.len() << 32
         words[k * 5 + 2] = base + at * 8
+        write_messages(mut words, mut at, i.name, i.requests, base + types * 8)
         words[k * 5 + 3] = i.events.len()
-        words[k * 5 + 4] = base + (at + i.requests.len() * 3) * 8
-        for list in [i.requests, i.events] {
-            for signature in list {
-                words[at] = i.name.as_ptr()
-                words[at + 1] = signature.as_ptr()
-                words[at + 2] = base + types * 8
-                at += 3
-            }
-        }
+        words[k * 5 + 4] = base + at * 8
+        write_messages(mut words, mut at, i.name, i.events, base + types * 8)
     }
-    if base != 0 && std.os.target() is std.os.Os.Linux { let _ = Memory.write(base, words, words.len() * 8) }
-    base
+}
+
+test "Wayland requests precede events and an empty event list takes no space" {
+    let all = [
+        Interface { name: c"first", requests: [c"n"] },
+        Interface { name: c"second", requests: [c"s"], events: [c"u"] },
+    ]
+    // Two interfaces, eight words for types and three messages of three words each.
+    let words: [u64; 27] = [0; 27]
+    let base: u64 = 1024
+    write_interfaces(mut words, base, all)
+    assert(words[2] == base + 18 * 8)
+    assert(words[3] == 0 && words[4] == words[7])
+    assert(words[7] == base + 21 * 8)
+    assert(words[8] == 1 && words[9] == base + 24 * 8)
+    assert(words[19] == all[0].requests[0].as_ptr())
+    assert(words[22] == all[1].requests[0].as_ptr())
+    assert(words[25] == all[1].events[0].as_ptr())
+    assert(words[26] == base + 10 * 8)
 }
 
 priv fn Wayland.shell_interface(w: Wayland, which: u64) -> u64 { w.shell + which * 40 }
