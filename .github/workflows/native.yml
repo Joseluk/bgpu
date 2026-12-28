@@ -79,6 +79,15 @@ jobs:
           [ -z "$others" ] || { echo "$others" | head; exit 1; }
           clang -std=gnu11 -O1 -w -pthread -Itarget/theirs/include pkg/bgpu-native/tests/functions.c "$lib" -lm -o target/functions-static
           target/functions-static vulkan
+      - name: Test a library with a function of its own
+        if: runner.os == 'Linux'
+        run: |
+          python3 tools/native-abi.py target/theirs/include/webgpu exports bgpu_native_examples > pkg/bgpu-native-examples/exports.blood
+          blood build bgpu_native_examples --emit cdylib --release -o target/own/libwgpu_native.so
+          for t in pkg/bgpu-native-examples/vulkan pkg/bgpu-native/tests/functions; do
+            clang -std=gnu11 -O1 -w -pthread -Itarget/theirs/include "$t.c" -Ltarget/own -lwgpu_native -Wl,-rpath,"$PWD/target/own" -o target/own/test
+            target/own/test vulkan
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bgpu-native-${{ matrix.system }}

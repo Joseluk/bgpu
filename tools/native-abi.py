@@ -2,15 +2,17 @@
 
     python tools/native-abi.py INCLUDE_DIR > pkg/bgpu-native/abi.blood
     python tools/native-abi.py INCLUDE_DIR exports > pkg/bgpu-native/exports.blood
+    python tools/native-abi.py INCLUDE_DIR exports PACKAGE [NAME...] > exports.blood
     python tools/native-abi.py INCLUDE_DIR procs > pkg/bgpu-native/procs.c
     python tools/native-abi.py INCLUDE_DIR layout blood > pkg/bgpu-native/layout_tests.blood
     python tools/native-abi.py INCLUDE_DIR layout c > pkg/bgpu-native/tests/layout.h
 
 The second writes a function for each of the headers. What it does is in the `do_...` function of the same name in the other files of the package. Adding and releasing
-owners and giving labels is the same for all, and what nobody has written yet says so when it is called. The third is the table of `wgpuGetProcAddress`. The last two hold
-the sizes of all structs, and where their fields are, against the same numbers: those of a 64-bit system.
+owners and giving labels is the same for all, and what nobody has written yet says so when it is called. The third is for a package that builds the library with functions of
+its own: it writes the same functions for that package, and those of the optional headers, but for each NAME, which the package writes itself. The fourth is the table of
+`wgpuGetProcAddress`. The last two hold the sizes of all structs, and where their fields are, against the same numbers: those of a 64-bit system.
 """
-import glob, re, sys
+import glob, os, re, sys
 
 here = sys.argv[1]
 sys.stdout.reconfigure(encoding="utf8", newline="\n")
@@ -26,6 +28,7 @@ bits = re.findall(r"static const (\w+) (\w+)\s*=\s*([^;]+);", text)
 handles = re.findall(r"typedef struct \w+Impl\s*\*\s*(\w+)", text)
 structs = re.findall(r"typedef struct (\w+)\s*\{(.*?)\}\s*\1", text, re.S)
 names = {n for n, _ in structs}
+short = {n.removeprefix("WGPU") for n in names}
 
 def snake(n): return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", n).lower()
 def of(t):
@@ -47,7 +50,10 @@ functions = [(r.strip(), n, [a.strip() for a in args.split(",") if a.strip() not
 functions += [(r.strip(), n, [a.strip() for a in args.split(",") if a.strip() not in ("", "void")]) for r, n, args in re.findall(r"^(?!WGPU_EXPORT|typedef)([\w \*]+?)\b(wgpu\w+)\(([^)]*)\)\s*;", text, re.M)]
 
 what = sys.argv[2] if len(sys.argv) > 2 else "abi"
-ALL = "bgpu.Gpu, C, NativeLog"
+OTHER, OWN = sys.argv[3] if what == "exports" and len(sys.argv) > 3 else "", sys.argv[4:]
+# Where another package finds what is here.
+FROM = "bgpu_native." if OTHER else ""
+ALL = f"bgpu.Gpu, {FROM}C, {FROM}NativeLog"
 if what == "procs":
     all = sorted(n for _, n, _ in functions)
     print("// The table of wgpuGetProcAddress. Written by tools/native-abi.py: change that and not this.\n#include <stddef.h>\n#include <string.h>")
@@ -104,40 +110,46 @@ if what == "layout":
         print("}")
     raise SystemExit
 if what == "exports":
-    written = {}
-    for f in glob.glob("pkg/bgpu-native/*.blood"):
+    written, optional = {}, []
+    for f in sorted(glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../pkg/bgpu-native/*.blood"))):
+        if OTHER: optional += re.findall(r'^(@export\("(bgpu_native_\w+)"\).*)$', open(f, encoding="utf8").read(), re.M)
         for n, sig in re.findall(r"^fn do_(\w+)\(.*?\)( -> \w+)?( needs \{ [^}]* \})? \{", open(f, encoding="utf8").read(), re.M) and [(m[1], m[0]) for m in re.finditer(r"^fn do_(\w+)\(.*$", open(f, encoding="utf8").read(), re.M)]:
             written[n] = sig
     print("/// The functions of `webgpu.h` and `wgpu.h`, for C. Written by `tools/native-abi.py`: change that and not this.")
-    print("namespace bgpu_native\n")
-    missing = []
+    print(f"namespace {OTHER or 'bgpu_native'}\n")
+    known, missing = {n for _, n, _ in functions} | {n for _, n in optional}, []
+    if set(OWN) - known: raise SystemExit(f"there is no {' '.join(sorted(set(OWN) - known))}")
     for r, n, args in functions:
+        if n in OWN: continue
         name = snake(n.removeprefix("wgpu"))
         a, c = [], []
         for x in args:
             m = re.match(r"(.*?)(\w+)$", x)
             t, v = of(m[1]), snake(m[2])
-            by_value = t in {s.removeprefix("WGPU") for s in names}
+            by_value = t in short
             # Bytes of the program, and how many: a slice, which needs no copy.
             if v in ("size", "data_size") and a and a[-1] == "data: u64" and "Mapped" not in n:
                 a[-1] = "data: [u8]"
                 continue
-            a.append(f"{'move ' if by_value else ''}{v}: {t}")
+            a.append(f"{'move ' if by_value else ''}{v}: {FROM if by_value else ''}{t}")
             c.append(f"{'move ' if by_value else ''}{v}")
-        back = "" if r.strip() == "void" else f" -> {of(r)}"
+        t = "" if r.strip() == "void" else of(r)
+        back = t and f" -> {FROM if t in short else ''}{t}"
         head = f'@export("{n}") pub fn {name}({", ".join(a)}){back}'
         if name in written:
-            call = f"do_{name}({', '.join(c)})"
+            call = f"{FROM}do_{name}({', '.join(c)})"
             inside = f"provide {{ std.Unsafe }} {{ provide {{ {ALL}{', std.sys.SystemEnv, std.sys.Clock.Live' if 'Hosted' in written[name] else ''} }} {{ {call} }} }}" if "needs" in written[name] else call
-        elif name.endswith("_add_ref"): inside = f"provide {{ std.Unsafe }} {{ provide {{ C }} {{ add_ref({c[0]}) }} }}"
-        elif name.endswith("_release"): inside = f"provide {{ std.Unsafe }} {{ provide {{ {ALL} }} {{ release({c[0]}) }} }}"
-        elif name.endswith("_set_label"): inside = f"provide {{ std.Unsafe }} {{ provide {{ {ALL} }} {{ set_label({c[0]}, {c[1]}) }} }}"
+        elif name.endswith("_add_ref"): inside = f"provide {{ std.Unsafe }} {{ provide {{ {FROM}C }} {{ {FROM}add_ref({c[0]}) }} }}"
+        elif name.endswith("_release"): inside = f"provide {{ std.Unsafe }} {{ provide {{ {ALL} }} {{ {FROM}release({c[0]}) }} }}"
+        elif name.endswith("_set_label"): inside = f"provide {{ std.Unsafe }} {{ provide {{ {ALL} }} {{ {FROM}set_label({c[0]}, {c[1]}) }} }}"
         else:
             missing.append(n)
-            t = back.removeprefix(" -> ")
-            zero = "" if not t else "Future { id: 0 }" if t == "Future" else "0.0" if t[0] == "f" else "0"
-            inside = f'provide {{ std.Unsafe }} {{ provide {{ bgpu.Gpu }} {{ missing("{n}") }} }}' + (f"; {zero}" if zero else "")
+            zero = "" if not t else f"{FROM}Future {{ id: 0 }}" if t == "Future" else "0.0" if t[0] == "f" else "0"
+            inside = f'provide {{ std.Unsafe }} {{ provide {{ bgpu.Gpu }} {{ {FROM}missing("{n}") }} }}' + (f"; {zero}" if zero else "")
         print(f"{head} {{ {inside} }}".replace("{  }", "{}"))
+    # Those of `bgpu_metal.h` and its like are only in the package itself.
+    for line, n in optional:
+        if n not in OWN: print(re.sub(r"\b(do_\w+|add_ref|release|set_label|C|NativeLog|" + "|".join(short) + r")\b(?=[(,)} ])", rf"{FROM}\1", line))
     print(f"{len(functions) - len(missing)} of {len(functions)} are there. Missing: {' '.join(missing)}", file=sys.stderr)
     raise SystemExit
 

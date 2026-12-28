@@ -1,0 +1,13 @@
+/// `bgpu-native-examples`: `bgpu-native` with a function of its own. See "Add functions of your own" in its README.
+Package {
+    name: "bgpu_native_examples"
+    src: "."
+    deps: [
+        Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu_core", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu_hal", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu_native", allow_ffi: true, caps: [.Env, .Clock] }
+    ]
+    caps: [.Env, .Clock]
+    ffi: Ffi { symbols: ["wgpu*", "bgpu_native_*", "example_*"] }
+}

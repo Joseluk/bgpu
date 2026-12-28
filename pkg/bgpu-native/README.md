@@ -78,6 +78,21 @@ for `wgpuGetProcAddress`, and the sizes for the tests. What a function does is i
 small record that is read without a lock, and `object.blood` says what is behind it. The steps of passes are written down, and bgpu gets them 256 at a time: that
 is in `steps.blood`. `log.c` holds what belongs to the whole program.
 
+## Add functions of your own
+
+A program in C may need something that the headers have no name for and that nobody else needs, such as the `VkDevice` behind a `WGPUDevice`. A package can
+build the library with functions of its own beside those of the headers, without a change to this one. [bgpu-native-examples](../bgpu-native-examples/) does:
+
+1. Its manifest has `bgpu_native` as a dependency, and `wgpu*`, `bgpu_native_*` and the names of its own functions in `ffi`.
+2. `tools/native-abi.py` writes the functions of the headers for it:
+   `python tools/native-abi.py INCLUDE/webgpu exports bgpu_native_examples > pkg/bgpu-native-examples/exports.blood`. Names after that of the package are left
+   out, for functions that it writes itself in another way.
+3. Its own functions have `@export` too. `device_of`, `buffer_of`, `texture_of`, `view_of_` and the like give what is behind a pointer, `encode`, `draw`,
+   `compute` and `bundle` do something with an encoder or a pass that is open, and `do_...` is what a function of the headers does.
+4. `blood build bgpu_native_examples --emit cdylib --release -o libwgpu_native.so` builds it.
+
+`wgpuGetProcAddress` only knows the functions of the headers.
+
 ## Metal pipeline archives
 
 The optional [bgpu_metal.h](bgpu_metal.h) functions are direct exports of bgpu-native. The standard WebGPU headers,

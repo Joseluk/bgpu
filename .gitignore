@@ -5,3 +5,4 @@ tools/naga-oracle/target/
 __pycache__/
 pkg/bgpu-vk-layout/
 pkg/bgpu-d3d12-layout/
+pkg/bgpu-native-examples/exports.blood

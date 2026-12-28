@@ -61,72 +61,54 @@ fn MetalOptions.emit(o: MetalOptions, device: u64, sources: Result<Vec<bgpu_hal.
     all.len()
 }
 
-@export("bgpu_native_metal_archive") pub fn metal_archive(device: u64, move path: StringView, fallback: u32) -> u64 {
-    provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } {
-        let d = device_of(device)
-        let file = text(path)
-        let cache = d.create_pipeline_cache(path: if path.data == 0 { .None } else { .Some(file) }, fallback: fallback != 0)
-        d.close()
-        lend(device).finish(.PipelineCache(cache))
-    } }
+fn do_metal_archive(device: u64, move path: StringView, fallback: u32) -> u64 needs { Native } {
+    let d = device_of(device)
+    let file = text(path)
+    let cache = d.create_pipeline_cache(path: if path.data == 0 { .None } else { .Some(file) }, fallback: fallback != 0)
+    d.close()
+    lend(device).finish(.PipelineCache(cache))
+}
+fn do_metal_serialize(archive: u64, move path: StringView) -> u32 needs { Native } {
+    let h = head(archive)
+    let .PipelineCache(cache) = h.thing else { return 0 }
+    let d = device_of(h.owner)
+    let result = try { d.serialize_pipeline_cache(cache, text(path))? }
+    d.close()
+    if result is .Ok { 1 } else { 0 }
+}
+fn do_metal_release(archive: u64) needs { Native } { release(archive) }
+fn do_metal_libraries(device: u64, entries: u64, count: u64) -> u32 needs { Native } {
+    let data: Vec<Vec<u8>> = []
+    for i in 0..count {
+        let item = nth<MetalLibrary>(entries, i)
+        data.push(bytes(item.data, item.size))
+    }
+    let table: Vec<bgpu_hal.MetalLibrary> = []
+    for i in 0..count { table.push(bgpu_hal.MetalLibrary { hash: nth<MetalLibrary>(entries, i).hash, data: data[i] }) }
+    let d = device_of(device)
+    let result = try { d.set_metal_libraries(table)? }
+    d.close()
+    if result is .Ok { 1 } else { 0 }
+}
+fn do_metal_compute(device: u64, descriptor: u64, options: u64) -> u64 needs { Native } { compute_pipeline(device, descriptor, options_of(options)) }
+fn do_metal_compute_msl(device: u64, descriptor: u64, callback: u64, userdata: u64) -> u64 needs { Native } {
+    if callback == 0 { return 0 }
+    compute_pipeline(device, descriptor, MetalOptions { source: callback, userdata })
+}
+fn do_metal_render(device: u64, descriptor: u64, options: u64) -> u64 needs { Native } { render_with_options(device, descriptor, options_of(options)) }
+fn do_metal_render_msl(device: u64, descriptor: u64, callback: u64, userdata: u64) -> u64 needs { Native } {
+    if callback == 0 { return 0 }
+    render_with_options(device, descriptor, MetalOptions { source: callback, userdata })
 }
 
-@export("bgpu_native_metal_serialize") pub fn metal_serialize(archive: u64, move path: StringView) -> u32 {
-    provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } {
-        let h = head(archive)
-        let .PipelineCache(cache) = h.thing else { return 0 }
-        let d = device_of(h.owner)
-        let result = try { d.serialize_pipeline_cache(cache, text(path))? }
-        d.close()
-        if result is .Ok { 1 } else { 0 }
-    } }
-}
-
-@export("bgpu_native_metal_release") pub fn metal_release(archive: u64) {
-    provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { release(archive) } }
-}
-
-@export("bgpu_native_metal_libraries") pub fn metal_libraries(device: u64, entries: u64, count: u64) -> u32 {
-    provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } {
-        let data: Vec<Vec<u8>> = []
-        for i in 0..count {
-            let item = nth<MetalLibrary>(entries, i)
-            data.push(bytes(item.data, item.size))
-        }
-        let table: Vec<bgpu_hal.MetalLibrary> = []
-        for i in 0..count { table.push(bgpu_hal.MetalLibrary { hash: nth<MetalLibrary>(entries, i).hash, data: data[i] }) }
-        let d = device_of(device)
-        let result = try { d.set_metal_libraries(table)? }
-        d.close()
-        if result is .Ok { 1 } else { 0 }
-    } }
-}
-
-@export("bgpu_native_metal_compute") pub fn metal_compute(device: u64, descriptor: u64, options: u64) -> u64 {
-    provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } {
-        compute_pipeline(device, descriptor, options_of(options))
-    } }
-}
-
-@export("bgpu_native_metal_compute_msl") pub fn metal_compute_msl(device: u64, descriptor: u64, callback: u64, userdata: u64) -> u64 {
-    provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } {
-        if callback == 0 { return 0 }
-        compute_pipeline(device, descriptor, MetalOptions { source: callback, userdata })
-    } }
-}
-
-@export("bgpu_native_metal_render") pub fn metal_render(device: u64, descriptor: u64, options: u64) -> u64 {
-    provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } {
-        render_with_options(device, descriptor, options_of(options))
-    } }
-}
-
-@export("bgpu_native_metal_render_msl") pub fn metal_render_msl(device: u64, descriptor: u64, callback: u64, userdata: u64) -> u64 {
-    provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } {
-        if callback == 0 { return 0 }
-        render_with_options(device, descriptor, MetalOptions { source: callback, userdata })
-    } }
-}
+@export("bgpu_native_metal_archive") pub fn metal_archive(device: u64, move path: StringView, fallback: u32) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_metal_archive(device, move path, fallback) } } }
+@export("bgpu_native_metal_serialize") pub fn metal_serialize(archive: u64, move path: StringView) -> u32 { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_metal_serialize(archive, move path) } } }
+@export("bgpu_native_metal_release") pub fn metal_release(archive: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_metal_release(archive) } } }
+@export("bgpu_native_metal_libraries") pub fn metal_libraries(device: u64, entries: u64, count: u64) -> u32 { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_metal_libraries(device, entries, count) } } }
+@export("bgpu_native_metal_compute") pub fn metal_compute(device: u64, descriptor: u64, options: u64) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_metal_compute(device, descriptor, options) } } }
+@export("bgpu_native_metal_compute_msl") pub fn metal_compute_msl(device: u64, descriptor: u64, callback: u64, userdata: u64) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_metal_compute_msl(device, descriptor, callback, userdata) } } }
+@export("bgpu_native_metal_render") pub fn metal_render(device: u64, descriptor: u64, options: u64) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_metal_render(device, descriptor, options) } } }
+@export("bgpu_native_metal_render_msl") pub fn metal_render_msl(device: u64, descriptor: u64, callback: u64, userdata: u64) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_metal_render_msl(device, descriptor, callback, userdata) } } }
 
 test "Metal extension structs match bgpu_metal.h" {
     assert std.mem.size_of<MetalLibrary>() == 24

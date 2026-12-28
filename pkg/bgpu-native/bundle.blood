@@ -12,7 +12,7 @@ fn do_device_create_render_bundle_encoder(device: u64, descriptor: u64) -> u64 n
     lent.close_and_tell()
     boxed_pass(.BundleEncoder, device_handle(device), move o)
 }
-@inline priv fn bundle(h: u64, f: |mut bgpu.RenderBundleEncoder| -> () from { f }) needs { Native } {
+@inline fn bundle(h: u64, f: |mut bgpu.RenderBundleEncoder| -> () from { f }) needs { Native } {
     flush(h)
     let o = taken(h)
     let is_there = o.rest[0].bundle.len_linear() > 0

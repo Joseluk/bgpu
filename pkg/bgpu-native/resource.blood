@@ -9,7 +9,7 @@ fn do_device_create_buffer(device: u64, descriptor: u64) -> u64 needs { Native }
     let b = lent.device().create_buffer(label: text(c.label), size: c.size, usage: c.usage, mapped_at_creation: c.mapped_at_creation != 0)
     lent.finish(.Buffer(b))
 }
-priv fn buffer_of(h: u64) -> bgpu.Buffer needs { C, std.Unsafe } {
+fn buffer_of(h: u64) -> bgpu.Buffer needs { C, std.Unsafe } {
     let t = thing_of(h)
     let .Buffer(b) = t else { is_another("a buffer"); assert false }
     b
@@ -333,7 +333,7 @@ fn do_shader_module_get_compilation_info(shader_module: u64, move callback_info:
     C.free(p)
     DONE
 }
-priv fn shader_of(h: u64) -> bgpu.ShaderModule needs { C, std.Unsafe } {
+fn shader_of(h: u64) -> bgpu.ShaderModule needs { C, std.Unsafe } {
     let t = thing_of(h)
     let .Shader(m) = t else { is_another("a shader module"); assert false }
     m
@@ -384,7 +384,7 @@ fn do_device_create_bind_group_layout(device: u64, descriptor: u64) -> u64 needs
     let l = lent.device().create_bind_group_layout(label: text(c.label), entries: entries)
     lent.finish(.BindGroupLayout(l))
 }
-priv fn group_layout_of(h: u64) -> bgpu.BindGroupLayout needs { C, std.Unsafe } {
+fn group_layout_of(h: u64) -> bgpu.BindGroupLayout needs { C, std.Unsafe } {
     let t = thing_of(h)
     let .BindGroupLayout(l) = t else { is_another("a bind group layout"); assert false }
     l
@@ -408,7 +408,7 @@ priv fn layout_or_auto(h: u64) -> Option<bgpu.PipelineLayout> needs { C, std.Uns
 }
 /// What binding arrays have, one array after another.
 priv struct Arrays { buffers: Vec<bgpu.BufferBinding> = [], samplers: Vec<bgpu.Sampler> = [], views: Vec<bgpu.TextureView> = [] }
-priv fn sampler_of(h: u64) -> bgpu.Sampler needs { C, std.Unsafe } {
+fn sampler_of(h: u64) -> bgpu.Sampler needs { C, std.Unsafe } {
     let t = thing_of(h)
     let .Sampler(s) = t else { is_another("a sampler"); assert false }
     s

@@ -10,7 +10,7 @@ fn do_device_create_command_encoder(device: u64, descriptor: u64) -> u64 needs {
     boxed(.Encoder, device_handle(device), move o)
 }
 /// Does something with the encoder of a pointer.
-@inline priv fn encode(h: u64, f: |mut bgpu.CommandEncoder| -> () from { f }) needs { Native } {
+@inline fn encode(h: u64, f: |mut bgpu.CommandEncoder| -> () from { f }) needs { Native } {
     let o = taken(h)
     let is_there = o.rest[0].encoder.len_linear() > 0
     if is_there { f(mut o.rest[0].encoder[0]) }
@@ -108,7 +108,7 @@ fn do_command_encoder_begin_compute_pass(command_encoder: u64, descriptor: u64) 
     o.other = command_encoder
     boxed_pass(.ComputePass, device_handle(command_encoder), move o)
 }
-@inline priv fn compute(h: u64, f: |mut bgpu.ComputePass| -> () from { f }) needs { Native } {
+@inline fn compute(h: u64, f: |mut bgpu.ComputePass| -> () from { f }) needs { Native } {
     flush(h)
     let o = taken(h)
     let is_there = o.rest[0].compute.len_linear() > 0
@@ -180,7 +180,7 @@ fn do_compute_pass_encoder_end_pipeline_statistics_query(compute_pass_encoder: u
 
 // ---- Drawing ----
 
-priv fn view_of_(h: u64) -> bgpu.TextureView needs { C, std.Unsafe } {
+fn view_of_(h: u64) -> bgpu.TextureView needs { C, std.Unsafe } {
     let t = thing_of(h)
     let .View(v) = t else { is_another("a texture view"); assert false }
     v
@@ -225,7 +225,7 @@ fn do_command_encoder_begin_render_pass(command_encoder: u64, descriptor: u64) -
     o.other = command_encoder
     boxed_pass(.RenderPass, device_handle(command_encoder), move o)
 }
-@inline priv fn draw(h: u64, f: |mut bgpu.RenderPass| -> () from { f }) needs { Native } {
+@inline fn draw(h: u64, f: |mut bgpu.RenderPass| -> () from { f }) needs { Native } {
     flush(h)
     let o = taken(h)
     let is_there = o.rest[0].render.len_linear() > 0

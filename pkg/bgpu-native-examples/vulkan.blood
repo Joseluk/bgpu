@@ -1,0 +1,12 @@
+/// What `webgpu.h` has no name for.
+namespace bgpu_native_examples
+
+/// The `VkDevice` of a `WGPUDevice`, or 0 if it is of another API. It stays bgpu's.
+@export("example_vulkan_device") pub fn vulkan_device(device: u64) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, bgpu_native.C, bgpu_native.NativeLog } { do_vulkan_device(device) } } }
+
+fn do_vulkan_device(device: u64) -> u64 needs { bgpu_native.Native } {
+    let d = bgpu_native.device_of(device)
+    let raw = d.with_hal(|mut l: bgpu_core.Locked| -> Option<bgpu_hal.vulkan.RawDevice> { bgpu_hal.vulkan.raw_device(l.gear[0].hal) })
+    d.close()
+    if raw is .Some(r) { r.raw.handle.raw } else { 0 }
+}
