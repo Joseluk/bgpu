@@ -123,7 +123,7 @@ fn do_surface_present(surface: u64) -> u32 needs { Native } {
     if s.rest[0].frame.len_linear() == 0 { give_back(surface, move s); return STATUS_ERROR }
     let d = device_of(device)
     let all = std.mem.take(mut s.rest[0].frame)
-    all.drain_with(|move f: bgpu.SurfaceTexture| { f.present(s.rest[0].surface[0], d) })
+    all.drain_with(|move f: bgpu.SurfaceTexture| { f.present(s.rest[0].surface[0], d, [], .Keep) })
     give_back(surface, move s)
     d.close()
     settle(device)
@@ -135,7 +135,7 @@ fn do_surface_unconfigure(surface: u64) needs { Native } {
     if s.rest[0].frame.len_linear() > 0 {
         let d = device_of(was)
         let all = std.mem.take(mut s.rest[0].frame)
-        all.drain_with(|move f: bgpu.SurfaceTexture| { f.discard(s.rest[0].surface[0], d) })
+        all.drain_with(|move f: bgpu.SurfaceTexture| { f.discard(s.rest[0].surface[0], d, .Keep) })
         d.close()
     }
     s.rest[0].other = 0

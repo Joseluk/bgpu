@@ -260,7 +260,7 @@ fn give_up_frame(surface: u64, t: bgpu.Texture) needs { Native } {
     if o.rest[0].frame.len_linear() > 0 && o.rest[0].frame[0].texture() == t {
         let all = std.mem.take(mut o.rest[0].frame)
         let d = device_of(o.rest[0].other)
-        all.drain_with(|move f: bgpu.SurfaceTexture| { f.discard(o.rest[0].surface[0], d) })
+        all.drain_with(|move f: bgpu.SurfaceTexture| { f.discard(o.rest[0].surface[0], d, .Keep) })
         d.close()
     }
     give_back(surface, move o)
@@ -305,7 +305,7 @@ fn close_rest(move r: Rest) needs { Native } {
     bundle.drain_with(|move e: bgpu.RenderBundleEncoder| { e.discard() })
     frame.drain_with(|move f: bgpu.SurfaceTexture| {
         let lent = lend(other)
-        f.discard(surface[0], lent.device())
+        f.discard(surface[0], lent.device(), .Keep)
         lent.close()
     })
     surface.drain_with(|move s: bgpu.Surface| { s.close() })

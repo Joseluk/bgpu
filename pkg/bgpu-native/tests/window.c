@@ -78,9 +78,11 @@ int main(int n, char **v) {
         wgpuRenderPassEncoderEnd(r);
         wgpuRenderPassEncoderRelease(r);
         submit(d, q, e);
-        wgpuTextureViewRelease(view);
+        // Every other view is still held when its frame is shown.
+        if (k % 2 == 0) wgpuTextureViewRelease(view);
         // One frame is given up and not shown. Vulkan only has it back when the surface is configured again, which is next.
         if (k != 5) { CHECK(wgpuSurfacePresent(s) == WGPUStatus_Success); shown++; }
+        if (k % 2 != 0) wgpuTextureViewRelease(view);
         wgpuTextureRelease(t.texture);
     }
     CHECK(shown >= 9, " but %d", shown);

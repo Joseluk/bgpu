@@ -81,20 +81,23 @@ pub fn Surface.get_current_texture(s: Surface, d: Device) -> SurfaceTexture need
     SurfaceTexture { texture: Texture { id, size, mip_level_count: 1, sample_count: 1, dimension: .D2, format: c.format, usage: c.usage, binding_dimension: .None }, is_suboptimal: out.status is .Suboptimal }
 }
 
-/// Shows the texture. It is gone after this, with every view of it. `damage` says which parts are not as in the last
-/// frame, and by default that is not known.
-pub fn SurfaceTexture.present(move t: SurfaceTexture, s: Surface, d: Device, damage: [bgpu_types.Rect] = NO_DAMAGE) needs { Gpu, std.Log } {
+/// What becomes of the views of a frame when it ends: they go with it, or each stays until it is dropped itself.
+@derive(Copy) pub enum ViewsOfFrame { Drop, Keep }
+
+/// Shows the texture. It is gone after this, with every view of it, unless `views` keeps those. `damage` says which parts
+/// are not as in the last frame, and by default that is not known.
+pub fn SurfaceTexture.present(move t: SurfaceTexture, s: Surface, d: Device, damage: [bgpu_types.Rect] = NO_DAMAGE, views: ViewsOfFrame = .Drop) needs { Gpu, std.Log } {
     let SurfaceTexture { texture, .. } = move t
-    d.core.drop_texture_and_views(texture.id)
+    match views { .Drop => d.core.drop_texture_and_views(texture.id), .Keep => d.core.drop_texture(texture.id) }
     let _ = s.core.present(d.core, damage)
     d.check()
 }
 const NO_DAMAGE: [bgpu_types.Rect; 0] = []
 
 /// Gives the texture back without showing it.
-pub fn SurfaceTexture.discard(move t: SurfaceTexture, s: Surface, d: Device) needs { Gpu, std.Log } {
+pub fn SurfaceTexture.discard(move t: SurfaceTexture, s: Surface, d: Device, views: ViewsOfFrame = .Drop) needs { Gpu, std.Log } {
     let SurfaceTexture { texture, .. } = move t
-    d.core.drop_texture_and_views(texture.id)
+    match views { .Drop => d.core.drop_texture_and_views(texture.id), .Keep => d.core.drop_texture(texture.id) }
     s.core.discard()
     d.check()
 }
