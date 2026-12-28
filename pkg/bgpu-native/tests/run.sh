@@ -18,7 +18,7 @@ MINGW* | MSYS*) exe=.exe link="${library%.dll}.lib -luser32" more="-D_CRT_SECURE
 *) exe= link="-L$(dirname "$library") -lwgpu_native -lX11" more="-pthread -Wl,-rpath,\$ORIGIN" apis=vulkan ;;
 esac
 [ $# = 0 ] || apis=$*
-for t in functions threads churn picture window; do
+for t in functions threads churn picture rays window; do
     # shellcheck disable=SC2086
     "$CC" -std=gnu11 -O1 -g -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-function $more -I"$include" "$here/$t.c" $link -o "$out/ours/$t$exe"
 done
@@ -37,14 +37,14 @@ for n in wgpuRenderPassEncoderSetBindGroup wgpuRenderBundleEncoderSetBindGroup; 
 failed=0
 for api in $apis; do
     echo "== $api"
-    for t in "functions $api" "threads $api ${SECONDS_OF_THREADS:-10}" "churn $api" "picture picture-$api.raw $api" "window $api"; do
+    for t in "functions $api" "threads $api ${SECONDS_OF_THREADS:-10}" "churn $api" "picture picture-$api.raw $api" "rays $api" "window $api"; do
         # shellcheck disable=SC2086
         set -- $t
         name=$1
         shift
         code=0
         (cd "$out/ours" && "./$name$exe" "$@") > "$out/$name-$api.txt" 2>&1 || code=$?
-        # 77: there is no adapter, or no display.
+        # 77: there is no adapter, or no display, or it has none of what the test is about.
         [ $code = 0 ] || { [ $code = 77 ] || failed=1; echo "$name ended with $code:"; head -40 "$out/$name-$api.txt"; continue; }
         echo "$name: $(tail -1 "$out/$name-$api.txt")"
     done

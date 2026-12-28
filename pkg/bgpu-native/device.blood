@@ -242,8 +242,9 @@ fn do_device_get_limits(device: u64, limits: u64) -> u32 needs { Native } {
 
 fn do_adapter_request_device(adapter: u64, descriptor: u64, move callback_info: RequestDeviceCallbackInfo) -> Future needs { Native } {
     let own = taken(adapter)
-    let desc = bgpu_types.DeviceDescriptor { required_limits: base_limits(own.rest[0].adapter[0].limits()), experimental_features: .enabled() }
+    let own_limits = own.rest[0].adapter[0].limits().to_owned()
     give_back(adapter, move own)
+    let desc = bgpu_types.DeviceDescriptor { required_limits: base_limits(own_limits), experimental_features: .enabled() }
     let o = empty()
     if descriptor != 0 {
         let c = at<DeviceDescriptor>(descriptor)
@@ -253,6 +254,8 @@ fn do_adapter_request_device(adapter: u64, descriptor: u64, move callback_info: 
             let wanted = nth<u32>(c.required_features, i)
             for (number, one) in FEATURES { if number == wanted { desc.required_features.insert(one) } }
         }
+        // `webgpu.h` has no words for how much of this a device should have, so it has all.
+        if desc.required_features.contains(bgpu_types.Features.EXPERIMENTAL_RAY_QUERY) { desc.required_limits = desc.required_limits.using_acceleration_structure_values(own_limits) }
         if c.required_limits != 0 { desc.required_limits = limits_of(c.required_limits, desc.required_limits) }
         o.uncaptured = c.uncaptured_error_callback_info
         o.lost = c.device_lost_callback_info

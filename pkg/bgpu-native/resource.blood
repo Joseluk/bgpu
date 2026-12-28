@@ -372,7 +372,9 @@ priv fn entry_of(c: BindGroupLayoutEntry) -> Option<bgpu_types.BindGroupLayoutEn
     if extra != 0 { count = at<BindGroupLayoutEntryExtras>(extra).count }
     .Some(bgpu_types.BindGroupLayoutEntry { binding: c.binding, visibility: c.visibility, ty, count: if count == 0 { .None } else { .Some(count) } })
 }
-fn do_device_create_bind_group_layout(device: u64, descriptor: u64) -> u64 needs { Native } {
+fn do_device_create_bind_group_layout(device: u64, descriptor: u64) -> u64 needs { Native } { group_layout_with(device, descriptor, []) }
+/// With entries that `webgpu.h` has no words for, after those of the descriptor.
+fn group_layout_with(device: u64, descriptor: u64, more: [bgpu_types.BindGroupLayoutEntry]) -> u64 needs { Native } {
     let c = at<BindGroupLayoutDescriptor>(descriptor)
     let entries: Vec<bgpu_types.BindGroupLayoutEntry> = []
     for i in 0..c.entry_count {
@@ -380,6 +382,7 @@ fn do_device_create_bind_group_layout(device: u64, descriptor: u64) -> u64 needs
         let .Some(x) = entry_of(e) else { wrong(device, "binding ${e.binding} is of no kind, or of a storage texture without a format", "Device::create_bind_group_layout"); return 0 }
         entries.push(x)
     }
+    for x in more { entries.push(x) }
     let lent = lend(device)
     let l = lent.device().create_bind_group_layout(label: text(c.label), entries: entries)
     lent.finish(.BindGroupLayout(l))
@@ -417,7 +420,9 @@ fn sampler_of(h: u64) -> bgpu.Sampler needs { C, std.Unsafe } {
 @inline priv fn array_of(e: BindGroupEntry) -> u64 needs { C, std.Unsafe } {
     if e.next_in_chain == 0 || e.buffer != 0 || e.sampler != 0 || e.texture_view != 0 { 0 } else { in_chain(e.next_in_chain, STYPE_BIND_GROUP_ENTRY_EXTRAS) }
 }
-fn do_device_create_bind_group(device: u64, descriptor: u64) -> u64 needs { Native } {
+fn do_device_create_bind_group(device: u64, descriptor: u64) -> u64 needs { Native } { group_from(device, descriptor, []) }
+/// With entries that `webgpu.h` has no words for, after those of the descriptor.
+fn group_from(device: u64, descriptor: u64, more: [bgpu.BindGroupEntry]) -> u64 needs { Native } {
     let c = at<BindGroupDescriptor>(descriptor)
     let arrays = Arrays {}
     for i in 0..c.entry_count {
@@ -436,11 +441,11 @@ fn do_device_create_bind_group(device: u64, descriptor: u64) -> u64 needs { Nati
             for k in 0..x.buffer_count { arrays.buffers.push(bgpu.BufferBinding { buffer: buffer_of(nth<u64>(x.buffers, k)), offset: e.offset, size: if e.size == 0 { .None } else { given(e.size) } }) }
         }
     }
-    group_with(device, c, arrays)
+    group_with(device, c, arrays, more)
 }
 /// The arrays are of the caller, as the entries only look at them.
-priv fn group_with(device: u64, c: BindGroupDescriptor, arrays: Arrays) -> u64 needs { Native } {
-    let entries: Vec<bgpu.BindGroupEntry> = Vec.with_capacity(c.entry_count)
+priv fn group_with(device: u64, c: BindGroupDescriptor, arrays: Arrays, more: [bgpu.BindGroupEntry]) -> u64 needs { Native } {
+    let entries: Vec<bgpu.BindGroupEntry> = Vec.with_capacity(c.entry_count + more.len())
     let (buffers, samplers, views): (u64, u64, u64) = (0, 0, 0)
     for i in 0..c.entry_count {
         let e = nth<BindGroupEntry>(c.entries, i)
@@ -465,6 +470,7 @@ priv fn group_with(device: u64, c: BindGroupDescriptor, arrays: Arrays) -> u64 n
         }
         entries.push(bgpu.BindGroupEntry { binding: e.binding, resource: r })
     }
+    for e in more { entries.push(bgpu.BindGroupEntry { binding: e.binding, resource: e.resource }) }
     let lent = lend(device)
     let g = lent.device().create_bind_group(label: text(c.label), layout: group_layout_of(c.layout), entries: entries)
     lent.finish(.BindGroup(g))

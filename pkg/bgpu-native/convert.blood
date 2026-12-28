@@ -264,7 +264,7 @@ pub fn vertex_format_of(x: u32) -> Option<bgpu_types.VertexFormat> {
     }
 }
 /// Each feature, with its number.
-pub const FEATURES: [(u32, bgpu_types.Features); 68] = [
+pub const FEATURES: [(u32, bgpu_types.Features); 69] = [
     (1, bgpu_types.Features.CORE_FEATURES_AND_LIMITS),
     (2, bgpu_types.Features.DEPTH_CLIP_CONTROL),
     (3, bgpu_types.Features.DEPTH32FLOAT_STENCIL8),
@@ -324,6 +324,7 @@ pub const FEATURES: [(u32, bgpu_types.Features); 68] = [
     (196652, bgpu_types.Features.SHADER_INT64_ATOMIC_MIN_MAX),
     (196653, bgpu_types.Features.SHADER_INT64_ATOMIC_ALL_OPS),
     (196656, bgpu_types.Features.TEXTURE_INT64_ATOMIC),
+    (196659, bgpu_types.Features.EXPERIMENTAL_RAY_HIT_VERTEX_RETURN),
     (196663, bgpu_types.Features.SHADER_BARYCENTRICS),
     (196664, bgpu_types.Features.SELECTIVE_MULTIVIEW),
     (196666, bgpu_types.Features.MULTISAMPLE_ARRAY),

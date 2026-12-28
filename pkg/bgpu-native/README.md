@@ -68,6 +68,7 @@ sh pkg/bgpu-native/tests/run.sh INCLUDE libwgpu_native.so vulkan
 - `threads.c` has nine threads make, use and release things of one device at the same time.
 - `churn.c` makes and releases 100,000 of each kind of thing, and the memory has to stop growing.
 - `picture.c` writes a picture to a file. With `REFERENCE` set to a folder with the library of wgpu-native, both have to write the same.
+- `rays.c` builds acceleration structures and traces rays through them, if the GPU can.
 - `layout.h` has the sizes of all structs, and where their fields are. The headers and Blood have to agree with it.
 - `bench.c` says what calls cost. `run.sh` does not run it.
 
@@ -92,6 +93,14 @@ build the library with functions of its own beside those of the headers, without
 4. `blood build bgpu_native_examples --emit cdylib --release -o libwgpu_native.so` builds it.
 
 `wgpuGetProcAddress` only knows the functions of the headers.
+
+## Ray tracing
+
+The optional [bgpu_rays.h](bgpu_rays.h) has acceleration structures of triangles and boxes, for shaders with ray queries. Request
+`WGPUNativeFeature_RayQuery`: a device that has it can use all that `bgpu_native_ray_limits` says of its adapter. Make the structures with
+`bgpu_native_ray_blas` and `bgpu_native_ray_tlas`, fill them with `bgpu_native_ray_build`, and give the top level one to a shader with
+`bgpu_native_ray_bind_group`. That and `bgpu_native_ray_bind_group_layout` take the descriptors of `webgpu.h`, with the structures beside them, and what they
+give are ordinary WebGPU objects. Errors go where all others go. Arrays of structures and ray tracing pipelines are not there.
 
 ## Metal pipeline archives
 

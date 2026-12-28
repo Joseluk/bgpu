@@ -1,0 +1,206 @@
+/// Optional entry points for bgpu_rays.h: acceleration structures.
+namespace bgpu_native
+
+@repr(C) @derive(Copy) struct RayLimits { max_blas_primitive_count: u32, max_blas_geometry_count: u32, max_tlas_instance_count: u32, max_tlas_per_shader_stage: u32 }
+@repr(C) @derive(Copy) struct TrianglesSize { vertex_format: u32, vertex_count: u32, index_format: u32, index_count: u32, flags: u32 }
+@repr(C) @derive(Copy) struct BoxesSize { count: u32, flags: u32 }
+@repr(C) @derive(Copy) struct BlasDescriptor {
+    label: StringView
+    flags: u32
+    prefer_update: u32
+    stable_primitive_activity: u32
+    stable_indices: u32
+    triangles_count: u64
+    triangles: u64
+    boxes_count: u64
+    boxes: u64
+}
+@repr(C) @derive(Copy) struct TlasDescriptor { label: StringView, flags: u32, prefer_update: u32, max_instances: u32 }
+@repr(C) @derive(Copy) struct Triangles {
+    size: TrianglesSize
+    vertex_buffer: u64
+    vertex_stride: u64
+    first_vertex: u32
+    first_index: u32
+    index_buffer: u64
+    transform_buffer: u64
+    transform_buffer_offset: u64
+}
+@repr(C) @derive(Copy) struct Boxes { size: BoxesSize, buffer: u64, stride: u64, offset: u32 }
+@repr(C) @derive(Copy) struct BlasBuild { blas: u64, triangles_count: u64, triangles: u64, boxes_count: u64, boxes: u64 }
+@repr(C) @derive(Copy) struct RayInstance { blas: u64, transform: [f32; 12], custom_data: u32, mask: u32, flags: u32 }
+@repr(C) @derive(Copy) struct TlasBuild { tlas: u64, instance_count: u64, instances: u64 }
+@repr(C) @derive(Copy) struct TlasLayout { binding: u32, vertex_return: u32, visibility: u64 }
+@repr(C) @derive(Copy) struct TlasBinding { binding: u32, tlas: u64 }
+
+priv fn blas_of(h: u64) -> bgpu.Blas needs { C, std.Unsafe } {
+    let t = thing_of(h)
+    let .Blas(b) = t else { is_another("a bottom level structure"); assert false }
+    b
+}
+priv fn tlas_of(h: u64) -> bgpu.Tlas needs { C, std.Unsafe } {
+    let t = thing_of(h)
+    let .Tlas(x) = t else { is_another("a top level structure"); assert false }
+    x
+}
+/// The flags have the numbers of bgpu, whose masks are bytes.
+priv fn low(x: u32) -> u8 { (x & 0xFF).to_u8() }
+priv fn update_of(prefer_update: u32) -> bgpu_types.AccelerationStructureUpdateMode { if prefer_update != 0 { .PreferUpdate } else { .Build } }
+
+/// `.None` if there is no such format of a corner.
+priv fn triangles_size(s: TrianglesSize) -> Option<bgpu_types.BlasTriangleGeometrySizeDescriptor> {
+    let .Some(vertex_format) = vertex_format_of(s.vertex_format) else { return .None }
+    let index_format: Option<bgpu_types.IndexFormat> = match s.index_format { INDEX_FORMAT_UINT16 => .Some(.Uint16), INDEX_FORMAT_UINT32 => .Some(.Uint32), _ => .None }
+    .Some(bgpu_types.BlasTriangleGeometrySizeDescriptor {
+        vertex_format, vertex_count: s.vertex_count, index_format, index_count: if index_format is .None && s.index_count == 0 { .None } else { .Some(s.index_count) }, flags: low(s.flags)
+    })
+}
+priv fn boxes_size(s: BoxesSize) -> bgpu_types.BlasAABBGeometrySizeDescriptor { bgpu_types.BlasAABBGeometrySizeDescriptor { primitive_count: s.count, flags: low(s.flags) } }
+
+fn do_ray_limits(adapter: u64, limits: u64) needs { Native } {
+    let o = taken(adapter)
+    let l = o.rest[0].adapter[0].limits().to_owned()
+    give_back(adapter, move o)
+    put(limits, RayLimits {
+        max_blas_primitive_count: l.max_blas_primitive_count, max_blas_geometry_count: l.max_blas_geometry_count
+        max_tlas_instance_count: l.max_tlas_instance_count, max_tlas_per_shader_stage: l.max_acceleration_structures_per_shader_stage
+    })
+}
+
+fn do_ray_blas(device: u64, descriptor: u64) -> u64 needs { Native } {
+    let c = at<BlasDescriptor>(descriptor)
+    if c.triangles_count > 0 && c.boxes_count > 0 { wrong(device, "a bottom level structure has triangles or boxes, and not both", "Device::create_blas"); return 0 }
+    let triangles: Vec<bgpu_types.BlasTriangleGeometrySizeDescriptor> = []
+    for i in 0..c.triangles_count {
+        let s = nth<TrianglesSize>(c.triangles, i)
+        let .Some(size) = triangles_size(s) else { wrong(device, "there is no vertex format ${s.vertex_format}", "Device::create_blas"); return 0 }
+        triangles.push(size)
+    }
+    let boxes = [boxes_size(nth<BoxesSize>(c.boxes, i)) for i in 0..c.boxes_count]
+    let lent = lend(device)
+    let b = lent.device().create_blas(bgpu.BlasDescriptor {
+        label: text(c.label), flags: low(c.flags), update_mode: update_of(c.prefer_update)
+        stable_primitive_activity: c.stable_primitive_activity != 0, stable_indices: c.stable_indices != 0
+        sizes: if boxes.is_empty() { .Triangles { descriptors: triangles } } else { .AABBs { descriptors: boxes } }
+    })
+    lent.finish(.Blas(b))
+}
+fn do_ray_tlas(device: u64, descriptor: u64) -> u64 needs { Native } {
+    let c = at<TlasDescriptor>(descriptor)
+    let lent = lend(device)
+    let t = lent.device().create_tlas(bgpu.TlasDescriptor { label: text(c.label), max_instances: c.max_instances, flags: low(c.flags), update_mode: update_of(c.prefer_update) })
+    lent.finish(.Tlas(t))
+}
+
+fn do_ray_build(encoder: u64, blas_count: u64, blases: u64, tlas_count: u64, tlases: u64) needs { Native } {
+    // The lists of all the builds, one after another, as the entries only look at them.
+    let triangles: Vec<bgpu.BlasTriangleGeometry> = []
+    let boxes: Vec<bgpu.BlasAabbGeometry> = []
+    let instances: Vec<Option<bgpu.TlasInstance>> = []
+    for i in 0..blas_count {
+        let b = nth<BlasBuild>(blases, i)
+        for k in 0..b.triangles_count {
+            let g = nth<Triangles>(b.triangles, k)
+            let .Some(size) = triangles_size(g.size) else { wrong(encoder, "there is no vertex format ${g.size.vertex_format}", "CommandEncoder::build_acceleration_structures"); return }
+            triangles.push(bgpu.BlasTriangleGeometry {
+                size, vertex_buffer: buffer_of(g.vertex_buffer), first_vertex: g.first_vertex, vertex_stride: g.vertex_stride
+                index_buffer: buffer_or_none(g.index_buffer), first_index: if g.index_buffer == 0 { .None } else { .Some(g.first_index) }
+                transform_buffer: buffer_or_none(g.transform_buffer), transform_buffer_offset: if g.transform_buffer == 0 { .None } else { .Some(g.transform_buffer_offset) }
+            })
+        }
+        for k in 0..b.boxes_count {
+            let g = nth<Boxes>(b.boxes, k)
+            boxes.push(bgpu.BlasAabbGeometry { size: boxes_size(g.size), stride: g.stride, aabb_buffer: buffer_of(g.buffer), primitive_offset: g.offset })
+        }
+    }
+    for i in 0..tlas_count {
+        let t = nth<TlasBuild>(tlases, i)
+        for k in 0..t.instance_count {
+            let x = nth<RayInstance>(t.instances, k)
+            instances.push(if x.blas == 0 {
+                .None
+            } else {
+                .Some(bgpu.TlasInstance { blas: blas_of(x.blas), transform: x.transform, custom_data: x.custom_data, mask: low(x.mask), flags: low(x.flags) })
+            })
+        }
+    }
+    build_with(encoder, blas_count, blases, tlas_count, tlases, triangles, boxes, instances)
+}
+priv fn buffer_or_none(h: u64) -> Option<bgpu.Buffer> needs { C, std.Unsafe } { if h == 0 { .None } else { .Some(buffer_of(h)) } }
+priv fn build_with(
+    encoder: u64, blas_count: u64, blases: u64, tlas_count: u64, tlases: u64, triangles: [bgpu.BlasTriangleGeometry], boxes: [bgpu.BlasAabbGeometry], instances: [Option<bgpu.TlasInstance>],
+) needs { Native } {
+    let (triangle, box_, instance): (u64, u64, u64) = (0, 0, 0)
+    let bottom: Vec<bgpu.BlasBuildEntry> = Vec.with_capacity(blas_count)
+    for i in 0..blas_count {
+        let b = nth<BlasBuild>(blases, i)
+        triangle += b.triangles_count
+        box_ += b.boxes_count
+        let geometry: bgpu.BlasGeometries = if b.boxes_count > 0 { .Aabbs(boxes[box_ - b.boxes_count..box_]) } else { .Triangles(triangles[triangle - b.triangles_count..triangle]) }
+        bottom.push(bgpu.BlasBuildEntry { blas: blas_of(b.blas), geometry })
+    }
+    let top: Vec<bgpu.TlasPackage> = Vec.with_capacity(tlas_count)
+    for i in 0..tlas_count {
+        let t = nth<TlasBuild>(tlases, i)
+        instance += t.instance_count
+        top.push(bgpu.TlasPackage { tlas: tlas_of(t.tlas), instances: instances[instance - t.instance_count..instance] })
+    }
+    encode(encoder, |mut e: bgpu.CommandEncoder| { e.build_acceleration_structures(bottom, top) })
+}
+
+fn do_ray_prepare_compaction(blas: u64) needs { Native } {
+    let lent = lend(blas)
+    let _ = lent.device().prepare_compaction_async(blas_of(blas))
+    lent.close_and_tell()
+}
+fn do_ray_compact(blas: u64) -> u64 needs { Native } {
+    let b = blas_of(blas)
+    let lent = lend(blas)
+    if !lent.device().ready_for_compaction(b) { lent.close(); return 0 }
+    let small = lent.device().compact_blas(b)
+    lent.finish(.Blas(small))
+}
+
+fn do_ray_bind_group_layout(device: u64, descriptor: u64, count: u64, layouts: u64) -> u64 needs { Native } {
+    let more: Vec<bgpu_types.BindGroupLayoutEntry> = []
+    for i in 0..count {
+        let x = nth<TlasLayout>(layouts, i)
+        more.push(bgpu_types.BindGroupLayoutEntry { binding: x.binding, visibility: x.visibility, ty: .AccelerationStructure { vertex_return: x.vertex_return != 0 }, count: .None })
+    }
+    group_layout_with(device, descriptor, more)
+}
+fn do_ray_bind_group(device: u64, descriptor: u64, count: u64, bindings: u64) -> u64 needs { Native } {
+    let more: Vec<bgpu.BindGroupEntry> = []
+    for i in 0..count {
+        let x = nth<TlasBinding>(bindings, i)
+        let t = tlas_of(x.tlas)
+        more.push(bgpu.BindGroupEntry { binding: x.binding, resource: .AccelerationStructure(t) })
+    }
+    group_from(device, descriptor, more)
+}
+
+@export("bgpu_native_ray_limits") pub fn ray_limits(adapter: u64, limits: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_ray_limits(adapter, limits) } } }
+@export("bgpu_native_ray_blas") pub fn ray_blas(device: u64, descriptor: u64) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_ray_blas(device, descriptor) } } }
+@export("bgpu_native_ray_tlas") pub fn ray_tlas(device: u64, descriptor: u64) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_ray_tlas(device, descriptor) } } }
+@export("bgpu_native_ray_blas_release") pub fn ray_blas_release(blas: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { release(blas) } } }
+@export("bgpu_native_ray_tlas_release") pub fn ray_tlas_release(tlas: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { release(tlas) } } }
+@export("bgpu_native_ray_build") pub fn ray_build(encoder: u64, blas_count: u64, blases: u64, tlas_count: u64, tlases: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_ray_build(encoder, blas_count, blases, tlas_count, tlases) } } }
+@export("bgpu_native_ray_prepare_compaction") pub fn ray_prepare_compaction(blas: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_ray_prepare_compaction(blas) } } }
+@export("bgpu_native_ray_compact") pub fn ray_compact(blas: u64) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_ray_compact(blas) } } }
+@export("bgpu_native_ray_bind_group_layout") pub fn ray_bind_group_layout(device: u64, descriptor: u64, count: u64, layouts: u64) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_ray_bind_group_layout(device, descriptor, count, layouts) } } }
+@export("bgpu_native_ray_bind_group") pub fn ray_bind_group(device: u64, descriptor: u64, count: u64, bindings: u64) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_ray_bind_group(device, descriptor, count, bindings) } } }
+
+test "the structs match bgpu_rays.h" {
+    assert std.mem.size_of<RayLimits>() == 16
+    assert std.mem.size_of<TrianglesSize>() == 20
+    assert std.mem.size_of<BoxesSize>() == 8
+    assert std.mem.size_of<BlasDescriptor>() == 64
+    assert std.mem.size_of<TlasDescriptor>() == 32
+    assert std.mem.size_of<Triangles>() == 72
+    assert std.mem.size_of<Boxes>() == 32
+    assert std.mem.size_of<BlasBuild>() == 40
+    assert std.mem.size_of<RayInstance>() == 72
+    assert std.mem.size_of<TlasBuild>() == 24
+    assert std.mem.size_of<TlasLayout>() == 16
+    assert std.mem.size_of<TlasBinding>() == 16
+}
