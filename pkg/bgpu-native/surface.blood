@@ -138,6 +138,7 @@ fn do_surface_unconfigure(surface: u64) needs { Native } {
         all.drain_with(|move f: bgpu.SurfaceTexture| { f.discard(s.rest[0].surface[0], d, .Keep) })
         d.close()
     }
+    s.rest[0].surface[0].as_core().unconfigure()
     s.rest[0].other = 0
     give_back(surface, move s)
     release(was)

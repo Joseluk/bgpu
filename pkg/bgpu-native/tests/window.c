@@ -93,6 +93,16 @@ int main(int n, char **v) {
     wgpuSurfaceUnconfigure(s);
     wgpuSurfaceGetCurrentTexture(s, &t);
     CHECK(!t.texture && t.status == WGPUSurfaceGetCurrentTextureStatus_Error);
+    // The window is free again: another surface of it can be configured, with another device.
+    WGPUSurface other = wgpuInstanceCreateSurface(i, &(WGPUSurfaceDescriptor){ .nextInChain = &from.chain });
+    Heard wrongs = { 0 };
+    WGPUDevice d2 = get_device(a, NULL, 0, NULL, &wrongs);
+    config.device = d2;
+    config.width = 320;
+    wgpuSurfaceConfigure(other, &config);
+    CHECK(wrongs.calls == 0, " but %s", wrongs.text);
+    wgpuSurfaceRelease(other);
+    wgpuDeviceRelease(d2);
     wgpuSurfaceRelease(s);
     wgpuGenerateReport(i, &r);
     CHECK(r.surfaces.numAllocated == 0);
