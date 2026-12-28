@@ -1,10 +1,12 @@
 // Calls every function of webgpu.h and wgpu.h that needs no window, and checks what it does. `functions [vulkan|dx12|gl]`.
 #include "common.h"
 #include "layout.h"
+#include "../bgpu_format.h"
 #include "../bgpu_metal.h"
 
 _Static_assert(sizeof(BGPUMetalPipelineOptions) == 32 && offsetof(BGPUMetalPipelineOptions, miss) == 24, "Metal pipeline options");
 _Static_assert(sizeof(BGPUMetalLibrary) == 24, "Metal library");
+_Static_assert(sizeof(BGPUFormatFeatures) == 16, "Format features");
 
 static WGPUInstance I;
 static WGPUAdapter A;
@@ -290,6 +292,39 @@ static WGPUTexture new_texture(uint32_t w, uint32_t h, WGPUTextureFormat f, WGPU
     d.usage = u;
     return wgpuDeviceCreateTexture(D, &d);
 }
+// What an adapter says of a format is what a device with this feature takes.
+static void formats(void) {
+    BGPUFormatFeatures f = { 0 };
+    CHECK(bgpu_native_format_features(A, WGPUTextureFormat_RGBA8Unorm, &f) == WGPUStatus_Success);
+    uint32_t always = BGPUFormat_Filterable | BGPUFormat_MultisampleX4 | BGPUFormat_MultisampleResolve | BGPUFormat_Blendable;
+    CHECK((f.usages & WGPUTextureUsage_RenderAttachment) && (f.usages & WGPUTextureUsage_TextureBinding) && (f.flags & always) == always, " but %llx, %x", (unsigned long long)f.usages, f.flags);
+    WGPUFeatureName more = (WGPUFeatureName)WGPUNativeFeature_TextureAdapterSpecificFormatFeatures;
+    if (wgpuAdapterHasFeature(A, more)) {
+        Heard wrongs = { 0 };
+        WGPUDevice d = get_device(A, &more, 1, NULL, &wrongs);
+        WGPUTextureDescriptor t = WGPU_TEXTURE_DESCRIPTOR_INIT;
+        t.size = (WGPUExtent3D){ 8, 8, 1 };
+        t.format = WGPUTextureFormat_RGBA8Unorm;
+        t.usage = WGPUTextureUsage_RenderAttachment;
+        for (uint32_t count = 2, bit = BGPUFormat_MultisampleX2; count <= 16; count *= 2, bit *= 2) {
+            int before = wrongs.calls, can = (f.flags & bit) != 0;
+            t.sampleCount = count;
+            wgpuTextureRelease(wgpuDeviceCreateTexture(d, &t));
+            CHECK((wrongs.calls == before) == can, " with %u samples, of flags %x: %s", count, f.flags, wrongs.text);
+        }
+        wgpuDeviceRelease(d);
+    }
+    CHECK(bgpu_native_format_features(A, WGPUTextureFormat_Depth32Float, &f) == WGPUStatus_Success);
+    CHECK((f.usages & WGPUTextureUsage_RenderAttachment) && !(f.flags & BGPUFormat_Blendable));
+    // Atomics are a flag, and no usage, because webgpu.h has none for them.
+    int atomics = wgpuAdapterHasFeature(A, (WGPUFeatureName)WGPUNativeFeature_TextureAtomic);
+    CHECK(bgpu_native_format_features(A, WGPUTextureFormat_R32Uint, &f) == WGPUStatus_Success);
+    CHECK(!atomics || (f.flags & BGPUFormat_StorageAtomic), " but %x", f.flags);
+    CHECK((f.usages & WGPUTextureUsage_StorageBinding) && f.usages >> 6 == 0, " but %llx", (unsigned long long)f.usages);
+    CHECK(bgpu_native_format_features(A, (WGPUTextureFormat)0x7000, &f) == WGPUStatus_Error && f.usages == 0 && f.flags == 0);
+    CHECK(bgpu_native_format_features(A, WGPUTextureFormat_R32Uint, NULL) == WGPUStatus_Error);
+}
+
 static void read_texture(WGPUTexture t, uint32_t w, uint32_t h, uint32_t *to) {
     uint32_t row = (w * 4 + 255) / 256 * 256, *all = malloc(row * h);
     WGPUBuffer b = new_buffer(D, row * h, WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc, NULL);
@@ -1064,6 +1099,8 @@ int main(int n, char **v) {
     render();
     labels();
     CHECK(ERRORS.calls == 1, " but %d errors that nobody asked for, the last %s", ERRORS.calls, ERRORS.text);
+    // These make devices of their own. With OpenGL the first one can draw nothing after that.
+    formats();
     loss();
     WGPUGlobalReport r;
     wgpuQueueRelease(Q);

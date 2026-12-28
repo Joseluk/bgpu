@@ -111,6 +111,12 @@ Make the structures with `bgpu_native_ray_blas` and `bgpu_native_ray_tlas`, fill
 `bgpu_native_ray_bind_group`. That and `bgpu_native_ray_bind_group_layout` take the descriptors of `webgpu.h`, with the structures beside them, and what they
 give are ordinary WebGPU objects. Errors go where all others go. Arrays of structures and ray tracing pipelines are not there.
 
+## What formats can do
+
+The optional [bgpu_format.h](bgpu_format.h) says what an adapter can do with a texture format: its usages, and among its flags how many samples it can have and
+whether shaders can use atomics on it. Of that, a device that requests `WGPUNativeFeature_TextureAdapterSpecificFormatFeatures` can use all, and others what
+WebGPU promises.
+
 ## Metal pipeline archives
 
 The optional [bgpu_metal.h](bgpu_metal.h) functions are direct exports of bgpu-native. The standard WebGPU headers,
