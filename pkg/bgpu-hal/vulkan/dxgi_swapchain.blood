@@ -332,7 +332,7 @@ priv fn DxgiSwapchain.fill_buffer(mut x: DxgiSwapchain, d: Device, k: u32, desc:
 
 /// Waits for both APIs, and destroys all but the swapchain itself.
 fn DxgiSwapchain.release_resources(mut x: DxgiSwapchain) needs { bgpu_hal.Gpu, std.Log } {
-    let _ = try x.c.raw.device_wait_idle()
+    let _ = try x.c.raw.queue_wait_idle(x.c.raw.get_device_queue(x.c.family_index, x.c.queue_index))
     let gone: Option<SurfaceSync> = .None
     if x.sync != 0 { gone = std.sync.Shared.with_mutex(x.refs.sync, |mut t: Sync| -> Option<SurfaceSync> { t.surfaces.remove(x.sync) }) }
     x.sync = 0

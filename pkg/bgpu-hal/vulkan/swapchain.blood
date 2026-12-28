@@ -162,10 +162,11 @@ fn SurfaceSync.destroy(s: SurfaceSync, c: Context) needs { bgpu_hal.Gpu } {
     for p in s.present { for k in p.all { c.raw.destroy_semaphore(k) } }
 }
 
-/// Waits for the device, and destroys all but the swapchain itself.
+/// Waits for the queue that shows its images, and destroys all but the swapchain itself.
 fn Swapchain.release_resources(mut s: Swapchain) needs { bgpu_hal.Gpu } {
-    // There is no portable way to wait only until what was presented is shown.
-    let _ = try s.c.raw.device_wait_idle()
+    // There is no portable way to wait only until what was presented is shown. Other queues are left alone, because they may be those of
+    // the program, which would have to stay off them meanwhile.
+    let _ = try s.c.raw.queue_wait_idle(s.c.raw.get_device_queue(s.c.family_index, s.c.queue_index))
     if s.fence is .Some(f) {
         // An acquire that took too long may still be about to signal it.
         if s.pending is .Some {
