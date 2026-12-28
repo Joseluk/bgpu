@@ -1,5 +1,6 @@
 // Shows frames in a window, with the functions of surfaces. `window [vulkan|dx12|gl]`. The window is Win32's, or Xlib's elsewhere.
 #include "common.h"
+#include "../bgpu_surface.h"
 #ifndef _WIN32
 #include <X11/Xlib.h>
 #endif
@@ -132,6 +133,57 @@ int main(int n, char **v) {
     wrongs = (Heard){ 0 };
     config.device = d;
     config.nextInChain = &cx.chain;
+    // Each format of the surface can be shown in the color spaces that it has, and in no other. 0x100 is no color space.
+    CHECK(!wgpuGetProcAddress(S("bgpu_native_surface_color_spaces")) && !wgpuGetProcAddress(S("bgpu_native_surface_configure")));
+    CHECK(bgpu_native_surface_color_spaces(s, a, WGPUTextureFormat_Stencil8) == 0 && bgpu_native_surface_color_spaces(s, a, (WGPUTextureFormat)0x7000) == 0);
+    can = (WGPUSurfaceCapabilities)WGPU_SURFACE_CAPABILITIES_INIT;
+    wgpuSurfaceGetCapabilities(s, a, &can);
+    for (size_t k = 0; k < can.formatCount; k++) {
+        config.format = can.formats[k];
+        uint32_t spaces = bgpu_native_surface_color_spaces(s, a, config.format);
+        CHECK(spaces != 0 && spaces < 0x100, " but %x for format %d", spaces, (int)config.format);
+        for (uint32_t space = 1; space <= 0x100; space *= 2) {
+            int is_there = (spaces & space) != 0;
+            errors = (Heard){ 0 };
+            bgpu_native_surface_configure(s, &config, space);
+            CHECK(is_there ? errors.calls == 0 : errors.calls == 1 && errors.kind == WGPUErrorType_Validation, " but %d errors for %u of %u with format %d: %s", errors.calls, space, spaces, (int)config.format, errors.text);
+        }
+    }
+    wgpuSurfaceCapabilitiesFreeMembers(can);
+    config.format = format;
+    // Not two at once, and not one from here and one from webgpu.h.
+    errors = (Heard){ 0 };
+    bgpu_native_surface_configure(s, &config, BGPUColorSpace_Srgb | BGPUColorSpace_ExtendedSrgbLinear);
+    CHECK(errors.calls == 1 && strstr(errors.text, "color space 3"), " but %s", errors.text);
+    errors = (Heard){ 0 };
+    colors = (WGPUSurfaceColorManagement){ .chain = { .next = &cx.chain, .sType = WGPUSType_SurfaceColorManagement }, .colorSpace = WGPUPredefinedColorSpace_SRGB, .toneMappingMode = WGPUToneMappingMode_Standard };
+    config.nextInChain = &colors.chain;
+    bgpu_native_surface_configure(s, &config, BGPUColorSpace_Srgb);
+    CHECK(errors.calls == 1 && strstr(errors.text, "twice"), " but %s", errors.text);
+    errors = (Heard){ 0 };
+    bgpu_native_surface_configure(s, &config, BGPUColorSpace_Auto);
+    CHECK(errors.calls == 0, " but %s", errors.text);
+    config.nextInChain = &cx.chain;
+    // After one that the surface does not have, it still shows frames as it was configured before.
+    uint32_t missing = ~bgpu_native_surface_color_spaces(s, a, format) & 0xff;
+    missing &= ~missing + 1;
+    if (missing) {
+        config.height = 100;
+        bgpu_native_surface_configure(s, &config, missing);
+        CHECK(errors.calls == 1 && errors.kind == WGPUErrorType_Validation, " but %d errors: %s", errors.calls, errors.text);
+        config.height = 200;
+        t = (WGPUSurfaceTexture)WGPU_SURFACE_TEXTURE_INIT;
+        wgpuSurfaceGetCurrentTexture(s, &t);
+        CHECK(t.texture && wgpuTextureGetHeight(t.texture) == 200, " but status %d", (int)t.status);
+        if (t.texture) {
+            CHECK(wgpuSurfacePresent(s) == WGPUStatus_Success);
+            wgpuTextureRelease(t.texture);
+        }
+        CHECK(errors.calls == 1, " but %s", errors.text);
+    }
+    errors = (Heard){ 0 };
+    colors.colorSpace = WGPUPredefinedColorSpace_DisplayP3;
+    colors.toneMappingMode = WGPUToneMappingMode_Extended;
     // Destroy a frame after acquisition so that presentation itself fails.
     config.width = 320;
 #ifdef _WIN32

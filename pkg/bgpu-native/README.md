@@ -122,6 +122,12 @@ The device still needs the features required by the format and operation. For ex
 `WGPUFeatureName_TextureCompressionBC`, and filtering an R32Float texture requires `WGPUFeatureName_Float32Filterable`.
 `BGPUFormat_StorageAtomic` reports adapter support for atomics. It does not enable them on the device or add a usage bit to `webgpu.h`.
 
+## Color spaces
+
+Call `bgpu_native_surface_color_spaces` from the optional [bgpu_surface.h](bgpu_surface.h) to query in which color spaces a surface can show a format.
+It also reports those that `webgpu.h` has no names for, such as extended linear sRGB and PQ for HDR. Pass one of them to `bgpu_native_surface_configure`,
+which otherwise works like `wgpuSurfaceConfigure`. bgpu does not convert colors to it, so shaders have to write values of that color space.
+
 ## Metal pipeline archives
 
 The optional [bgpu_metal.h](bgpu_metal.h) functions are direct exports of bgpu-native. The standard WebGPU headers,

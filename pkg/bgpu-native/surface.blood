@@ -75,14 +75,17 @@ fn do_surface_get_capabilities(surface: u64, adapter: u64, capabilities: u64) ->
     STATUS_SUCCESS
 }
 fn do_surface_capabilities_free_members(move surface_capabilities: SurfaceCapabilities) needs { Native } { for p in [surface_capabilities.formats, surface_capabilities.present_modes, surface_capabilities.alpha_modes] { C.free(p) } }
-fn do_surface_configure(surface: u64, config: u64) needs { Native } {
+fn do_surface_configure(surface: u64, config: u64) needs { Native } { configure(surface, config, .Auto) }
+/// `asked` is a color space that `webgpu.h` may have no name for. With `.Auto`, the struct of `webgpu.h` says which.
+priv fn configure(surface: u64, config: u64, asked: bgpu_types.SurfaceColorSpace) needs { Native } {
     let c = at<SurfaceConfiguration>(config)
     let .Some(format) = format_of(c.format) else { wrong(c.device, "there is no texture format ${c.format}", "Surface::configure"); return }
     let extra = in_chain(c.next_in_chain, STYPE_SURFACE_CONFIGURATION_EXTRAS)
     let latency: u32 = if extra == 0 { 2 } else { at<SurfaceConfigurationExtras>(extra).desired_maximum_frame_latency }
-    let color_space: bgpu_types.SurfaceColorSpace = .Auto
+    let color_space = asked
     let colors = in_chain(c.next_in_chain, STYPE_SURFACE_COLOR_MANAGEMENT)
     if colors != 0 {
+        if !(asked is .Auto) { wrong(c.device, "the color space is given twice", "Surface::configure"); return }
         let m = at<SurfaceColorManagement>(colors)
         let .Some(space) = color_space_of(m.color_space, m.tone_mapping_mode) else { wrong(c.device, "there is no color space ${m.color_space} with tone mapping ${m.tone_mapping_mode}", "Surface::configure"); return }
         color_space = space
@@ -105,6 +108,29 @@ fn do_surface_configure(surface: u64, config: u64) needs { Native } {
     d.close()
     settle(c.device)
 }
+
+// ---- bgpu_surface.h ----
+
+priv const COLOR_SPACES: [bgpu_types.SurfaceColorSpace; 8] = [.Srgb, .ExtendedSrgbLinear, .DisplayP3, .Bt2100Pq, .Bt2100Hlg, .ExtendedSrgb, .ExtendedDisplayP3, .PassThrough]
+/// The header has the bits of `SurfaceColorSpaces`.
+fn do_surface_color_spaces(surface: u64, adapter: u64, format: u32) -> u32 needs { Native } {
+    let .Some(f) = format_of(format) else { return 0 }
+    let (s, a) = (taken(surface), taken(adapter))
+    let all = s.rest[0].surface[0].get_capabilities(a.rest[0].adapter[0]).color_spaces(f)
+    give_back(adapter, move a)
+    give_back(surface, move s)
+    all
+}
+fn do_surface_configure_with(surface: u64, config: u64, color_space: u32) needs { Native } {
+    if color_space == 0 { configure(surface, config, .Auto); return }
+    for s in COLOR_SPACES { if s.to_color_spaces() == .Some(color_space) { configure(surface, config, s); return } }
+    wrong(at<SurfaceConfiguration>(config).device, "there is no color space $color_space", "Surface::configure")
+}
+@export("bgpu_native_surface_color_spaces") pub fn surface_color_spaces(surface: u64, adapter: u64, format: u32) -> u32 { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_surface_color_spaces(surface, adapter, format) } } }
+@export("bgpu_native_surface_configure") pub fn surface_configure_with(surface: u64, config: u64, color_space: u32) { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_surface_configure_with(surface, config, color_space) } } }
+
+// ---- Frames ----
+
 fn do_surface_get_current_texture(surface: u64, surface_texture: u64) needs { Native } {
     let was = at<SurfaceTexture>(surface_texture)
     let s = taken(surface)
