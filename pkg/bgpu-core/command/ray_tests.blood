@@ -252,6 +252,29 @@ test "a build takes back that a structure was to be compacted" {
     } }
 }
 
+test "a structure is only built again when no shader reads it any more" {
+    provide { std.Unsafe } { provide { bgpu_hal.Gpu, std.Log.Null } {
+        let (i, d) = open_noop(ray_device())?
+        let s = make_scene(d)
+        let _ = d.submit([build(d, [s.blas], s.vertices, [TlasBuildEntry { tlas: s.tlas, instances: [.Some(TlasInstance { blas: s.blas })] }])])
+        let _ = d.take_hal_calls()
+        let fine = d.submit([trace_in(d, s), build(d, [s.blas], s.vertices, [])]).is_some()
+        // The barriers between the shader and the build.
+        let waits: Vec<str> = []
+        let traced = false
+        for line in d.take_hal_calls() {
+            if line.contains("dispatch") { traced = true }
+            if line.contains("build ") { break }
+            if traced && line.contains("structures ") { waits.push(line.clone()) }
+        }
+        let why = errors_of(d)
+        Device.close(move d)
+        Instance.close(move i)
+        let (input, output, shader) = (bgpu_hal.AccelerationStructureUses.BUILD_INPUT, bgpu_hal.AccelerationStructureUses.BUILD_OUTPUT, bgpu_hal.AccelerationStructureUses.SHADER_INPUT)
+        assert fine && why == "" && waits.len() == 1 && waits[0].ends_with("structures ${input | shader}>$output")
+    } }
+}
+
 /// The structures that the back end was told of for each command buffer that reads some.
 priv fn told(d: Device) -> Vec<str> { [std.text.split(line, " ")[2].clone() for line in d.take_hal_calls() if line.starts_with("dependencies ")] }
 

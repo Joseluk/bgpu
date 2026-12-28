@@ -284,7 +284,8 @@ priv fn record_blases(s: State, mut g: Gear, w: Work, to: BuildScratch, scratch:
                 entries, mode: .Build, flags: s.blases.items[p.blas.to_u64()].flags, destination_acceleration_structure: s.blases.items[p.blas.to_u64()].raw, scratch_buffer: scratch, scratch_buffer_offset: p.scratch,
             })
         }
-        g.encoders[e].place_acceleration_structure_barrier(structures_barrier(input, output))
+        // What comes before may still read them: builds, and shaders that trace through a top level structure. For shaders this goes beyond wgpu.
+        g.encoders[e].place_acceleration_structure_barrier(structures_barrier(input | shader, output))
         g.encoders[e].build_acceleration_structures(all)
         let used = bgpu_types.BufferUses.ACCELERATION_STRUCTURE_SCRATCH
         if has_tlases { g.encoders[e].transition_buffers([barrier_of(scratch, used, used)]) }
