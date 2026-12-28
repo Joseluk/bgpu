@@ -155,6 +155,8 @@ pub enum ValidateAsActionsError {
     UsedUnbuiltTlas(ResourceIdent),
     UsedUnbuiltBlas { blas: ResourceIdent, tlas: ResourceIdent },
     BlasNewerThenTlas { blas: ResourceIdent, tlas: ResourceIdent },
+    /// Not in wgpu, which never updates.
+    OutdatedBlasUpdate(ResourceIdent),
     TlasIntersectionInvalid { tlas: ResourceIdent, index: u32, count: u32 },
     TlasInstancesIntersectionIndicesDiffer { tlas: ResourceIdent, needed: RayTracingIntersectionType, index: u32, given: Option<RayTracingIntersectionType> },
 }
@@ -164,6 +166,7 @@ pub fn ValidateAsActionsError.text(e: ValidateAsActionsError) -> str {
         .UsedUnbuiltTlas(x) => "Tlas ${debug_ident(x)} is used before it is built",
         .UsedUnbuiltBlas { blas, tlas } => "Blas ${debug_ident(blas)} is used before it is built (in Tlas ${debug_ident(tlas)})",
         .BlasNewerThenTlas { blas, tlas } => "Blas ${debug_ident(blas)} is newer than the containing Tlas ${debug_ident(tlas)}",
+        .OutdatedBlasUpdate(blas) => "Blas ${debug_ident(blas)} was built with other sizes after the commands that update it were made",
         .TlasIntersectionInvalid { tlas, index, count } => "Tlas ${debug_ident(tlas)} has an intersection index $index out of bounds of the length of the intersection array $count",
         .TlasInstancesIntersectionIndicesDiffer { tlas, needed, index, given } => {
             let has = if given is .Some(x) { "Some(${bnaga.rust_debug("$x")})" } else { "None" }

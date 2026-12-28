@@ -25,6 +25,8 @@ pub enum BlasGeometrySizeDescriptors {
     AABBs { descriptors: Vec<BlasAABBGeometrySizeDescriptor> },
 }
 
+/// What a build does with a structure that was built before. `Build` makes it anew. `PreferUpdate` changes it in place if it is a bottom level one, has
+/// `ALLOW_UPDATE`, and has as many vertices, indices and boxes as last time. The values of the indices must be the same too, which nobody checks.
 @derive(Copy, Eq, Hash, Show) pub enum AccelerationStructureUpdateMode { Build, PreferUpdate }
 
 @derive(Eq, Hash) pub struct CreateBlasDescriptor {

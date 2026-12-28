@@ -25,6 +25,8 @@ fn ray_builds(mut t: Tests) needs { Test } {
     if t.picks("ray_tracing::as_build::too_small_stride_build", query_params()) { build_with_stride(t.c(), .Float32x3, 8, true) }
     if t.picks("ray_tracing::as_build::blas_first_vertex", query_params()) { blas_first_vertex(t.c()) }
     if t.picks("ray_tracing::as_build::invalid_instance_flags", query_params()) { invalid_instance_flags(t.c()) }
+    // This is not a test of wgpu, which never updates.
+    if t.picks("ray_tracing::as_build::update_in_place", query_params()) { update_in_place(t.c()) }
 
     if t.picks("ray_tracing::as_create::blas_invalid_vertex_format", query_params()) { refuse_blas(t.c(), .Triangles { descriptors: [.{ vertex_format: .Float32x4, vertex_count: 3, index_format: .None, index_count: .None, flags: 0 }] }) }
     if t.picks("ray_tracing::as_create::blas_mismatched_index", query_params()) {
@@ -368,4 +370,32 @@ priv fn fill_memory(c: Context, is_top: bool) needs { Test } {
         if s.pop(c.device) is .Some { return }
     }
     give_up("memory did not run out")
+}
+
+priv const DISTANCE: str = """
+enable wgpu_ray_query;
+@group(0) @binding(0) var scene: acceleration_structure;
+@group(0) @binding(1) var<storage, read_write> distance: f32;
+@compute @workgroup_size(1) fn main() {
+    var r: ray_query;
+    // The triangle is not opaque, so a hit would only count if the query confirmed it.
+    rayQueryInitialize(&r, scene, RayDesc(0x1u, 0xFFu, 0.1, 100.0, vec3f(0.0), vec3f(0.0, 0.0, 1.0)));
+    rayQueryProceed(&r);
+    distance = rayQueryGetCommittedIntersection(&r).t;
+}
+"""
+
+/// A triangle that moves away. The last two builds have the sizes of the one before, so they are updates.
+priv fn update_in_place(c: Context) needs { Test } {
+    let flags = FAST | bgpu_types.AccelerationStructureFlags.ALLOW_UPDATE
+    let blas = c.device.create_blas(label: "BLAS", flags: flags, update_mode: .PreferUpdate, sizes: .Triangles { descriptors: [ONE_TRIANGLE] })
+    let tlas = c.device.create_tlas(label: "TLAS", max_instances: 1, flags: FAST)
+    let pipeline = compute_pipeline(c, DISTANCE)
+    for distance in [1.0f32, 2.0, 40.0] {
+        let triangle = Z_TRIANGLE
+        for k in 0..3 { triangle[k * 3 + 2] = distance }
+        let r = Rays { vertices: blas_input(c, bgpu.bytes_of(triangle)), blas, tlas }
+        r.built(c)
+        check_near(read_f32s(c, run_and_read(c, pipeline, tlas, 4)), [distance], 0.001, "the distance")
+    }
 }

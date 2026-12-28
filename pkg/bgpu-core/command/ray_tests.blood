@@ -297,3 +297,85 @@ test "a back end that asks is told which structures each command buffer reads th
         }
     } }
 }
+
+/// How the back end was told to build each structure since the last time, such as `->a1:Build` and `a1>a1:Update`.
+priv fn builds_of(d: Device) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in d.take_hal_calls() {
+        for word in std.text.split(line, " ") {
+            let parts = std.text.split(word, ":")
+            if parts.len() > 2 && parts[0].contains(">") { out.push("${parts[0]}:${parts[1]}") }
+        }
+    }
+    out
+}
+
+/// Builds from the first `vertices` of the buffer.
+priv fn build_some(d: Device, s: Scene, blas: BlasId, vertices: [u32]) -> CommandBufferId needs { bgpu_hal.Gpu, std.Log } {
+    let e = d.create_command_encoder("build")
+    for n in vertices {
+        let size = TRIANGLE
+        size.vertex_count = n
+        e.build_acceleration_structures([BlasBuildEntry { blas, geometries: .Triangles([BlasTriangleGeometry { size, vertex_buffer: s.vertices, vertex_stride: 12 }]) }], [])
+    }
+    let c = e.finish("")
+    CommandEncoder.close(move e)
+    c
+}
+
+test "a structure is updated in place if it prefers that and its sizes are those of the last build" {
+    provide { std.Unsafe } { provide { bgpu_hal.Gpu, std.Log.Null } {
+        let (i, d) = open_noop(ray_device())?
+        // Its structures are `a1` and `a2`, and those here are `a3` and on.
+        let s = make_scene(d)
+        let can = bgpu_types.AccelerationStructureFlags.ALLOW_UPDATE
+        let size = TRIANGLE
+        size.vertex_count = 5
+        for at in 0..3u32 {
+            let flags = if at == 2 { 0u8 } else { can }
+            let mode: bgpu_types.AccelerationStructureUpdateMode = if at == 1 { .Build } else { .PreferUpdate }
+            let blas = d.create_blas(bgpu_types.CreateBlasDescriptor { label: "blas", flags, update_mode: mode }, .Triangles { descriptors: [size] })
+            let (whole, update) = ("->a${at + 3}:Build", "a${at + 3}>a${at + 3}:Update")
+            let again = if at == 0 { update.clone() } else { whole.clone() }
+            let _ = d.take_hal_calls()
+            let done = d.submit([build_some(d, s, blas, [3])]).is_some()
+            assert done && builds_of(d) == [whole.clone()]
+            assert d.submit([build_some(d, s, blas, [3])]).is_some() && builds_of(d) == [again.clone()]
+            // Another size, and then the same again.
+            assert d.submit([build_some(d, s, blas, [5])]).is_some() && builds_of(d) == [whole.clone()]
+            assert d.submit([build_some(d, s, blas, [5])]).is_some() && builds_of(d) == [again.clone()]
+            // Only the first build of a command buffer knows what was there before.
+            assert d.submit([build_some(d, s, blas, [5, 3, 5])]).is_some() && builds_of(d) == [again.clone(), whole.clone(), whole.clone()]
+        }
+        let why = errors_of(d)
+        Device.close(move d)
+        Instance.close(move i)
+        assert why == ""
+    } }
+}
+
+test "an update is refused if the structure was built with other sizes since the update was recorded" {
+    provide { std.Unsafe } { provide { bgpu_hal.Gpu, std.Log.Null } {
+        let (i, d) = open_noop(ray_device())?
+        let s = make_scene(d)
+        let size = TRIANGLE
+        size.vertex_count = 5
+        let blas = d.create_blas(bgpu_types.CreateBlasDescriptor { label: "moving", flags: bgpu_types.AccelerationStructureFlags.ALLOW_UPDATE, update_mode: .PreferUpdate }, .Triangles { descriptors: [size] })
+        let first = d.submit([build_some(d, s, blas, [3])]).is_some()
+        let late = build_some(d, s, blas, [3])
+        let other = d.submit([build_some(d, s, blas, [5])]).is_some()
+        let fine = errors_of(d)
+        let refused = d.submit([late]).is_none()
+        let why = errors_of(d)
+        // The refused one changed nothing.
+        let _ = d.take_hal_calls()
+        let after = d.submit([build_some(d, s, blas, [5])]).is_some()
+        let last = builds_of(d)
+        let rest = errors_of(d)
+        Device.close(move d)
+        Instance.close(move i)
+        assert first && other && refused && after && fine == "" && rest == ""
+        assert last == ["a3>a3:Update"]
+        assert why.contains("Blas ResourceErrorIdent { type: \"Blas\", label: \"moving\" } was built with other sizes after the commands that update it were made")
+    } }
+}

@@ -11,6 +11,12 @@ struct Blas {
     /// Where the GPU writes how large it would be if it was compacted.
     size_buffer: Option<bgpu_hal.Buffer> = .None
     compaction: Compaction = .Idle
+    /// It is updated in place when that is possible, and built anew otherwise.
+    prefers_update: bool = false
+    /// The numbers of its last build that an update must have too: see [[BuiltShape]]. Only kept if it `prefers_update`.
+    shape: Vec<(u32, u32)> = []
+    /// The [[State.mark]] of the command buffer that last built it, so that a later build there knows of the one before.
+    built_in: u64 = 0
 }
 
 /// What a build of instances reads of each of them, and a submission of each build. They are small and next to each other,
@@ -106,7 +112,8 @@ priv fn make_blas(mut s: State, g: Gear, desc: bgpu_types.CreateBlasDescriptor, 
         } }
         size_buffer = .Some(b)
     }
-    Blas { raw, label: desc.label.clone(), sizes: sizes.clone(), build_sizes, flags: desc.flags, size_buffer }
+    let prefers_update = desc.update_mode is .PreferUpdate && desc.flags & bgpu_types.AccelerationStructureFlags.ALLOW_UPDATE != 0
+    Blas { raw, label: desc.label.clone(), sizes: sizes.clone(), build_sizes, flags: desc.flags, size_buffer, prefers_update }
 }
 
 priv fn State.check_geometry_count(s: State, n: u64) fails { CreateBlasError } {

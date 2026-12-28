@@ -17,7 +17,7 @@ namespace bgpu_core
     instances: Vec<u8> = []
 }
 
-@derive(Copy) struct PlannedBlas { blas: u32, has_boxes: bool, parts: Span, scratch: u64 }
+@derive(Copy) struct PlannedBlas { blas: u32, has_boxes: bool, is_update: bool, parts: Span, scratch: u64 }
 /// `start` and `end` are of [[BuildScratch.instances]].
 @derive(Copy) struct PlannedTlas { tlas: u32, count: u32, start: u64, end: u64, scratch: u64 }
 
@@ -32,7 +32,10 @@ namespace bgpu_core
     Trace { tlas: u32, pipeline: u32 },
 }
 
-struct PlannedBuild { blases: Vec<u32> = [], tlases: Vec<BuiltTlas> = [] }
+struct PlannedBuild { blases: Vec<u32> = [], shapes: Vec<BuiltShape> = [], tlases: Vec<BuiltTlas> = [] }
+/// How many vertices or boxes each geometry of a structure is built with, and how many indices. An update has to have the same
+/// ones as the build before it, whatever the structure was made for. Without formats and flags, which never change.
+struct BuiltShape { blas: u32, is_update: bool, counts: Vec<(u32, u32)> }
 struct BuiltTlas { tlas: u32, content: TlasContent }
 
 fn BuildScratch.clear(mut b: BuildScratch) {
@@ -60,6 +63,11 @@ fn note_native_build(mut s: State, g: Gear, mut w: Work, m: Tape, t: BuildTape, 
         let blas = s.build_here(g, m, .Blas, t.blases[i.to_u64()].blas)?
         s.keep_blas(mut w, blas)
         made.blases.push(blas)
+        // What it is built with is not known, so the next build is a whole one.
+        if s.blases.items[blas.to_u64()].prefers_update {
+            made.shapes.push(BuiltShape { blas, is_update: false, counts: [] })
+            s.blases.items[blas.to_u64()].built_in = s.mark
+        }
     }
     for i in b.tlases.first..b.tlases.end() {
         let tlas = s.build_here(g, m, .Tlas, t.tlases[i.to_u64()].tlas)?
@@ -84,8 +92,16 @@ priv fn plan_and_build(mut s: State, mut g: Gear, mut w: Work, mut to: BuildScra
             let k = (r.parts.first + n).to_u64()
             if r.has_boxes { plan_boxes(s, g, mut w, mut to, m, blas, n.to_u64(), t.boxes[k])? } else { plan_triangles(s, g, mut w, mut to, m, blas, n.to_u64(), t.triangles[k])? }
         }
-        to.blases.push(PlannedBlas { blas, has_boxes: r.has_boxes, parts: Span { first: first.to_u32(), count: r.parts.count }, scratch: blas_scratch })
-        blas_scratch = blas_scratch.saturating_add(bgpu_types.align_to(s.blases.items[blas.to_u64()].build_sizes.build_scratch_size, align))
+        let is_update = false
+        if s.blases.items[blas.to_u64()].prefers_update {
+            let counts = to.counts_from(r.has_boxes, first)
+            is_update = s.can_update(blas, counts)
+            made.shapes.push(BuiltShape { blas, is_update, counts: move counts })
+            s.blases.items[blas.to_u64()].built_in = s.mark
+        }
+        to.blases.push(PlannedBlas { blas, has_boxes: r.has_boxes, is_update, parts: Span { first: first.to_u32(), count: r.parts.count }, scratch: blas_scratch })
+        let sizes = s.blases.items[blas.to_u64()].build_sizes
+        blas_scratch = blas_scratch.saturating_add(bgpu_types.align_to(if is_update { sizes.update_scratch_size } else { sizes.build_scratch_size }, align))
     }
     let tlas_scratch: u64 = 0
     for i in b.tlases.first..b.tlases.end() {
@@ -116,6 +132,19 @@ priv fn plan_and_build(mut s: State, mut g: Gear, mut w: Work, mut to: BuildScra
 
 priv fn State.build_here(s: State, g: Gear, m: Tape, kind: ResourceKind, n: Name) -> u32 fails { BuildAccelerationStructureError } {
     try { s.here(g, m, kind, n)? } catch { e => fail BuildAccelerationStructureError.Device(move e) }
+}
+
+/// The counts of the geometries from `first` on.
+priv fn BuildScratch.counts_from(b: BuildScratch, has_boxes: bool, first: u64) -> Vec<(u32, u32)> {
+    if has_boxes { return [(b.boxes[k].count, 0u32) for k in first..b.boxes.len()] }
+    [(b.triangles[k].vertex_count, if b.triangles[k].indices is .Some(i) { i.count } else { 0 }) for k in first..b.triangles.len()]
+}
+
+/// Whether the last build was with the same counts, as far as is known before the submission: see [[State.apply_build]].
+/// Not if this command buffer has built it already, because nobody has noted yet with what.
+priv fn State.can_update(s: State, blas: u32, counts: Vec<(u32, u32)>) -> bool {
+    let i = blas.to_u64()
+    s.blas_facts[i].built != 0 && s.blases.items[i].built_in != s.mark && !counts.is_empty() && s.blases.items[i].shape == counts
 }
 
 fn State.keep_blas(mut s: State, mut w: Work, i: u32) { if s.blases.mark(i, s.mark) { w.held[0].blases.push(i) } }
@@ -280,8 +309,10 @@ priv fn record_blases(s: State, mut g: Gear, w: Work, to: BuildScratch, scratch:
         for p in to.blases {
             let (from_, end) = (p.parts.first.to_u64(), p.parts.end().to_u64())
             let entries: bgpu_hal.AccelerationStructureEntries = if p.has_boxes { .AABBs(to.boxes[from_..end]) } else { .Triangles(to.triangles[from_..end]) }
+            let raw = s.blases.items[p.blas.to_u64()].raw
             all.push(bgpu_hal.BuildAccelerationStructureDescriptor {
-                entries, mode: .Build, flags: s.blases.items[p.blas.to_u64()].flags, destination_acceleration_structure: s.blases.items[p.blas.to_u64()].raw, scratch_buffer: scratch, scratch_buffer_offset: p.scratch,
+                entries, mode: if p.is_update { .Update } else { .Build }, flags: s.blases.items[p.blas.to_u64()].flags,
+                source_acceleration_structure: if p.is_update { .Some(raw) } else { .None }, destination_acceleration_structure: raw, scratch_buffer: scratch, scratch_buffer_offset: p.scratch,
             })
         }
         g.encoders[e].place_acceleration_structure_barrier(structures_barrier(input, output))

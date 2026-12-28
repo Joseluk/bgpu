@@ -7,6 +7,8 @@ namespace bgpu_core
 /// How things were before a submission. Bottom level structures and top level ones can be put back apart from each other.
 @derive(std.Default) struct RayUndo {
     blases: Vec<BlasUndo> = []
+    /// Of those that may be updated in place.
+    shapes: Vec<(u32, Vec<(u32, u32)>)> = []
     /// Of the bottom level structures that were on their way to being compacted.
     compactions: Vec<(u32, Compaction)> = []
     tlases: Vec<TlasUndo> = []
@@ -58,6 +60,13 @@ priv fn State.apply_build(mut s: State, mut b: PlannedBuild, mut undo: RayUndo) 
             s.blases.items[at].compaction = .Idle
         }
     }
+    for k in 0..b.shapes.len() {
+        let i = b.shapes[k].blas
+        // Another command buffer that was made later, and submitted first, may have built it with other counts.
+        if b.shapes[k].is_update && s.blases.items[i.to_u64()].shape != b.shapes[k].counts { fail ValidateAsActionsError.OutdatedBlasUpdate(s.blas_ident(i)) }
+        let counts = std.mem.take(mut b.shapes[k].counts)
+        undo.shapes.push((i, std.mem.replace(mut s.blases.items[i.to_u64()].shape, move counts)))
+    }
     for k in 0..b.tlases.len() {
         let tlas = b.tlases[k].tlas
         for i in b.tlases[k].content.blases {
@@ -93,6 +102,10 @@ priv fn State.check_traced(s: State, tlas: u32, pipeline: u32) fails { ValidateA
 /// Puts everything back, because the submission was refused.
 fn undo_rays(mut s: State, mut g: Gear, mut undo: RayUndo) needs { bgpu_hal.Gpu } {
     while undo.blases.try_pop() is .Some(u) { s.blas_facts[u.index.to_u64()].built = u.built }
+    while move undo.shapes.try_pop() is .Some(u) {
+        let (index, counts) = move u
+        s.blases.items[index.to_u64()].shape = move counts
+    }
     while undo.compactions.try_pop() is .Some(u) { s.blases.items[u.0.to_u64()].compaction = u.1 }
     while move undo.tlases.try_pop() is .Some(u) {
         let TlasUndo { index, content } = move u
@@ -104,6 +117,7 @@ fn undo_rays(mut s: State, mut g: Gear, mut undo: RayUndo) needs { bgpu_hal.Gpu 
 /// Lets go of what top level structures had before.
 fn settle_rays(mut s: State, mut g: Gear, mut undo: RayUndo) needs { bgpu_hal.Gpu } {
     undo.blases.clear()
+    undo.shapes.clear()
     undo.compactions.clear()
     for u in undo.tlases { release_blases(mut s, mut g, u.content.blases) }
     undo.tlases.clear()
