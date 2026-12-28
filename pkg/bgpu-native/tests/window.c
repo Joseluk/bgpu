@@ -98,6 +98,16 @@ int main(int n, char **v) {
     CHECK(shown >= 9, " but %d", shown);
     if (kept) wgpuTextureViewRelease(kept);
     CHECK(errors.calls == 0, " but %s", errors.text);
+    // sRGB is what every surface has. Of a color space that there is not, the device hears.
+    WGPUSurfaceColorManagement colors = { .chain = { .sType = WGPUSType_SurfaceColorManagement }, .colorSpace = WGPUPredefinedColorSpace_SRGB, .toneMappingMode = WGPUToneMappingMode_Standard };
+    cx.chain.next = &colors.chain;
+    wgpuSurfaceConfigure(s, &config);
+    CHECK(errors.calls == 0, " but %s", errors.text);
+    colors.colorSpace = (WGPUPredefinedColorSpace)99;
+    wgpuSurfaceConfigure(s, &config);
+    CHECK(errors.calls == 1 && strstr(errors.text, "color space 99"), " but %d errors: %s", errors.calls, errors.text);
+    cx.chain.next = NULL;
+    errors = (Heard){ 0 };
     // Destroy a frame after acquisition so that presentation itself fails.
     config.width = 320;
 #ifndef _WIN32

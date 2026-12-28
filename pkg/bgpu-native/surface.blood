@@ -80,11 +80,18 @@ fn do_surface_configure(surface: u64, config: u64) needs { Native } {
     let .Some(format) = format_of(c.format) else { wrong(c.device, "there is no texture format ${c.format}", "Surface::configure"); return }
     let extra = in_chain(c.next_in_chain, STYPE_SURFACE_CONFIGURATION_EXTRAS)
     let latency: u32 = if extra == 0 { 2 } else { at<SurfaceConfigurationExtras>(extra).desired_maximum_frame_latency }
+    let color_space: bgpu_types.SurfaceColorSpace = .Auto
+    let colors = in_chain(c.next_in_chain, STYPE_SURFACE_COLOR_MANAGEMENT)
+    if colors != 0 {
+        let m = at<SurfaceColorManagement>(colors)
+        let .Some(space) = color_space_of(m.color_space, m.tone_mapping_mode) else { wrong(c.device, "there is no color space ${m.color_space} with tone mapping ${m.tone_mapping_mode}", "Surface::configure"); return }
+        color_space = space
+    }
     let views: Vec<bgpu_types.TextureFormat> = []
     for i in 0..c.view_format_count { if format_of(nth<u32>(c.view_formats, i)) is .Some(f) { views.push(f) } }
     let d = device_of(c.device)
     let s = taken(surface)
-    s.rest[0].surface[0].configure(d, format: format, usage: c.usage.to_u32(), width: c.width, height: c.height, present_mode: present_mode_of(c.present_mode), alpha_mode: alpha_mode_of(c.alpha_mode), view_formats: views, desired_maximum_frame_latency: latency)
+    s.rest[0].surface[0].configure(d, format: format, color_space: color_space, usage: c.usage.to_u32(), width: c.width, height: c.height, present_mode: present_mode_of(c.present_mode), alpha_mode: alpha_mode_of(c.alpha_mode), view_formats: views, desired_maximum_frame_latency: latency)
     let was = s.rest[0].other
     s.rest[0].other = device_handle(c.device)
     add_ref(s.rest[0].other)

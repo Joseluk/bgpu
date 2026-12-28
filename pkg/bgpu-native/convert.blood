@@ -347,6 +347,27 @@ pub fn view_dimension_of(x: u32) -> bgpu_types.TextureViewDimension { match x { 
 pub fn aspect_of(x: u32) -> bgpu_types.TextureAspect { match x { 1 => .All, 2 => .StencilOnly, 3 => .DepthOnly, _ => .All } }
 pub fn present_mode_of(x: u32) -> bgpu_types.PresentMode { match x { 1 => .Fifo, 2 => .FifoRelaxed, 3 => .Immediate, 4 => .Mailbox, _ => .Fifo } }
 pub fn alpha_mode_of(x: u32) -> bgpu_types.CompositeAlphaMode { match x { 0 => .Auto, 1 => .Opaque, 2 => .PreMultiplied, 3 => .PostMultiplied, 4 => .Inherit, _ => .Auto } }
+/// What `WGPUSurfaceColorManagement` asks for. `.None` if there is no such color space or way of showing it. If only one is given, the other is that of a canvas: sRGB, and not extended.
+pub fn color_space_of(space: u32, mode: u32) -> Option<bgpu_types.SurfaceColorSpace> {
+    if space == 0 && mode == 0 { return .Some(.Auto) }
+    if mode > TONE_MAPPING_MODE_EXTENDED { return .None }
+    let is_extended = mode == TONE_MAPPING_MODE_EXTENDED
+    match space {
+        0 | PREDEFINED_COLOR_SPACE_SRGB => .Some(if is_extended { .ExtendedSrgb } else { .Srgb })
+        PREDEFINED_COLOR_SPACE_DISPLAY_P3 => .Some(if is_extended { .ExtendedDisplayP3 } else { .DisplayP3 })
+        _ => .None
+    }
+}
+test "WGPUSurfaceColorManagement names a color space" {
+    assert color_space_of(0, 0) is .Some(.Auto)
+    assert color_space_of(PREDEFINED_COLOR_SPACE_SRGB, 0) is .Some(.Srgb)
+    assert color_space_of(PREDEFINED_COLOR_SPACE_SRGB, TONE_MAPPING_MODE_STANDARD) is .Some(.Srgb)
+    assert color_space_of(PREDEFINED_COLOR_SPACE_SRGB, TONE_MAPPING_MODE_EXTENDED) is .Some(.ExtendedSrgb)
+    assert color_space_of(0, TONE_MAPPING_MODE_EXTENDED) is .Some(.ExtendedSrgb)
+    assert color_space_of(PREDEFINED_COLOR_SPACE_DISPLAY_P3, TONE_MAPPING_MODE_STANDARD) is .Some(.DisplayP3)
+    assert color_space_of(PREDEFINED_COLOR_SPACE_DISPLAY_P3, TONE_MAPPING_MODE_EXTENDED) is .Some(.ExtendedDisplayP3)
+    assert color_space_of(3, TONE_MAPPING_MODE_STANDARD).is_none() && color_space_of(PREDEFINED_COLOR_SPACE_SRGB, 3).is_none()
+}
 
 /// The limits, one by one.
 fn limits_for_c(l: bgpu_types.Limits, to: u64) needs { Native } {
