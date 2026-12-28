@@ -306,6 +306,13 @@ priv fn library_has(extension: str) -> bool needs { bgpu_hal.Gpu } {
     false
 }
 
+/// How many queues the first family has.
+priv fn queues_of(i: bgpu_hal.Instance, a: bgpu_hal.Adapter) -> u32 needs { bgpu_hal.Gpu } {
+    let .Some(raw) = bgpu_hal.vulkan.raw_instance(i) else { return 1 }
+    let .Some(card) = bgpu_hal.vulkan.raw_physical_device(a) else { return 1 }
+    raw.raw.get_physical_device_queue_family_properties(card)[0].queue_count
+}
+
 /// Opens a session with an extension and a feature of our own, and then all the rest.
 fn interop(validate: bool) -> Checks needs { bgpu_hal.Gpu, std.Log, User32, Unix } fails { Failed } {
     let c = Checks {}
@@ -319,7 +326,8 @@ fn interop(validate: bool) -> Checks needs { bgpu_hal.Gpu, std.Log, User32, Unix
     adapters.truncate(1)
     let .Some(first) = adapters.try_pop() else { fail .NoAdapter }
     let slots = bgpu_vk.PhysicalDevicePrivateDataFeatures { private_data: 1 }
-    let more = bgpu_hal.vulkan.Additions { extensions: [bgpu_vk.EXT_PRIVATE_DATA_NAME], chain: bgpu_vk.At.physical_device_private_data_features(mut slots) }
+    let queues = std.num.min(queues_of(instance, first.adapter), 2)
+    let more = bgpu_hal.vulkan.Additions { extensions: [bgpu_vk.EXT_PRIVATE_DATA_NAME], chain: bgpu_vk.At.physical_device_private_data_features(mut slots), queues }
     let opened = try { bgpu_hal.vulkan.open(first.adapter, first.features, first.capabilities.limits, .MemoryUsage, 0, more)? } catch { e => fail .Device(e) }
     let s = Session.over(move instance, first.adapter, first.features, first.capabilities.limits.max_multiview_view_count, move opened)?
     defer Session.close(move s)
@@ -329,6 +337,11 @@ fn interop(validate: bool) -> Checks needs { bgpu_hal.Gpu, std.Log, User32, Unix
         let slot = try { d.raw.create_private_data_slot(bgpu_vk.PrivateDataSlotCreateInfo {})? } catch { e => fail vulkan_failed(e) }
         c.that("and a feature of ours works", slot.raw != 0)
         d.raw.destroy_private_data_slot(slot)
+        if queues > 1 {
+            let other = d.raw.get_device_queue(d.queue_family, 1)
+            c.that("a second queue is there", other.raw != 0 && other != d.queue)
+            c.that("and takes work", (try d.raw.queue_submit(other, [], bgpu_vk.Fence {})) is .Ok(_) && (try d.raw.queue_wait_idle(other)) is .Ok(_))
+        }
     }
     let format = bgpu_hal.vulkan.texture_format_as_raw(s.adapter, .Bgra8UnormSrgb)
     c.that("a format has a number", format == .Some(bgpu_vk.Format.B8G8R8A8_SRGB))

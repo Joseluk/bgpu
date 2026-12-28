@@ -8,6 +8,9 @@ pub struct Additions {
     /// Structs for the `p_next` of `InstanceCreateInfo` or `DeviceCreateInfo`, or null. They must live until the call
     /// returns, and must be of other types than those the back end puts there, since a chain holds each type once.
     pub chain: bgpu_vk.Ptr = bgpu_vk.Ptr {}
+    /// How many queues of its family a device has. The family must have as many. The back end uses the first, and the others are
+    /// the caller's: see `vkGetDeviceQueue`. An instance has none.
+    pub queues: u32 = 1
 }
 
 /// Adds the names that are not in the list yet.
