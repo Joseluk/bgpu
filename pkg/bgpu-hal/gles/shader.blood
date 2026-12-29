@@ -68,8 +68,7 @@ fn ProgramCache.delete_left(p: ProgramCache, c: Common) needs { bgpu_hal.Gpu } {
 
 /// The place of a program and its words, counted once more.
 priv fn ProgramCache.find(mut p: ProgramCache, key: Vec<u8>) -> Option<(u32, Vec<u32>)> {
-    let .Some(at) = p.places.get_view(key) else { return .None }
-    let place: u32 = at.to_owned()
+    let place = try { p.places.get(key)? } catch { std.NotFound { .. } => return .None }
     let .Some(old) = p.programs.remove(place) else { return .None }
     let Program { words, key: own, refs } = old
     let copy = words.clone()
@@ -96,6 +95,19 @@ fn ProgramCache.give_up(mut p: ProgramCache, place: u32) -> Option<u32> {
     let _ = p.places.remove(key)
     p.failures.clear()
     .Some(words[PROGRAM_NAME])
+}
+
+test "a cached program stays in its place until the last pipeline gives it up" {
+    let cache = ProgramCache.new()
+    let key: Vec<u8> = [1, 2]
+    let words: Vec<u32> = [17]
+    assert cache.find(key) is .None
+    let place = cache.add(key.clone(), words)
+    let .Some((found, copy)) = cache.find(key) else { return assert false }
+    assert found == place && copy == words
+    assert cache.give_up(place) is .None
+    assert cache.give_up(place) is .Some(17)
+    assert cache.find(key) is .None
 }
 
 // ---------------------------------------------------------------- making programs

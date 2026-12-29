@@ -1,0 +1,7 @@
+namespace bgpu_gpu_tests
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Process } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, bgpu_gpu_tests.LogToStderr, std.tasks.PoolTasks } {
+        bgpu_gpu_tests.run_native()
+    } }
+}

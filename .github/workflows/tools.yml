@@ -15,8 +15,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      BLOOD_VERSION: 0.0.25
-      BLOOD_SHA256: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
+      BLOOD_VERSION: 0.0.26
+      BLOOD_SHA256: 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: sh tools/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
@@ -45,15 +45,15 @@ jobs:
         include:
           - os: ubuntu-24.04
             package: bgpu-linux-x86_64
-            sha: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
+            sha: 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
           - os: windows-2025
             package: bgpu-windows-x86_64
-            sha: 5a1b0c39c73243f5371d05e60f9f9880255f1d8e3b5069a86c4c77f4bf81b914
+            sha: 99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb
     defaults:
       run:
         shell: bash
     env:
-      BLOOD_VERSION: 0.0.25
+      BLOOD_VERSION: 0.0.26
       BLOOD_SHA256: ${{ matrix.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

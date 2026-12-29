@@ -1,0 +1,13 @@
+/// The native entry point for bgpu-examples.
+Package {
+    name: "bgpu-examples-desktop"
+    src: "."
+    entry: "bgpu_examples.main"
+    deps: [
+        Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu-examples", allow_ffi: true, caps: [.Stdio, .Env, .Fs, .Clock] }
+        Dep { name: "bgpu_window", allow_ffi: true, caps: [.Env] }
+    ]
+    caps: [.Stdio, .Env, .Fs, .Clock]
+    ffi: Ffi {}
+}

@@ -8,24 +8,22 @@
 /// The environment chooses the compiler of Direct3D 12 and the rest, as for wgpu.
 namespace bgpu_gpu_tests
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Process } {
+pub fn run_native() -> u8 needs { Test, std.sys.Process } {
     let args = std.os.args()
-    provide { std.Unsafe } { provide { bgpu.Gpu, LogToStderr, std.tasks.PoolTasks } {
-        let command = if args.is_empty() { "" } else { args[0].clone() }
-        match command {
-            "one" => if args.len() == 4 && run_here(args[1], number(args[2]).to_u32(), number(args[3])) { 0 } else { 1 },
-            "list" => {
-                let (names, _) = list_tests()
-                for n in names { if is_wanted(n, args) { print(n) } }
-                0
-            }
-            "run" => run_all(args),
-            _ => {
-                std.sys.Stdio.eprintln("usage: bgpu-gpu-tests list | run [WORD...] [--except=WORD] [--jobs=N] [--backend=NAME] [--all]")
-                2
-            }
+    let command = if args.is_empty() { "" } else { args[0].clone() }
+    match command {
+        "one" => if args.len() == 4 && run_here(args[1], number(args[2]).to_u32(), number(args[3])) { 0 } else { 1 },
+        "list" => {
+            let (names, _) = list_tests()
+            for n in names { if is_wanted(n, args) { print(n) } }
+            0
         }
-    } }
+        "run" => run_all(args),
+        _ => {
+            std.sys.Stdio.eprintln("usage: bgpu-gpu-tests list | run [WORD...] [--except=WORD] [--jobs=N] [--backend=NAME] [--all]")
+            2
+        }
+    }
 }
 
 priv fn number(s: str) -> u64 { std.text.parse_u64(s) ?? 0 }
