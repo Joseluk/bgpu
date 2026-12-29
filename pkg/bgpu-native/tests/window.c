@@ -61,7 +61,15 @@ int main(int n, char **v) {
     int shown = 0;
     WGPUTextureView kept = NULL;
     for (int k = 0; k < 12; k++) {
-        if (k == 6) { config.width = 160; wgpuSurfaceConfigure(s, &config); }
+        if (k == 6) {
+            config.width = 160;
+#ifndef _WIN32
+            // Vulkan can report the swapchain as outdated if its extent differs from the X window.
+            XResizeWindow(x, w, config.width, config.height);
+            XSync(x, False);
+#endif
+            wgpuSurfaceConfigure(s, &config);
+        }
         t = (WGPUSurfaceTexture)WGPU_SURFACE_TEXTURE_INIT;
         wgpuSurfaceGetCurrentTexture(s, &t);
         if (t.status == WGPUSurfaceGetCurrentTextureStatus_Outdated) { wgpuSurfaceConfigure(s, &config); continue; }
@@ -92,6 +100,10 @@ int main(int n, char **v) {
     CHECK(errors.calls == 0, " but %s", errors.text);
     // Destroy a frame after acquisition so that presentation itself fails.
     config.width = 320;
+#ifndef _WIN32
+    XResizeWindow(x, w, config.width, config.height);
+    XSync(x, False);
+#endif
     wgpuSurfaceConfigure(s, &config);
     t = (WGPUSurfaceTexture)WGPU_SURFACE_TEXTURE_INIT;
     wgpuSurfaceGetCurrentTexture(s, &t);
