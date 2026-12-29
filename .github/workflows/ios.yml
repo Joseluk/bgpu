@@ -1,0 +1,31 @@
+name: iOS Metal
+
+on:
+  push:
+    branches: [main]
+    paths: [pkg/bgpu-ios-example/**, pkg/bgpu-metal/**, pkg/bgpu-hal/metal/**, pkg/bgpu/surface.blood, pkg/bgpu-core/surface/**, tools/ios.sh, tools/install-blood.sh, .github/workflows/ios.yml]
+  pull_request:
+    paths: [pkg/bgpu-ios-example/**, pkg/bgpu-metal/**, pkg/bgpu-hal/metal/**, pkg/bgpu/surface.blood, pkg/bgpu-core/surface/**, tools/ios.sh, tools/install-blood.sh, .github/workflows/ios.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-metal-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ios:
+    name: Build for iPhone and present a frame in Simulator
+    runs-on: macos-26
+    timeout-minutes: 25
+    env:
+      BLOOD_VERSION: 0.0.26
+      BLOOD_SHA256: d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Install Blood
+        run: sh tools/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - name: Link both arm64 apps and check UIKit presentation
+        run: bash tools/ios.sh --run

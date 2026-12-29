@@ -1,0 +1,49 @@
+/// Present one frame in an existing UIKit view with a CAMetalLayer.
+namespace bgpu_ios_example
+
+priv const TRIANGLE: str = "
+@vertex fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+    return vec4f(f32(i) - 1.0, f32(i % 2u) * 2.0 - 1.0, 0.0, 1.0);
+}
+@fragment fn fs_main() -> @location(0) vec4f { return vec4f(0.1, 0.8, 0.6, 1.0); }"
+
+priv fn report(code: u32, message: str) -> u32 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(message)
+    code
+}
+
+/// Call on the main thread. Both views must outlive the call.
+@export("bgpu_ios_draw")
+pub fn draw(plain: u64, view_: u64, width: u32, height: u32) -> u32 {
+    provide { std.Unsafe } { provide { bgpu.Gpu, std.Log.Null, std.sys.Host } {
+        let i = bgpu.Instance.new(backends: bgpu_types.Backends.METAL, display: .Some(.UiKit))
+        defer i.close()
+        // A regular UIView must be rejected without sending any AppKit selectors.
+        match move try { i.create_surface(window: .UiKit { ui_view: plain })? } {
+            .Ok(other) => { other.close(); return 1 }
+            .Err(_) => ()
+        }
+        let s = try { i.create_surface(window: .UiKit { ui_view: view_ })? } catch { e => return report(2, e.text()) }
+        defer s.close()
+        let a = try { i.request_adapter(compatible_surface: .Some(s))? } catch { e => return report(3, e.text()) }
+        defer a.close()
+        let d = try { a.request_device()? } catch { e => return report(4, e.text()) }
+        defer d.close()
+        let .Some(config) = s.get_default_config(a, width, height) else { return 5 }
+        s.configure(d, config)
+        let module = d.create_shader_module(source: .Wgsl(TRIANGLE))
+        let pipeline = d.create_render_pipeline(vertex: .{ module }, fragment: .Some(.{ module, targets: [.Some(.{ format: config.format })] }))
+        let frame = try { s.get_current_texture(d)? } catch { e => return report(6, "Frame unavailable ($e)") }
+        let target = d.create_view(frame.texture())
+        let encoder = d.create_command_encoder()
+        let pass = encoder.begin_render_pass(color_attachments: [.Some(.{ view: target, ops: .{ load: .Clear(.{ b: 0.3, a: 1.0 }) } })])
+        pass.set_pipeline(pipeline)
+        pass.draw(0..3)
+        pass.end(mut encoder)
+        let submitted = d.submit([encoder.finish()])
+        let status = frame.present_with_status(s, d)
+        if submitted.is_none() || !(status is .Good | .Suboptimal) { return 7 }
+        let _ = try { d.poll()? } catch { e => return report(8, e.text()) }
+        0
+    } }
+}

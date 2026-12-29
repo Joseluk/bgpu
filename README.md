@@ -120,7 +120,8 @@ Start with a [compute shader in Blood](pkg/bgpu/) or the [window examples](pkg/b
 | macOS 11+ | Metal, built from source. [Pipeline archives and precompiled libraries](pkg/bgpu/metal.md) |
 | Browser | WebGPU via WebAssembly, single-threaded device |
 
-WebGL, iOS and Android are unsupported. GPU features depend on the adapter and driver.
+**Experimental iOS support** uses Metal with a UIKit view that provides its own `CAMetalLayer`. See the [arm64 device and simulator example](pkg/bgpu-ios-example/).
+WebGL and Android are unsupported. GPU features depend on the adapter and driver.
 The API is still evolving.
 
 ## How it compares with wgpu

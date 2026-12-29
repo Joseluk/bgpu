@@ -1,0 +1,11 @@
+/// A UIKit host calls this static library with its own view.
+Package {
+    name: "bgpu_ios_example"
+    src: "."
+    deps: [
+        Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu_types", caps: [.Env] }
+    ]
+    caps: [.Env, .Stdio]
+    ffi: Ffi { symbols: ["bgpu_ios_draw"] }
+}
