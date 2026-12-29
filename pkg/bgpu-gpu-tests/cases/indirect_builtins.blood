@@ -72,12 +72,13 @@ struct Point {
 
 priv fn dispatch_counts(c: Context) needs { Test } {
     let source = "
-@group(0) @binding(0) var<storage, read_write> out: vec3u;
+@group(0) @binding(0) var<storage, read_write> out: vec4u;
 @compute @workgroup_size(1)
 fn main(@builtin(num_workgroups) n: vec3u, @builtin(workgroup_id) id: vec3u) {
-    if all(id == vec3u()) { out = n; }
+    if all(id == vec3u()) { out = vec4u(n, 1u); }
 }"
-    let layout = writable_layout(c, bgpu_types.ShaderStages.COMPUTE, 12)
+    // Metal aligns the output to 16 bytes. The last word also confirms the shader ran.
+    let layout = writable_layout(c, bgpu_types.ShaderStages.COMPUTE, 16)
     let pipeline = compute_pipeline(c, source, "main", .Some(layout_of(c, [layout])))
     let args = indirect_buffer(c, [0, 0, 0, 0, 2, 3, 4])
     let e = c.device.create_command_encoder()
@@ -85,7 +86,7 @@ fn main(@builtin(num_workgroups) n: vec3u, @builtin(workgroup_id) id: vec3u) {
     pass.set_pipeline(pipeline)
     let outputs: Vec<bgpu.Buffer> = []
     for i in 0..3 {
-        let out = c.device.create_buffer(size: 12, usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)
+        let out = c.device.create_buffer(size: 16, usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)
         outputs.push(out)
         pass.set_bind_group(0, group_of(c, layout, [out.as_entire_binding()]))
         if i == 0 { pass.dispatch_workgroups(2, 3, 4) }
@@ -94,7 +95,7 @@ fn main(@builtin(num_workgroups) n: vec3u, @builtin(workgroup_id) id: vec3u) {
     }
     pass.end(mut e)
     submit(c, move e)
-    check_list(bgpu.to_u32s(download(c, outputs[0])), [2, 3, 4], "direct")
-    check_list(bgpu.to_u32s(download(c, outputs[1])), [2, 3, 4], "indirect")
-    check_list(bgpu.to_u32s(download(c, outputs[2])), [1, 1, 1], "direct after indirect")
+    check_list(bgpu.to_u32s(download(c, outputs[0])), [2, 3, 4, 1], "direct")
+    check_list(bgpu.to_u32s(download(c, outputs[1])), [2, 3, 4, 1], "indirect")
+    check_list(bgpu.to_u32s(download(c, outputs[2])), [1, 1, 1, 1], "direct after indirect")
 }
