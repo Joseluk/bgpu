@@ -13,7 +13,7 @@ wgpu-native. GitHub builds and tests them: see [the workflow](../../.github/work
 
 ## Build
 
-With Blood 0.0.23, on Windows and on Linux:
+With Blood 0.0.23 or later on Windows and Linux:
 
 ```sh
 blood build bgpu_native --emit cdylib --release -o wgpu_native.dll
@@ -41,7 +41,7 @@ All 228 functions of both headers are here, with what `wgpu.h` adds to the struc
 
 It has run on Windows with Vulkan, Direct3D 12 and OpenGL on one GPU, and on Linux with the software Vulkan and OpenGL of Mesa. A picture with a compute
 pass, a texture and blending is the same bytes as with wgpu-native on all of them. So are 90 frames of two films of
-[Bloodshot](https://github.com/anomalyco/bloodshot) with motion blur on Windows, which it draws with `webgpu.h`. It has not run on macOS.
+[Bloodshot](https://github.com/anomalyco/bloodshot) with motion blur on Windows, which it draws with `webgpu.h`. The Metal archive and library extensions have also been tested on an Apple M5.
 
 What is not there, or is different:
 

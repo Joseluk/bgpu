@@ -11,10 +11,10 @@ use it alone. It is a part of [bgpu](https://github.com/Joseluk/bgpu), as naga i
 ## Install
 
 ```sh
-blood pkg add github:Joseluk/bgpu@bnaga-v0.1.3 --name=bnaga --path=pkg/bnaga
+blood pkg add github:Joseluk/bgpu@bnaga-v0.1.4 --name=bnaga --path=pkg/bnaga
 ```
 
-It works with Blood 0.0.19 to 0.0.23.
+CI checks bnaga with Blood 0.0.19 and bgpu with Blood 0.0.23 and 0.0.26.
 
 ## Use
 
