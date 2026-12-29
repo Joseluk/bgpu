@@ -1,0 +1,100 @@
+/// Shader-visible arguments must agree with direct calls even when the caller trusts the buffer.
+namespace bgpu_gpu_tests
+
+fn indirect_builtins(mut t: Tests) needs { Test } {
+    let flag = bgpu_types.InstanceFlags.VALIDATION_INDIRECT_CALL
+    for validate in [true, false] {
+        let mode = if validate { "validated" } else { "trusted" }
+        let draw = indirect_params(bgpu_types.Features.INDIRECT_FIRST_INSTANCE)
+        let dispatch = compute_params()
+        dispatch.downlevel |= bgpu_types.DownlevelFlags.INDIRECT_EXECUTION
+        if validate {
+            draw.instance_flags = flag
+            dispatch.instance_flags = flag
+        } else {
+            draw.no_instance_flags = flag
+            dispatch.no_instance_flags = flag
+        }
+        if t.picks("indirect_builtins::draw_$mode", draw.clone()) { draw_indices(t.c(), false) }
+        draw.downlevel |= bgpu_types.DownlevelFlags.BASE_VERTEX
+        if t.picks("indirect_builtins::indexed_$mode", draw) { draw_indices(t.c(), true) }
+        if t.picks("indirect_builtins::dispatch_$mode", dispatch) { dispatch_counts(t.c()) }
+    }
+}
+
+/// One pixel per invocation, with a separate viewport for each call.
+priv fn draw_indices(c: Context, indexed: bool) needs { Test } {
+    let d = c.device
+    let shader = d.create_shader_module(source: .Wgsl("
+struct Point {
+    @builtin(position) pos: vec4f,
+    @location(0) @interpolate(flat) indices: vec2u,
+}
+@vertex fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Point {
+    let pixel = v % 5u + 3u * (i % 7u);
+    return Point(vec4f((f32(pixel) + 0.5) / 3.0 - 1.0, 0.0, 0.0, 1.0), vec2u(v, i));
+}
+@fragment fn fs(p: Point) -> @location(0) vec4u {
+    return vec4u(p.indices, 0u, 1u);
+}"))
+    let pipeline = d.create_render_pipeline(
+        vertex: .{ module: shader, entry_point: "vs" },
+        primitive: .{ topology: .PointList },
+        fragment: .Some(.{ module: shader, entry_point: "fs", targets: [.Some(.{ format: .Rgba8Uint })] }),
+    )
+    let texture = drawable_texture(c, 18, 1, .Rgba8Uint)
+    let readback = Readback.new(c, texture)
+    let e = d.create_command_encoder()
+    let pass = e.begin_render_pass(color_attachments: [.Some(cleared(d.create_view(texture)))])
+    pass.set_pipeline(pipeline)
+    pass.set_viewport(0.0, 0.0, 6.0, 1.0, 0.0, 1.0)
+    if indexed {
+        let indices = d.create_buffer_init(contents: bgpu.bytes_of([7u32, 8, 9]), usage: bgpu_types.BufferUsages.INDEX)
+        pass.set_index_buffer(indices, .Uint32)
+        pass.draw_indexed(0..3, -2, 7..9)
+        pass.set_viewport(6.0, 0.0, 6.0, 1.0, 0.0, 1.0)
+        pass.draw_indexed_indirect(indirect_buffer(c, [3, 2, 0, 0xfffffffe, 7]))
+    } else {
+        pass.draw(5..8, 7..9)
+        pass.set_viewport(6.0, 0.0, 6.0, 1.0, 0.0, 1.0)
+        pass.draw_indirect(indirect_buffer(c, [3, 2, 5, 7]))
+    }
+    pass.set_viewport(12.0, 0.0, 6.0, 1.0, 0.0, 1.0)
+    pass.draw(0..3)
+    pass.end(mut e)
+    readback.copy_from(c, mut e, texture)
+    submit(c, move e)
+    let wanted: Vec<u8> = []
+    for _ in 0..2 { for i in [7u8, 8] { for v in [5u8, 6, 7] { wanted.append_copy([v, i, 0, 1]) } } }
+    for v in [0u8, 1, 2] { wanted.append_copy([v, 0, 0, 1]) }
+    readback.expect(c, wanted)
+}
+
+priv fn dispatch_counts(c: Context) needs { Test } {
+    let source = "
+@group(0) @binding(0) var<storage, read_write> out: vec3u;
+@compute @workgroup_size(1)
+fn main(@builtin(num_workgroups) n: vec3u, @builtin(workgroup_id) id: vec3u) {
+    if all(id == vec3u()) { out = n; }
+}"
+    let layout = writable_layout(c, bgpu_types.ShaderStages.COMPUTE, 12)
+    let pipeline = compute_pipeline(c, source, "main", .Some(layout_of(c, [layout])))
+    let args = indirect_buffer(c, [0, 0, 0, 0, 2, 3, 4])
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_compute_pass()
+    pass.set_pipeline(pipeline)
+    let outputs: Vec<bgpu.Buffer> = []
+    for i in 0..3 {
+        let out = c.device.create_buffer(size: 12, usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)
+        outputs.push(out)
+        pass.set_bind_group(0, group_of(c, layout, [out.as_entire_binding()]))
+        if i == 0 { pass.dispatch_workgroups(2, 3, 4) }
+        else if i == 1 { pass.dispatch_workgroups_indirect(args, 16) }
+        else { pass.dispatch_workgroups(1) }
+    }
+    pass.end(mut e)
+    submit(c, move e)
+    check_list(bgpu.to_u32s(download(c, outputs[0])), [2, 3, 4], "direct")
+    check_list(bgpu.to_u32s(download(c, outputs[1])), [2, 3, 4], "indirect")
+    check_list(bgpu.to_u32s(download(c, outputs[2])), [1, 1, 1], "direct after indirect")
+}
