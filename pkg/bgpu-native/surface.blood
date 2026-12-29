@@ -93,7 +93,12 @@ fn do_surface_configure(surface: u64, config: u64) needs { Native } {
     let s = taken(surface)
     s.rest[0].surface[0].configure(d, format: format, color_space: color_space, usage: c.usage.to_u32(), width: c.width, height: c.height, present_mode: present_mode_of(c.present_mode), alpha_mode: alpha_mode_of(c.alpha_mode), view_formats: views, desired_maximum_frame_latency: latency)
     let was = s.rest[0].other
-    s.rest[0].other = device_handle(c.device)
+    // Validation can leave another device configured. A later failure can leave none.
+    s.rest[0].other = match s.rest[0].surface[0].as_core().configured_for(d.as_core()) {
+        .Some(true) => device_handle(c.device)
+        .Some(false) => was
+        .None => 0
+    }
     add_ref(s.rest[0].other)
     give_back(surface, move s)
     release(was)

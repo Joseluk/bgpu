@@ -105,9 +105,31 @@ int main(int n, char **v) {
     CHECK(errors.calls == 0, " but %s", errors.text);
     colors.colorSpace = (WGPUPredefinedColorSpace)99;
     wgpuSurfaceConfigure(s, &config);
-    CHECK(errors.calls == 1 && strstr(errors.text, "color space 99"), " but %d errors: %s", errors.calls, errors.text);
+    CHECK(errors.calls == 1 && errors.kind == WGPUErrorType_Validation && strstr(errors.text, "color space 99"), " but %d errors: %s", errors.calls, errors.text);
     cx.chain.next = NULL;
     errors = (Heard){ 0 };
+    // Reverse the chain. Extended Display P3 is not offered on Win32 or X11.
+    Heard wrongs = { 0 };
+    WGPUDevice d2 = get_device(a, NULL, 0, NULL, &wrongs);
+    colors.chain.next = &cx.chain;
+    colors.colorSpace = WGPUPredefinedColorSpace_DisplayP3;
+    colors.toneMappingMode = WGPUToneMappingMode_Extended;
+    config.nextInChain = &colors.chain;
+    config.device = d2;
+    wgpuSurfaceConfigure(s, &config);
+    CHECK(wrongs.calls == 1 && wrongs.kind == WGPUErrorType_Validation && strstr(wrongs.text, "color space"), " but %d errors: %s", wrongs.calls, wrongs.text);
+    // The first device must still be able to present.
+    t = (WGPUSurfaceTexture)WGPU_SURFACE_TEXTURE_INIT;
+    wgpuSurfaceGetCurrentTexture(s, &t);
+    CHECK(t.texture != NULL, " but status %d", (int)t.status);
+    if (t.texture) {
+        CHECK(wgpuSurfacePresent(s) == WGPUStatus_Success);
+        wgpuTextureRelease(t.texture);
+    }
+    CHECK(errors.calls == 0 && wrongs.calls == 1, " but %s %s", errors.text, wrongs.text);
+    wrongs = (Heard){ 0 };
+    config.device = d;
+    config.nextInChain = &cx.chain;
     // Destroy a frame after acquisition so that presentation itself fails.
     config.width = 320;
 #ifndef _WIN32
@@ -143,10 +165,17 @@ int main(int n, char **v) {
     CHECK(!t.texture && t.status == WGPUSurfaceGetCurrentTextureStatus_Error);
     // The window is free again: another surface of it can be configured, with another device.
     WGPUSurface other = wgpuInstanceCreateSurface(i, &(WGPUSurfaceDescriptor){ .nextInChain = &from.chain });
-    Heard wrongs = { 0 };
-    WGPUDevice d2 = get_device(a, NULL, 0, NULL, &wrongs);
     config.device = d2;
     config.width = 320;
+    // A failed first configuration must leave the surface without a device.
+    config.nextInChain = &colors.chain;
+    wgpuSurfaceConfigure(other, &config);
+    CHECK(wrongs.calls == 1 && wrongs.kind == WGPUErrorType_Validation && strstr(wrongs.text, "color space"), " but %d errors: %s", wrongs.calls, wrongs.text);
+    t = (WGPUSurfaceTexture)WGPU_SURFACE_TEXTURE_INIT;
+    wgpuSurfaceGetCurrentTexture(other, &t);
+    CHECK(!t.texture && t.status == WGPUSurfaceGetCurrentTextureStatus_Error);
+    wrongs = (Heard){ 0 };
+    config.nextInChain = &cx.chain;
     wgpuSurfaceConfigure(other, &config);
     CHECK(wrongs.calls == 0, " but %s", wrongs.text);
     wgpuSurfaceRelease(other);

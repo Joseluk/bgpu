@@ -119,6 +119,13 @@ pub fn Surface.display_hdr_info(s: Surface, a: Adapter) -> bgpu_types.DisplayHdr
     })
 }
 
+/// Whether this device owns the configuration, or none if the surface is unconfigured.
+pub fn Surface.configured_for(s: Surface, d: Device) -> Option<bool> {
+    std.sync.Shared.with_mutex(s.locked, |mut x: SurfaceState| -> Option<bool> {
+        if x.device.len_linear() == 0 { .None } else { .Some(x.device[0].tag == d.link.tag) }
+    })
+}
+
 /// What it was configured with last.
 pub fn Surface.get_configuration(s: Surface) -> Option<bgpu_types.SurfaceConfiguration> {
     std.sync.Shared.with_mutex(s.locked, |mut x: SurfaceState| -> Option<bgpu_types.SurfaceConfiguration> { x.config.clone() })
