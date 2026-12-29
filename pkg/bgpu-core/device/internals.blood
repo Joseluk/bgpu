@@ -110,7 +110,7 @@ priv fn State.checks_indirect_calls(s: State) -> bool {
     let needed = bgpu_types.DownlevelFlags.INDIRECT_EXECUTION | bgpu_types.DownlevelFlags.COMPUTE_SHADERS
     // A browser can draw part of an out-of-bounds draw. Our validation shaders need eight bytes of immediates.
     if s.facts.info.backend is .BrowserWebGpu && s.facts.adapter_limits.max_immediate_size < 8 { return false }
-    s.facts.flags & bgpu_types.InstanceFlags.VALIDATION_INDIRECT_CALL != 0 && s.facts.downlevel & needed == needed
+    needs_indirect_validation(s.facts.info.backend, s.facts.flags) && s.facts.downlevel & needed == needed
         && s.facts.adapter_limits.max_storage_buffers_per_shader_stage >= 2
 }
 

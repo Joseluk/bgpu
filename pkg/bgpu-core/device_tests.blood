@@ -33,6 +33,12 @@ fn open_first(of: bgpu_types.InstanceDescriptor, desc: bgpu_types.DeviceDescript
     }
 }
 
+test "D3D12 still packs indirect builtins when validation is off" {
+    assert needs_indirect_validation(.Dx12, 0)
+    assert !needs_indirect_validation(.Vulkan, 0)
+    assert needs_indirect_validation(.Vulkan, bgpu_types.InstanceFlags.VALIDATION_INDIRECT_CALL)
+}
+
 test "an instance without back ends says why it has no adapter" {
     provide { std.Unsafe } { provide { bgpu_hal.Gpu, std.Log.Null } {
         let i = Instance.new("test", bgpu_types.InstanceDescriptor { backends: bgpu_types.Backends.NOOP })
