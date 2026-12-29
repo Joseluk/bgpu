@@ -234,6 +234,10 @@ priv fn put_binary(mut w: Writer, c: Ctx, op_: bnaga.BinaryOp, left: bnaga.ExprI
         if op is .And { op = .LogicalAnd }
         if op is .InclusiveOr { op = .LogicalOr }
     }
+    if c.pipeline.int_div_checks && op is .Divide | .Modulo && a.scalar() is .Some(s) && s.kind is .Sint | .Uint {
+        let name = if op is .Divide { w.div_name } else { w.mod_name }
+        return put_call(mut w, c, "$name(", [left, right], ")")?
+    }
     if op is .Modulo {
         // For vectors only the left side counts.
         let vectors = a is .Vector { .. } && b is .Vector { .. }

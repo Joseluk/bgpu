@@ -88,6 +88,9 @@ pub struct PipelineOptions {
     pub entry_point: str
     /// How many views are drawn at once, if several are.
     pub multiview: Option<u32> = .None
+    /// Optional instrumentation for callers that require bounded loops and WGSL integer division.
+    pub force_loop_bounding: bool = false
+    pub int_div_checks: bool = false
 }
 
 // ---------------------------------------------------------------- reflection

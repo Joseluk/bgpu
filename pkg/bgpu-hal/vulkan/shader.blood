@@ -52,8 +52,17 @@ fn Context.create_shader_module(c: Context, words: [u32], label: Option<view str
 priv fn Device.options_for(d: Device, s: bgpu_hal.NagaShader, checks: bgpu_types.ShaderRuntimeChecks) -> bnaga.spv.Options {
     let o = d.naga_options.clone()
     if s.debug_source is .Some(text) { o.source = .Some(bnaga.spv.Source { file_name: text.file_name.clone(), text: text.source_code.clone() }) }
-    if !checks.bounds_checks { o.bounds = bnaga.back.BoundsChecks {} }
+    apply_runtime_checks(mut o, checks)
     o
+}
+
+/// Both eager and per-entry-point compilation start with the device's robustness settings.
+fn apply_runtime_checks(mut o: bnaga.spv.Options, checks: bgpu_types.ShaderRuntimeChecks) {
+    if !checks.bounds_checks { o.bounds = bnaga.back.BoundsChecks {} }
+    o.force_loop_bounding = checks.force_loop_bounding
+    o.int_div_checks = checks.int_div_checks
+    o.ray_query_initialization_tracking = checks.ray_query_initialization_tracking
+    if !checks.task_shader_dispatch_tracking { o.task_dispatch_limits = .None }
 }
 
 fn Device.create_shader_module(d: Device, desc: bgpu_hal.ShaderModuleDescriptor, move shader: bgpu_hal.ShaderInput) -> bgpu_hal.ShaderModule needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.ShaderError } {
@@ -118,18 +127,13 @@ fn Stages.finish(mut s: Stages) -> bgpu_vk.PipelineShaderStageCreateInfoPtr need
 
 /// The SPIR-V of one entry point.
 priv fn Device.compile_source(d: Device, source: ShaderSource, stage: bgpu_hal.ProgrammableStage, kind: bnaga.ShaderStage, bindings: Vec<bnaga.spv.Remapping>) -> Vec<u32> fails { bgpu_hal.PipelineError } {
-    let checks = source.checks
-    let o = d.options_for(source.shader, checks)
-    if !checks.force_loop_bounding { o.force_loop_bounding = false }
-    if !checks.ray_query_initialization_tracking { o.ray_query_initialization_tracking = false }
+    let o = d.options_for(source.shader, source.checks)
     if !bindings.is_empty() { o.bindings = bindings.clone() }
     if !stage.zero_initialize_workgroup_memory {
         o.zero_initialize = .None
     } else if kind is .Task | .Mesh && d.c.workarounds.polyfill_mesh_task_workgroup_zero_init && o.zero_initialize == bnaga.spv.ZeroInitialize.Native {
         o.zero_initialize = .Polyfill
     }
-    if !checks.task_shader_dispatch_tracking { o.task_dispatch_limits = .None }
-    o.int_div_checks = checks.int_div_checks
 
     let stages = bgpu_hal.map_naga_stage(kind)
     let entry = bnaga.EntryPointName { stage: kind, name: stage.entry_point.to_owned() }

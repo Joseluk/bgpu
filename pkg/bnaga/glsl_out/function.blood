@@ -5,7 +5,7 @@ priv fn bake(mut w: Writer, e: Option<bnaga.ExprId>) { if e is .Some(x) { w.bake
 
 /// Finds the expressions that get a variable because they are used more than once, or because the
 /// GLSL of what uses them has them more than once.
-priv fn choose_bakes(mut w: Writer, c: Ctx) {
+priv fn choose_bakes(mut w: Writer, c: Ctx) fails { Error } {
     let n = c.f.exprs.items.len()
     w.held = Vec.filled(n, Held.No)
     w.held_names.clear()
@@ -47,11 +47,16 @@ priv fn choose_bakes(mut w: Writer, c: Ctx) {
                 }
                 if of_arg { bake(mut w, .Some(arg)) }
             }
-            // The remainder of integers is written as a formula with each operand twice.
-            .Binary { op: .Modulo, left, right } => {
-                if type_at(c, bnaga.ExprId { ix: i.to_u32() }).scalar() is .Some(s) && s.kind is .Sint | .Uint {
-                    bake(mut w, .Some(left))
-                    bake(mut w, .Some(right))
+            .Binary { op, left, right } if op is .Modulo || (op is .Divide && c.pipeline.int_div_checks) => {
+                let ty = type_at(c, left)
+                if ty.scalar() is .Some(s) && s.kind is .Sint | .Uint {
+                    if c.pipeline.int_div_checks {
+                        put_division_helper(mut w, c, op, ty, s)?
+                    } else {
+                        // Only the inline remainder formula repeats its operands.
+                        bake(mut w, .Some(left))
+                        bake(mut w, .Some(right))
+                    }
                 }
             }
             .Select { condition, accept, reject } => {
@@ -74,8 +79,39 @@ priv fn choose_bakes(mut w: Writer, c: Ctx) {
     bnaga.back.cut_chains(c.m, c.f, c.i, mut w.bakes)
 }
 
+@derive(Copy, Eq)
+priv struct DivisionHelper { op: bnaga.BinaryOp, kind: bnaga.ScalarKind, lanes: u32 }
+
+/// Pass each operand once. Older GLSL cannot select between integer vectors, so replace
+/// zero and signed overflow divisors with one separately in each lane.
+priv fn put_division_helper(mut w: Writer, c: Ctx, op: bnaga.BinaryOp, ty: bnaga.TypeInner, s: bnaga.Scalar) fails { Error } {
+    // The checked path implements WGSL i32 and u32 arithmetic only.
+    if s.width != 4 { fail .UnsupportedScalar(s) }
+    let lanes = if ty is .Vector { size, .. } { size.count() } else { 1u32 }
+    let key = DivisionHelper { op, kind: s.kind, lanes }
+    if w.division_helpers.contains(key) { return }
+    w.division_helpers.push(key)
+    let divide = op is .Divide
+    if divide && w.div_name.is_empty() { w.div_name = w.namer.call("naga_div") }
+    if !divide && w.mod_name.is_empty() { w.mod_name = w.namer.call("naga_mod") }
+    let name = if divide { w.div_name } else { w.mod_name }
+    let t = ""
+    put_inner(mut t, c, ty)?
+    let scalar = scalar_text(s)?
+    w.out.push("$t $name($t lhs, $t rhs) {\n")
+    let parts: [str; 4] = [".x", ".y", ".z", ".w"]
+    for k in 0..lanes {
+        let part = if lanes == 1 { "" } else { parts[k.to_u64()] }
+        w.out.push("    if (rhs$part == $scalar(0)")
+        if s.kind is .Sint { w.out.push(" || (lhs$part == (-2147483647 - 1) && rhs$part == int(-1))") }
+        w.out.push(") { rhs$part = $scalar(1); }\n")
+    }
+    w.out.push(if divide { "    return lhs / rhs;\n" } else { "    return lhs - (lhs / rhs) * rhs;\n" })
+    w.out.push("}\n\n")
+}
+
 priv fn put_function(mut w: Writer, c: Ctx) fails { Error } {
-    choose_bakes(mut w, c)
+    choose_bakes(mut w, c)?
     let is_entry = c.owner is .Entry(_)
     if is_entry || c.f.result.is_none() { w.out.push("void") } else if c.f.result is .Some(r) {
         put_type(mut w, c, r.ty)?

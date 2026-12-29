@@ -48,6 +48,12 @@ pub fn Device.create_shader_module_from_naga(d: Device, label: str, move module:
     d.add_shader(bgpu_core.ShaderModuleDescriptor { label }, .Naga(move module))
 }
 
+/// Like [[Device.create_shader_module_trusted]], for a module of `bnaga`. The caller must guarantee
+/// that the shader is safe without every check it disables. The module is still validated.
+pub fn Device.create_shader_module_from_naga_trusted(d: Device, label: str, move module: bnaga.Module, checks: bgpu_types.ShaderRuntimeChecks) -> ShaderModule needs { Gpu, std.Unsafe } {
+    d.add_shader(bgpu_core.ShaderModuleDescriptor { label, runtime_checks: checks }, .Naga(move module))
+}
+
 priv fn Device.add_shader(d: Device, desc: bgpu_core.ShaderModuleDescriptor, move source: bgpu_core.ShaderSource) -> ShaderModule needs { Gpu } {
     let id = d.core.create_shader_module(desc, move source)
     d.check()

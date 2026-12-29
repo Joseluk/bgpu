@@ -27,6 +27,10 @@ priv struct Writer {
     global_names: Vec<str>
     varyings: Vec<Varying> = []
     clip_distances: u32 = 0
+    /// Checked arithmetic overloads already emitted for this module.
+    division_helpers: Vec<DivisionHelper> = []
+    div_name: str = ""
+    mod_name: str = ""
     // What follows is about the function being written, by expression.
     held: Vec<Held> = []
     held_names: Vec<str> = []
@@ -38,12 +42,15 @@ priv struct Writer {
     forwarding: bnaga.back.Forwarding
 }
 
+priv const NO_HOISTS: [bool; 0] = []
+
 /// The function being written. At module scope it is the entry point.
 @derive(Copy)
 priv struct Ctx {
     m: view bnaga.Module
     info: view bnaga.ModuleInfo
     o: view Options
+    pipeline: view PipelineOptions
     b: bnaga.back.BoundsChecks
     entry: view bnaga.EntryPoint
     /// The index of `entry`.
@@ -51,6 +58,8 @@ priv struct Ctx {
     owner: bnaga.back.Owner
     f: view bnaga.Function
     i: view bnaga.FunctionInfo
+    /// Only direct statements in this loop body can assign to its predeclared variables.
+    hoisted: [bool] = NO_HOISTS
 }
 
 /// What GLSL's own variables start with, and those this writer names.
@@ -81,7 +90,7 @@ pub fn write(m: bnaga.Module, info: bnaga.ModuleInfo, o: Options, p: PipelineOpt
     let w = Writer { names, namer, features, forwarding: bnaga.back.Forwarding.new(), global_names: Vec.filled(m.globals.len(), "") }
     let entry = m.entry_points[at]
     let entry_info = info.entry_points[at]
-    let c = Ctx { m, info, o, b: bounds, entry, at: at.to_u32(), owner: .Entry(at.to_u32()), f: entry.function, i: entry_info }
+    let c = Ctx { m, info, o, pipeline: p, b: bounds, entry, at: at.to_u32(), owner: .Entry(at.to_u32()), f: entry.function, i: entry_info }
 
     put_header(mut w, c, p)
     put_structs(mut w, c)?

@@ -224,3 +224,17 @@ priv fn churns() -> bool needs { bgpu_hal.Gpu, std.Log } {
 test "descriptor pools grow and shrink, and samplers are shared" {
     provide { std.Unsafe } { provide { bgpu_hal.Gpu, std.Log.Null } { assert churns() } }
 }
+
+test "SPIR-V runtime checks preserve device bounds and task limits unless disabled" {
+    let limits = bnaga.back.TaskDispatchLimits { max_mesh_workgroups_per_dim: 9, max_mesh_workgroups_total: 12 }
+    let o = bnaga.spv.Options { bounds: bnaga.back.BoundsChecks { index: .Restrict }, task_dispatch_limits: .Some(limits) }
+    apply_runtime_checks(mut o, bgpu_types.ShaderRuntimeChecks.checked())
+    assert o.bounds.index is .Restrict && o.task_dispatch_limits == .Some(limits)
+    assert o.force_loop_bounding && o.int_div_checks && o.ray_query_initialization_tracking
+    apply_runtime_checks(mut o, bgpu_types.ShaderRuntimeChecks { force_loop_bounding: false, int_div_checks: false })
+    assert !o.force_loop_bounding && !o.int_div_checks && o.ray_query_initialization_tracking
+    assert o.bounds.index is .Restrict && o.task_dispatch_limits == .Some(limits)
+    apply_runtime_checks(mut o, bgpu_types.ShaderRuntimeChecks.unchecked())
+    assert o.bounds.index is .Unchecked && o.task_dispatch_limits.is_none()
+    assert !o.force_loop_bounding && !o.int_div_checks && !o.ray_query_initialization_tracking
+}

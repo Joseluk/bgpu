@@ -303,3 +303,21 @@ test "there can be several instances" {
         assert scope.pop(e) is .Some
     } }
 }
+
+test "trusted naga modules pass their runtime checks to core" {
+    provide { std.Unsafe } { provide { Gpu, std.Log.Null } {
+        let a = noop_adapter(bgpu_types.NoopBackendOptions {})?
+        defer a.close()
+        let d = a.request_device(trace: .Memory)?
+        defer d.close()
+        let module = bnaga.lower(bnaga.wgsl.parse("@compute @workgroup_size(1) fn main() {}", bnaga.wgsl.Options {})?)?
+        let checks = bgpu_types.ShaderRuntimeChecks { force_loop_bounding: false, int_div_checks: false }
+        let shader = d.create_shader_module_from_naga_trusted("trusted", move module, checks)
+        let pipeline = d.create_compute_pipeline(module: shader)
+        d.drop(pipeline)
+        d.drop(shader)
+        let trace = d.as_core().take_trace() ?? bgpu_core.MemoryTrace {}
+        assert trace.actions.contains("bounds_checks: true")
+        assert trace.actions.contains("force_loop_bounding: false") && trace.actions.contains("int_div_checks: false")
+    } }
+}

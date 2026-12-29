@@ -195,3 +195,11 @@ test "recording asks for no memory once it has some, and command buffers are use
         CommandEncoder.close(move e)
     } }
 }
+
+test "GLSL image checks require both runtime checks and desktop GL 4.3" {
+    let desktop = ContextVersion { major: 4, minor: 3 }
+    let es = ContextVersion { is_es: true, major: 3, minor: 2 }
+    assert desktop.shader_bounds(bgpu_types.ShaderRuntimeChecks.checked()).image_load is .ReadZeroSkipWrite
+    assert desktop.shader_bounds(bgpu_types.ShaderRuntimeChecks.unchecked()).image_load is .Unchecked
+    assert es.shader_bounds(bgpu_types.ShaderRuntimeChecks.checked()).image_load is .Unchecked
+}
