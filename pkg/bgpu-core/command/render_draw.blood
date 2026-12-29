@@ -134,7 +134,7 @@ fn draw_indirect(mut s: State, mut g: Gear, mut w: Work, mut p: RenderProgress, 
     record_indirect(mut g, e, family, w.draw_buffers[at.buffer.to_u64()].raw, at.offset, together)
 }
 
-fn draw_indirect_count(mut s: State, mut g: Gear, mut w: Work, mut p: RenderProgress, m: Tape, d: CountedDraws) needs { bgpu_hal.Gpu } fails { RenderPassErrorInner } {
+fn draw_indirect_count(mut s: State, mut g: Gear, mut w: Work, mut p: RenderProgress, m: Tape, d: CountedDraws) needs { bgpu_hal.Gpu, std.Log } fails { RenderPassErrorInner } {
     let family = d.family
     let _ = prepare_draw(mut s, mut g, mut w, mut p, family)?
     if family is .DrawMeshTasks { check_views(s, p)? }
@@ -142,8 +142,10 @@ fn draw_indirect_count(mut s: State, mut g: Gear, mut w: Work, mut p: RenderProg
     if s.lacks_downlevel(bgpu_types.DownlevelFlags.INDIRECT_EXECUTION) is .Some(x) { fail RenderPassErrorInner.MissingDownlevelFlags(x) }
     let i = try { s.here(g, m, .Buffer, d.buffer)? } catch { e => fail RenderPassErrorInner.Device(move e) }
     let c = try { s.here(g, m, .Buffer, d.count_buffer)? } catch { e => fail RenderPassErrorInner.Device(move e) }
+    let pack = s.facts.info.backend is .Dx12 && s.checks_draws(family)
+    let usage = if pack { bgpu_types.BufferUses.STORAGE_READ_ONLY } else { bgpu_types.BufferUses.INDIRECT }
     for b in [i, c] {
-        try { p.state.buffers.merge_single(b, bgpu_types.BufferUses.INDIRECT)? } catch { e => fail RenderPassErrorInner.ResourceUsageCompatibility(s.usage_error(e)) }
+        try { p.state.buffers.merge_single(b, usage)? } catch { e => fail RenderPassErrorInner.ResourceUsageCompatibility(s.usage_error(e)) }
         try { s.check_buffer_usage(b, bgpu_types.BufferUsages.INDIRECT)? } catch { e => fail RenderPassErrorInner.RenderCommand(.MissingBufferUsage(move e)) }
         if s.buffers.is_destroyed(b) { fail RenderPassErrorInner.DestroyedResource(DestroyedResource { res: s.buffer_ident(b) }) }
     }
@@ -153,6 +155,25 @@ fn draw_indirect_count(mut s: State, mut g: Gear, mut w: Work, mut p: RenderProg
     let count_size = s.buffers.items[c.to_u64()].size
     if count_size < 4 || count_size - 4 < d.count_offset { fail RenderPassErrorInner.IndirectCountBufferOverrun { count_bytes: 4, begin_count_offset: d.count_offset, count_buffer_size: count_size } }
     w.note_init(s, c, d.count_offset, d.count_offset + 4, .NeedsInitializedMemory)
+    if pack && s.internals.indirect is .Some(v) {
+        let limit = if family is .DrawIndexed { p.index_limit } else { p.vertex.limits.vertex_limit }
+        let skipped: u32 = 0
+        while skipped < d.max_count {
+            let b = p.draws.add_counted(s.facts.adapter_limits, i, s.buffers.items[i.to_u64()].size, c, count_size, d, skipped, limit, p.vertex.limits.instance_limit)
+            if b.dst.buffer.to_u64() >= w.draw_buffers.len() {
+                w.draw_buffers.push(try { take_draw_buffer(mut s, g, v, false)? } catch { x => fail RenderPassErrorInner.Device(DeviceError.from_hal(x)) })
+            }
+            let raw = w.draw_buffers[b.dst.buffer.to_u64()].raw
+            let e = w.encoder.to_u64()
+            if family is .DrawIndexed {
+                g.encoders[e].draw_indexed_indirect_count(raw, b.dst.offset + 4, raw, b.dst.offset, b.maximum)
+            } else {
+                g.encoders[e].draw_indirect_count(raw, b.dst.offset + 4, raw, b.dst.offset, b.maximum)
+            }
+            skipped += b.maximum
+        }
+        return
+    }
     let args = s.buffers.items[i.to_u64()].raw
     let counts = s.buffers.items[c.to_u64()].raw
     let e = w.encoder.to_u64()

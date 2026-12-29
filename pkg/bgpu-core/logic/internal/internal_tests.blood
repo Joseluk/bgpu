@@ -11,7 +11,7 @@ priv fn required(p: InternalPipeline) -> str {
     for g in p.groups { layout.push_group(LayoutEntries.from_slice([g.entry]) ?? LayoutEntries.new()) }
     let resources = PipelineResources.from_layout(layout)
     let interface = ShaderInterface.new(made.module, made.info)
-    let limits = bgpu_types.Limits { max_immediate_size: 8, ..bgpu_types.Limits.defaults() }
+    let limits = bgpu_types.Limits { max_immediate_size: std.num.max(8, p.immediate_size), ..bgpu_types.Limits.defaults() }
     try {
         let _ = interface.check_stage(mut resources, limits, "main", .Compute, StageIo {}, .None)?
         "ok"
@@ -25,6 +25,7 @@ test "internal shaders fit their layouts" {
     assert required(IndirectDispatchValidation.for_trace_rays(limits).pipeline) == "ok"
     assert required(indirect_draw_validation(bgpu_types.Features.empty(), .Vulkan)) == "ok"
     assert required(indirect_draw_validation(bgpu_types.Features.all(), .Dx12)) == "ok"
+    assert required(counted_draw_validation(bgpu_types.Features.all())) == "ok"
     let .Some(t) = timestamp_normalization(0.76) else { return assert false }
     assert required(t) == "ok" && timestamp_normalization(1.0).is_none()
 }
@@ -64,4 +65,18 @@ test "timestamp fractions" {
         let back = f.multiplier.to_f64() / (1u64 << f.shift).to_f64()
         assert (period.to_f64() - back).abs() < 0.0000001
     }
+}
+
+test "counted draws split at source and destination boundaries" {
+    let limits = bgpu_types.Limits { max_storage_buffer_binding_size: 256, min_storage_buffer_offset_alignment: 32, ..bgpu_types.Limits.defaults() }
+    let b = IndirectDrawBatcher.new()
+    let name = Name { index: 0, epoch: 0 }
+    let d = CountedDraws { buffer: name, offset: 208, count_buffer: name, count_offset: 244, max_count: 7, family: .Draw }
+    let _ = b.add(limits, 0, 512, 0, false, INDIRECT_DRAW_BUFFER_SIZE - 148, 0, 0)
+    let first = b.add_counted(limits, 0, 512, 1, 512, d, 0, 9, 9)
+    assert first.maximum == 3 && first.src_dynamic == 0 && first.count_dynamic == 224 && first.count_offset == 5
+    let second = b.add_counted(limits, 0, 512, 1, 512, d, 3, 9, 9)
+    assert second.maximum == 2 && second.dst.buffer == 0
+    let last = b.add_counted(limits, 0, 512, 1, 512, d, 5, 9, 9)
+    assert last.maximum == 2 && last.dst == PoolPlace { buffer: 1, offset: 0 }
 }

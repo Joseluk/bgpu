@@ -5,7 +5,7 @@ namespace bgpu_core
 /// device keeps those that no command buffer uses.
 @derive(Copy) struct DrawBuffer { raw: bgpu_hal.Buffer, group: bgpu_hal.BindGroup, is_metadata: bool }
 
-priv fn take_draw_buffer(mut s: State, g: Gear, v: IndirectValidation, is_metadata: bool) -> DrawBuffer needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
+fn take_draw_buffer(mut s: State, g: Gear, v: IndirectValidation, is_metadata: bool) -> DrawBuffer needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
     let spare = if is_metadata { s.internals.spare_draw_metadata.try_pop() } else { s.internals.spare_draw_buffers.try_pop() }
     if spare is .Some(b) { return b }
     let label = if is_metadata { INDIRECT_DRAW_METADATA_BUFFER_LABEL } else { INDIRECT_DRAW_DST_BUFFER_LABEL }
@@ -66,14 +66,15 @@ fn record_draw_checks(mut s: State, mut g: Gear, mut w: Work, draws: IndirectDra
     for b in staging { b.flush(g) }
     let from_: Vec<bgpu_hal.Buffer> = []
     let metadata: Vec<bgpu_hal.Buffer> = []
-    let to: Vec<bgpu_hal.Buffer> = []
+
     for i in 0..draws.batches.len() {
         let at = plan.placements[i].metadata.buffer.to_u64()
         while w.draw_metadata.len() <= at { w.draw_metadata.push(try { take_draw_buffer(mut s, g, v, true)? } catch { x => fail RenderPassErrorInner.Device(DeviceError.from_hal(x)) }) }
         from_.push(staging[plan.placements[i].staging.buffer.to_u64()].raw)
         metadata.push(w.draw_metadata[at].raw)
-        to.push(w.draw_buffers[draws.batches[i].dst_buffer.to_u64()].raw)
     }
+    // The two kinds of draws share a cursor, so transition each destination just once.
+    let to = [w.draw_buffers[i].raw for i in 0..draws.destination_count()]
     assert w.temps.len() - first == staging.len()
 
     let barriers: Vec<bgpu_hal.BufferBarrier> = []
@@ -87,7 +88,7 @@ fn record_draw_checks(mut s: State, mut g: Gear, mut w: Work, draws: IndirectDra
     }
     barriers.clear()
     change_all(mut g, e, metadata, bgpu_types.BufferUses.COPY_DST, bgpu_types.BufferUses.STORAGE_READ_ONLY, mut barriers)
-    change_all(mut g, e, to, bgpu_types.BufferUses.INDIRECT, bgpu_types.BufferUses.STORAGE_READ_WRITE, mut barriers)
+    for b in to { barriers.push(barrier_of(b, bgpu_types.BufferUses.INDIRECT, bgpu_types.BufferUses.STORAGE_READ_WRITE)) }
     g.encoders[e].transition_buffers(barriers)
 
     g.encoders[e].begin_compute_pass(bgpu_hal.ComputePassDescriptor { label: s.label(INDIRECT_DRAW_PASS_LABEL) })
@@ -104,8 +105,21 @@ fn record_draw_checks(mut s: State, mut g: Gear, mut w: Work, draws: IndirectDra
         g.encoders[e].set_bind_group(v.draw.layout, 2, w.draw_buffers[b.dst_buffer.to_u64()].group, [])
         g.encoders[e].dispatch_workgroups((n + 63) / 64, 1, 1)
     }
+    if v.counted is .Some(shader) && !draws.counted.is_empty() {
+        g.encoders[e].set_compute_pipeline(shader.pipeline)
+        for b in draws.counted {
+            let x = b.first
+            g.encoders[e].set_immediates(shader.layout, 0, [x.src_offset, x.dst_offset, x.vertex_or_index_limit, x.instance_limit, b.count_offset, b.skipped, b.maximum])
+            let .Some(counts) = s.buffers.items[b.counts.to_u64()].validation else { fail RenderPassErrorInner.Device(.Lost) }
+            let .Some(src) = s.buffers.items[b.src.to_u64()].validation else { fail RenderPassErrorInner.Device(.Lost) }
+            g.encoders[e].set_bind_group(shader.layout, 0, counts.draw, [b.count_dynamic])
+            g.encoders[e].set_bind_group(shader.layout, 1, src.draw, [b.src_dynamic])
+            g.encoders[e].set_bind_group(shader.layout, 2, w.draw_buffers[b.dst.buffer.to_u64()].group, [])
+            g.encoders[e].dispatch_workgroups((b.maximum + 63) / 64, 1, 1)
+        }
+    }
     g.encoders[e].end_compute_pass()
     barriers.clear()
-    change_all(mut g, e, to, bgpu_types.BufferUses.STORAGE_READ_WRITE, bgpu_types.BufferUses.INDIRECT, mut barriers)
+    for b in to { barriers.push(barrier_of(b, bgpu_types.BufferUses.STORAGE_READ_WRITE, bgpu_types.BufferUses.INDIRECT)) }
     g.encoders[e].transition_buffers(barriers)
 }

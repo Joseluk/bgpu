@@ -2,7 +2,37 @@
 namespace bgpu_core
 
 /// Copies the arguments of indirect draws, or zeros for those that would read out of bounds.
-pub const VALIDATE_DRAW_WGSL: str = """
+pub const VALIDATE_DRAW_WGSL: str = "$DRAW_HEADER\n$DRAW_INPUTS\n$DRAW_BINDINGS\n$DRAW_ENTRY\n$DRAW_BODY"
+const COUNTED_DRAW_WGSL: str = "$DRAW_HEADER\n$COUNTED_INPUTS\n$DRAW_BINDINGS\n$COUNTED_ENTRY\n$DRAW_BODY"
+
+priv const COUNTED_INPUTS: str = """
+struct Batch {
+    first: MetadataEntry,
+    count_offset: u32,
+    skipped: u32,
+    maximum: u32,
+}
+var<immediate> batch: Batch;
+
+@group(0) @binding(0)
+var<storage, read> counts: array<u32>;
+"""
+
+/// Each batch starts with its own ExecuteIndirect count. Avoid unsigned underflow when a
+/// previous batch exhausted the count, and never fetch arguments past the active range.
+priv const COUNTED_ENTRY: str = """
+    let i = global_invocation_id.x;
+    let count = counts[batch.count_offset];
+    let active_count = min(batch.maximum, count - min(count, batch.skipped));
+    var metadata = batch.first;
+    if i == 0u { dst[metadata.dst_offset & OFFSET_MASK] = active_count; }
+    if i >= active_count { return; }
+    let stride = 4u + u32(is_bit_set(metadata.src_offset, 31));
+    metadata.src_offset += i * stride;
+    metadata.dst_offset += 1u + i * (stride + 3u);
+"""
+
+priv const DRAW_HEADER: str = """
 override supports_indirect_first_instance: bool;
 override write_d3d12_special_constants: bool;
 
@@ -19,6 +49,9 @@ struct MetadataEntry {
 }
 const OFFSET_MASK: u32 = 0x3FFFFFFF;
 
+"""
+
+priv const DRAW_INPUTS: str = """
 struct MetadataRange {
     start: u32,
     count: u32,
@@ -27,6 +60,9 @@ var<immediate> metadata_range: MetadataRange;
 
 @group(0) @binding(0)
 var<storage, read> metadata: array<MetadataEntry>;
+"""
+
+priv const DRAW_BINDINGS: str = """
 @group(1) @binding(0)
 var<storage, read> src: array<u32>;
 @group(2) @binding(0)
@@ -38,9 +74,15 @@ fn is_bit_set(data: u32, index: u32) -> bool {
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) global_invocation_id: vec3u) {
+"""
+
+priv const DRAW_ENTRY: str = """
     if global_invocation_id.x >= metadata_range.count { return; }
 
     let metadata = metadata[metadata_range.start + global_invocation_id.x];
+"""
+
+priv const DRAW_BODY: str = """
     var failed = false;
 
     let is_indexed = is_bit_set(metadata.src_offset, 31);

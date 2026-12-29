@@ -100,7 +100,7 @@ priv fn end_pass(mut s: State, mut g: Gear, mut w: Work, mut p: RenderProgress) 
     w.buffers.set_from_scope(p.state.buffers)
     w.textures.set_from_scope(p.state.textures)
     w.flush_barriers(s, mut g)
-    if !p.draws.batches.is_empty() { record_draw_checks(mut s, mut g, mut w, p.draws)? }
+    if !p.draws.batches.is_empty() || !p.draws.counted.is_empty() { record_draw_checks(mut s, mut g, mut w, p.draws)? }
     g.encoders[e].encode_deferred_multi_draws()
     try { w.close_at(mut s, mut g, w.list.len() - 1)? } catch { x => fail RenderPassErrorInner.Device(move x) }
 }

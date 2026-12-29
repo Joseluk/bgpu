@@ -31,6 +31,7 @@ struct Internals {
 @derive(Copy) struct IndirectValidation {
     dispatch: DispatchCheck
     draw: InternalShader
+    counted: Option<InternalShader>
     /// Set if rays can be traced with arguments from a buffer.
     trace_rays: Option<DispatchCheck>
     /// The layouts of [[ValidationGroups]].
@@ -130,7 +131,13 @@ priv fn State.make_indirect_validation(mut s: State, g: Gear) needs { bgpu_hal.G
     let draw_source = if s.facts.info.backend is .BrowserWebGpu { source } else { s.internal_layout(g, d.groups[1])? }
     let draw_destination = s.internal_layout(g, d.groups[2])?
     let draw = s.internal_pipeline(g, d, draw_module, [.Some(metadata), .Some(draw_source), .Some(draw_destination)])?
-    s.internals.indirect = .Some(IndirectValidation { dispatch, draw, trace_rays, dispatch_source: source, draw_source, draw_metadata: metadata, draw_destination })
+    let counted: Option<InternalShader> = .None
+    if s.facts.info.backend is .Dx12 && s.facts.features.contains(bgpu_types.Features.MULTI_DRAW_INDIRECT_COUNT) {
+        let p = counted_draw_validation(s.facts.features)
+        let module = s.internal_module(g, p)?
+        counted = .Some(s.internal_pipeline(g, p, module, [.Some(draw_source), .Some(draw_source), .Some(draw_destination)])?)
+    }
+    s.internals.indirect = .Some(IndirectValidation { dispatch, draw, counted, trace_rays, dispatch_source: source, draw_source, draw_metadata: metadata, draw_destination })
 }
 
 priv fn State.build_dispatch_check(mut s: State, g: Gear, v: IndirectDispatchValidation, source: bgpu_hal.BindGroupLayout) -> DispatchCheck needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {

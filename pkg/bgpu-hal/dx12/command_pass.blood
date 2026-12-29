@@ -349,8 +349,8 @@ fn CommandEncoder.draw_mesh_tasks(mut e: CommandEncoder, x: u32, y: u32, z: u32)
 
 /// Runs calls whose signature may set the special constants. If it does, nobody knows what they are afterwards, so the next
 /// draw sets them again. wgpu-hal does not, and there a direct call with the constants of the last one sees others.
-priv fn CommandEncoder.execute_special(mut e: CommandEncoder, signature: u64, special: u64, buffer: bgpu_hal.Buffer, offset: u64, count: u32) needs { bgpu_hal.Gpu } {
-    e.execute(signature, buffer, offset, count, 0, 0)
+priv fn CommandEncoder.execute_special(mut e: CommandEncoder, signature: u64, special: u64, buffer: bgpu_hal.Buffer, offset: u64, count: u32, counts: u64 = 0, count_offset: u64 = 0) needs { bgpu_hal.Gpu } {
+    e.execute(signature, buffer, offset, count, counts, count_offset)
     if special != 0 { e.pass.dirty = e.pass.dirty | (1u64 << e.pass.layout.special_constants) }
 }
 
@@ -384,13 +384,13 @@ fn CommandEncoder.draw_mesh_tasks_indirect(mut e: CommandEncoder, buffer: bgpu_h
 }
 
 fn CommandEncoder.draw_indirect_count(mut e: CommandEncoder, buffer: bgpu_hal.Buffer, offset: u64, count_buffer: bgpu_hal.Buffer, count_offset: u64, max_count: u32) needs { bgpu_hal.Gpu } {
-    e.prepare_draw(0, 0)
-    e.execute(e.c.draw.raw, buffer, offset, max_count, count_buffer.raw, count_offset)
+    let signature = e.prepare_indirect(e.pass.layout.draw, e.c.draw.raw)
+    e.execute_special(signature, e.pass.layout.draw, buffer, offset, max_count, count_buffer.raw, count_offset)
 }
 
 fn CommandEncoder.draw_indexed_indirect_count(mut e: CommandEncoder, buffer: bgpu_hal.Buffer, offset: u64, count_buffer: bgpu_hal.Buffer, count_offset: u64, max_count: u32) needs { bgpu_hal.Gpu } {
-    e.prepare_draw(0, 0)
-    e.execute(e.c.draw_indexed.raw, buffer, offset, max_count, count_buffer.raw, count_offset)
+    let signature = e.prepare_indirect(e.pass.layout.draw_indexed, e.c.draw_indexed.raw)
+    e.execute_special(signature, e.pass.layout.draw_indexed, buffer, offset, max_count, count_buffer.raw, count_offset)
 }
 
 fn CommandEncoder.draw_mesh_tasks_indirect_count(mut e: CommandEncoder, buffer: bgpu_hal.Buffer, offset: u64, count_buffer: bgpu_hal.Buffer, count_offset: u64, max_count: u32) needs { bgpu_hal.Gpu } {

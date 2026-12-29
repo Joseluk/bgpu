@@ -25,21 +25,28 @@ pub const INDIRECT_DRAW_PASS_LABEL: str = "(wgpu internal) Indirect draw validat
 /// The groups are the metadata, the source, with a dynamic offset, and the validated arguments. The immediates are the
 /// first metadata of a dispatch and how many there are. Offsets in the shader are `u32`s, so no buffer may be larger.
 pub fn indirect_draw_validation(features: bgpu_types.Features, backend: bgpu_types.Backend) -> InternalPipeline {
+    draw_validation(features, backend, false)
+}
+
+/// D3D12 binds the count instead of metadata and supplies one record and the range as immediates.
+fn counted_draw_validation(features: bgpu_types.Features) -> InternalPipeline { draw_validation(features, .Dx12, true) }
+
+priv fn draw_validation(features: bgpu_types.Features, backend: bgpu_types.Backend, counted: bool) -> InternalPipeline {
     let first_instance = features.contains(bgpu_types.Features.INDIRECT_FIRST_INSTANCE)
     InternalPipeline {
-        wgsl: VALIDATE_DRAW_WGSL,
+        wgsl: if counted { COUNTED_DRAW_WGSL } else { VALIDATE_DRAW_WGSL },
         constants: [
             bnaga.PipelineConstant { key: "supports_indirect_first_instance", value: if first_instance { 1.0 } else { 0.0 } },
             bnaga.PipelineConstant { key: "write_d3d12_special_constants", value: if backend is .Dx12 { 1.0 } else { 0.0 } },
         ],
         module_label: "(wgpu internal) Indirect draw validation shader module",
         groups: [
-            storage_group("(wgpu internal) Indirect draw validation metadata bind group layout", true, false, INDIRECT_DRAW_BUFFER_SIZE),
-            storage_group("(wgpu internal) Indirect draw validation source bind group layout", true, true, 16),
+            if counted { storage_group("Indirect draw counts", true, true, 4) } else { storage_group("(wgpu internal) Indirect draw validation metadata bind group layout", true, false, INDIRECT_DRAW_BUFFER_SIZE) },
+            storage_group("(wgpu internal) Indirect draw validation source bind group layout", true, true, if backend is .Dx12 { 4 } else { 16 }),
             storage_group("(wgpu internal) Indirect draw validation destination bind group layout", false, false, INDIRECT_DRAW_BUFFER_SIZE),
         ],
         layout_label: "(wgpu internal) Indirect draw validation pipeline layout",
-        immediate_size: 8,
+        immediate_size: if counted { 28 } else { 8 },
         pipeline_label: "(wgpu internal) Indirect draw validation pipeline",
     }
 }
@@ -119,11 +126,16 @@ pub struct IndirectDrawBatch {
 /// The indirect draws of a render pass.
 pub struct IndirectDrawBatcher {
     pub batches: Vec<IndirectDrawBatch> = []
+    counted: Vec<CountedBatch> = []
     priv by_key: Map<BatchKey, u64> = Map.new()
     priv dst: PoolCursor = PoolCursor {}
 }
 
 pub fn IndirectDrawBatcher.new() -> IndirectDrawBatcher { IndirectDrawBatcher {} }
+
+fn IndirectDrawBatcher.destination_count(b: IndirectDrawBatcher) -> u64 {
+    if b.dst.next.offset == 0 { 0 } else { b.dst.next.buffer.to_u64() + 1 }
+}
 
 /// Adds a draw whose arguments are at `offset` of the buffer `src`, of `src_size` bytes. `dst_stride` is how many
 /// bytes the back end wants for each draw. It answers where the draw has to read its arguments instead.
@@ -172,4 +184,39 @@ pub fn IndirectDrawBatcher.plan(b: IndirectDrawBatcher) -> IndirectDrawPlan {
         out.placements.push(IndirectDrawPlacement { staging, metadata: metadata.take(size) })
     }
     out
+}
+
+/// One dispatch and one ExecuteIndirect. The count and arguments share a destination buffer.
+@derive(Copy) struct CountedBatch {
+    src: u32
+    counts: u32
+    src_dynamic: u32
+    count_dynamic: u32
+    dst: PoolPlace
+    first: DrawMetadata
+    count_offset: u32
+    skipped: u32
+    maximum: u32
+}
+
+/// Stop at either the source binding or the end of the current pool buffer.
+fn IndirectDrawBatcher.add_counted(
+    mut b: IndirectDrawBatcher, limits: bgpu_types.Limits, src: u32, size: u64, counts: u32, count_size: u64, d: CountedDraws,
+    skipped: u32, limit: u64, instance_limit: u64,
+) -> CountedBatch {
+    let stride = d.family.args_size()
+    let packed = stride + 12
+    let from = IndirectDrawOffsets.new(size, limits, d.offset + skipped.to_u64() * stride)
+    let count = IndirectDrawOffsets.new(count_size, limits, d.count_offset)
+    let available = (indirect_draw_binding_size(size, limits) - from.rest) / stride
+    let room = INDIRECT_DRAW_BUFFER_SIZE - b.dst.next.offset
+    let space = if room < packed + 4 { INDIRECT_DRAW_BUFFER_SIZE } else { room }
+    let n = std.num.min((d.max_count - skipped).to_u64(), std.num.min(available, (space - 4) / packed))
+    assert n > 0
+    let dst = b.dst.take(4 + n * packed)
+    let first = DrawMetadata.new(d.family is .DrawIndexed, from.rest, dst.offset, limit, instance_limit)
+    let batch = CountedBatch { src, counts, src_dynamic: from.dynamic.to_u32(), count_dynamic: count.dynamic.to_u32(), dst, first,
+        count_offset: (count.rest / 4).to_u32(), skipped, maximum: n.to_u32() }
+    b.counted.push(batch)
+    batch
 }
