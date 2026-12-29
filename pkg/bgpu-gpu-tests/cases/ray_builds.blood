@@ -387,8 +387,8 @@ enable wgpu_ray_query;
 
 /// A triangle that moves away. The last two builds have the sizes of the one before, so they are updates.
 priv fn update_in_place(c: Context) needs { Test } {
-    let flags = FAST | bgpu_types.AccelerationStructureFlags.ALLOW_UPDATE
-    let blas = c.device.create_blas(label: "BLAS", flags: flags, update_mode: .PreferUpdate, sizes: .Triangles { descriptors: [ONE_TRIANGLE] })
+    let flags = FAST | bgpu_types.AccelerationStructureFlags.ALLOW_UPDATE | bgpu_types.AccelerationStructureFlags.ALLOW_COMPACTION
+    let blas = c.device.create_blas(label: "BLAS", flags: flags, update_mode: .PreferUpdate, stable_primitive_activity: true, sizes: .Triangles { descriptors: [ONE_TRIANGLE] })
     let tlas = c.device.create_tlas(label: "TLAS", max_instances: 1, flags: FAST)
     let pipeline = compute_pipeline(c, DISTANCE)
     for distance in [1.0f32, 2.0, 40.0] {

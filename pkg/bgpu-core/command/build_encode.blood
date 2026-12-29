@@ -33,9 +33,9 @@ namespace bgpu_core
 }
 
 struct PlannedBuild { blases: Vec<u32> = [], shapes: Vec<BuiltShape> = [], tlases: Vec<BuiltTlas> = [] }
-/// How many vertices or boxes each geometry of a structure is built with, and how many indices. An update has to have the same
+/// How many vertices or boxes each geometry of a structure is built with. An update has to have the same
 /// ones as the build before it, whatever the structure was made for. Without formats and flags, which never change.
-struct BuiltShape { blas: u32, is_update: bool, counts: Vec<(u32, u32)> }
+struct BuiltShape { blas: u32, is_update: bool, counts: Vec<u32> }
 struct BuiltTlas { tlas: u32, content: TlasContent }
 
 fn BuildScratch.clear(mut b: BuildScratch) {
@@ -135,14 +135,16 @@ priv fn State.build_here(s: State, g: Gear, m: Tape, kind: ResourceKind, n: Name
 }
 
 /// The counts of the geometries from `first` on.
-priv fn BuildScratch.counts_from(b: BuildScratch, has_boxes: bool, first: u64) -> Vec<(u32, u32)> {
-    if has_boxes { return [(b.boxes[k].count, 0u32) for k in first..b.boxes.len()] }
-    [(b.triangles[k].vertex_count, if b.triangles[k].indices is .Some(i) { i.count } else { 0 }) for k in first..b.triangles.len()]
+priv fn BuildScratch.counts_from(b: BuildScratch, has_boxes: bool, first: u64) -> Vec<u32> {
+    if has_boxes { return [b.boxes[k].count for k in first..b.boxes.len()] }
+    // Even the same buffer and range can hold different indices. Forget the whole shape in that case.
+    for k in first..b.triangles.len() { if b.triangles[k].indices.is_some() { return [] } }
+    [b.triangles[k].vertex_count for k in first..b.triangles.len()]
 }
 
 /// Whether the last build was with the same counts, as far as is known before the submission: see [[State.apply_build]].
 /// Not if this command buffer has built it already, because nobody has noted yet with what.
-priv fn State.can_update(s: State, blas: u32, counts: Vec<(u32, u32)>) -> bool {
+priv fn State.can_update(s: State, blas: u32, counts: Vec<u32>) -> bool {
     let i = blas.to_u64()
     s.blas_facts[i].built != 0 && s.blases.items[i].built_in != s.mark && !counts.is_empty() && s.blases.items[i].shape == counts
 }
@@ -322,8 +324,14 @@ priv fn record_blases(s: State, mut g: Gear, w: Work, to: BuildScratch, scratch:
     }
     let before: u8 = 0
     let after: u8 = 0
+    let waited_for_updates = false
     for p in to.blases {
         let .Some(buffer) = s.blases.items[p.blas.to_u64()].size_buffer else { continue }
+        // Make the initial build and each update visible to its size query before the usual barrier for later builds.
+        if !waited_for_updates && s.blases.items[p.blas.to_u64()].prefers_update {
+            g.encoders[e].place_acceleration_structure_barrier(structures_barrier(output, bgpu_hal.AccelerationStructureUses.QUERY_INPUT))
+            waited_for_updates = true
+        }
         let query = bgpu_types.BufferUses.ACCELERATION_STRUCTURE_QUERY
         g.encoders[e].transition_buffers([barrier_of(buffer, query, query)])
         g.encoders[e].read_acceleration_structure_compact_size(s.blases.items[p.blas.to_u64()].raw, buffer)

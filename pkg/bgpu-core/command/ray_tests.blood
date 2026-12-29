@@ -231,12 +231,25 @@ test "a build takes back that a structure was to be compacted" {
     provide { std.Unsafe } { provide { bgpu_hal.Gpu, std.Log.Null } {
         let (i, d) = open_noop(ray_device())?
         let s = make_scene(d)
-        let b = triangle_blas(d, "big", bgpu_types.AccelerationStructureFlags.ALLOW_COMPACTION)
+        let flags = bgpu_types.AccelerationStructureFlags.ALLOW_COMPACTION | bgpu_types.AccelerationStructureFlags.ALLOW_UPDATE
+        let b = d.create_blas(bgpu_types.CreateBlasDescriptor {
+            label: "big", flags, update_mode: .PreferUpdate, stable_primitive_activity: true,
+        }, .Triangles { descriptors: [TRIANGLE] })
         let _ = d.submit([build(d, [b], s.vertices, [])])
         let _ = d.prepare_compact_blas(b)
         let waiting = d.compaction_status(b)
+        let _ = d.take_hal_calls()
         let rebuild = build(d, [b], s.vertices, [])
         let _ = d.submit([rebuild])
+        let updated = false
+        let visible = false
+        let queried = false
+        for line in d.take_hal_calls() {
+            if line.contains("a3>a3:Update") { updated = true }
+            if line.ends_with("structures ${bgpu_hal.AccelerationStructureUses.BUILD_OUTPUT}>${bgpu_hal.AccelerationStructureUses.QUERY_INPUT}") { visible = updated }
+            if line.contains("compact_size ") { queried = visible }
+        }
+        assert queried
         let taken_back = d.compaction_status(b)
         let _ = d.prepare_compact_blas(b)
         let _ = match try { d.poll(.Poll)? } { .Ok(_) => true, .Err(_) => false }
@@ -331,10 +344,10 @@ test "a structure is updated in place if it prefers that and its sizes are those
         let can = bgpu_types.AccelerationStructureFlags.ALLOW_UPDATE
         let size = TRIANGLE
         size.vertex_count = 5
-        for at in 0..3u32 {
+        for at in 0..4u32 {
             let flags = if at == 2 { 0u8 } else { can }
             let mode: bgpu_types.AccelerationStructureUpdateMode = if at == 1 { .Build } else { .PreferUpdate }
-            let blas = d.create_blas(bgpu_types.CreateBlasDescriptor { label: "blas", flags, update_mode: mode }, .Triangles { descriptors: [size] })
+            let blas = d.create_blas(bgpu_types.CreateBlasDescriptor { label: "blas", flags, update_mode: mode, stable_primitive_activity: at != 3 }, .Triangles { descriptors: [size] })
             let (whole, update) = ("->a${at + 3}:Build", "a${at + 3}>a${at + 3}:Update")
             let again = if at == 0 { update.clone() } else { whole.clone() }
             let _ = d.take_hal_calls()
@@ -354,15 +367,47 @@ test "a structure is updated in place if it prefers that and its sizes are those
     } }
 }
 
+test "indexed geometry rebuilds even when the index buffer and range are reused" {
+    provide { std.Unsafe } { provide { bgpu_hal.Gpu, std.Log.Null } {
+        let (i, d) = open_noop(ray_device())?
+        let s = make_scene(d)
+        let size = bgpu_types.BlasTriangleGeometrySizeDescriptor { index_format: .Some(.Uint16), index_count: .Some(3), ..TRIANGLE }
+        let blas = d.create_blas(bgpu_types.CreateBlasDescriptor {
+            flags: bgpu_types.AccelerationStructureFlags.ALLOW_UPDATE, update_mode: .PreferUpdate, stable_primitive_activity: true,
+        }, .Triangles { descriptors: [size] })
+        let indices = d.create_buffer(bgpu_types.BufferDescriptor { size: 64, usage: bgpu_types.BufferUsages.BLAS_INPUT, mapped_at_creation: false })
+        let geometry = [BlasTriangleGeometry { size, vertex_buffer: s.vertices, vertex_stride: 12, index_buffer: .Some(indices), first_index: .Some(0) }]
+        let _ = d.take_hal_calls()
+        for _ in 0..2 {
+            let e = d.create_command_encoder("")
+            e.build_acceleration_structures([BlasBuildEntry { blas, geometries: .Triangles(geometry) }], [])
+            let c = e.finish("")
+            CommandEncoder.close(move e)
+            assert d.submit([c]).is_some() && builds_of(d) == ["->a3:Build"]
+        }
+        let why = errors_of(d)
+        Device.close(move d)
+        Instance.close(move i)
+        assert why == ""
+    } }
+}
+
 test "an update is refused if the structure was built with other sizes since the update was recorded" {
     provide { std.Unsafe } { provide { bgpu_hal.Gpu, std.Log.Null } {
         let (i, d) = open_noop(ray_device())?
         let s = make_scene(d)
         let size = TRIANGLE
         size.vertex_count = 5
-        let blas = d.create_blas(bgpu_types.CreateBlasDescriptor { label: "moving", flags: bgpu_types.AccelerationStructureFlags.ALLOW_UPDATE, update_mode: .PreferUpdate }, .Triangles { descriptors: [size] })
+        let blas = d.create_blas(bgpu_types.CreateBlasDescriptor { label: "moving", flags: bgpu_types.AccelerationStructureFlags.ALLOW_UPDATE, update_mode: .PreferUpdate, stable_primitive_activity: true }, .Triangles { descriptors: [size] })
         let first = d.submit([build_some(d, s, blas, [3])]).is_some()
+        // An earlier command buffer in the same submission can invalidate an update. Roll back both.
+        let stale = build_some(d, s, blas, [3])
+        let changed = build_some(d, s, blas, [5])
+        assert d.submit([changed, stale]).is_none()
+        assert errors_of(d).contains("was built with other sizes")
+        let _ = d.take_hal_calls()
         let late = build_some(d, s, blas, [3])
+        assert builds_of(d) == ["a3>a3:Update"]
         let other = d.submit([build_some(d, s, blas, [5])]).is_some()
         let fine = errors_of(d)
         let refused = d.submit([late]).is_none()

@@ -8,7 +8,7 @@ namespace bgpu_core
 @derive(std.Default) struct RayUndo {
     blases: Vec<BlasUndo> = []
     /// Of those that may be updated in place.
-    shapes: Vec<(u32, Vec<(u32, u32)>)> = []
+    shapes: Vec<(u32, Vec<u32>)> = []
     /// Of the bottom level structures that were on their way to being compacted.
     compactions: Vec<(u32, Compaction)> = []
     tlases: Vec<TlasUndo> = []

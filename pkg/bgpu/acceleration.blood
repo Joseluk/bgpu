@@ -20,6 +20,10 @@ pub struct BlasDescriptor {
     /// `AccelerationStructureFlags` bits.
     pub flags: u8 = 0
     pub update_mode: bgpu_types.AccelerationStructureUpdateMode = .Build
+    /// Enables `PreferUpdate` with `ALLOW_UPDATE` for non-indexed triangles and boxes.
+    /// Set only if each primitive stays active or stays inactive across equal-sized builds, including NaN markers.
+    /// GPU buffer contents cannot be checked. Leave false to rebuild when this is unknown.
+    pub stable_primitive_activity: bool = false
     /// The most that a build can put in it.
     pub sizes: bgpu_types.BlasGeometrySizeDescriptors
 }
@@ -84,8 +88,8 @@ pub struct TlasDescriptor {
 /// Makes a bottom level structure. It is of use once [[CommandEncoder.build_acceleration_structures]] fills it. Needs
 /// `Features.EXPERIMENTAL_RAY_QUERY` or `Features.EXPERIMENTAL_RAY_TRACING_PIPELINES`, as [[Device.create_tlas]] does.
 pub fn Device.create_blas(d: Device, move desc: BlasDescriptor) -> Blas needs { Gpu, std.Log } {
-    let BlasDescriptor { label, flags, update_mode, sizes } = move desc
-    let id = d.core.create_blas(bgpu_types.CreateBlasDescriptor { label: move label, flags, update_mode }, sizes)
+    let BlasDescriptor { label, flags, update_mode, stable_primitive_activity, sizes } = move desc
+    let id = d.core.create_blas(bgpu_types.CreateBlasDescriptor { label: move label, flags, update_mode, stable_primitive_activity }, sizes)
     d.check()
     Blas { id, handle: d.core.blas_handle(id) }
 }

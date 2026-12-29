@@ -25,8 +25,10 @@ pub enum BlasGeometrySizeDescriptors {
     AABBs { descriptors: Vec<BlasAABBGeometrySizeDescriptor> },
 }
 
-/// What a build does with a structure that was built before. `Build` makes it anew. `PreferUpdate` changes it in place if it is a bottom level one, has
-/// `ALLOW_UPDATE`, and has as many vertices, indices and boxes as last time. The values of the indices must be the same too, which nobody checks.
+/// `Build` builds anew. `PreferUpdate` permits in-place BLAS updates with `ALLOW_UPDATE` and `stable_primitive_activity`.
+/// Indexed geometry always rebuilds because the index values must stay fixed and the GPU may have changed them.
+/// Unknown or different geometry counts at recording time cause a rebuild. A conflicting build submitted after
+/// recording can invalidate an update and cause submission to fail.
 @derive(Copy, Eq, Hash, Show) pub enum AccelerationStructureUpdateMode { Build, PreferUpdate }
 
 @derive(Eq, Hash) pub struct CreateBlasDescriptor {
@@ -34,6 +36,9 @@ pub enum BlasGeometrySizeDescriptors {
     /// `AccelerationStructureFlags` bits.
     pub flags: u8
     pub update_mode: AccelerationStructureUpdateMode
+    /// Set only if each primitive stays active or stays inactive across equal-sized builds, including NaN markers.
+    /// GPU buffer contents cannot be checked. Leave false to rebuild when this is unknown.
+    pub stable_primitive_activity: bool = false
 }
 
 @derive(Eq, Hash) pub struct CreateTlasDescriptor {
