@@ -10,7 +10,7 @@ Package {
     ffi: Ffi {
         symbols: [
             "GetModuleHandleA", "RegisterClassExA", "CreateWindowExA", "DestroyWindow", "DefWindowProcA", "ShowWindow", "SetWindowPos", "AdjustWindowRect", "GetClientRect", "PeekMessageA",
-            "DispatchMessageA", "LoadCursorA", "PostMessageA", "RegisterRawInputDevices", "GetRawInputData", "ClipCursor", "ShowCursor", "ClientToScreen", "GetForegroundWindow", "bgpu_window_*", "dlopen", "dlsym", "@indirect", "calloc", "realloc", "free", "memcpy", "strncpy", "mmap",
+            "DispatchMessageA", "LoadCursorA", "PostMessageA", "RegisterRawInputDevices", "GetRegisteredRawInputDevices", "GetFocus", "GetRawInputData", "ClipCursor", "ShowCursor", "ClientToScreen", "GetForegroundWindow", "bgpu_window_*", "dlopen", "dlsym", "@indirect", "calloc", "realloc", "free", "memcpy", "strncpy", "mmap",
             "munmap", "close", "poll",
         ]
         windows: Link { libs: ["user32"] }

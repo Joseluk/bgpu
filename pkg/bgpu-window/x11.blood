@@ -30,7 +30,7 @@ pub extern service Unix {
 }
 
 /// The functions that are called again and again.
-@derive(Copy) struct X11 { library: u64 = 0, next: u64 = 0, next_typed: u64 = 0, keysym: u64 = 0, delete_atom: u64 = 0 }
+@derive(Copy) struct X11 { grab: u64 = 0, library: u64 = 0, next: u64 = 0, next_typed: u64 = 0, keysym: u64 = 0, delete_atom: u64 = 0 }
 
 fn symbol(library: u64, name: std.ffi.CStr) -> u64 needs { Unix } {
     if std.os.target() is std.os.Os.Linux { return Unix.dlsym(library, name) }
@@ -42,16 +42,19 @@ priv const X11_EVENTS: i64 = 0x22004F
 /// Buttons and moves of the mouse.
 priv const X11_MOUSE_EVENTS: u32 = 0x4C
 
-fn connect_x11() -> Display needs { Unix } fails { Error } {
+fn connect_x11() -> Display needs { Unix, Memory } fails { Error } {
     let library: u64 = 0
     if std.os.target() is std.os.Os.Linux { library = Unix.dlopen(c"libX11.so.6", 2) }
     if library == 0 { fail Error { message: "libX11.so.6 is not on this system" } }
     let display = Unix.call(symbol(library, c"XOpenDisplay"), 0)
     if display == 0 { fail Error { message: "there is no X11 display" } }
-    Display { kind: .X11, library, id: display }
+    // A grab belongs to the connection. Two of its windows must never ungrab each other.
+    let grab: u64 = 0
+    if std.os.target() is .Linux { grab = Memory.calloc(1, 8) }
+    Display { kind: .X11, library, id: display, grab }
 }
 
-fn open_x11(library: u64, display: u64, o: WindowOptions) -> Window needs { Unix } fails { Error } {
+fn open_x11(library: u64, display: u64, grab: u64, o: WindowOptions) -> Window needs { Unix } fails { Error } {
     let root = Unix.call(symbol(library, c"XDefaultRootWindow"), display)
     let id = Unix.create_window(symbol(library, c"XCreateSimpleWindow"), display, root, 80, 80, o.width, o.height, 0, 0, 0)
     if id == 0 { fail Error { message: "X11 did not open a window" } }
@@ -63,7 +66,7 @@ fn open_x11(library: u64, display: u64, o: WindowOptions) -> Window needs { Unix
     let _ = Unix.set_protocols(symbol(library, c"XSetWMProtocols"), display, id, mut atoms, 1)
     let _ = Unix.call2(symbol(library, c"XMapWindow"), display, id)
     let _ = Unix.call(symbol(library, c"XFlush"), display)
-    let x11 = X11 { library, next: symbol(library, c"XCheckWindowEvent"), next_typed: symbol(library, c"XCheckTypedWindowEvent"), keysym: symbol(library, c"XLookupKeysym"), delete_atom: atoms[0] }
+    let x11 = X11 { grab, library, next: symbol(library, c"XCheckWindowEvent"), next_typed: symbol(library, c"XCheckTypedWindowEvent"), keysym: symbol(library, c"XLookupKeysym"), delete_atom: atoms[0] }
     Window { kind: .X11, id, display, x11, width: o.width, height: o.height }
 }
 
@@ -78,24 +81,32 @@ fn X11.resize(x: X11, display: u64, id: u64, width: u32, height: u32) needs { Un
 }
 
 /// The pointer is grabbed and brought back to the center whenever it left it.
-fn X11.settle_mouse(x: X11, display: u64, id: u64, width: u32, height: u32, mut m: Mouse) needs { Unix } {
+fn X11.settle_mouse(x: X11, display: u64, id: u64, width: u32, height: u32, mut m: Mouse) -> bool needs { Unix, Memory } {
     let on = m.is_wanted && m.has_keyboard && width > 0 && height > 0
     let (cx, cy) = ((width / 2).to_i32(), (height / 2).to_i32())
     if on && !m.is_held {
+        if x.grab == 0 { return false }
+        let owner = [0u64]
+        if std.os.target() is .Linux { let _ = Memory.read(mut owner, x.grab, 8) }
+        if owner[0] != 0 { return false }
         if m.cursor == 0 {
             // One pixel that the mask leaves out. A color has 16 bytes.
             let empty = Unix.bitmap(symbol(x.library, c"XCreateBitmapFromData"), display, id, [0u8], 1, 1)
+            if empty == 0 { return false }
             let (front, back): ([u64; 2], [u64; 2]) = ([0; 2], [0; 2])
             m.cursor = Unix.cursor(symbol(x.library, c"XCreatePixmapCursor"), display, empty, empty, mut front, mut back, 0, 0)
             let _ = Unix.call2(symbol(x.library, c"XFreePixmap"), display, empty)
+            if m.cursor == 0 { return false }
         }
         // It is refused until the window is on the screen, and then it is asked again.
-        if Unix.grab_pointer(symbol(x.library, c"XGrabPointer"), display, id, 1, X11_MOUSE_EVENTS, 1, 1, id, m.cursor, 0) != 0 { return }
+        if Unix.grab_pointer(symbol(x.library, c"XGrabPointer"), display, id, 1, X11_MOUSE_EVENTS, 1, 1, id, m.cursor, 0) != 0 { return false }
+        if std.os.target() is .Linux { let _ = Memory.write(x.grab, [id], 8) }
         m.is_held = true
         m.x = cx
         m.y = cy
         x.warp(display, id, cx, cy)
     } else if !on && m.is_held {
+        if std.os.target() is .Linux { let _ = Memory.write(x.grab, [0u64], 8) }
         m.is_held = false
         let _ = Unix.call2(symbol(x.library, c"XUngrabPointer"), display, 0)
         let _ = Unix.call(symbol(x.library, c"XFlush"), display)
@@ -104,6 +115,7 @@ fn X11.settle_mouse(x: X11, display: u64, id: u64, width: u32, height: u32, mut 
         let _ = Unix.call2(symbol(x.library, c"XFreeCursor"), display, m.cursor)
         m.cursor = 0
     }
+    true
 }
 
 priv fn X11.warp(x: X11, display: u64, id: u64, to_x: i32, to_y: i32) needs { Unix } {
@@ -113,7 +125,8 @@ priv fn X11.warp(x: X11, display: u64, id: u64, to_x: i32, to_y: i32) needs { Un
 
 /// `width` and `height` are the last ones known, for X11 also tells when the window only moves. What came for other windows of
 /// the connection is left for them.
-fn X11.next_event(x: X11, display: u64, id: u64, width: u32, height: u32, mut m: Mouse) -> Option<Event> needs { Unix } {
+fn X11.next_event(x: X11, display: u64, id: u64, width: u32, height: u32, mut m: Mouse) -> Option<Event> needs { Unix, Memory } {
+    if m.is_wanted { let _ = x.settle_mouse(display, id, width, height, mut m) }
     let center = ((width / 2).to_i32(), (height / 2).to_i32())
     // `XEvent`, by its places in words on 64 bits.
     let e: [u32; 48] = [0; 48]
@@ -133,7 +146,10 @@ fn X11.next_event(x: X11, display: u64, id: u64, width: u32, height: u32, mut m:
             6 => if m.is_held { m.motion_to(e[16].to_i32(), e[17].to_i32(), center) } else { .Some(.MouseMoved { x: e[16].to_i32().to_f32(), y: e[17].to_i32().to_f32() }) },
             // Grabs tell of it too, but take no keyboard: the mode is `NotifyNormal`.
             9 | 10 => {
-                if e[10] == 0 { m.has_keyboard = e[0] == 9 }
+                if e[10] == 0 || e[10] == 3 {
+                    m.has_keyboard = e[0] == 9
+                    if m.is_wanted { let _ = x.settle_mouse(display, id, width, height, mut m) }
+                }
                 .None
             }
             22 => if e[14] != width || e[15] != height { .Some(.Resized { width: e[14], height: e[15] }) } else { .None },

@@ -197,42 +197,71 @@ priv fn Sender.sort_events(s: Sender) needs { AppKit } {
     }
 }
 
-/// The mouse is cut off from the pointer, which hides at the center of the window. Only the window with the keyboard has it.
-fn settle_appkit_mouse(library: u64, view_: u64, mut m: Mouse) needs { AppKit } {
-    if std.os.target() is std.os.Os.MacOs {
-        let s = Sender.new(library)
-        let pool = s.open_pool()
-        let window = s.get(view_, c"window")
-        let on = m.is_wanted && s.is(window, c"isKeyWindow") && s.is(s.app(), c"isActive")
-        if on != m.is_held {
-            m.is_held = on
-            let graphics = AppKit.open_library(c"/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", 2)
-            if on {
-                // Windows are measured from the bottom left of the first screen, and the pointer from its top left.
-                let inner = AppKit.get_rect(s.send, view_, s.selector(c"bounds"))
-                let outer = AppKit.get_rect(s.send, window, s.selector(c"frame"))
-                let first = AppKit.get_at(s.send, s.get(s.class_of(c"NSScreen"), c"screens"), s.selector(c"objectAtIndex:"), 0)
-                let screen = AppKit.get_rect(s.send, first, s.selector(c"frame"))
-                let _ = AppKit.warp_pointer(AppKit.find(graphics, c"CGWarpMouseCursorPosition"), outer.x + inner.width / 2.0, screen.height - outer.y - inner.height / 2.0)
-            }
-            let _ = AppKit.tie_pointer(AppKit.find(graphics, c"CGAssociateMouseAndMouseCursorPosition"), if on { 0 } else { 1 })
-            let _ = s.get(s.class_of(c"NSCursor"), if on { c"hide" } else { c"unhide" })
+/// AppKit has already loaded CoreGraphics. RTLD_DEFAULT searches the loaded images without opening another handle.
+fn settle_appkit_mouse(library: u64, view_: u64, mut m: Mouse) -> bool needs { AppKit } {
+    let s = Sender.new(library)
+    let pool = s.open_pool()
+    let ok = s.capture(view_, mut m)
+    s.close_pool(pool)
+    ok
+}
+
+priv fn Sender.capture(s: Sender, view_: u64, mut m: Mouse) -> bool needs { AppKit } {
+    let window = s.get(view_, c"window")
+    let app = s.app()
+    let on = m.is_wanted && s.is(window, c"isKeyWindow") && s.is(app, c"isActive") && !s.is(window, c"isMiniaturized")
+    if on == m.is_held && m.is_held == m.detached { return true }
+    let key = s.selector(c"bgpuMouseOwner")
+    let tie = mac_symbol(u64.MAX - 1, c"CGAssociateMouseAndMouseCursorPosition")
+    let cursor = s.class_of(c"NSCursor")
+    let owner = AppKit.associated(mac_symbol(s.library, c"objc_getAssociatedObject"), app, key)
+    if !on {
+        if m.is_held {
+            let _ = s.get(cursor, c"unhide")
+            m.is_held = false
+            // The view may be closing. Never leave a dangling owner if reassociation fails.
+            AppKit.associate(mac_symbol(s.library, c"objc_setAssociatedObject"), app, key, 0, 0)
+        } else if owner != 0 && owner != view_ {
+            // Another window has since taken over the detached pointer.
+            m.detached = false
+            return true
         }
-        s.close_pool(pool)
+        if tie == 0 || AppKit.tie_pointer(tie, 1) != 0 { return false }
+        m.detached = false
+        return true
     }
+    // Association and the hide count belong to the application. Wait for the previous window to release both.
+    if owner != 0 && owner != view_ { return false }
+    let warp = mac_symbol(u64.MAX - 1, c"CGWarpMouseCursorPosition")
+    if cursor == 0 || tie == 0 || warp == 0 { return false }
+    // Window frames and CoreGraphics use points with opposite vertical axes.
+    let inner = AppKit.get_rect(s.send, view_, s.selector(c"bounds"))
+    let outer = AppKit.get_rect(s.send, window, s.selector(c"frame"))
+    let screens = s.get(s.class_of(c"NSScreen"), c"screens")
+    if inner.width <= 0.0 || inner.height <= 0.0 || s.get(screens, c"count") == 0 { return false }
+    let first = AppKit.get_at(s.send, screens, s.selector(c"objectAtIndex:"), 0)
+    let screen = AppKit.get_rect(s.send, first, s.selector(c"frame"))
+    if AppKit.warp_pointer(warp, outer.x + inner.width / 2.0, screen.height - outer.y - inner.height / 2.0) != 0 { return false }
+    if AppKit.tie_pointer(tie, 0) != 0 { return false }
+    AppKit.associate(mac_symbol(s.library, c"objc_setAssociatedObject"), app, key, view_, 0)
+    m.detached = true
+    let _ = s.get(cursor, c"hide")
+    m.is_held = true
+    true
 }
 
 /// `width` and `height` are the last ones known.
-fn next_appkit_event(library: u64, view_: u64, width: u32, height: u32, is_mouse_held: bool) -> Option<Event> needs { AppKit } {
+fn next_appkit_event(library: u64, view_: u64, width: u32, height: u32, mut m: Mouse) -> Option<Event> needs { AppKit } {
     let s = Sender.new(library)
     let pool = s.open_pool()
     s.sort_events()
+    if m.is_wanted || m.detached { let _ = s.capture(view_, mut m) }
     let window = s.get(view_, c"window")
     let events = s.events_of(window)
     let found: Option<Event> = .None
     while found is .None && s.get(events, c"count") != 0 {
         let first = AppKit.get_at(s.send, events, s.selector(c"objectAtIndex:"), 0)
-        found = if first == s.get(window, c"delegate") { .Some(.CloseRequested) } else { s.event_of(window, first, is_mouse_held) }
+        found = if first == s.get(window, c"delegate") { .Some(.CloseRequested) } else { s.event_of(window, first, m.is_held) }
         // The array is what keeps it.
         s.set(events, c"removeObjectAtIndex:", 0)
     }
@@ -252,8 +281,7 @@ priv fn Sender.event_of(s: Sender, window: u64, event: u64, is_mouse_held: bool)
     match s.get(event, c"type") {
         5 | 6 | 7 | 27 if is_mouse_held => {
             let scale = s.get_f64(window, c"backingScaleFactor")
-            let (dx, dy) = (s.get_f64(event, c"deltaX") * scale, s.get_f64(event, c"deltaY") * scale)
-            if dx == 0.0 && dy == 0.0 { .None } else { .Some(.MouseMotion { dx: dx.to_f32(), dy: dy.to_f32() }) }
+            appkit_motion(s.get_f64(event, c"deltaX"), s.get_f64(event, c"deltaY"), scale)
         }
         1 | 3 | 25 => {
             // The title and its buttons are AppKit's.
@@ -363,4 +391,15 @@ test "a modifier is up when only the other of its two keys is down" {
     assert(is_modifier_down(60, 0x2_0006))
     assert(!is_modifier_down(60, 0x100))
     assert(is_modifier_down(59, 0x4_0000))
+}
+
+priv fn appkit_motion(dx: f64, dy: f64, scale: f64) -> Option<Event> {
+    if dx == 0.0 && dy == 0.0 { return .None }
+    .Some(.MouseMotion { dx: (dx * scale).to_f32(), dy: (dy * scale).to_f32() })
+}
+
+test "AppKit motion uses the current backing scale and preserves fractional pixels" {
+    assert(appkit_motion(0.0, 0.0, 2.0) is .None)
+    assert(appkit_motion(-0.25, 1.5, 2.0) == .Some(.MouseMotion { dx: -0.5, dy: 3.0 }))
+    assert(appkit_motion(-0.25, 1.5, 1.0) == .Some(.MouseMotion { dx: -0.25, dy: 1.5 }))
 }

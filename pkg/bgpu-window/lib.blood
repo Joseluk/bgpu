@@ -97,6 +97,7 @@ pub linear struct Display {
     priv id: u64 = 0
     /// The descriptions of what `xdg-shell` adds to Wayland.
     priv shell: u64 = 0
+    priv grab: u64 = 0
     /// Whether windows get a frame, with their title and buttons.
     priv has_frames: bool = true
 }
@@ -132,11 +133,14 @@ priv fn connect_linux(which: LinuxDisplay) -> Display needs { System } fails { E
 
 /// Close its windows first, and the instance that has its handle.
 pub fn Display.close(move d: Display) needs { System } {
-    let Display { kind, library, id, shell, .. } = move d
+    let Display { kind, library, id, shell, grab, .. } = move d
     if std.os.target() is .Wasm { return }
     match kind {
         .Win32 | .AppKit | .Web => (),
-        .X11 => { let _ = Unix.call(symbol(library, c"XCloseDisplay"), id) }
+        .X11 => {
+            if std.os.target() is .Linux { Memory.free(grab) }
+            let _ = Unix.call(symbol(library, c"XCloseDisplay"), id)
+        }
         .Wayland => disconnect_wayland(library, id, shell),
     }
 }
@@ -160,7 +164,7 @@ pub fn Display.open_window(d: Display, options: WindowOptions) -> Window needs {
     match d.kind {
         .Web => open_canvas(options)?,
         .Win32 => open_win32(options)?,
-        .X11 => open_x11(d.library, d.id, options)?,
+        .X11 => open_x11(d.library, d.id, d.grab, options)?,
         .Wayland => open_wayland(d, options),
         .AppKit => open_appkit(d.library, options)?,
     }
@@ -197,7 +201,7 @@ pub fn Window.close(move w: Window) needs { System } {
         .Wayland => wayland.close(),
         .AppKit => close_appkit(instance, id),
     }
-    if own.is_there { Display { kind, library: own.library, id: display, shell: own.shell }.close() }
+    if own.is_there { Display { kind, library: own.library, id: display, shell: own.shell, grab: x11.grab }.close() }
 }
 
 /// Whether nobody asked to close it.
@@ -221,13 +225,13 @@ pub fn Window.next_event(mut w: Window) -> Option<Event> needs { System } {
 }
 
 priv fn Window.next_native_event(mut w: Window) -> Option<Event> needs { System } {
-    w.settle_mouse()
+    if w.kind is .Win32 { let _ = w.settle_mouse() }
     match w.kind {
         .Web => .None,
         .Win32 => next_win32_event(w.id, w.mouse.is_held),
         .X11 => w.x11.next_event(w.display, w.id, w.width, w.height, mut w.mouse),
         .Wayland => w.wayland.next_event(w.width, w.height),
-        .AppKit => next_appkit_event(w.instance, w.id, w.width, w.height, w.mouse.is_held),
+        .AppKit => next_appkit_event(w.instance, w.id, w.width, w.height, mut w.mouse),
     }
 }
 
