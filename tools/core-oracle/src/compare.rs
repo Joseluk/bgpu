@@ -2,13 +2,57 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+/// wgpu records a pre-pass after each pass and submits it immediately before the pass.
+/// bgpu omits it when empty. Match both orders, keeping even an empty queue transit buffer.
+fn empty_pre_passes(text: &str) -> HashSet<&str> {
+    let mut empty = HashMap::new();
+    let mut skip = HashSet::new();
+    let mut recent = [("", ""); 5];
+    for line in text.lines() {
+        let Some((id, call)) = line.strip_prefix("  > ").and_then(|s| s.split_once(' ')) else { continue };
+        if id == "submit" {
+            let list: Vec<_> = call.split(' ').next().unwrap().split(',').collect();
+            for pair in list.windows(2) {
+                if empty.get(pair[0]) == Some(&pair[1]) { skip.insert(pair[0]); }
+            }
+        }
+        recent.rotate_left(1);
+        recent[4] = (id, call);
+        let [before, last, (encoder, end), begin, _] = recent;
+        if encoder != id || begin != (id, "begin") { continue; }
+        // A labeled ray pass also closes its debug group.
+        let pass = if last == (id, "pop") { before } else { last };
+        if pass.0 != id || !matches!(pass.1, "end_render" | "end_compute" | "end_rays") { continue; }
+        if let (Some(c), Some(p)) = (call.strip_prefix("end "), end.strip_prefix("end ")) {
+            empty.insert(c, p);
+        }
+    }
+    skip
+}
+
+#[test]
+fn only_skip_an_empty_pre_pass() {
+    let pass = "  > e1 begin\n  > e1 end_render\n  > e1 end c1\n";
+    let pre = "  > e1 begin\n  > e1 end c2\n";
+    let transit = "  > e2 begin\n  > e2 end c3\n";
+    let submit = "  > submit c3,c2,c1 as 1\n";
+    let log = format!("{pass}{pre}{transit}{submit}");
+    let expected = format!("{pass}{transit}  > submit c3,c1 as 1\n");
+    assert_eq!(normal(&log, &empty_pre_passes(&log)), normal(&expected, &HashSet::new()));
+    assert!(empty_pre_passes(&log.replace("c2,c1", "c1,c2")).is_empty());
+    for work in ["buffers b5:8>8", "textures t1:1>2", "reset q1 0..1", "dispatch [1, 1, 1]"] {
+        let busy = log.replace("  > e1 end c2", &format!("  > e1 {work}\n  > e1 end c2"));
+        assert!(empty_pre_passes(&busy).is_empty());
+    }
+}
+
 /// What reaches the back end, in a form in which two sides that do the same write the same.
 ///
 /// - The order of the barriers of one call means nothing to the back end, and each side goes through its resources in
 ///   its own order.
 /// - Only recordings that are submitted count: a mistake can be found before or after something is recorded. They are
 ///   numbered as they begin, whatever encoder they use, and so are the command buffers they give.
-fn normal(text: &str) -> (Vec<String>, usize) {
+fn normal(text: &str, skip: &HashSet<&str>) -> (Vec<String>, usize) {
     // The recording of each line, which command buffer each recording gave, and which of those were submitted.
     let mut of_line: Vec<Option<usize>> = vec![];
     let mut current: HashMap<&str, usize> = HashMap::new();
@@ -28,7 +72,7 @@ fn normal(text: &str) -> (Vec<String>, usize) {
     }
     let mut numbers: HashMap<usize, usize> = HashMap::new();
     for (i, c) in given.iter().enumerate() {
-        if c.is_some_and(|c| submitted.contains(c)) { numbers.insert(i, numbers.len() + 1); }
+        if c.is_some_and(|c| submitted.contains(c) && !skip.contains(c)) { numbers.insert(i, numbers.len() + 1); }
     }
     let number_of = |c: &str| given.iter().position(|g| *g == Some(c)).and_then(|i| numbers.get(&i)).map_or("?".into(), |n| format!("c{n}"));
     let mut out = vec![];
@@ -45,7 +89,7 @@ fn normal(text: &str) -> (Vec<String>, usize) {
                 _ => {}
             }
         } else if line.starts_with("  > submit") {
-            words[4] = words[4].split(',').map(number_of).collect::<Vec<_>>().join(",");
+            words[4] = words[4].split(',').filter(|c| !skip.contains(c)).map(number_of).collect::<Vec<_>>().join(",");
         }
         out.push(words.join(" "));
     }
@@ -127,8 +171,8 @@ pub fn all(from: &Path, to: &Path) {
         let stem = name.file_stem().unwrap().to_str().unwrap();
         let read = |end: &str| std::fs::read_to_string(to.join(format!("{stem}.{end}"))).unwrap_or_default().replace('\r', "");
         let (theirs, ours) = (read("wgpu"), read("bgpu"));
-        let (a, n) = normal(&theirs);
-        let (mut b, _) = normal(&ours);
+        let (a, n) = normal(&theirs, &empty_pre_passes(&theirs));
+        let (mut b, _) = normal(&ours, &HashSet::new());
         recordings += n;
         for (a, b) in a.iter().zip(&mut b) { if is_other_output(a, b) { other += 1; b.clone_from(a); } }
         files += 1;
