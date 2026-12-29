@@ -155,6 +155,9 @@ pub fn CommandEncoder.read_acceleration_structure_compact_size(mut e: CommandEnc
     }
 }
 
+/// Whether a pass left multi-draws that need a command buffer before it.
+pub fn CommandEncoder.has_deferred_multi_draws(e: CommandEncoder) -> bool { e.backend is .Metal && !e.metal[0].deferred.is_empty() }
+
 /// Records what indirect draws of more than one put off, for back ends that must prepare those before the pass.
 ///
 /// Call it outside any pass, after the passes with such draws end and while recording a command buffer that will run before

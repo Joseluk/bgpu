@@ -89,16 +89,17 @@ priv fn end_pass(mut s: State, mut g: Gear, mut w: Work, mut p: RenderProgress) 
     if p.occlusion.is_some() { fail RenderPassErrorInner.QueryUse(.MissingEnd { query_type: .Occlusion }) }
     if p.statistics.is_some() { fail RenderPassErrorInner.QueryUse(.MissingEnd { query_type: .PipelineStatistics }) }
     finish_render_pass(mut s, mut g, w, p.info, mut p.state.textures)?
-    try { w.close(mut s, mut g)? } catch { e => fail RenderPassErrorInner.Device(move e) }
-    try { w.open_new(mut s, mut g, "(wgpu internal) Pre Pass")? } catch { e => fail RenderPassErrorInner.Device(move e) }
-    try { clear_discarded(mut s, mut g, mut w, p.state.discarded)? } catch { e => fail RenderPassErrorInner.Device(if e is .Device(x) { x.clone() } else { DeviceError.Lost }) }
+    try { w.finish_pass(mut s, mut g, p.state)? } catch { e => fail RenderPassErrorInner.Device(move e) }
+    w.buffers.set_from_scope(p.state.buffers)
+    w.textures.set_from_scope(p.state.textures)
     let e = w.encoder.to_u64()
+    let extra = !p.resets.is_empty() || !p.draws.batches.is_empty() || g.encoders[e].has_deferred_multi_draws()
+    let opened = try { w.open_before_pass(mut s, mut g, extra)? } catch { x => fail RenderPassErrorInner.Device(move x) }
+    if !opened { return }
     for r in p.resets {
         let raw = try { s.raw_query_set(r.set)? } catch { x => fail RenderPassErrorInner.DestroyedResource(move x) }
         for q in query_runs(r.written, 0, s.query_sets.items[r.set.to_u64()].count) { if q.written { g.encoders[e].reset_queries(raw, bgpu_hal.IndexRange { start: q.start, end: q.end }) } }
     }
-    w.buffers.set_from_scope(p.state.buffers)
-    w.textures.set_from_scope(p.state.textures)
     w.flush_barriers(s, mut g)
     if !p.draws.batches.is_empty() { record_draw_checks(mut s, mut g, mut w, p.draws)? }
     g.encoders[e].encode_deferred_multi_draws()
