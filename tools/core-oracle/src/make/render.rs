@@ -130,7 +130,8 @@ fn draws(r: &mut Rng, out: &mut String, m: &Made, who: &str, t: usize, in_bundle
                     3 => writeln!(out, "{who}.indirect Draw ia {}", 16 * r.below(5)).unwrap(),
                     _ if in_bundle => {}
                     4 => writeln!(out, "{who}.multi Draw {} {} {}", r.pick(&["ia", "ib2"]), 4 * r.below(4), r.below(6)).unwrap(),
-                    _ => writeln!(out, "{who}.counted {} ib2 {} ib2 {} {}", r.pick(&["Draw", "DrawIndexed"]), 4 * r.below(4), r.pick(&[0, 4, 100, 253, 256]), r.below(5)).unwrap(),
+                    // Keep overruns aligned. At 253 bgpu reports misalignment first, which wgpu doesn't check.
+                    _ => writeln!(out, "{who}.counted {} ib2 {} ib2 {} {}", r.pick(&["Draw", "DrawIndexed"]), 4 * r.below(4), r.pick(&[0, 4, 100, 260, 256]), r.below(5)).unwrap(),
                 }
             }
         }

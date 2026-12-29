@@ -187,22 +187,33 @@ test "counted draws check the alignment of the count independently of the argume
         let b = new_buffer(d)
         let group = new_group(d, layout, b)
         let colors = attachment(new_view(d))
-        let errors: Vec<str> = []
-        for offset in [2u64, 4u64] {
+        let index = d.create_buffer(bgpu_types.BufferDescriptor { label: "", size: 16, usage: bgpu_types.BufferUsages.INDEX, mapped_at_creation: false })
+        let cases = [
+            (DrawCommandFamily.Draw, 2u64, "Indirect buffer offset 2 is not a multiple of 4"),
+            (.Draw, 4, ""),
+            (.DrawIndexed, 2, "Indirect buffer offset 2 is not a multiple of 4"),
+            (.DrawIndexed, 252, ""),
+            (.DrawIndexed, 253, "Indirect buffer offset 253 is not a multiple of 4"),
+            (.DrawIndexed, 256, "Indirect draw count of 4 bytes starting at 256 would overrun buffer of size 256"),
+        ]
+        let passed = true
+        for (family, offset, expected) in cases {
             let e = d.create_command_encoder("")
             let r = e.begin_render_pass(RenderPassDescriptor { label: "", color_attachments: colors })
             r.set_pipeline(pipeline)
             r.set_bind_group(0, .Some(group), [])
             r.set_vertex_buffer(0, .Some(b), 0, .None)
-            r.multi_draw_indirect_count(.Draw, b, 16, b, offset, 1)
+            if family is .DrawIndexed { r.set_index_buffer(index, .Uint16, 0, .None) }
+            r.multi_draw_indirect_count(family, b, 16, b, offset, 1)
             r.end(mut e)
             RenderPass.close(move r)
             d.drop_command_buffer(e.finish(""))
             CommandEncoder.close(move e)
-            for err in d.take_uncaptured_errors() { errors.push(err.text()) }
+            let errors = d.take_uncaptured_errors()
+            passed = passed && if expected.is_empty() { errors.is_empty() } else { errors.len() == 1 && errors[0].text().contains(expected) }
         }
         Device.close(move d)
         Instance.close(move i)
-        assert errors.len() == 1 && errors[0].contains("Indirect buffer offset 2 is not a multiple of 4")
+        assert passed
     } }
 }

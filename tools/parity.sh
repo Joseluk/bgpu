@@ -87,6 +87,14 @@ for what in fixed core resources pipelines render rays; do
     calls compare "$from" "$out/calls/$what"
 done
 
+# wgpu accepts an unaligned count offset, forbidden by Vulkan and D3D12.
+# Replay the same mesh draw with offset 2 and require bgpu's error at finish.
+mkdir -p "$out/unaligned"
+sed 's/^P116\.counted DrawMeshTasks IB 0 IB 4 1/P116.counted DrawMeshTasks IB 0 IB 2 1/' \
+    tools/core-oracle/calls/mesh.calls > "$out/unaligned/mesh.calls"
+"$out/core-parity" calls "$out/unaligned" "$out/unaligned"
+sed -n '/^finish E116 C116$/{n;p;}' "$out/unaligned/mesh.bgpu" | grep -F 'Indirect buffer offset 2 is not a multiple of 4'
+
 echo "Traces: bgpu-core writes down what a device is asked for as wgpu-core does."
 rm -rf "$out/traces"
 cargo_features="--features trace"

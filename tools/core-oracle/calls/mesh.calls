@@ -792,7 +792,8 @@ finish E115 C115
 encoder E116
 E116.render P116 colors= depth=ZV/clear:1/store/rw/-/-/rw
 P116.pipeline RP
-P116.counted DrawMeshTasks IB 0 IB 2 1
+# wgpu accepts count offset 2. Compare at 4 and check 2 separately in parity.sh.
+P116.counted DrawMeshTasks IB 0 IB 4 1
 P116.end
 finish E116 C116
 encoder E117
