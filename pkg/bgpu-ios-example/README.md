@@ -23,7 +23,10 @@ The device build is unsigned. Running on an iPhone requires signing in Xcode.
 2. On the main thread, pass the live view pointer to Blood as a borrowed handle.
    Use `.UiKit` as the display and `.UiKit { ui_view: address }` as the window.
    [triangle.blood](triangle.blood) shows the complete draw.
-3. Configure the surface in pixels. Use FIFO presentation. Keep the view alive
+3. Request the limits your shaders need. Simulator may expose fewer inter-stage
+   variables than the WebGPU defaults. This triangle needs none, so the example
+   caps its device request at the limits the adapter reports.
+4. Configure the surface in pixels. Use FIFO presentation. Keep the view alive
    until the surface is closed. For an animation, keep the GPU objects between
    frames and reconfigure when the drawable size changes.
 

@@ -27,7 +27,9 @@ pub fn draw(plain: u64, view_: u64, width: u32, height: u32) -> u32 {
         defer s.close()
         let a = try { i.request_adapter(compatible_surface: .Some(s))? } catch { e => return report(3, e.text()) }
         defer a.close()
-        let d = try { a.request_device()? } catch { e => return report(4, e.text()) }
+        // Simulator can expose 15 inter-stage variables, below the WebGPU default of 16.
+        let limits = bgpu_types.Limits.defaults().or_worse_values_from(a.limits())
+        let d = try { a.request_device(required_limits: limits)? } catch { e => return report(4, e.text()) }
         defer d.close()
         let .Some(config) = s.get_default_config(a, width, height) else { return 5 }
         s.configure(d, config)
