@@ -69,7 +69,9 @@ fn DeviceFeatures.query(d: bgpu_d3d12.ID3D12Device) -> DeviceFeatures needs { bg
 
 fn DeviceFeatures.to_wgpu(f: DeviceFeatures, device: bgpu_d3d12.ID3D12Device, caps: PrivateCapabilities, level: bgpu_d3d12.D3D_FEATURE_LEVEL) -> bgpu_types.Features needs { bgpu_hal.Gpu } {
     let w = bgpu_types.Features {}
-    let always: [bgpu_types.Features; 29] = [
+    // Counted draws still use the raw signature. Do not expose MULTI_DRAW_INDIRECT_COUNT
+    // until each record can supply the root constants for vertex_index and instance_index.
+    let always: [bgpu_types.Features; 28] = [
         bgpu_types.Features.ADDRESS_MODE_CLAMP_TO_BORDER,
         bgpu_types.Features.ADDRESS_MODE_CLAMP_TO_ZERO,
         bgpu_types.Features.CLEAR_TEXTURE,
@@ -83,7 +85,6 @@ fn DeviceFeatures.to_wgpu(f: DeviceFeatures, device: bgpu_d3d12.ID3D12Device, ca
         bgpu_types.Features.INDIRECT_FIRST_INSTANCE,
         bgpu_types.Features.MAPPABLE_PRIMARY_BUFFERS,
         bgpu_types.Features.MEMORY_DECORATION_COHERENT,
-        bgpu_types.Features.MULTI_DRAW_INDIRECT_COUNT,
         bgpu_types.Features.PASSTHROUGH_SHADERS,
         bgpu_types.Features.POLYGON_MODE_LINE,
         bgpu_types.Features.PRIMITIVE_INDEX,
