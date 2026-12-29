@@ -93,7 +93,8 @@ priv fn end_pass(mut s: State, mut g: Gear, mut w: Work, mut p: RenderProgress) 
     w.buffers.set_from_scope(p.state.buffers)
     w.textures.set_from_scope(p.state.textures)
     let e = w.encoder.to_u64()
-    let extra = !p.resets.is_empty() || !p.draws.batches.is_empty() || g.encoders[e].has_deferred_multi_draws()
+    let check_draws = !p.draws.batches.is_empty() || !p.draws.counted.is_empty()
+    let extra = !p.resets.is_empty() || check_draws || g.encoders[e].has_deferred_multi_draws()
     let opened = try { w.open_before_pass(mut s, mut g, extra)? } catch { x => fail RenderPassErrorInner.Device(move x) }
     if !opened { return }
     for r in p.resets {
@@ -101,7 +102,7 @@ priv fn end_pass(mut s: State, mut g: Gear, mut w: Work, mut p: RenderProgress) 
         for q in query_runs(r.written, 0, s.query_sets.items[r.set.to_u64()].count) { if q.written { g.encoders[e].reset_queries(raw, bgpu_hal.IndexRange { start: q.start, end: q.end }) } }
     }
     w.flush_barriers(s, mut g)
-    if !p.draws.batches.is_empty() || !p.draws.counted.is_empty() { record_draw_checks(mut s, mut g, mut w, p.draws)? }
+    if check_draws { record_draw_checks(mut s, mut g, mut w, p.draws)? }
     g.encoders[e].encode_deferred_multi_draws()
     try { w.close_at(mut s, mut g, w.list.len() - 1)? } catch { x => fail RenderPassErrorInner.Device(move x) }
 }
