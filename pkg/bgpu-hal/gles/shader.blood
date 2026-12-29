@@ -235,6 +235,7 @@ priv fn Common.write_with(c: Common, m: bnaga.Module, info: bnaga.ModuleInfo, ch
     let how = bnaga.glsl_out.PipelineOptions {
         shader_stage: stage.kind, entry_point: name, multiview: views,
         force_loop_bounding: checks.force_loop_bounding, int_div_checks: checks.int_div_checks,
+        preserve_loop_values: true,
     }
     let changes = stage.stage.zero_initialize_workgroup_memory != layout.shaders.zero_initialize_workgroup_memory
     let written = try {

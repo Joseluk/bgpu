@@ -59,7 +59,7 @@ priv struct Ctx {
     f: view bnaga.Function
     i: view bnaga.FunctionInfo
     /// Only direct statements in this loop body can assign to its predeclared variables.
-    hoisted: [bool] = NO_HOISTS
+    hoisted: [bool]
 }
 
 /// What GLSL's own variables start with, and those this writer names.
@@ -90,7 +90,7 @@ pub fn write(m: bnaga.Module, info: bnaga.ModuleInfo, o: Options, p: PipelineOpt
     let w = Writer { names, namer, features, forwarding: bnaga.back.Forwarding.new(), global_names: Vec.filled(m.globals.len(), "") }
     let entry = m.entry_points[at]
     let entry_info = info.entry_points[at]
-    let c = Ctx { m, info, o, pipeline: p, b: bounds, entry, at: at.to_u32(), owner: .Entry(at.to_u32()), f: entry.function, i: entry_info }
+    let c = Ctx { m, info, o, pipeline: p, b: bounds, entry, at: at.to_u32(), owner: .Entry(at.to_u32()), f: entry.function, i: entry_info, hoisted: NO_HOISTS }
 
     put_header(mut w, c, p)
     put_structs(mut w, c)?

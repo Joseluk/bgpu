@@ -322,7 +322,8 @@ priv fn put_loop(mut w: Writer, c: Ctx, body: bnaga.Run, continuing: bnaga.Run, 
     w.forwarding.enter_loop()
     let bound: Option<str> = if c.pipeline.force_loop_bounding { .Some(w.namer.call("loop_bound")) } else { .None }
     let init: Option<str> = if continuing.len > 0 || break_if.is_some() { .Some(w.namer.call("loop_init")) } else { .None }
-    let hoisted: Vec<bool> = if init.is_some() { hoist(mut w, c, body, continuing, break_if, outer)? } else { [] }
+    let preserve = c.pipeline.preserve_loop_values || c.pipeline.force_loop_bounding || c.pipeline.int_div_checks
+    let hoisted: Vec<bool> = if preserve && init.is_some() { hoist(mut w, c, body, continuing, break_if, outer)? } else { [] }
     let level = if hoisted.is_empty() { outer } else { outer + 1 }
     if bound is .Some(name) { put_line(mut w.out, level, "uvec2 $name = uvec2(0xffffffffu);\n") }
     if init is .Some(gate) { put_line(mut w.out, level, "bool $gate = true;\n") }

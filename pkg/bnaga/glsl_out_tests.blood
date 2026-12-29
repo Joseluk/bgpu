@@ -132,6 +132,28 @@ var<workgroup> x: atomic<u32>;
 }
 """
 
+test "GLSL keeps naga's default error for a call result used before its declaration" {
+    let s = ready_for_glsl("
+fn check() -> bool { return true; }
+@compute @workgroup_size(1) fn main() {
+    loop {
+        let done = check();
+        continuing { break if done; }
+    }
+}")?
+    let o = bnaga.glsl_out.Options {}
+    assert glsl_error(s, o, .Compute) == "GLSL cannot express a result before the statement it comes from"
+    for mode in 0..3 {
+        let p = bnaga.glsl_out.PipelineOptions {
+            shader_stage: .Compute, entry_point: "main",
+            preserve_loop_values: mode == 0, force_loop_bounding: mode == 1, int_div_checks: mode == 2,
+        }
+        let out = bnaga.glsl_out.write(s.module, s.info, o, p, bnaga.back.BoundsChecks {})?
+        assert out.text.contains("bool _e")
+        assert std.text.split(out.text, " = check();").len() == 2
+    }
+}
+
 test "GLSL continuing uses the atomic value captured before a store and continue" {
     let s = ready_for_glsl(CAPTURED_DIVISOR)?
     for checked in [false, true] {
@@ -230,7 +252,7 @@ test "GLSL declares reused workgroup loads in sibling blocks and isolates nested
     let m = sibling_loads()
     let info = validate(m, ValidationOptions {})?
     for checked in [false, true] {
-        let p = bnaga.glsl_out.PipelineOptions { shader_stage: .Compute, entry_point: "main", force_loop_bounding: checked, int_div_checks: checked }
+        let p = bnaga.glsl_out.PipelineOptions { shader_stage: .Compute, entry_point: "main", force_loop_bounding: checked, int_div_checks: checked, preserve_loop_values: true }
         let out = bnaga.glsl_out.write(m, info, bnaga.glsl_out.Options {}, p, bnaga.back.BoundsChecks {})?
         // Both pairs of siblings and the final load declare locals. Only the two loop bodies assign to a capture.
         assert std.text.split(out.text, "bool _e1 = source;").len() == 6

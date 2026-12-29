@@ -76,6 +76,10 @@ modules: the same modules, the same output and the same errors.
 - **Metal:** if `buffer` is `Restrict` and `binding_array` is `Unchecked`, naga refuses a `binding_array` without a size
   whose buffers do not end in an array. bnaga writes it, without a check of which buffer it is.
 - **Loops:** `while` and `for` stay in the syntax tree. naga turns them into `loop` while parsing.
+- **GLSL output:** by default the writer follows naga, which can read a loop body value again in
+  `continuing` or panic on a call result there (bnaga returns an error). Set `PipelineOptions.preserve_loop_values`
+  to declare captured values outside the loop and assign them where first evaluated. Either `force_loop_bounding`
+  or `int_div_checks` also enables this behavior. The GLES backend always preserves these values.
 
 ## License
 
