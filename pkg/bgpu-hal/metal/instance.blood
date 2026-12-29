@@ -5,6 +5,8 @@ struct Instance {
     objc: bgpu_metal.Objc
     /// An array that keeps the devices for the adapters.
     devices: bgpu_metal.NSArray
+    /// An owned device instead of the array on systems without MTLCopyAllDevices.
+    fallback: bgpu_metal.MTLDevice
     clock: bgpu_metal.Clock
     /// `InstanceFlags` bits.
     flags: u32
@@ -16,20 +18,31 @@ struct Adapter { c: Context }
 
 fn Instance.init(desc: bgpu_hal.InstanceDescriptor) -> Instance needs { bgpu_hal.Gpu } fails { bgpu_hal.InstanceError } {
     let objc = try { bgpu_metal.Objc.load()? } catch { bgpu_metal.LoadError { .. } => fail bgpu_hal.InstanceError { message: "Metal is not on this system" } }
-    Instance { objc, devices: bgpu_metal.MTLDevice.copy_all(), clock: bgpu_metal.Clock.new(), flags: desc.flags, options: desc.backend_options.metal }
+    let pool = objc.open_pool()
+    let devices = bgpu_metal.MTLDevice.copy_all()
+    let fallback = if devices.is_null() { bgpu_metal.MTLDevice.system_default() } else { bgpu_metal.MTLDevice {} }
+    objc.close_pool(move pool)
+    Instance { objc, devices, fallback, clock: bgpu_metal.Clock.new(), flags: desc.flags, options: desc.backend_options.metal }
 }
 
-fn Instance.close(move i: Instance) needs { bgpu_hal.Gpu } { i.objc.release(i.devices.raw) }
+fn Instance.close(move i: Instance) needs { bgpu_hal.Gpu } {
+    i.objc.release(i.devices.raw)
+    i.objc.release(i.fallback.raw)
+}
+
+/// These device properties are specific to macOS.
+fn is_low_power(o: bgpu_metal.Objc, d: bgpu_metal.MTLDevice) -> bool needs { bgpu_hal.Gpu } { o.responds(d.raw, c"isLowPower") && d.is_low_power(o) }
+fn is_headless(o: bgpu_metal.Objc, d: bgpu_metal.MTLDevice) -> bool needs { bgpu_hal.Gpu } { o.responds(d.raw, c"isHeadless") && d.is_headless(o) }
 
 fn Instance.enumerate_adapters(i: Instance) -> Vec<bgpu_hal.ExposedAdapter> needs { bgpu_hal.Gpu, std.Log } {
     let out: Vec<bgpu_hal.ExposedAdapter> = []
     let pool = i.objc.open_pool()
-    let n = i.devices.count(i.objc)
+    let n = if i.fallback.is_null() { i.devices.count(i.objc) } else { 1 }
     // The fast ones first, and those without a screen last.
     for rank in 0..4u32 {
         for k in 0..n {
-            let device = bgpu_metal.MTLDevice { raw: i.devices.object_at_index(i.objc, k) }
-            let order: u32 = (if device.is_low_power(i.objc) { 2 } else { 0 }) + (if device.is_headless(i.objc) { 1 } else { 0 })
+            let device = if i.fallback.is_null() { bgpu_metal.MTLDevice { raw: i.devices.object_at_index(i.objc, k) } } else { i.fallback }
+            let order: u32 = (if is_low_power(i.objc, device) { 2 } else { 0 }) + (if is_headless(i.objc, device) { 1 } else { 0 })
             if order != rank { continue }
             match i.expose_device(device) {
                 .Some(x) => out.push(move x),
@@ -79,31 +92,37 @@ fn FormatCaps.of(p: FormatCaps, format: bgpu_types.TextureFormat) -> u32 {
     let both_2 = if p.read_write_tier >= 2 { bgpu_hal.TextureFormatCapabilities.STORAGE_READ_WRITE } else { 0 }
     let counts = p.sample_counts
     let all = linear | store | color | blend | counts | resolve
+    let float32 = if p.float32_filter { all } else { all & ~linear }
     let all_but_store = all & ~store
     let extra: u32 = match format {
         .R8Unorm | .R16Float | .Rgba8Unorm | .Rgba16Float => both_2 | all,
         .R8Snorm | .Rg8Snorm | .Rgba8Snorm => if p.is_not_apple1 { all } else { all & ~resolve },
         .R8Uint | .R8Sint | .R16Uint | .R16Sint | .Rgba8Uint | .Rgba8Sint | .Rgba16Uint | .Rgba16Sint | .Rgba32Uint | .Rgba32Sint => both_2 | store | color | counts,
-        .R16Unorm | .R16Snorm | .Rg16Unorm | .Rg16Snorm | .Rgba16Unorm | .Rgba16Snorm | .Rg8Unorm | .Rg16Float | .Bgra8Unorm | .Rg32Float => all,
+        .R16Unorm | .R16Snorm | .Rg16Unorm | .Rg16Snorm | .Rgba16Unorm | .Rgba16Snorm | .Rg8Unorm | .Rg16Float | .Bgra8Unorm => all,
+        .Rg32Float => float32,
         .Rg8Uint | .Rg8Sint | .Rg16Uint | .Rg16Sint | .Rg32Uint | .Rg32Sint => store | color | counts,
         .R32Uint | .R32Sint => both_1 | store | color | counts | atomic,
-        .R32Float => both_1 | all,
+        .R32Float => both_1 | float32,
         .Rgba8UnormSrgb | .Bgra8UnormSrgb => if p.format_rgba8_srgb_all { all } else { all_but_store },
         .Rgb10a2Uint => color | counts | (if p.format_rgb10a2_uint_write { store } else { 0 }),
         .Rgb10a2Unorm => if p.format_rgb10a2_unorm_all { all } else { all_but_store },
         .Rg11b10Ufloat => if p.format_rg11b10_all { all } else { all_but_store },
         .R64Uint => color | store | both_1 | (if p.int64_atomics { atomic } else { 0 }),
-        .Rgba32Float => both_2 | all,
+        .Rgba32Float => both_2 | float32,
         .Stencil8 => all | depth,
         .Depth16Unorm => depth | counts | resolve | (if p.format_depth16_filter { linear } else { 0 }),
-        .Depth32Float | .Depth32FloatStencil8 | .Depth24Plus | .Depth24PlusStencil8 => depth | counts | resolve | linear,
+        .Depth32Float | .Depth32FloatStencil8 => depth | counts | resolve | (if p.float32_filter { linear } else { 0 }),
+        .Depth24Plus | .Depth24PlusStencil8 => depth | counts | resolve | (if p.format_depth24_stencil8 || p.float32_filter { linear } else { 0 }),
         .NV12 | .P010 => {
             let planes = p.of(format.aspect_specific_format(.Plane0) ?? .R8Unorm) & p.of(format.aspect_specific_format(.Plane1) ?? .R8Unorm)
             return planes & (bgpu_hal.TextureFormatCapabilities.VALID_FOR_MULTI_PLANAR | bgpu_hal.TextureFormatCapabilities.COPY_SRC | bgpu_hal.TextureFormatCapabilities.COPY_DST)
         }
         .Rgb9e5Ufloat => if p.apple3 { all } else { linear },
         .Bc1RgbaUnorm | .Bc1RgbaUnormSrgb | .Bc2RgbaUnorm | .Bc2RgbaUnormSrgb | .Bc3RgbaUnorm | .Bc3RgbaUnormSrgb | .Bc4RUnorm | .Bc4RSnorm | .Bc5RgUnorm | .Bc5RgSnorm
-            | .Bc6hRgbUfloat | .Bc6hRgbFloat | .Bc7RgbaUnorm | .Bc7RgbaUnormSrgb => linear,
+            | .Bc6hRgbUfloat | .Bc6hRgbFloat | .Bc7RgbaUnorm | .Bc7RgbaUnormSrgb => {
+            if !p.format_bc { return 0 }
+            linear
+        }
         .Etc2Rgb8Unorm | .Etc2Rgb8UnormSrgb | .Etc2Rgb8A1Unorm | .Etc2Rgb8A1UnormSrgb | .Etc2Rgba8Unorm | .Etc2Rgba8UnormSrgb | .EacR11Unorm | .EacR11Snorm
             | .EacRg11Unorm | .EacRg11Snorm => if p.format_eac_etc { linear } else { 0 },
         .Astc { .. } => if p.format_astc || p.format_astc_hdr { linear } else { 0 },

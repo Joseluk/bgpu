@@ -15,6 +15,7 @@ linear struct Surface {
     layer_: bgpu_metal.CAMetalLayer
     /// Whether the layer was put in the view by us, and goes with the surface.
     is_ours: bool
+    ns_view_class: u64
     state: std.sync.Mutex<SurfaceState>
 }
 
@@ -25,6 +26,18 @@ priv fn fills() -> bgpu_metal.CAAutoresizingMask { bgpu_metal.CAAutoresizingMask
 @derive(Copy) struct LayerOnView { layer_: bgpu_metal.CAMetalLayer, is_ours: bool }
 
 fn Instance.create_surface(i: Instance, _display: bgpu_types.RawDisplayHandle, window: bgpu_types.RawWindowHandle) -> Surface needs { bgpu_hal.Gpu } fails { bgpu_hal.InstanceError } {
+    if window is .UiKit { ui_view } {
+        if !bgpu_metal.is_main_thread() { fail bgpu_hal.InstanceError { message: "create UIKit surfaces on the main thread" } }
+        let o = i.objc.clone()
+        let pool = o.open_pool()
+        defer o.close_pool(move pool)
+        let ui_class = bgpu_metal.class_named(c"UIView")
+        if ui_class == 0 || !o.is_kind(ui_view, ui_class) { fail bgpu_hal.InstanceError { message: "expected a UIView" } }
+        // NSView and UIView share the same -layer message. Never install a sublayer on UIKit.
+        let root = bgpu_metal.NSView { raw: ui_view }.layer_(o)
+        if !o.is_kind(root.raw, bgpu_metal.CAMetalLayer.class_(o)) { fail bgpu_hal.InstanceError { message: "the UIView must have a CAMetalLayer backing layer" } }
+        return Surface.from_layer(o, bgpu_metal.CAMetalLayer { raw: root.raw }, false)
+    }
     let .AppKit { ns_view } = window else { fail bgpu_hal.InstanceError { message: "window handle is not a Metal-compatible handle" } }
     let found = layer_on_view(i.objc, ns_view)?
     let s = Surface.from_layer(i.objc, found.layer_, found.is_ours)
@@ -36,6 +49,8 @@ fn Instance.create_surface(i: Instance, _display: bgpu_types.RawDisplayHandle, w
 fn layer_on_view(o: bgpu_metal.Objc, ns_view: u64) -> LayerOnView needs { bgpu_hal.Gpu } fails { bgpu_hal.InstanceError } {
     let pool = o.open_pool()
     defer o.close_pool(move pool)
+    let ns_class = bgpu_metal.class_named(c"NSView")
+    if ns_class == 0 || !o.is_kind(ns_view, ns_class) { fail bgpu_hal.InstanceError { message: "expected an NSView" } }
     let view_ = bgpu_metal.NSView { raw: ns_view }
     let root = view_.layer_(o)
     if root.is_null() {
@@ -59,7 +74,7 @@ fn layer_on_view(o: bgpu_metal.Objc, ns_view: u64) -> LayerOnView needs { bgpu_h
 /// It counts a reference of its own to the layer.
 fn Surface.from_layer(o: bgpu_metal.Objc, layer_: bgpu_metal.CAMetalLayer, is_ours: bool) -> Surface needs { bgpu_hal.Gpu } {
     let _ = o.retain(layer_.raw)
-    Surface { objc: o.clone(), layer_, is_ours, state: std.sync.Mutex.new(SurfaceState {}) }
+    Surface { objc: o.clone(), layer_, is_ours, ns_view_class: bgpu_metal.class_named(c"NSView"), state: std.sync.Mutex.new(SurfaceState {}) }
 }
 
 fn Surface.close(move s: Surface) needs { bgpu_hal.Gpu } {
@@ -69,24 +84,34 @@ fn Surface.close(move s: Surface) needs { bgpu_hal.Gpu } {
     o.release(layer_.raw)
 }
 
+fn present_modes(can_disable_sync: bool) -> Vec<bgpu_types.PresentMode> {
+    if can_disable_sync { [.Fifo, .Immediate] } else { [.Fifo] }
+}
+
+priv fn Surface.can_set_hdr(s: Surface) -> bool needs { bgpu_hal.Gpu } {
+    s.objc.responds(s.layer_.raw, c"wantsExtendedDynamicRangeContent") && s.objc.responds(s.layer_.raw, c"setWantsExtendedDynamicRangeContent:")
+}
+
 fn Surface.capabilities(s: Surface, formats: FormatCaps) -> bgpu_hal.SurfaceCapabilities needs { bgpu_hal.Gpu } {
     let all: Vec<bgpu_types.TextureFormat> = [.Bgra8Unorm, .Bgra8UnormSrgb, .Rgba16Float]
     if formats.format_rgb10a2_unorm_all { all.push(.Rgb10a2Unorm) }
     let bounds = s.layer_.bounds(s.objc)
     let scale = s.layer_.contents_scale(s.objc)
+    let hdr = s.can_set_hdr()
     bgpu_hal.SurfaceCapabilities {
-        formats: [bgpu_types.SurfaceFormatCapabilities { format: f, color_spaces: color_spaces_of(f) } for f in all],
+        formats: [bgpu_types.SurfaceFormatCapabilities { format: f, color_spaces: color_spaces_of(f, hdr) } for f in all],
         min_frame_latency: 1, max_frame_latency: 2,
         current_extent: .Some(bgpu_types.Extent3d { width: (bounds.size.width * scale).to_u32(), height: (bounds.size.height * scale).to_u32(), depth_or_array_layers: 1 }),
         usage: bgpu_types.TextureUses.COLOR_TARGET | bgpu_types.TextureUses.COPY_SRC | bgpu_types.TextureUses.COPY_DST | bgpu_types.TextureUses.STORAGE_READ_ONLY
             | bgpu_types.TextureUses.STORAGE_WRITE_ONLY | bgpu_types.TextureUses.STORAGE_READ_WRITE,
-        present_modes: [.Fifo, .Immediate], composite_alpha_modes: [.Opaque, .PreMultiplied],
+        present_modes: present_modes(s.objc.responds(s.layer_.raw, c"setDisplaySyncEnabled:")), composite_alpha_modes: [.Opaque, .PreMultiplied],
     }
 }
 
 /// `SurfaceColorSpaces` bits.
-priv fn color_spaces_of(f: bgpu_types.TextureFormat) -> u32 {
+priv fn color_spaces_of(f: bgpu_types.TextureFormat, hdr: bool) -> u32 {
     let out = bgpu_types.SurfaceColorSpaces.SRGB | bgpu_types.SurfaceColorSpaces.DISPLAY_P3 | bgpu_types.SurfaceColorSpaces.PASS_THROUGH
+    if !hdr { return out }
     if f is .Rgba16Float { out |= bgpu_types.SurfaceColorSpaces.EXTENDED_SRGB_LINEAR | bgpu_types.SurfaceColorSpaces.EXTENDED_SRGB | bgpu_types.SurfaceColorSpaces.EXTENDED_DISPLAY_P3 }
     if f is .Rgba16Float | .Rgb10a2Unorm { out |= bgpu_types.SurfaceColorSpaces.BT2100_PQ | bgpu_types.SurfaceColorSpaces.BT2100_HLG }
     out
@@ -109,6 +134,10 @@ priv fn color_space_name(c: bgpu_types.SurfaceColorSpace) -> Option<std.ffi.CStr
 
 fn Surface.configure(s: Surface, device: Device, config: bgpu_hal.SurfaceConfiguration) needs { bgpu_hal.Gpu } fails { bgpu_hal.SurfaceError } {
     let (o, l) = (s.objc.clone(), s.layer_)
+    let sync = o.responds(l.raw, c"setDisplaySyncEnabled:")
+    if !sync && !(config.present_mode is .Fifo) { fail bgpu_hal.SurfaceError.Other("this Metal layer requires FIFO presentation") }
+    let hdr = s.can_set_hdr()
+    if !hdr && config.color_space.is_hdr() { fail bgpu_hal.SurfaceError.Other("this Metal layer lacks HDR support") }
     let color_space: bgpu_metal.Ptr = match color_space_name(config.color_space) {
         .Some(name) => bgpu_metal.color_space(name),
         .None => bgpu_metal.Ptr {},
@@ -126,24 +155,30 @@ fn Surface.configure(s: Surface, device: Device, config: bgpu_hal.SurfaceConfigu
     l.set_device(o, device.c.device)
     l.set_pixel_format(o, device.c.formats.map_format(config.format))
     l.set_framebuffer_only(o, only_drawn)
-    if l.wants_extended_dynamic_range_content(o) != is_hdr { l.set_wants_extended_dynamic_range_content(o, is_hdr) }
+    if hdr && l.wants_extended_dynamic_range_content(o) != is_hdr { l.set_wants_extended_dynamic_range_content(o, is_hdr) }
     l.set_colorspace(o, color_space)
     o.release(color_space.addr)
     l.set_maximum_drawable_count(o, config.maximum_frame_latency.to_u64() + 1)
     l.set_drawable_size(o, bgpu_metal.CGSize { width: config.extent.width.to_f64(), height: config.extent.height.to_f64() })
     // `nextDrawable` waits for one instead of giving none after a second.
     l.set_allows_next_drawable_timeout(o, false)
-    l.set_display_sync_enabled(o, config.present_mode is .Fifo)
+    if sync { l.set_display_sync_enabled(o, config.present_mode is .Fifo) }
 }
 
 fn Surface.unconfigure(s: Surface) needs { bgpu_hal.Gpu } { s.discard_texture() }
 
 /// The window the layer is in, or null: that of the first view above it.
 priv fn Surface.window(s: Surface) -> bgpu_metal.NSWindow needs { bgpu_hal.Gpu } {
+    // Avoid asking a UIKit delegate about its window from the rendering thread.
+    if s.ns_view_class == 0 { return bgpu_metal.NSWindow {} }
     let at = bgpu_metal.CALayer { raw: s.layer_.raw }
     while !at.is_null() {
         let view_ = at.delegate(s.objc)
-        if !view_.is_null() { return if s.objc.responds(view_.addr, c"window") { bgpu_metal.NSView { raw: view_.addr }.window(s.objc) } else { bgpu_metal.NSWindow {} } }
+        if !view_.is_null() {
+            if !s.objc.is_kind(view_.addr, s.ns_view_class) { return bgpu_metal.NSWindow {} }
+            let window = bgpu_metal.NSView { raw: view_.addr }.window(s.objc)
+            return if s.objc.responds(window.raw, c"occlusionState") { window } else { bgpu_metal.NSWindow {} }
+        }
         at = at.superlayer(s.objc)
     }
     bgpu_metal.NSWindow {}

@@ -10,3 +10,40 @@ test "Metal buffer sizes follow shader order across shorter bind groups" {
     p.append_sizes(StageLists { sized: 8 }, mut words)
     assert words == [8, 12, 16, 20, 16, 12, 0, 0]
 }
+
+test "Metal layers without a display sync switch only offer FIFO" {
+    assert present_modes(false) == [.Fifo]
+    assert present_modes(true) == [.Fifo, .Immediate]
+}
+
+test "Metal shading language versions follow the platform release" {
+    assert system_msl(1500, false).raw == bgpu_metal.MTLLanguageVersion.Version3_2.raw
+    assert system_msl(1500, true).raw == bgpu_metal.MTLLanguageVersion.Version2_4.raw
+    assert system_msl(1700, true).raw == bgpu_metal.MTLLanguageVersion.Version3_1.raw
+    assert system_msl(1800, true).raw == bgpu_metal.MTLLanguageVersion.Version3_2.raw
+    assert system_msl(2600, true).raw == bgpu_metal.MTLLanguageVersion.Version4_0.raw
+}
+
+test "Metal feature and texture flags agree with the device" {
+    let linear = bgpu_hal.TextureFormatCapabilities.SAMPLED_LINEAR
+    let floats: [bgpu_types.TextureFormat; 7] = [.R32Float, .Rg32Float, .Rgba32Float, .Depth32Float, .Depth32FloatStencil8, .Depth24Plus, .Depth24PlusStencil8]
+    let q = Query {}
+    let caps = q.capabilities(0)
+    let off = q.features(caps)
+    assert caps.downlevel.flags & (bgpu_types.DownlevelFlags.BASE_VERTEX | bgpu_types.DownlevelFlags.INDIRECT_EXECUTION | bgpu_types.DownlevelFlags.COMPARISON_SAMPLERS) == 0
+    assert !off.contains(bgpu_types.Features.FLOAT32_FILTERABLE)
+    assert !off.contains(bgpu_types.Features.TEXTURE_COMPRESSION_BC)
+    assert !off.contains(bgpu_types.Features.TEXTURE_COMPRESSION_BC_SLICED_3D)
+    assert q.formats.of(.Bc1RgbaUnorm) == 0
+    for i in 0..7u64 { assert q.formats.of(floats[i]) & linear == 0 }
+    q.formats.format_depth24_stencil8 = true
+    assert q.formats.of(.Depth24PlusStencil8) & linear != 0
+    assert q.formats.of(.Depth32FloatStencil8) & linear == 0
+    q.formats = FormatCaps { float32_filter: true, format_bc: true }
+    let on = q.features(caps)
+    assert on.contains(bgpu_types.Features.FLOAT32_FILTERABLE)
+    assert on.contains(bgpu_types.Features.TEXTURE_COMPRESSION_BC)
+    assert on.contains(bgpu_types.Features.TEXTURE_COMPRESSION_BC_SLICED_3D)
+    assert q.formats.of(.Bc7RgbaUnormSrgb) & linear != 0
+    for i in 0..7u64 { assert q.formats.of(floats[i]) & linear != 0 }
+}

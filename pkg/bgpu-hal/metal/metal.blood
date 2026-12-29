@@ -1,4 +1,4 @@
-/// The Metal back end, ported from wgpu-hal's, for macOS 11 and later.
+/// The Metal back end, ported from wgpu-hal's, for macOS 11 and later, with experimental iOS support.
 ///
 /// Who owns what. A handle's `raw` is one reference to an object of Metal's, or the address of a record in C's heap that
 /// holds some (`records.blood`). The function of `Device` that makes it counts the reference, and the one that destroys it

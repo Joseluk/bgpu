@@ -75,3 +75,15 @@ key compiles the source. A matched library missing the generated entry point is 
 references. Use the same libraries when adding to the archive and when reading it.
 
 C users can use the [bgpu-native extensions](../bgpu-native/bgpu_metal.h). The standard C API has no mesh descriptor.
+
+## Experimental UIKit surfaces
+
+Create the surface on the main thread with display handle `.UiKit` and window handle
+`.UiKit { ui_view }`. Pass a live `UIView` whose `+layerClass` returns `CAMetalLayer`.
+Keep the view alive until the surface closes. bgpu retains and configures the backing layer
+and releases its reference on close. It never replaces or removes that layer.
+
+Use FIFO presentation. Immediate presentation requires a layer with a display sync switch.
+Check the adapter's downlevel flags before using base vertex, indirect draws or comparison
+samplers. A simulator can report fewer features than its host GPU. In particular, a successful
+fragment comparison does not establish support in the vertex stage.

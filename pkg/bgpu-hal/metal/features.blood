@@ -17,7 +17,7 @@ fn Query.features(q: Query, capabilities: bgpu_hal.Capabilities) -> bgpu_types.F
     ]
     for i in 0..always.len() { f.set(always[i], true) }
     f.set(bgpu_types.Features.TEXTURE_COMPONENT_SWIZZLE, q.caps.component_swizzle)
-    f.set(bgpu_types.Features.FLOAT32_FILTERABLE, true)
+    f.set(bgpu_types.Features.FLOAT32_FILTERABLE, q.formats.float32_filter)
     f.set(bgpu_types.Features.INDIRECT_FIRST_INSTANCE, q.indirect && q.fragment_writes)
     let t = q.caps.timestamps
     f.set(bgpu_types.Features.TIMESTAMP_QUERY, t.stage_boundaries)
@@ -28,8 +28,8 @@ fn Query.features(q: Query, capabilities: bgpu_hal.Capabilities) -> bgpu_types.F
     f.set(bgpu_types.Features.TEXTURE_COMPRESSION_ASTC, q.formats.format_astc)
     f.set(bgpu_types.Features.TEXTURE_COMPRESSION_ASTC_HDR, q.formats.format_astc_hdr)
     f.set(bgpu_types.Features.TEXTURE_COMPRESSION_ASTC_SLICED_3D, q.astc_3d)
-    f.set(bgpu_types.Features.TEXTURE_COMPRESSION_BC, true)
-    f.set(bgpu_types.Features.TEXTURE_COMPRESSION_BC_SLICED_3D, true)
+    f.set(bgpu_types.Features.TEXTURE_COMPRESSION_BC, q.formats.format_bc)
+    f.set(bgpu_types.Features.TEXTURE_COMPRESSION_BC_SLICED_3D, q.formats.format_bc)
     f.set(bgpu_types.Features.TEXTURE_COMPRESSION_ETC2, q.formats.format_eac_etc)
     f.set(bgpu_types.Features.DEPTH_CLIP_CONTROL, true)
     f.set(bgpu_types.Features.PRIMITIVE_INDEX, q.primitive_index && since_2_3)
