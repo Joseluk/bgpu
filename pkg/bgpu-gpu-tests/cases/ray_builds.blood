@@ -26,7 +26,8 @@ fn ray_builds(mut t: Tests) needs { Test } {
     if t.picks("ray_tracing::as_build::blas_first_vertex", query_params()) { blas_first_vertex(t.c()) }
     if t.picks("ray_tracing::as_build::invalid_instance_flags", query_params()) { invalid_instance_flags(t.c()) }
     // This is not a test of wgpu, which never updates.
-    if t.picks("ray_tracing::as_build::update_in_place", query_params()) { update_in_place(t.c()) }
+    if t.picks("ray_tracing::as_build::update_in_place", query_params()) { update_in_place(t.c(), false) }
+    if t.picks("ray_tracing::as_build::indexed_update_in_place", query_params()) { update_in_place(t.c(), true) }
 
     if t.picks("ray_tracing::as_create::blas_invalid_vertex_format", query_params()) { refuse_blas(t.c(), .Triangles { descriptors: [.{ vertex_format: .Float32x4, vertex_count: 3, index_format: .None, index_count: .None, flags: 0 }] }) }
     if t.picks("ray_tracing::as_create::blas_mismatched_index", query_params()) {
@@ -386,16 +387,36 @@ enable wgpu_ray_query;
 """
 
 /// A triangle that moves away. The last two builds have the sizes of the one before, so they are updates.
-priv fn update_in_place(c: Context) needs { Test } {
+priv fn update_in_place(c: Context, indexed: bool) needs { Test } {
     let flags = FAST | bgpu_types.AccelerationStructureFlags.ALLOW_UPDATE | bgpu_types.AccelerationStructureFlags.ALLOW_COMPACTION
-    let blas = c.device.create_blas(label: "BLAS", flags: flags, update_mode: .PreferUpdate, stable_primitive_activity: true, sizes: .Triangles { descriptors: [ONE_TRIANGLE] })
+    let size = ONE_TRIANGLE
+    if indexed {
+        size.vertex_count = 4
+        size.index_count = .Some(3)
+        size.index_format = .Some(.Uint32)
+    }
+    let blas = c.device.create_blas(label: "BLAS", flags: flags, update_mode: .PreferUpdate, stable_primitive_activity: true, stable_indices: indexed, sizes: .Triangles { descriptors: [size] })
     let tlas = c.device.create_tlas(label: "TLAS", max_instances: 1, flags: FAST)
     let pipeline = compute_pipeline(c, DISTANCE)
     for distance in [1.0f32, 2.0, 40.0] {
         let triangle = Z_TRIANGLE
         for k in 0..3 { triangle[k * 3 + 2] = distance }
-        let r = Rays { vertices: blas_input(c, bgpu.bytes_of(triangle)), blas, tlas }
-        r.built(c)
+        if indexed {
+            // The first three vertices alone are degenerate. Change buffers but keep the index values.
+            let vertices = [triangle[0], triangle[1], distance, triangle[0], triangle[1], distance,
+                            triangle[3], triangle[4], distance, triangle[6], triangle[7], distance]
+            let indices = [0u32, 2, 3]
+            let geometry = bgpu.BlasTriangleGeometry {
+                size, vertex_buffer: blas_input(c, bgpu.bytes_of(vertices)), vertex_stride: 12,
+                index_buffer: .Some(blas_input(c, bgpu.bytes_of(indices))), first_index: .Some(0),
+            }
+            let e = c.device.create_command_encoder()
+            e.build_acceleration_structures([.{ blas, geometry: .Triangles([geometry]) }], [.{ tlas, instances: [Option.Some(bgpu.TlasInstance { blas })] }])
+            submit(c, move e)
+        } else {
+            let r = Rays { vertices: blas_input(c, bgpu.bytes_of(triangle)), blas, tlas }
+            r.built(c)
+        }
         check_near(read_f32s(c, run_and_read(c, pipeline, tlas, 4)), [distance], 0.001, "the distance")
     }
 }

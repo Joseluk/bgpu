@@ -392,6 +392,55 @@ test "indexed geometry rebuilds even when the index buffer and range are reused"
     } }
 }
 
+/// An unindexed triangle followed by indexed triangles. Each build uses a fresh index buffer.
+priv fn build_mixed(d: Device, s: Scene, blas: BlasId, vertices: u32, counts: [u32]) -> CommandBufferId needs { bgpu_hal.Gpu, std.Log } {
+    let e = d.create_command_encoder("mixed")
+    for count in counts {
+        let indices = d.create_buffer(bgpu_types.BufferDescriptor { size: 12, usage: bgpu_types.BufferUsages.BLAS_INPUT, mapped_at_creation: false })
+        let size = bgpu_types.BlasTriangleGeometrySizeDescriptor { vertex_count: vertices, index_format: .Some(.Uint16), index_count: .Some(count), ..TRIANGLE }
+        let geometry = [
+            BlasTriangleGeometry { size: TRIANGLE, vertex_buffer: s.vertices, vertex_stride: 12 },
+            BlasTriangleGeometry { size, vertex_buffer: s.vertices, vertex_stride: 12, index_buffer: .Some(indices), first_index: .Some(0) },
+        ]
+        e.build_acceleration_structures([BlasBuildEntry { blas, geometries: .Triangles(geometry) }], [])
+    }
+    let c = e.finish("")
+    CommandEncoder.close(move e)
+    c
+}
+
+test "mixed geometry updates require both guarantees and matching vertex and index counts" {
+    provide { std.Unsafe } { provide { bgpu_hal.Gpu, std.Log.Null } {
+        let (i, d) = open_noop(ray_device())?
+        let s = make_scene(d)
+        let size = bgpu_types.BlasTriangleGeometrySizeDescriptor { vertex_count: 4, index_format: .Some(.Uint16), index_count: .Some(6), ..TRIANGLE }
+        for at in 0..3u32 {
+            let blas = d.create_blas(bgpu_types.CreateBlasDescriptor {
+                flags: bgpu_types.AccelerationStructureFlags.ALLOW_UPDATE, update_mode: .PreferUpdate,
+                stable_indices: at != 1, stable_primitive_activity: at != 2,
+            }, .Triangles { descriptors: [TRIANGLE, size] })
+            let (whole, update) = ("->a${at + 3}:Build", "a${at + 3}>a${at + 3}:Update")
+            let _ = d.take_hal_calls()
+            assert d.submit([build_mixed(d, s, blas, 3, [3])]).is_some() && builds_of(d) == [whole.clone()]
+            let again = if at == 0 { update.clone() } else { whole.clone() }
+            assert d.submit([build_mixed(d, s, blas, 3, [3])]).is_some() && builds_of(d) == [again]
+            if at != 0 { continue }
+            assert d.submit([build_mixed(d, s, blas, 4, [3])]).is_some() && builds_of(d) == [whole.clone()]
+            assert d.submit([build_mixed(d, s, blas, 4, [6])]).is_some() && builds_of(d) == [whole.clone()]
+            let stale = build_mixed(d, s, blas, 4, [6])
+            let changed = build_mixed(d, s, blas, 4, [3])
+            assert d.submit([changed, stale]).is_none() && errors_of(d).contains("was built with other sizes")
+            let _ = d.take_hal_calls()
+            assert d.submit([build_mixed(d, s, blas, 4, [6, 3, 6])]).is_some()
+            assert builds_of(d) == [update, whole.clone(), whole.clone()]
+        }
+        let why = errors_of(d)
+        Device.close(move d)
+        Instance.close(move i)
+        assert why == ""
+    } }
+}
+
 test "an update is refused if the structure was built with other sizes since the update was recorded" {
     provide { std.Unsafe } { provide { bgpu_hal.Gpu, std.Log.Null } {
         let (i, d) = open_noop(ray_device())?

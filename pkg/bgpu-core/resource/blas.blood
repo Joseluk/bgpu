@@ -13,8 +13,10 @@ struct Blas {
     compaction: Compaction = .Idle
     /// It is updated in place when that is possible, and built anew otherwise.
     prefers_update: bool = false
+    /// The caller guarantees identical index values in corresponding geometries across updates.
+    stable_indices: bool = false
     /// The numbers of its last build that an update must have too: see [[BuiltShape]]. Only kept if it `prefers_update`.
-    shape: Vec<u32> = []
+    shape: Vec<GeometryCounts> = []
     /// The [[State.mark]] of the command buffer that last built it, so that a later build there knows of the one before.
     built_in: u64 = 0
 }
@@ -115,7 +117,7 @@ priv fn make_blas(mut s: State, g: Gear, desc: bgpu_types.CreateBlasDescriptor, 
     // Even a zero scratch requirement must yield a real command. Fall back to the build path in that case.
     let prefers_update = desc.update_mode is .PreferUpdate && desc.stable_primitive_activity
         && desc.flags & bgpu_types.AccelerationStructureFlags.ALLOW_UPDATE != 0 && build_sizes.update_scratch_size != 0
-    Blas { raw, label: desc.label.clone(), sizes: sizes.clone(), build_sizes, flags: desc.flags, size_buffer, prefers_update }
+    Blas { raw, label: desc.label.clone(), sizes: sizes.clone(), build_sizes, flags: desc.flags, size_buffer, prefers_update, stable_indices: desc.stable_indices }
 }
 
 priv fn State.check_geometry_count(s: State, n: u64) fails { CreateBlasError } {

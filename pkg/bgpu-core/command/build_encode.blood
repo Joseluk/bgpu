@@ -33,9 +33,9 @@ namespace bgpu_core
 }
 
 struct PlannedBuild { blases: Vec<u32> = [], shapes: Vec<BuiltShape> = [], tlases: Vec<BuiltTlas> = [] }
-/// How many vertices or boxes each geometry of a structure is built with. An update has to have the same
-/// ones as the build before it, whatever the structure was made for. Without formats and flags, which never change.
-struct BuiltShape { blas: u32, is_update: bool, counts: Vec<u32> }
+/// Counts in geometry order. Formats and flags are fixed at creation. An empty list forces a rebuild.
+struct BuiltShape { blas: u32, is_update: bool, counts: Vec<GeometryCounts> }
+@derive(Copy, Eq) struct GeometryCounts { vertices_or_boxes: u32, indices: Option<u32> = .None }
 struct BuiltTlas { tlas: u32, content: TlasContent }
 
 fn BuildScratch.clear(mut b: BuildScratch) {
@@ -94,7 +94,7 @@ priv fn plan_and_build(mut s: State, mut g: Gear, mut w: Work, mut to: BuildScra
         }
         let is_update = false
         if s.blases.items[blas.to_u64()].prefers_update {
-            let counts = to.counts_from(r.has_boxes, first)
+            let counts = to.counts_from(r.has_boxes, first, s.blases.items[blas.to_u64()].stable_indices)
             is_update = s.can_update(blas, counts)
             made.shapes.push(BuiltShape { blas, is_update, counts: move counts })
             s.blases.items[blas.to_u64()].built_in = s.mark
@@ -135,16 +135,25 @@ priv fn State.build_here(s: State, g: Gear, m: Tape, kind: ResourceKind, n: Name
 }
 
 /// The counts of the geometries from `first` on.
-priv fn BuildScratch.counts_from(b: BuildScratch, has_boxes: bool, first: u64) -> Vec<u32> {
-    if has_boxes { return [b.boxes[k].count for k in first..b.boxes.len()] }
-    // Even the same buffer and range can hold different indices. Forget the whole shape in that case.
-    for k in first..b.triangles.len() { if b.triangles[k].indices.is_some() { return [] } }
-    [b.triangles[k].vertex_count for k in first..b.triangles.len()]
+priv fn BuildScratch.counts_from(b: BuildScratch, has_boxes: bool, first: u64, stable_indices: bool) -> Vec<GeometryCounts> {
+    if has_boxes { return [GeometryCounts { vertices_or_boxes: b.boxes[k].count } for k in first..b.boxes.len()] }
+    let counts: Vec<GeometryCounts> = []
+    for k in first..b.triangles.len() {
+        let t = b.triangles[k]
+        let shape = GeometryCounts { vertices_or_boxes: t.vertex_count }
+        if t.indices is .Some(i) {
+            // Even the same buffer and range can hold different indices. One unknown geometry rules out an update.
+            if !stable_indices { return [] }
+            shape.indices = .Some(i.count)
+        }
+        counts.push(shape)
+    }
+    counts
 }
 
 /// Whether the last build was with the same counts, as far as is known before the submission: see [[State.apply_build]].
 /// Not if this command buffer has built it already, because nobody has noted yet with what.
-priv fn State.can_update(s: State, blas: u32, counts: Vec<u32>) -> bool {
+priv fn State.can_update(s: State, blas: u32, counts: Vec<GeometryCounts>) -> bool {
     let i = blas.to_u64()
     s.blas_facts[i].built != 0 && s.blases.items[i].built_in != s.mark && !counts.is_empty() && s.blases.items[i].shape == counts
 }

@@ -26,7 +26,7 @@ pub enum BlasGeometrySizeDescriptors {
 }
 
 /// `Build` builds anew. `PreferUpdate` permits in-place BLAS updates with `ALLOW_UPDATE` and `stable_primitive_activity`.
-/// Indexed geometry always rebuilds because the index values must stay fixed and the GPU may have changed them.
+/// Indexed geometry also requires `stable_indices`. Both guarantees are the caller's responsibility.
 /// Unknown or different geometry counts at recording time cause a rebuild. A conflicting build submitted after
 /// recording can invalidate an update and cause submission to fail.
 @derive(Copy, Eq, Hash, Show) pub enum AccelerationStructureUpdateMode { Build, PreferUpdate }
@@ -39,6 +39,11 @@ pub enum BlasGeometrySizeDescriptors {
     /// Set only if each primitive stays active or stays inactive across equal-sized builds, including NaN markers.
     /// GPU buffer contents cannot be checked. Leave false to rebuild when this is unknown.
     pub stable_primitive_activity: bool = false
+    /// Required in addition to `stable_primitive_activity` for `PreferUpdate` on any BLAS containing indexed triangles.
+    /// Set only if each indexed geometry has identical index values in the same order across equal-sized builds
+    /// in submission order. Buffers and offsets may change. Reusing the same buffer does not guarantee its contents.
+    /// The GPU data is not checked. Leave false to rebuild the whole BLAS when any geometry uses indices.
+    pub stable_indices: bool = false
 }
 
 @derive(Eq, Hash) pub struct CreateTlasDescriptor {
