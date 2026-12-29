@@ -184,13 +184,27 @@ fn flush_uses(s: State, mut g: Gear, mut w: Work, mut p: PassState, layout: u32,
     p.flush_inner_barriers(s, mut g, mut w)
 }
 
-/// Ends what the pass was recorded into, and records what has to come before it: clears and barriers.
-fn record_before_pass(mut s: State, mut g: Gear, mut w: Work, p: PassState) needs { bgpu_hal.Gpu, std.Log } fails { DeviceError } {
+/// Clears change the trackers themselves, so record them before merging the uses of the pass.
+fn Work.finish_pass(mut w: Work, mut s: State, mut g: Gear, p: PassState) needs { bgpu_hal.Gpu, std.Log } fails { DeviceError } {
     w.close(mut s, mut g)?
+    if p.discarded.is_empty() { return }
     w.open_new(mut s, mut g, "(wgpu internal) Pre Pass")?
     try { clear_discarded(mut s, mut g, mut w, p.discarded)? } catch { e => fail (if e is .Device(x) { x.clone() } else { DeviceError.Lost }) }
+}
+
+/// After merging the pass, continue the clears or start a command buffer only if there is work.
+fn Work.open_before_pass(mut w: Work, mut s: State, mut g: Gear, extra: bool) -> bool needs { bgpu_hal.Gpu, std.Log } fails { DeviceError } {
+    if w.is_open { return true }
+    if !extra && w.buffers.barriers.is_empty() && w.textures.barriers.is_empty() { return false }
+    w.open_new(mut s, mut g, "(wgpu internal) Pre Pass")?
+    true
+}
+
+fn record_before_pass(mut s: State, mut g: Gear, mut w: Work, p: PassState) needs { bgpu_hal.Gpu, std.Log } fails { DeviceError } {
+    w.finish_pass(mut s, mut g, p)?
     w.buffers.set_from_tracker(p.inner_buffers)
     w.textures.set_from_tracker(p.inner_textures)
+    if !w.open_before_pass(mut s, mut g, false)? { return }
     w.flush_barriers(s, mut g)
     w.close_at(mut s, mut g, w.list.len() - 1)?
 }

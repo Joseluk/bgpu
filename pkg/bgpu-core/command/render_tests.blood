@@ -134,6 +134,144 @@ test "passes and bundles of whatever ids only give the back end what is there" {
     } }
 }
 
+test "only a pass that needs a query reset gets a pre-pass command buffer" {
+    provide { std.Unsafe } { provide { bgpu_hal.Gpu, std.Log.Null } {
+        let (i, d) = open_noop(bgpu_types.DeviceDescriptor {})?
+        let q = d.create_query_set(bgpu_types.QuerySetDescriptor { ty: .Occlusion, count: 1 })
+        let colors = attachment(new_view(d))
+        let submitted: Vec<str> = []
+        let recorded: Vec<Vec<str>> = []
+        let resets: u64 = 0
+        for query in [false, true] {
+            let _ = d.take_hal_calls()
+            let e = d.create_command_encoder("")
+            let r = e.begin_render_pass(RenderPassDescriptor { color_attachments: colors, occlusion_query_set: .Some(q) })
+            if query {
+                r.begin_occlusion_query(0)
+                r.end_occlusion_query()
+            }
+            r.end(mut e)
+            RenderPass.close(move r)
+            let c = e.finish("")
+            CommandEncoder.close(move e)
+            let names: Vec<str> = []
+            for line in d.take_hal_calls() {
+                if line.contains(" end c") { names.push(std.text.split(line, " ")[2].clone()) }
+                if line.contains(" reset q") { resets += 1 }
+            }
+            recorded.push(move names)
+            let _ = d.submit([c])
+            for line in d.take_hal_calls() { if line.starts_with("submit ") { submitted.push(line.clone()) } }
+            d.drop_command_buffer(c)
+        }
+        let errors = d.take_uncaptured_errors().len()
+        Device.close(move d)
+        Instance.close(move i)
+        assert errors == 0 && resets == 1
+        assert recorded[0].len() == 1 && recorded[1].len() == 2
+        // The queue adds its own transit buffer. The last buffer recorded for the second pass must run first.
+        assert submitted.len() == 2 && submitted[0].contains(",${recorded[0][0]} as ")
+        assert submitted[1].contains(",${recorded[1][1]},${recorded[1][0]} as ")
+    } }
+}
+
+test "an empty compute pass records just the pass" {
+    provide { std.Unsafe } { provide { bgpu_hal.Gpu, std.Log.Null } {
+        let (i, d) = open_noop(bgpu_types.DeviceDescriptor {})?
+        let _ = d.take_hal_calls()
+        let e = d.create_command_encoder("")
+        let p = e.begin_compute_pass(ComputePassDescriptor {})
+        p.end(mut e)
+        ComputePass.close(move p)
+        let c = e.finish("")
+        CommandEncoder.close(move e)
+        let recorded: u64 = 0
+        for line in d.take_hal_calls() { if line.contains(" end c") { recorded += 1 } }
+        let ran = d.submit([c]).is_some()
+        Device.close(move d)
+        Instance.close(move i)
+        assert ran && recorded == 1
+    } }
+}
+
+test "discarded attachments and buffer transitions run between passes" {
+    provide { std.Unsafe } { provide { bgpu_hal.Gpu, std.Log.Null } {
+        let (i, d) = open_noop(bgpu_types.DeviceDescriptor {})?
+        let v = new_view(d)
+        let b = new_buffer(d)
+        let _ = d.take_hal_calls()
+        let e = d.create_command_encoder("")
+        let first = e.begin_render_pass(RenderPassDescriptor { color_attachments: [.Some(RenderPassColorAttachment { view: v, load: .Clear(bgpu_types.Color {}), store: .Discard })] })
+        first.end(mut e)
+        RenderPass.close(move first)
+        let load = e.begin_render_pass(RenderPassDescriptor { color_attachments: attachment(v) })
+        load.end(mut e)
+        RenderPass.close(move load)
+        e.clear_buffer(b, 0, .None)
+        let read = e.begin_render_pass(RenderPassDescriptor { color_attachments: attachment(v) })
+        read.set_vertex_buffer(0, .Some(b), 0, .None)
+        read.end(mut e)
+        RenderPass.close(move read)
+        let c = e.finish("")
+        CommandEncoder.close(move e)
+        let names: Vec<str> = []
+        let passes: u64 = 0
+        let barriers: u64 = 0
+        for line in d.take_hal_calls() {
+            if line.contains(" end c") { names.push(std.text.split(line, " ")[2].clone()) }
+            if line.contains(" render ") { passes += 1 }
+            if line.contains(" buffers ") { barriers += 1 }
+        }
+        let ran = d.submit([c]).is_some()
+        let calls = std.text.join(d.take_hal_calls(), "\n")
+        Device.close(move d)
+        Instance.close(move i)
+        assert ran && passes == 4 && barriers == 1 && names.len() == 6
+        // Discard, clear, load, buffer write, transition, vertex read.
+        assert calls.contains(",${names[0]},${names[2]},${names[1]},${names[3]},${names[5]},${names[4]} as ")
+    } }
+}
+
+test "a checked draw alone schedules validation before the render pass" {
+    provide { std.Unsafe } { provide { bgpu_hal.Gpu, std.Log.Null } {
+        let (i, d) = open_noop(bgpu_types.DeviceDescriptor {})?
+        let uniform = bgpu_types.BindingType.Buffer { ty: .Uniform, has_dynamic_offset: false, min_binding_size: .None }
+        let entry = bgpu_types.BindGroupLayoutEntry { binding: 0, visibility: bgpu_types.ShaderStages.VERTEX | bgpu_types.ShaderStages.FRAGMENT, ty: uniform }
+        let layout = d.create_bind_group_layout(BindGroupLayoutDescriptor { label: "", entries: [entry] })
+        let pipeline = new_pipeline(d, d.create_pipeline_layout(PipelineLayoutDescriptor { label: "", bind_group_layouts: [.Some(layout)] }))
+        let b = new_buffer(d)
+        let group = new_group(d, layout, b)
+        // First uses only, with no discarded attachments or queries to reset.
+        let colors: [Option<RenderPassColorAttachment>; 1] = [.Some(RenderPassColorAttachment { view: new_view(d), load: .Clear(bgpu_types.Color {}) })]
+        let _ = d.take_hal_calls()
+        let e = d.create_command_encoder("")
+        let r = e.begin_render_pass(RenderPassDescriptor { color_attachments: colors })
+        r.set_pipeline(pipeline)
+        r.set_bind_group(0, .Some(group), [])
+        r.set_vertex_buffer(0, .Some(b), 0, .None)
+        r.draw_indirect(.Draw, b, 16)
+        r.end(mut e)
+        RenderPass.close(move r)
+        let c = e.finish("")
+        CommandEncoder.close(move e)
+        let names: Vec<str> = []
+        let draws: u64 = 0
+        let checks: u64 = 0
+        for line in d.take_hal_calls() {
+            if line.contains(" draw_indirect ") && names.is_empty() { draws += 1 }
+            if line.contains(" dispatch [1, 1, 1]") && names.len() == 1 { checks += 1 }
+            if line.contains(" end c") { names.push(std.text.split(line, " ")[2].clone()) }
+        }
+        let ran = d.submit([c]).is_some()
+        let calls = std.text.join(d.take_hal_calls(), "\n")
+        let errors = d.take_uncaptured_errors().len()
+        Device.close(move d)
+        Instance.close(move i)
+        assert ran && errors == 0 && draws == 1 && checks == 1 && names.len() == 2
+        assert calls.contains(",${names[1]},${names[0]} as ")
+    } }
+}
+
 test "a bundle keeps what it names, and gives it up when it goes" {
     provide { std.Unsafe } { provide { bgpu_hal.Gpu, std.Log.Null } {
         let (i, d) = open_noop(bgpu_types.DeviceDescriptor {})?
