@@ -104,6 +104,21 @@ fn normal(text: &str, skip: &HashSet<&str>) -> (Vec<String>, usize) {
     (sort_clears(out), numbers.len())
 }
 
+/// Before bottom level structures are built, wgpu waits only for other builds, and bgpu also for shaders that may still
+/// trace them. wgpu has no other barrier from the input to the output of a build, so expect shaders in each of those.
+fn wait_for_shaders(line: &mut String) {
+    if line.starts_with("  > e") && line.ends_with(" structures 1>2") { line.replace_range(line.len() - 3.., "5>2"); }
+}
+
+#[test]
+fn only_builds_wait_for_shaders() {
+    for (wgpu, bgpu) in [("  > e1 structures 1>2", "  > e1 structures 5>2"), ("  > e1 structures 2>1", "  > e1 structures 2>1"), ("  > e1 structures 6>3", "  > e1 structures 6>3")] {
+        let mut line = wgpu.to_string();
+        wait_for_shaders(&mut line);
+        assert_eq!(line, bgpu);
+    }
+}
+
 /// What a recording starts with: buffers that are cleared because nobody wrote them, each after its barrier if it takes
 /// one. wgpu goes through them in the order of a hash map, so they are sorted here.
 fn sort_clears(lines: Vec<String>) -> Vec<String> {
@@ -171,7 +186,8 @@ pub fn all(from: &Path, to: &Path) {
         let stem = name.file_stem().unwrap().to_str().unwrap();
         let read = |end: &str| std::fs::read_to_string(to.join(format!("{stem}.{end}"))).unwrap_or_default().replace('\r', "");
         let (theirs, ours) = (read("wgpu"), read("bgpu"));
-        let (a, n) = normal(&theirs, &empty_pre_passes(&theirs));
+        let (mut a, n) = normal(&theirs, &empty_pre_passes(&theirs));
+        a.iter_mut().for_each(wait_for_shaders);
         let (mut b, _) = normal(&ours, &HashSet::new());
         recordings += n;
         for (a, b) in a.iter().zip(&mut b) { if is_other_output(a, b) { other += 1; b.clone_from(a); } }
