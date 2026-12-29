@@ -104,18 +104,46 @@ fn normal(text: &str, skip: &HashSet<&str>) -> (Vec<String>, usize) {
     (sort_clears(out), numbers.len())
 }
 
-/// Before bottom level structures are built, wgpu waits only for other builds, and bgpu also for shaders that may still
-/// trace them. wgpu has no other barrier from the input to the output of a build, so expect shaders in each of those.
-fn wait_for_shaders(line: &mut String) {
-    if line.starts_with("  > e") && line.ends_with(" structures 1>2") { line.replace_range(line.len() - 3.., "5>2"); }
+/// Require bgpu to wait for shader reads as well as builds immediately before a BLAS build.
+/// Change only the expected barrier. The build itself must still match in full.
+fn wait_for_shaders(lines: &mut [String]) {
+    for i in 1..lines.len() {
+        let Some(encoder) = lines[i - 1].strip_suffix(" structures 1>2") else { continue };
+        if !encoder.strip_prefix("  > e").is_some_and(|id| id.parse::<usize>().is_ok()) { continue; }
+        let Some(build) = lines[i].strip_prefix(encoder).and_then(|s| s.strip_prefix(" build ")) else { continue };
+        // Each descriptor is source>destination:mode:flags:scratch:geometry[:...].
+        if build.split(' ').all(|d| {
+            let mut fields = d.split(':');
+            fields.next().is_some_and(|s| s.starts_with("->a")) && fields.next() == Some("Build")
+                && matches!(fields.nth(2), Some("triangles" | "aabbs"))
+        }) {
+            lines[i - 1] = format!("{encoder} structures 5>2");
+        }
+    }
 }
 
 #[test]
 fn only_builds_wait_for_shaders() {
-    for (wgpu, bgpu) in [("  > e1 structures 1>2", "  > e1 structures 5>2"), ("  > e1 structures 2>1", "  > e1 structures 2>1"), ("  > e1 structures 6>3", "  > e1 structures 6>3")] {
-        let mut line = wgpu.to_string();
-        wait_for_shaders(&mut line);
-        assert_eq!(line, bgpu);
+    let barrier = "  > e1 structures 1>2";
+    let triangles = "  > e1 build ->a1:Build:0:b1+0:triangles:b2+0*3/12/Float32x3/-/-/1";
+    let boxes = "->a2:Build:0:b1+256:aabbs:b3+0*1/24/0";
+    let instances = "->a3:Build:0:b1+512:instances:b4+0*1";
+    for build in [triangles.to_string(), format!("  > e1 build {boxes}"), format!("{triangles} {boxes}")] {
+        let mut lines = [barrier.to_string(), build.clone()];
+        wait_for_shaders(&mut lines);
+        assert_eq!(lines, ["  > e1 structures 5>2".to_string(), build]);
+    }
+    for next in [format!("  > e1 build {instances}"), format!("{triangles} {instances}"),
+                 triangles.replace("e1 ", "e2 "), triangles.replace("Build", "Update"), "  > e1 end c1".into()] {
+        let mut lines = [barrier.to_string(), next];
+        wait_for_shaders(&mut lines);
+        assert_eq!(lines[0], barrier);
+    }
+    for usage in ["2>1", "6>3", "1>3", "4>2", "5>2"] {
+        let mut lines = [format!("  > e1 structures {usage}"), triangles.to_string()];
+        let before = lines.clone();
+        wait_for_shaders(&mut lines);
+        assert_eq!(lines, before);
     }
 }
 
@@ -187,7 +215,7 @@ pub fn all(from: &Path, to: &Path) {
         let read = |end: &str| std::fs::read_to_string(to.join(format!("{stem}.{end}"))).unwrap_or_default().replace('\r', "");
         let (theirs, ours) = (read("wgpu"), read("bgpu"));
         let (mut a, n) = normal(&theirs, &empty_pre_passes(&theirs));
-        a.iter_mut().for_each(wait_for_shaders);
+        wait_for_shaders(&mut a);
         let (mut b, _) = normal(&ours, &HashSet::new());
         recordings += n;
         for (a, b) in a.iter().zip(&mut b) { if is_other_output(a, b) { other += 1; b.clone_from(a); } }
