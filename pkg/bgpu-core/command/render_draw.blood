@@ -148,6 +148,7 @@ fn draw_indirect_count(mut s: State, mut g: Gear, mut w: Work, mut p: RenderProg
         if s.buffers.is_destroyed(b) { fail RenderPassErrorInner.DestroyedResource(DestroyedResource { res: s.buffer_ident(b) }) }
     }
     if d.offset % 4 != 0 { fail RenderPassErrorInner.RenderCommand(.UnalignedIndirectBufferOffset(d.offset)) }
+    if d.count_offset % 4 != 0 { fail RenderPassErrorInner.RenderCommand(.UnalignedIndirectBufferOffset(d.count_offset)) }
     let size = try { s.indirect_args_size(i, d.offset, d.max_count, 1, family)? } catch { e => fail RenderPassErrorInner.RenderCommand(move e) }
     w.note_init(s, i, d.offset, d.offset + size, .NeedsInitializedMemory)
     let count_size = s.buffers.items[c.to_u64()].size
