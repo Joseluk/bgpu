@@ -120,14 +120,28 @@ fn do_surface_get_current_texture(surface: u64, surface_texture: u64) needs { Na
 fn do_surface_present(surface: u64) -> u32 needs { Native } {
     let s = taken(surface)
     let device = s.rest[0].other
-    if s.rest[0].frame.len_linear() == 0 { give_back(surface, move s); return STATUS_ERROR }
+    let .Ok(f) = move try { s.rest[0].frame.pop_linear()? } else { give_back(surface, move s); return STATUS_ERROR }
     let d = device_of(device)
-    let all = std.mem.take(mut s.rest[0].frame)
-    all.drain_with(|move f: bgpu.SurfaceTexture| { f.present(s.rest[0].surface[0], d, [], .Keep) })
+    let status = f.present_with_status(s.rest[0].surface[0], d, [], .Keep)
     give_back(surface, move s)
     d.close()
     settle(device)
-    STATUS_SUCCESS
+    present_status(status)
+}
+priv fn present_status(status: bgpu_types.SurfaceStatus) -> u32 {
+    match status {
+        .Good | .Suboptimal => STATUS_SUCCESS,
+        .Timeout | .Occluded | .Outdated | .Lost | .Validation => STATUS_ERROR
+    }
+}
+test "only a frame that was shown gives WGPUStatus_Success" {
+    assert present_status(.Good) == STATUS_SUCCESS
+    assert present_status(.Suboptimal) == STATUS_SUCCESS
+    assert present_status(.Timeout) == STATUS_ERROR
+    assert present_status(.Occluded) == STATUS_ERROR
+    assert present_status(.Outdated) == STATUS_ERROR
+    assert present_status(.Lost) == STATUS_ERROR
+    assert present_status(.Validation) == STATUS_ERROR
 }
 fn do_surface_unconfigure(surface: u64) needs { Native } {
     let s = taken(surface)

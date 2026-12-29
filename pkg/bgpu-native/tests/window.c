@@ -87,6 +87,19 @@ int main(int n, char **v) {
     }
     CHECK(shown >= 9, " but %d", shown);
     CHECK(errors.calls == 0, " but %s", errors.text);
+    // Destroy a frame after acquisition so that presentation itself fails.
+    config.width = 320;
+    wgpuSurfaceConfigure(s, &config);
+    t = (WGPUSurfaceTexture)WGPU_SURFACE_TEXTURE_INIT;
+    wgpuSurfaceGetCurrentTexture(s, &t);
+    CHECK(t.texture != NULL, " but status %d", (int)t.status);
+    if (t.texture) {
+        wgpuTextureDestroy(t.texture);
+        CHECK(wgpuSurfacePresent(s) == WGPUStatus_Error);
+        CHECK(errors.calls == 1 && errors.kind == WGPUErrorType_Validation, " but %s", errors.text);
+        CHECK(wgpuSurfacePresent(s) == WGPUStatus_Error);
+        wgpuTextureRelease(t.texture);
+    }
     WGPUGlobalReport r;
     wgpuGenerateReport(i, &r);
     CHECK(r.surfaces.numAllocated == 1);

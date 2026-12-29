@@ -87,10 +87,16 @@ pub fn Surface.get_current_texture(s: Surface, d: Device) -> SurfaceTexture need
 /// Shows the texture. It is gone after this, with every view of it, unless `views` keeps those. `damage` says which parts
 /// are not as in the last frame, and by default that is not known.
 pub fn SurfaceTexture.present(move t: SurfaceTexture, s: Surface, d: Device, damage: [bgpu_types.Rect] = NO_DAMAGE, views: ViewsOfFrame = .Drop) needs { Gpu, std.Log } {
+    let _ = t.present_with_status(s, d, damage, views)
+}
+
+/// Like [[SurfaceTexture.present]], but tells whether the frame was shown.
+pub fn SurfaceTexture.present_with_status(move t: SurfaceTexture, s: Surface, d: Device, damage: [bgpu_types.Rect] = NO_DAMAGE, views: ViewsOfFrame = .Drop) -> bgpu_types.SurfaceStatus needs { Gpu, std.Log } {
     let SurfaceTexture { texture, .. } = move t
     match views { .Drop => d.core.drop_texture_and_views(texture.id), .Keep => d.core.drop_texture(texture.id) }
-    let _ = s.core.present(d.core, damage)
+    let status = s.core.present(d.core, damage)
     d.check()
+    status
 }
 const NO_DAMAGE: [bgpu_types.Rect; 0] = []
 
