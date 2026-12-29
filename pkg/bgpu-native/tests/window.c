@@ -63,8 +63,10 @@ int main(int n, char **v) {
     for (int k = 0; k < 12; k++) {
         if (k == 6) {
             config.width = 160;
-#ifndef _WIN32
-            // Vulkan can report the swapchain as outdated if its extent differs from the X window.
+            // Keep the Vulkan swapchain extent in sync with the window.
+#ifdef _WIN32
+            CHECK(SetWindowPos(w, NULL, 0, 0, config.width, config.height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE));
+#else
             XResizeWindow(x, w, config.width, config.height);
             XSync(x, False);
 #endif
@@ -132,7 +134,9 @@ int main(int n, char **v) {
     config.nextInChain = &cx.chain;
     // Destroy a frame after acquisition so that presentation itself fails.
     config.width = 320;
-#ifndef _WIN32
+#ifdef _WIN32
+    CHECK(SetWindowPos(w, NULL, 0, 0, config.width, config.height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE));
+#else
     XResizeWindow(x, w, config.width, config.height);
     XSync(x, False);
 #endif
