@@ -306,13 +306,6 @@ priv fn library_has(extension: str) -> bool needs { bgpu_hal.Gpu } {
     false
 }
 
-/// How many queues the first family has.
-priv fn queues_of(i: bgpu_hal.Instance, a: bgpu_hal.Adapter) -> u32 needs { bgpu_hal.Gpu } {
-    let .Some(raw) = bgpu_hal.vulkan.raw_instance(i) else { return 1 }
-    let .Some(card) = bgpu_hal.vulkan.raw_physical_device(a) else { return 1 }
-    raw.raw.get_physical_device_queue_family_properties(card)[0].queue_count
-}
-
 /// Opens a session with an extension and a feature of our own, and then all the rest.
 fn interop(validate: bool) -> Checks needs { bgpu_hal.Gpu, std.Log, User32, Unix } fails { Failed } {
     let c = Checks {}
@@ -326,7 +319,19 @@ fn interop(validate: bool) -> Checks needs { bgpu_hal.Gpu, std.Log, User32, Unix
     adapters.truncate(1)
     let .Some(first) = adapters.try_pop() else { fail .NoAdapter }
     let slots = bgpu_vk.PhysicalDevicePrivateDataFeatures { private_data: 1 }
-    let queues = std.num.min(queues_of(instance, first.adapter), 2)
+    let available = first.info.queue_families[0].num_queues
+    for count in [0u32, available + 1] {
+        let bad = bgpu_hal.vulkan.Additions { queues: count }
+        let refused = try {
+            let opened = bgpu_hal.vulkan.open(first.adapter, first.features, first.capabilities.limits, .MemoryUsage, 0, bad)?
+            let (device, queue) = bgpu_hal.OpenDevice.into_parts(move opened)
+            bgpu_hal.Queue.close(move queue)
+            bgpu_hal.Device.close(move device)
+            false
+        } catch { e => e is .Unexpected }
+        c.that("a request for $count queues is refused", refused)
+    }
+    let queues = std.num.min(available, 2)
     let more = bgpu_hal.vulkan.Additions { extensions: [bgpu_vk.EXT_PRIVATE_DATA_NAME], chain: bgpu_vk.At.physical_device_private_data_features(mut slots), queues }
     let opened = try { bgpu_hal.vulkan.open(first.adapter, first.features, first.capabilities.limits, .MemoryUsage, 0, more)? } catch { e => fail .Device(e) }
     let s = Session.over(move instance, first.adapter, first.features, first.capabilities.limits.max_multiview_view_count, move opened)?

@@ -5,6 +5,7 @@ namespace bgpu_hal.vulkan
 struct Adapter {
     raw: bgpu_vk.PhysicalDevice
     instance: InstanceShared
+    families: Vec<bgpu_vk.QueueFamilyProperties>
     properties: PhysicalDeviceProperties
     features: PhysicalDeviceFeatures
     /// `DownlevelFlags` bits.
@@ -182,7 +183,7 @@ fn InstanceShared.expose_adapter(i: InstanceShared, physical: bgpu_vk.PhysicalDe
     if bgpu_hal.supports_core_features_and_limits(capabilities.limits, capabilities.downlevel) {
         features = features.union(bgpu_types.Features.CORE_FEATURES_AND_LIMITS)
     }
-    let adapter = Adapter { raw: physical, instance: i.clone(), properties: move p, features: move f, downlevel, private_caps, workarounds }
+    let adapter = Adapter { raw: physical, instance: i.clone(), families: move families, properties: move p, features: move f, downlevel, private_caps, workarounds }
     .Some((move adapter, Described { info: move info, features, capabilities: move capabilities }))
 }
 

@@ -22,8 +22,13 @@ fn Adapter.open(a: Adapter, features: bgpu_types.Features, limits: bgpu_types.Li
     bgpu_hal.OpenDevice.new(bgpu_hal.Device.from_vulkan(move device), bgpu_hal.Queue.from_vulkan(move queue))
 }
 
+fn has_queues(families: Vec<bgpu_vk.QueueFamilyProperties>, family: u32, count: u32) -> bool {
+    count > 0 && family.to_u64() < families.len() && count <= families[family.to_u64()].queue_count
+}
+
 /// `more` is what the caller wants the device to have besides.
 fn Adapter.open_device(a: Adapter, features: bgpu_types.Features, limits: bgpu_types.Limits, memory_hints: bgpu_types.MemoryHints, queue_family: u32, more: Additions) -> (Device, Queue) needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
+    if !has_queues(a.families, queue_family, more.queues) { fail bgpu_hal.DeviceError.Unexpected }
     let extensions = a.required_device_extensions(features)
     let f = a.requested_features(extensions, features)
     add_missing(mut extensions, more.extensions)
@@ -57,9 +62,8 @@ fn Adapter.load_device(a: Adapter, handle: bgpu_vk.DeviceHandle) -> bgpu_vk.Devi
 
 /// The rest of a device, once Vulkan has made it. If this fails, the Vulkan device is still the caller's.
 fn Adapter.device_from_handle(a: Adapter, move raw: bgpu_vk.Device, is_borrowed: bool, extensions: Vec<str>, features: bgpu_types.Features, limits: bgpu_types.Limits, memory_hints: bgpu_types.MemoryHints, queue_family: u32, queue_index: u32) -> (Device, Queue) needs { bgpu_hal.Gpu, std.Log } fails { bgpu_hal.DeviceError } {
-    let families = a.instance.raw.get_physical_device_queue_family_properties(a.raw)
-    if queue_family.to_u64() >= families.len() { fail bgpu_hal.DeviceError.Unexpected }
-    let queue_flags = families[queue_family.to_u64()].queue_flags
+    if queue_family.to_u64() >= a.families.len() { fail bgpu_hal.DeviceError.Unexpected }
+    let queue_flags = a.families[queue_family.to_u64()].queue_flags
     let handle = raw.handle
     let made = raw.clone()
     let empty = try { raw.create_descriptor_set_layout(bgpu_vk.DescriptorSetLayoutCreateInfo {})? } catch { e => fail oom_error(e) }

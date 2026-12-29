@@ -102,6 +102,18 @@ priv fn test_instance() -> Option<bgpu_hal.Instance> needs { bgpu_hal.Gpu, std.L
     try { .Some(bgpu_hal.Instance.init(.Vulkan, desc)?) } catch { bgpu_hal.InstanceError { .. } => .None }
 }
 
+test "queue counts must fit the selected family" {
+    let families: Vec<bgpu_vk.QueueFamilyProperties> = [bgpu_vk.QueueFamilyProperties { queue_count: 2 }, bgpu_vk.QueueFamilyProperties { queue_count: 1 }]
+    let more = Additions {}
+    assert more.queues == 1
+    assert has_queues(families, 1, more.queues)
+    assert has_queues(families, 0, 2)
+    assert !has_queues(families, 1, 2)
+    assert !has_queues(families, 0, 0)
+    assert !has_queues(families, 0, 0xffffffff)
+    assert !has_queues(families, 2, 1)
+}
+
 /// Opens the first adapter, with or without timeline semaphores.
 priv fn test_device(i: bgpu_hal.Instance, timeline: bool) -> Option<(Device, Queue)> needs { bgpu_hal.Gpu, std.Log } {
     let .Vulkan(v) = i else { return .None }
