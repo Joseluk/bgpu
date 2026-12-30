@@ -1,0 +1,137 @@
+/// Optional entry points for bgpu_mesh.h: mesh shaders.
+namespace bgpu_native
+
+@repr(C) @derive(Copy) struct MeshLimits {
+    max_task_workgroup_total_count: u32
+    max_task_workgroups_per_dimension: u32
+    max_task_invocations_per_workgroup: u32
+    max_task_invocations_per_dimension: u32
+    max_task_payload_size: u32
+    max_mesh_workgroup_total_count: u32
+    max_mesh_workgroups_per_dimension: u32
+    max_mesh_invocations_per_workgroup: u32
+    max_mesh_invocations_per_dimension: u32
+    max_mesh_output_vertices: u32
+    max_mesh_output_primitives: u32
+    max_mesh_output_layers: u32
+}
+@repr(C) @derive(Copy) struct MeshStages { mesh: ComputeState, task: u64 }
+
+/// `l` with what the adapter has for mesh shaders.
+fn with_mesh_limits(l: bgpu_types.Limits, adapter: bgpu_types.Limits) -> bgpu_types.Limits {
+    bgpu_types.Limits {
+        max_task_workgroup_total_count: adapter.max_task_workgroup_total_count
+        max_task_workgroups_per_dimension: adapter.max_task_workgroups_per_dimension
+        max_task_invocations_per_workgroup: adapter.max_task_invocations_per_workgroup
+        max_task_invocations_per_dimension: adapter.max_task_invocations_per_dimension
+        max_task_payload_size: adapter.max_task_payload_size
+        max_mesh_workgroup_total_count: adapter.max_mesh_workgroup_total_count
+        max_mesh_workgroups_per_dimension: adapter.max_mesh_workgroups_per_dimension
+        max_mesh_invocations_per_workgroup: adapter.max_mesh_invocations_per_workgroup
+        max_mesh_invocations_per_dimension: adapter.max_mesh_invocations_per_dimension
+        max_mesh_output_vertices: adapter.max_mesh_output_vertices
+        max_mesh_output_primitives: adapter.max_mesh_output_primitives
+        max_mesh_output_layers: adapter.max_mesh_output_layers
+        ..l.clone()
+    }
+}
+fn do_mesh_limits(adapter: u64, limits: u64) needs { Native } {
+    if limits == 0 { return }
+    let o = taken(adapter)
+    let l = o.rest[0].adapter[0].limits().to_owned()
+    give_back(adapter, move o)
+    put(limits, MeshLimits {
+        max_task_workgroup_total_count: l.max_task_workgroup_total_count
+        max_task_workgroups_per_dimension: l.max_task_workgroups_per_dimension
+        max_task_invocations_per_workgroup: l.max_task_invocations_per_workgroup
+        max_task_invocations_per_dimension: l.max_task_invocations_per_dimension
+        max_task_payload_size: l.max_task_payload_size
+        max_mesh_workgroup_total_count: l.max_mesh_workgroup_total_count
+        max_mesh_workgroups_per_dimension: l.max_mesh_workgroups_per_dimension
+        max_mesh_invocations_per_workgroup: l.max_mesh_invocations_per_workgroup
+        max_mesh_invocations_per_dimension: l.max_mesh_invocations_per_dimension
+        max_mesh_output_vertices: l.max_mesh_output_vertices
+        max_mesh_output_primitives: l.max_mesh_output_primitives
+        max_mesh_output_layers: l.max_mesh_output_layers
+    })
+}
+
+/// Whether the device of `h` has the option. The program hears of it here if not.
+priv fn can_mesh(h: u64, who: str) -> bool needs { Native } {
+    let can = device_features(h).contains(bgpu_types.Features.EXPERIMENTAL_MESH_SHADER)
+    if !can { wrong(h, "mesh shaders need BGPUDeviceOption_MeshShader", who) }
+    can
+}
+fn do_mesh_bind_group_layout(device: u64, descriptor: u64, stages: u64) -> u64 needs { Native } {
+    let who = "Device::create_bind_group_layout"
+    if !can_mesh(device, who) { return 0 }
+    if descriptor == 0 { wrong(device, "missing descriptor", who); return 0 }
+    let c = at<BindGroupLayoutDescriptor>(descriptor)
+    if missing_list(c.entry_count, c.entries) || missing_list(c.entry_count, stages) { wrong(device, "missing entries or stages", who); return 0 }
+    let .Some(entries) = layout_entries(device, descriptor) else { return 0 }
+    for i in 0..c.entry_count {
+        let seen_by = nth<u32>(stages, i)
+        if seen_by > 3 { wrong(device, "there are no stages ${seen_by} for mesh shaders", who); return 0 }
+        if seen_by & 1 != 0 { entries[i].visibility |= bgpu_types.ShaderStages.TASK }
+        if seen_by & 2 != 0 { entries[i].visibility |= bgpu_types.ShaderStages.MESH }
+    }
+    group_layout_from(device, descriptor, entries)
+}
+
+priv fn stage_of(c: ComputeState) -> bgpu.MeshStage needs { Native } { bgpu.MeshStage { module: shader_of(c.module), entry_point: text(c.entry_point), constants: constants_of(c.constants, c.constant_count) } }
+priv fn is_incomplete(c: ComputeState) -> bool { c.module == 0 || missing_list(c.constant_count, c.constants) }
+/// Like other pipelines, this one is made without holding on to the device.
+fn do_mesh_pipeline(device: u64, descriptor: u64, stages: u64) -> u64 needs { Native } {
+    let who = "Device::create_mesh_pipeline"
+    if !can_mesh(device, who) { return 0 }
+    if descriptor == 0 || stages == 0 { wrong(device, "missing descriptor or stages", who); return 0 }
+    let (c, s) = (at<RenderPipelineDescriptor>(descriptor), at<MeshStages>(stages))
+    let task: Option<bgpu.MeshStage> = .None
+    if s.task != 0 {
+        let first = at<ComputeState>(s.task)
+        if is_incomplete(first) { wrong(device, "the task stage has no module, or no list of constants", who); return 0 }
+        task = .Some(stage_of(first))
+    }
+    if is_incomplete(s.mesh) { wrong(device, "the mesh stage has no module, or no list of constants", who); return 0 }
+    let desc = bgpu.MeshPipelineDescriptor {
+        label: text(c.label), layout: layout_or_auto(c.layout), task, mesh: stage_of(s.mesh), primitive: primitive_of(c.primitive), multisample: multisample_of(c.multisample)
+    }
+    if c.depth_stencil != 0 {
+        let .Some(z) = depth_stencil_of(device, c.depth_stencil) else { return 0 }
+        desc.depth_stencil = .Some(z)
+    }
+    if c.fragment != 0 { desc.fragment = .Some(fragment_of(c.fragment)) }
+    let d = device_of(device)
+    let p = d.create_mesh_pipeline(desc)
+    d.close()
+    lend(device).finish(.RenderPipeline(p))
+}
+fn do_mesh_draw(encoder: u64, x: u32, y: u32, z: u32) needs { Native } {
+    if can_mesh(encoder, "RenderPass::draw_mesh_tasks") { draw(encoder, |mut p: bgpu.RenderPass| { p.draw_mesh_tasks(x, y, z) }) }
+}
+fn do_mesh_draw_indirect(encoder: u64, buffer: u64, offset: u64, count: u32) needs { Native } {
+    let who = "RenderPass::multi_draw_mesh_tasks_indirect"
+    if !can_mesh(encoder, who) { return }
+    if buffer == 0 { wrong(encoder, "missing buffer", who); return }
+    let b = buffer_of(buffer)
+    draw(encoder, |mut p: bgpu.RenderPass| { p.multi_draw_mesh_tasks_indirect(b, offset, count) })
+}
+fn do_mesh_draw_indirect_count(encoder: u64, buffer: u64, offset: u64, count_buffer: u64, count_offset: u64, max_count: u32) needs { Native } {
+    let who = "RenderPass::multi_draw_mesh_tasks_indirect_count"
+    if !can_mesh(encoder, who) { return }
+    if buffer == 0 || count_buffer == 0 { wrong(encoder, "missing buffer", who); return }
+    let (b, n) = (buffer_of(buffer), buffer_of(count_buffer))
+    draw(encoder, |mut p: bgpu.RenderPass| { p.multi_draw_mesh_tasks_indirect_count(b, offset, n, count_offset, max_count) })
+}
+
+@export("bgpu_native_mesh_limits") pub fn mesh_limits(adapter: u64, limits: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_mesh_limits(adapter, limits) } } }
+@export("bgpu_native_mesh_bind_group_layout") pub fn mesh_bind_group_layout(device: u64, descriptor: u64, stages: u64) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_mesh_bind_group_layout(device, descriptor, stages) } } }
+@export("bgpu_native_mesh_pipeline") pub fn mesh_pipeline(device: u64, descriptor: u64, stages: u64) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_mesh_pipeline(device, descriptor, stages) } } }
+@export("bgpu_native_mesh_draw") pub fn mesh_draw(encoder: u64, x: u32, y: u32, z: u32) { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_mesh_draw(encoder, x, y, z) } } }
+@export("bgpu_native_mesh_draw_indirect") pub fn mesh_draw_indirect(encoder: u64, buffer: u64, offset: u64, count: u32) { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_mesh_draw_indirect(encoder, buffer, offset, count) } } }
+@export("bgpu_native_mesh_draw_indirect_count") pub fn mesh_draw_indirect_count(encoder: u64, buffer: u64, offset: u64, count_buffer: u64, count_offset: u64, max_count: u32) { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_mesh_draw_indirect_count(encoder, buffer, offset, count_buffer, count_offset, max_count) } } }
+
+test "the structs match bgpu_mesh.h" {
+    assert std.mem.size_of<MeshLimits>() == 48
+    assert std.mem.size_of<MeshStages>() == 56
+}

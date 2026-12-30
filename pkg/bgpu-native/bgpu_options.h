@@ -16,6 +16,9 @@ typedef uint32_t BGPUDeviceOption;
 // Take GPU memory in small blocks. This suits programs with few resources, and can make creating
 // many of them slower. Every adapter has it. Vulkan and Direct3D 12 use it, and others ignore it.
 #define BGPUDeviceOption_LowMemory ((BGPUDeviceOption)2)
+// Mesh shaders, for the functions of bgpu_mesh.h. The device also gets all limits of the adapter that
+// bgpu_native_mesh_limits reports.
+#define BGPUDeviceOption_MeshShader ((BGPUDeviceOption)3)
 
 WGPUBool bgpu_native_has_option(WGPUAdapter adapter, BGPUDeviceOption option);
 
