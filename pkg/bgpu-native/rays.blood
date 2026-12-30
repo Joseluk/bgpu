@@ -47,10 +47,14 @@ priv fn tlas_of(h: u64) -> bgpu.Tlas needs { C, std.Unsafe } {
 priv fn low(x: u32) -> u8 { (x & 0xFF).to_u8() }
 priv fn update_of(prefer_update: u32) -> bgpu_types.AccelerationStructureUpdateMode { if prefer_update != 0 { .PreferUpdate } else { .Build } }
 
-/// `.None` if there is no such format of a corner.
-priv fn triangles_size(s: TrianglesSize) -> Option<bgpu_types.BlasTriangleGeometrySizeDescriptor> {
-    let .Some(vertex_format) = vertex_format_of(s.vertex_format) else { return .None }
-    let index_format: Option<bgpu_types.IndexFormat> = match s.index_format { INDEX_FORMAT_UINT16 => .Some(.Uint16), INDEX_FORMAT_UINT32 => .Some(.Uint32), _ => .None }
+priv fn triangles_size(s: TrianglesSize, h: u64, who: str) -> Option<bgpu_types.BlasTriangleGeometrySizeDescriptor> needs { Native } {
+    let .Some(vertex_format) = vertex_format_of(s.vertex_format) else { wrong(h, "there is no vertex format ${s.vertex_format}", who); return .None }
+    let index_format: Option<bgpu_types.IndexFormat> = match s.index_format {
+        INDEX_FORMAT_UNDEFINED => .None,
+        INDEX_FORMAT_UINT16 => .Some(.Uint16),
+        INDEX_FORMAT_UINT32 => .Some(.Uint32),
+        _ => { wrong(h, "there is no index format ${s.index_format}", who); return .None }
+    }
     .Some(bgpu_types.BlasTriangleGeometrySizeDescriptor {
         vertex_format, vertex_count: s.vertex_count, index_format, index_count: if index_format is .None && s.index_count == 0 { .None } else { .Some(s.index_count) }, flags: low(s.flags)
     })
@@ -73,7 +77,7 @@ fn do_ray_blas(device: u64, descriptor: u64) -> u64 needs { Native } {
     let triangles: Vec<bgpu_types.BlasTriangleGeometrySizeDescriptor> = []
     for i in 0..c.triangles_count {
         let s = nth<TrianglesSize>(c.triangles, i)
-        let .Some(size) = triangles_size(s) else { wrong(device, "there is no vertex format ${s.vertex_format}", "Device::create_blas"); return 0 }
+        let .Some(size) = triangles_size(s, device, "Device::create_blas") else { return 0 }
         triangles.push(size)
     }
     let boxes = [boxes_size(nth<BoxesSize>(c.boxes, i)) for i in 0..c.boxes_count]
@@ -99,9 +103,13 @@ fn do_ray_build(encoder: u64, blas_count: u64, blases: u64, tlas_count: u64, tla
     let instances: Vec<Option<bgpu.TlasInstance>> = []
     for i in 0..blas_count {
         let b = nth<BlasBuild>(blases, i)
+        if b.triangles_count > 0 && b.boxes_count > 0 {
+            wrong(encoder, "a bottom level structure has triangles or boxes, and not both", "CommandEncoder::build_acceleration_structures")
+            return
+        }
         for k in 0..b.triangles_count {
             let g = nth<Triangles>(b.triangles, k)
-            let .Some(size) = triangles_size(g.size) else { wrong(encoder, "there is no vertex format ${g.size.vertex_format}", "CommandEncoder::build_acceleration_structures"); return }
+            let .Some(size) = triangles_size(g.size, encoder, "CommandEncoder::build_acceleration_structures") else { return }
             triangles.push(bgpu.BlasTriangleGeometry {
                 size, vertex_buffer: buffer_of(g.vertex_buffer), first_vertex: g.first_vertex, vertex_stride: g.vertex_stride
                 index_buffer: buffer_or_none(g.index_buffer), first_index: if g.index_buffer == 0 { .None } else { .Some(g.first_index) }

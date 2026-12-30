@@ -105,6 +105,19 @@ int main(int argc, char **argv) {
     BGPUBlasBuild bottom[] = { { .blas = triangles, .trianglesCount = 1, .triangles = &t }, { .blas = boxes, .boxesCount = 1, .boxes = &b } };
     BGPUTlasBuild top = { .tlas = all, .instanceCount = 4, .instances = places };
     WGPUCommandEncoder e = wgpuDeviceCreateCommandEncoder(D, NULL);
+    // A build cannot silently discard one kind of geometry, even when the other matches.
+    BGPUBlasBuild mixed = { .blas = boxes, .trianglesCount = 1, .triangles = &t, .boxesCount = 1, .boxes = &b };
+    bgpu_native_ray_build(e, 1, &mixed, 0, NULL);
+    CHECK(ERRORS.calls == 1 && ERRORS.kind == WGPUErrorType_Validation && strstr(ERRORS.text, "not both"), " but %s", ERRORS.text);
+    ERRORS = (Heard){ 0 };
+    // Only Undefined means that a triangle has no indices.
+    BGPUTrianglesSize bad = { .vertexFormat = WGPUVertexFormat_Float32x3, .vertexCount = 3, .indexFormat = WGPUIndexFormat_Force32 };
+    BGPUBlas invalid = bgpu_native_ray_blas(D, &(BGPUBlasDescriptor){ .trianglesCount = 1, .triangles = &bad });
+    CHECK(!invalid && ERRORS.calls == 1 && ERRORS.kind == WGPUErrorType_Validation && strstr(ERRORS.text, "index format"), " but %s", ERRORS.text);
+    bgpu_native_ray_blas_release(invalid);
+    ERRORS = (Heard){ 0 };
+    wgpuCommandEncoderRelease(e);
+    e = wgpuDeviceCreateCommandEncoder(D, NULL);
     bgpu_native_ray_build(e, 2, bottom, 1, &top);
     submit(D, Q, e);
     CHECK(ERRORS.calls == 0, " but %s", ERRORS.text);
