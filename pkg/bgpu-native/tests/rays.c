@@ -4,6 +4,7 @@
 #include <math.h>
 #include <stddef.h>
 
+_Static_assert(sizeof(BGPUDeviceOption) == 4, "BGPUDeviceOption");
 _Static_assert(sizeof(BGPURayLimits) == 20 && sizeof(BGPUTrianglesSize) == 20 && sizeof(BGPUBoxesSize) == 8, "sizes");
 _Static_assert(sizeof(BGPUBlasDescriptor) == 64 && offsetof(BGPUBlasDescriptor, trianglesCount) == 32, "BGPUBlasDescriptor");
 _Static_assert(sizeof(BGPUTlasDescriptor) == 32 && offsetof(BGPUTlasDescriptor, maxInstances) == 24, "BGPUTlasDescriptor");
@@ -81,13 +82,33 @@ static BGPUInstance placed(BGPUBlas blas, float x, float z, uint32_t number) {
     return (BGPUInstance){ .blas = blas, .transform = { 1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, z }, .customData = number, .mask = 0xFF };
 }
 
+static void refused(WGPUAdapter a, const WGPUDeviceDescriptor *desc, size_t count, const BGPUDeviceOption *options) {
+    Heard reply = { 0 };
+    WGPURequestDeviceCallbackInfo callback = { .mode = WGPUCallbackMode_AllowSpontaneous, .callback = on_device, .userdata1 = &reply };
+    WGPUFuture f = bgpu_native_request_device(a, desc, count, options, callback);
+    CHECK(f.id && reply.calls == 1 && !reply.made && reply.status == WGPURequestDeviceStatus_Error && reply.text[0], " but %s", reply.text);
+    if (reply.made) wgpuDeviceRelease(reply.made);
+}
+
 int main(int argc, char **argv) {
     WGPUInstance instance = wgpuCreateInstance(NULL);
     WGPUAdapter a = get_adapter(instance, backend_named(argc > 1 ? argv[1] : NULL));
     WGPUFeatureName query = (WGPUFeatureName)WGPUNativeFeature_RayQuery;
     CHECK(wgpuGetProcAddress(S("bgpu_native_ray_blas_input")) == NULL);
     CHECK(!wgpuAdapterHasFeature(a, (WGPUFeatureName)0x30033));
-    WGPUDevice plain = get_device(a, NULL, 0, NULL, &ERRORS);
+    CHECK(!wgpuGetProcAddress(S("bgpu_native_has_option")) && !wgpuGetProcAddress(S("bgpu_native_request_device")));
+    BGPUDeviceOption corners_option = BGPUDeviceOption_RayHitVertexReturn;
+    BGPUDeviceOption unknown = UINT32_MAX;
+    CHECK(!bgpu_native_has_option(a, unknown));
+    WGPUDeviceDescriptor desc = WGPU_DEVICE_DESCRIPTOR_INIT;
+    desc.uncapturedErrorCallbackInfo.callback = on_error;
+    desc.uncapturedErrorCallbackInfo.userdata1 = &ERRORS;
+    Heard reply = { 0 };
+    WGPURequestDeviceCallbackInfo callback = { .mode = WGPUCallbackMode_AllowSpontaneous, .callback = on_device, .userdata1 = &reply };
+    WGPUFuture f = bgpu_native_request_device(a, &desc, 0, NULL, callback);
+    CHECK(f.id && reply.calls == 1 && reply.status == WGPURequestDeviceStatus_Success && reply.made, " but %s", reply.text);
+    if (!reply.made) return 1;
+    WGPUDevice plain = reply.made;
     CHECK(!wgpuDeviceHasFeature(plain, query));
     WGPUBufferDescriptor input_desc = { .size = 32, .usage = WGPUBufferUsage_CopyDst };
     CHECK(!bgpu_native_ray_blas_input(plain, &input_desc) && ERRORS.calls == 1 && ERRORS.kind == WGPUErrorType_Validation);
@@ -96,17 +117,21 @@ int main(int argc, char **argv) {
     ERRORS = (Heard){ 0 };
     wgpuDeviceRelease(plain);
     bgpu_native_ray_tlas_release(denied);
-    Heard reply = { 0 };
-    WGPURequestDeviceCallbackInfo callback = { .mode = WGPUCallbackMode_AllowSpontaneous, .callback = on_device, .userdata1 = &reply };
-    bgpu_native_ray_request_device_with_vertex_return(a, NULL, callback);
-    CHECK(reply.calls == 1 && !reply.made && reply.status == WGPURequestDeviceStatus_Error);
+    refused(a, NULL, 1, &corners_option);
+    desc.requiredFeatureCount = 1;
+    refused(a, &desc, 0, NULL);
+    desc.requiredFeatures = &query;
+    refused(a, &desc, 1, NULL);
+    refused(a, &desc, 1, &unknown);
+    refused(a, &desc, 2, (BGPUDeviceOption[]){ corners_option, corners_option });
+    int has_corners = bgpu_native_has_option(a, corners_option);
+    if (!has_corners) refused(a, &desc, 1, &corners_option);
     if (!wgpuAdapterHasFeature(a, query)) {
         wgpuAdapterRelease(a);
         wgpuInstanceRelease(instance);
         puts("no ray queries");
         return WRONG ? 1 : 77;
     }
-    int has_corners = bgpu_native_ray_has_vertex_return(a);
     BGPURayLimits limits = { 0 };
     bgpu_native_ray_limits(a, &limits);
     CHECK(limits.maxBlasPrimitiveCount >= 1 << 16 && limits.maxBlasGeometryCount && limits.maxTlasInstanceCount >= 1 << 16 &&
@@ -126,14 +151,10 @@ int main(int argc, char **argv) {
     wgpuBufferRelease(probe);
     if (has_corners) {
         wgpuDeviceRelease(D);
-        WGPUDeviceDescriptor desc = WGPU_DEVICE_DESCRIPTOR_INIT;
-        desc.requiredFeatures = &query;
-        desc.requiredFeatureCount = 1;
-        desc.uncapturedErrorCallbackInfo.callback = on_error;
-        desc.uncapturedErrorCallbackInfo.userdata1 = &ERRORS;
+        desc.requiredLimits = &required;
         reply = (Heard){ 0 };
-        bgpu_native_ray_request_device_with_vertex_return(a, &desc, callback);
-        CHECK(reply.calls == 1 && reply.status == WGPURequestDeviceStatus_Success && reply.made, " but %s", reply.text);
+        f = bgpu_native_request_device(a, &desc, 1, &corners_option, callback);
+        CHECK(f.id && reply.calls == 1 && reply.status == WGPURequestDeviceStatus_Success && reply.made, " but %s", reply.text);
         if (!reply.made) return 1;
         D = reply.made;
     }

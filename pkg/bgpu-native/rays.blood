@@ -65,12 +65,6 @@ priv fn triangles_size(s: TrianglesSize, h: u64, who: str) -> Option<bgpu_types.
 }
 priv fn boxes_size(s: BoxesSize) -> bgpu_types.BlasAABBGeometrySizeDescriptor { bgpu_types.BlasAABBGeometrySizeDescriptor { primitive_count: s.count, flags: s.flags.to_u8() } }
 
-fn do_ray_has_vertex_return(adapter: u64) -> u32 needs { Native } {
-    if adapter_features(adapter).contains(bgpu_types.Features.EXPERIMENTAL_RAY_HIT_VERTEX_RETURN) { 1 } else { 0 }
-}
-fn do_ray_request_device_with_vertex_return(adapter: u64, descriptor: u64, move callback_info: RequestDeviceCallbackInfo) -> Future needs { Native } {
-    request_device(adapter, descriptor, move callback_info, true)
-}
 fn do_ray_blas_input(device: u64, descriptor: u64) -> u64 needs { Native } {
     if descriptor == 0 || !device_features(device).contains(bgpu_types.Features.EXPERIMENTAL_RAY_QUERY) {
         wrong(device, "BLAS input needs a descriptor and RayQuery", "Device::create_buffer")
@@ -243,8 +237,6 @@ fn do_ray_bind_group(device: u64, descriptor: u64, count: u64, bindings: u64) ->
     group_from(device, descriptor, more)
 }
 
-@export("bgpu_native_ray_has_vertex_return") pub fn ray_has_vertex_return(adapter: u64) -> u32 { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_ray_has_vertex_return(adapter) } } }
-@export("bgpu_native_ray_request_device_with_vertex_return") pub fn ray_request_device_with_vertex_return(adapter: u64, descriptor: u64, move callback_info: RequestDeviceCallbackInfo) -> Future { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_ray_request_device_with_vertex_return(adapter, descriptor, move callback_info) } } }
 @export("bgpu_native_ray_blas_input") pub fn ray_blas_input(device: u64, descriptor: u64) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_ray_blas_input(device, descriptor) } } }
 @export("bgpu_native_ray_limits") pub fn ray_limits(adapter: u64, limits: u64) { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_ray_limits(adapter, limits) } } }
 @export("bgpu_native_ray_blas") pub fn ray_blas(device: u64, descriptor: u64) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_ray_blas(device, descriptor) } } }

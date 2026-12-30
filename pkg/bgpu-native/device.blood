@@ -208,7 +208,7 @@ priv fn has(f: bgpu_types.Features, feature: u32) -> u32 {
     for (number, one) in FEATURES { if number == feature { return if f.contains(one) { 1 } else { 0 } } }
     0
 }
-fn adapter_features(adapter: u64) -> bgpu_types.Features needs { C, std.Unsafe } {
+priv fn adapter_features(adapter: u64) -> bgpu_types.Features needs { C, std.Unsafe } {
     let o = taken(adapter)
     let f = o.rest[0].adapter[0].features()
     give_back(adapter, move o)
@@ -241,9 +241,33 @@ fn do_device_get_limits(device: u64, limits: u64) -> u32 needs { Native } {
 }
 
 fn do_adapter_request_device(adapter: u64, descriptor: u64, move callback_info: RequestDeviceCallbackInfo) -> Future needs { Native } {
-    request_device(adapter, descriptor, move callback_info, false)
+    do_request_device(adapter, descriptor, 0, 0, move callback_info)
 }
-fn request_device(adapter: u64, descriptor: u64, move callback_info: RequestDeviceCallbackInfo, vertex_return: bool) -> Future needs { Native } {
+
+/// The numbers in bgpu_options.h are independent of WGPUFeatureName.
+priv fn option_feature(option: u32) -> Option<bgpu_types.Features> {
+    match option {
+        1 => .Some(bgpu_types.Features.EXPERIMENTAL_RAY_HIT_VERTEX_RETURN),
+        _ => .None,
+    }
+}
+fn do_has_option(adapter: u64, option: u32) -> u32 needs { Native } {
+    let .Some(feature) = option_feature(option) else { return 0 }
+    if adapter_features(adapter).contains(feature) { 1 } else { 0 }
+}
+priv fn request_error(move callback_info: RequestDeviceCallbackInfo, message: str) -> Future needs { Native } {
+    with_text(message, { m => C.found(callback_info.callback, REQUEST_DEVICE_STATUS_ERROR, 0, m, callback_info.userdata1, callback_info.userdata2) })
+    DONE
+}
+fn do_request_device(adapter: u64, descriptor: u64, option_count: u64, options: u64, move callback_info: RequestDeviceCallbackInfo) -> Future needs { Native } {
+    if option_count != 0 && options == 0 { return request_error(move callback_info, "options is NULL") }
+    let extra_features = bgpu_types.Features.empty()
+    for i in 0..option_count {
+        let option = nth<u32>(options, i)
+        let .Some(feature) = option_feature(option) else { return request_error(move callback_info, "unknown device option") }
+        if extra_features.contains(feature) { return request_error(move callback_info, "duplicate device option") }
+        extra_features.insert(feature)
+    }
     let own = taken(adapter)
     let own_limits = own.rest[0].adapter[0].limits().to_owned()
     give_back(adapter, move own)
@@ -255,8 +279,7 @@ fn request_device(adapter: u64, descriptor: u64, move callback_info: RequestDevi
         desc.default_queue.label = text(c.default_queue.label)
         if c.required_feature_count != 0 && c.required_features == 0 {
             close_rest(move o)
-            with_text("requiredFeatures is NULL", { m => C.found(callback_info.callback, REQUEST_DEVICE_STATUS_ERROR, 0, m, callback_info.userdata1, callback_info.userdata2) })
-            return DONE
+            return request_error(move callback_info, "requiredFeatures is NULL")
         }
         for i in 0..c.required_feature_count {
             let wanted = nth<u32>(c.required_features, i)
@@ -273,14 +296,12 @@ fn request_device(adapter: u64, descriptor: u64, move callback_info: RequestDevi
             if !path.is_empty() { desc.trace = .Directory(path) }
         }
     }
-    if vertex_return {
-        if !desc.required_features.contains(bgpu_types.Features.EXPERIMENTAL_RAY_QUERY) {
-            close_rest(move o)
-            with_text("vertex return requires RayQuery", { m => C.found(callback_info.callback, REQUEST_DEVICE_STATUS_ERROR, 0, m, callback_info.userdata1, callback_info.userdata2) })
-            return DONE
-        }
-        desc.required_features.insert(bgpu_types.Features.EXPERIMENTAL_RAY_HIT_VERTEX_RETURN)
+    if extra_features.contains(bgpu_types.Features.EXPERIMENTAL_RAY_HIT_VERTEX_RETURN) && !desc.required_features.contains(bgpu_types.Features.EXPERIMENTAL_RAY_QUERY) {
+        close_rest(move o)
+        return request_error(move callback_info, "vertex return requires RayQuery")
     }
+    // The adapter validates support for these features along with the ordinary ones.
+    desc.required_features.insert(extra_features)
     let from_ = taken(adapter)
     let found = try { from_.rest[0].adapter[0].request_device(desc)? }
     give_back(adapter, move from_)
@@ -298,6 +319,9 @@ fn request_device(adapter: u64, descriptor: u64, move callback_info: RequestDevi
     }
     DONE
 }
+@export("bgpu_native_has_option") pub fn has_option(adapter: u64, option: u32) -> u32 { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_has_option(adapter, option) } } }
+@export("bgpu_native_request_device") pub fn request_device(adapter: u64, descriptor: u64, option_count: u64, options: u64, move callback_info: RequestDeviceCallbackInfo) -> Future { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_request_device(adapter, descriptor, option_count, options, move callback_info) } } }
+
 fn do_device_get_queue(device: u64) -> u64 needs { Native } {
     let lent = lend(device)
     let h = lent.made(.Queue)

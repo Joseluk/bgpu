@@ -1,7 +1,7 @@
 // Optional bgpu-native extensions: acceleration structures, for shaders with ray queries. Link directly with bgpu-native.
 #ifndef BGPU_RAYS_H
 #define BGPU_RAYS_H
-#include <webgpu/webgpu.h>
+#include "bgpu_options.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -145,10 +145,7 @@ typedef struct BGPUTlasBinding {
 } BGPUTlasBinding;
 
 // Include WGPUNativeFeature_RayQuery in requiredFeatures to get all five adapter limits.
-// To also read hit triangle vertices, check support and use this request instead of wgpuAdapterRequestDevice.
-// The callback and returned future work as in wgpuAdapterRequestDevice. RayQuery is still required.
-WGPUBool bgpu_native_ray_has_vertex_return(WGPUAdapter adapter);
-WGPUFuture bgpu_native_ray_request_device_with_vertex_return(WGPUAdapter adapter, const WGPUDeviceDescriptor *descriptor, WGPURequestDeviceCallbackInfo callbackInfo);
+// To also read hit triangle vertices, request BGPUDeviceOption_RayHitVertexReturn via bgpu_options.h.
 void bgpu_native_ray_limits(WGPUAdapter adapter, BGPURayLimits *limits);
 
 // As wgpuDeviceCreateBuffer, with BLAS input enabled in addition to the WebGPU usages in the descriptor.
