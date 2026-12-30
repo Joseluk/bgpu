@@ -113,9 +113,14 @@ give are ordinary WebGPU objects. Errors go where all others go. Arrays of struc
 
 ## What formats can do
 
-The optional [bgpu_format.h](bgpu_format.h) says what an adapter can do with a texture format: its usages, and among its flags how many samples it can have and
-whether shaders can use atomics on it. Of that, a device that requests `WGPUNativeFeature_TextureAdapterSpecificFormatFeatures` can use all, and others what
-WebGPU promises.
+Call `bgpu_native_format_features` from the optional [bgpu_format.h](bgpu_format.h) to query an adapter before requesting a device.
+For a recognized format the call returns `WGPUStatus_Success`. Check the returned usages and flags for the operation you need.
+Both fields can be zero. An unknown format returns `WGPUStatus_Error` and clears both fields. A null output pointer also returns an error.
+
+Request `WGPUNativeFeature_TextureAdapterSpecificFormatFeatures` to use adapter-specific capabilities such as extra sample counts.
+The device still needs the features required by the format and operation. For example, sampling a BC1 texture requires
+`WGPUFeatureName_TextureCompressionBC`, and filtering an R32Float texture requires `WGPUFeatureName_Float32Filterable`.
+`BGPUFormat_StorageAtomic` reports adapter support for atomics. It does not enable them on the device or add a usage bit to `webgpu.h`.
 
 ## Metal pipeline archives
 

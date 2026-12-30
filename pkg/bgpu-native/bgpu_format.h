@@ -29,8 +29,11 @@ typedef struct BGPUFormatFeatures {
     uint32_t flags;
 } BGPUFormatFeatures;
 
-// WGPUStatus_Error, and all of it 0, for a format that there is not. A device can use what WebGPU does not promise if it requests
-// WGPUNativeFeature_TextureAdapterSpecificFormatFeatures.
+// Reports adapter capabilities. A recognized format returns WGPUStatus_Success even when
+// both fields are zero. An unknown format returns WGPUStatus_Error and clears both fields.
+// A NULL output pointer also returns WGPUStatus_Error.
+// Request WGPUNativeFeature_TextureAdapterSpecificFormatFeatures for adapter-specific
+// support. The device still needs the features required by the format and the operation.
 WGPUStatus bgpu_native_format_features(WGPUAdapter adapter, WGPUTextureFormat format, BGPUFormatFeatures *features);
 
 #ifdef __cplusplus
