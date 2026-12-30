@@ -4,6 +4,8 @@
 #include "../bgpu_atomic.h"
 #include "../bgpu_format.h"
 #include "../bgpu_metal.h"
+#include "../bgpu_options.h"
+#include "../bgpu_spirv.h"
 
 _Static_assert(sizeof(BGPUMetalPipelineOptions) == 32 && offsetof(BGPUMetalPipelineOptions, miss) == 24, "Metal pipeline options");
 _Static_assert(sizeof(BGPUMetalLibrary) == 24, "Metal library");
@@ -693,6 +695,122 @@ static void no_atomics(void) {
     wgpuDeviceRelease(plain);
 }
 
+// SPIR-V that the driver gets as it is.
+static void trusted(void) {
+    WGPUShaderModuleDescriptorSpirV s = { .label = S("trusted"), .sourceSize = sizeof SPIRV / 4, .source = SPIRV };
+    WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
+    wgpuAdapterGetInfo(A, &info);
+    int is_vulkan = info.backendType == WGPUBackendType_Vulkan;
+    wgpuAdapterInfoFreeMembers(info);
+    CHECK(!wgpuGetProcAddress(S("bgpu_native_spirv_trusted_module")));
+    FAILS(is_vulkan ? "BGPUDeviceOption_TrustedSpirV" : "needs a Vulkan device", CHECK(!bgpu_native_spirv_trusted_module(D, &s)));
+
+    // With all other options that the adapter has.
+    BGPUDeviceOption options[] = { BGPUDeviceOption_TrustedSpirV, BGPUDeviceOption_LowMemory, BGPUDeviceOption_MeshShader };
+    size_t count = bgpu_native_has_option(A, BGPUDeviceOption_MeshShader) ? 3 : 2;
+    CHECK((bgpu_native_has_option(A, BGPUDeviceOption_TrustedSpirV) != 0) == is_vulkan);
+    Heard h = { 0 }, wrongs = { 0 };
+    WGPUDeviceDescriptor d = WGPU_DEVICE_DESCRIPTOR_INIT;
+    d.uncapturedErrorCallbackInfo.callback = on_error;
+    d.uncapturedErrorCallbackInfo.userdata1 = &wrongs;
+    bgpu_native_request_device(A, &d, count, options, (WGPURequestDeviceCallbackInfo){ .callback = on_device, .userdata1 = &h });
+    if (!is_vulkan) { CHECK(h.calls == 1 && h.status == WGPURequestDeviceStatus_Error && !h.made && strstr(h.text, "Vulkan"), " but %s", h.text); return; }
+    CHECK(h.status == WGPURequestDeviceStatus_Success && h.made, " but %s", h.text);
+    if (!h.made) return;
+    WGPUDevice was = D;
+    WGPUQueue q = Q;
+    D = h.made;
+    Q = wgpuDeviceGetQueue(D);
+
+    // The same shader, with an `OpNop` after an `OpLabel`, where bnaga does not read one. The ordinary function still refuses it, and takes the other one.
+    enum { N = sizeof SPIRV / 4 };
+    uint32_t words[N + 1];
+    size_t n = 0;
+    for (size_t i = 0; i < N; i++) {
+        words[n++] = SPIRV[i];
+        if (i && SPIRV[i - 1] == 0x200f8 && SPIRV[i] == 0xf) words[n++] = 0x10000;
+    }
+    CHECK(n == N + 1);
+    s.sourceSize = (uint32_t)n;
+    s.source = words;
+    WGPUShaderModule m = NULL;
+    FAILS("", m = wgpuDeviceCreateShaderModuleSpirV(D, &s));
+    wgpuShaderModuleRelease(m);
+    WGPUShaderModuleDescriptorSpirV ordinary = { .sourceSize = N, .source = SPIRV };
+    WORKS(m = wgpuDeviceCreateShaderModuleSpirV(D, &ordinary));
+    CHECK(run(m, "main", NULL, 0) == 7);
+    wgpuShaderModuleRelease(m);
+
+    WORKS(m = bgpu_native_spirv_trusted_module(D, &s));
+    WGPUBindGroupLayout l = new_layout(&(WGPUBindGroupLayoutEntry){ .visibility = WGPUShaderStage_Compute, .buffer = { .type = WGPUBufferBindingType_Storage } }, 1);
+    WGPUPipelineLayout pl = new_pipeline_layout(l, 0);
+    WGPUComputePipelineDescriptor made_of = { .layout = pl, .compute = { .module = m, .entryPoint = S("main") } };
+    WGPUComputePipeline p = NULL;
+    WORKS(p = wgpuDeviceCreateComputePipeline(D, &made_of));
+    WGPUBuffer b = new_buffer(D, 16, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc, NULL);
+    WGPUBindGroup g = wgpuDeviceCreateBindGroup(D, &(WGPUBindGroupDescriptor){ .layout = l, .entryCount = 1, .entries = &(WGPUBindGroupEntry){ .buffer = b, .size = 16 } });
+    WGPUCommandEncoder c = wgpuDeviceCreateCommandEncoder(D, NULL);
+    WGPUComputePassEncoder pass = wgpuCommandEncoderBeginComputePass(c, NULL);
+    wgpuComputePassEncoderSetPipeline(pass, p);
+    wgpuComputePassEncoderSetBindGroup(pass, 0, g, 0, NULL);
+    wgpuComputePassEncoderDispatchWorkgroups(pass, 1, 1, 1);
+    wgpuComputePassEncoderEnd(pass);
+    wgpuComputePassEncoderRelease(pass);
+    submit(D, Q, c);
+    uint32_t out = 0;
+    read_back(D, Q, b, 0, 4, &out);
+    CHECK(out == 7, " but %u", out);
+    wgpuBindGroupRelease(g);
+    wgpuBufferRelease(b);
+    wgpuComputePipelineRelease(p);
+    made_of.compute.entryPoint = (WGPUStringView)WGPU_STRING_VIEW_INIT;
+    WORKS(p = wgpuDeviceCreateComputePipeline(D, &made_of));
+    wgpuComputePipelineRelease(p);
+
+    // With a constant, without a layout, or with an entry point that is not there.
+    made_of.compute.constantCount = 1;
+    made_of.compute.constants = &(WGPUConstantEntry){ .key = S("0"), .value = 1 };
+    FAILS("no constants", p = wgpuDeviceCreateComputePipeline(D, &made_of));
+    if (p) wgpuComputePipelineRelease(p);
+    made_of.compute.constantCount = 0;
+    made_of.layout = NULL;
+    FAILS("implicit", p = wgpuDeviceCreateComputePipeline(D, &made_of));
+    if (p) wgpuComputePipelineRelease(p);
+    made_of.layout = pl;
+    made_of.compute.entryPoint = S("nothing");
+    FAILS("nothing", p = wgpuDeviceCreateComputePipeline(D, &made_of));
+    if (p) wgpuComputePipelineRelease(p);
+    wgpuPipelineLayoutRelease(pl);
+    wgpuBindGroupLayoutRelease(l);
+    wgpuShaderModuleRelease(m);
+
+    // Words that are broken where the names of the entry points are looked for.
+    FAILS("missing", CHECK(!bgpu_native_spirv_trusted_module(D, NULL)));
+    FAILS("missing", CHECK(!bgpu_native_spirv_trusted_module(D, &(WGPUShaderModuleDescriptorSpirV){ .sourceSize = 5 })));
+    s.sourceSize = 4;
+    FAILS("not SPIR-V", CHECK(!bgpu_native_spirv_trusted_module(D, &s)));
+    s.sourceSize = (uint32_t)n - 1;
+    words[n - 2] = 0x20038;
+    FAILS("broken length", CHECK(!bgpu_native_spirv_trusted_module(D, &s)));
+    s.sourceSize = (uint32_t)n;
+    words[n - 2] = 0x38;
+    FAILS("broken length", CHECK(!bgpu_native_spirv_trusted_module(D, &s)));
+    words[n - 2] = 0x100fd;
+    size_t name = 0;
+    while (words[name] != 0x6e69616d) name++;
+    words[name + 1] = 0x6e69616d;
+    FAILS("does not end", CHECK(!bgpu_native_spirv_trusted_module(D, &s)));
+    words[4] = 1;
+    FAILS("header", CHECK(!bgpu_native_spirv_trusted_module(D, &s)));
+    words[0] = 0x03022307;
+    FAILS("not SPIR-V", CHECK(!bgpu_native_spirv_trusted_module(D, &s)));
+    CHECK(wrongs.calls == 0, " but %s", wrongs.text);
+    wgpuQueueRelease(Q);
+    wgpuDeviceRelease(D);
+    D = was;
+    Q = q;
+}
+
 static void compute(void) {
     int immediates = has(WGPUNativeFeature_Immediates), stats = has(WGPUNativeFeature_PipelineStatisticsQuery), stamps = has(WGPUFeatureName_TimestampQuery), inside = has(WGPUNativeFeature_TimestampQueryInsidePasses);
     WGPUBindGroupLayoutEntry e = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
@@ -1299,6 +1417,7 @@ int main(int n, char **v) {
     // These make devices of their own. With OpenGL the first one can draw nothing after that.
     formats(which);
     no_atomics();
+    trusted();
     loss();
     WGPUGlobalReport r;
     wgpuQueueRelease(Q);

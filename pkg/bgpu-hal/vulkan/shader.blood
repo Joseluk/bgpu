@@ -161,6 +161,9 @@ fn Stages.add(mut s: Stages, d: Device, stage: bgpu_hal.ProgrammableStage, kind:
         let words = (move result)?
         module = try { d.c.create_shader_module(words, .None)? } catch { e => fail bgpu_hal.PipelineError.Device(e) }
         s.temporary.push(module)
+    } else if !stage.constants.is_empty() {
+        // Nobody has read such a module, so the types of its constants are not known.
+        fail bgpu_hal.PipelineError.PipelineConstants { stages: bgpu_hal.map_naga_stage(kind), why: "a passthrough shader takes no constants" }
     }
     let info = bgpu_vk.PipelineShaderStageCreateInfo { stage: map_shader_stage(bgpu_hal.map_naga_stage(kind)), module }
     if has(d.c.features, bgpu_types.Features.SUBGROUP) { info.flags = bgpu_vk.PipelineShaderStageCreateFlags.ALLOW_VARYING_SUBGROUP_SIZE }
