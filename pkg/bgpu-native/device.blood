@@ -208,13 +208,13 @@ priv fn has(f: bgpu_types.Features, feature: u32) -> u32 {
     for (number, one) in FEATURES { if number == feature { return if f.contains(one) { 1 } else { 0 } } }
     0
 }
-priv fn adapter_features(adapter: u64) -> bgpu_types.Features needs { C, std.Unsafe } {
+fn adapter_features(adapter: u64) -> bgpu_types.Features needs { C, std.Unsafe } {
     let o = taken(adapter)
     let f = o.rest[0].adapter[0].features()
     give_back(adapter, move o)
     f
 }
-priv fn device_features(device: u64) -> bgpu_types.Features needs { Native } {
+fn device_features(device: u64) -> bgpu_types.Features needs { Native } {
     let lent = lend(device)
     let f = lent.device().features()
     lent.close()
@@ -241,6 +241,9 @@ fn do_device_get_limits(device: u64, limits: u64) -> u32 needs { Native } {
 }
 
 fn do_adapter_request_device(adapter: u64, descriptor: u64, move callback_info: RequestDeviceCallbackInfo) -> Future needs { Native } {
+    request_device(adapter, descriptor, move callback_info, false)
+}
+fn request_device(adapter: u64, descriptor: u64, move callback_info: RequestDeviceCallbackInfo, vertex_return: bool) -> Future needs { Native } {
     let own = taken(adapter)
     let own_limits = own.rest[0].adapter[0].limits().to_owned()
     give_back(adapter, move own)
@@ -250,6 +253,11 @@ fn do_adapter_request_device(adapter: u64, descriptor: u64, move callback_info: 
         let c = at<DeviceDescriptor>(descriptor)
         desc.label = text(c.label)
         desc.default_queue.label = text(c.default_queue.label)
+        if c.required_feature_count != 0 && c.required_features == 0 {
+            close_rest(move o)
+            with_text("requiredFeatures is NULL", { m => C.found(callback_info.callback, REQUEST_DEVICE_STATUS_ERROR, 0, m, callback_info.userdata1, callback_info.userdata2) })
+            return DONE
+        }
         for i in 0..c.required_feature_count {
             let wanted = nth<u32>(c.required_features, i)
             for (number, one) in FEATURES { if number == wanted { desc.required_features.insert(one) } }
@@ -264,6 +272,14 @@ fn do_adapter_request_device(adapter: u64, descriptor: u64, move callback_info: 
             let path = text(at<DeviceExtras>(extra).trace_path)
             if !path.is_empty() { desc.trace = .Directory(path) }
         }
+    }
+    if vertex_return {
+        if !desc.required_features.contains(bgpu_types.Features.EXPERIMENTAL_RAY_QUERY) {
+            close_rest(move o)
+            with_text("vertex return requires RayQuery", { m => C.found(callback_info.callback, REQUEST_DEVICE_STATUS_ERROR, 0, m, callback_info.userdata1, callback_info.userdata2) })
+            return DONE
+        }
+        desc.required_features.insert(bgpu_types.Features.EXPERIMENTAL_RAY_HIT_VERTEX_RETURN)
     }
     let from_ = taken(adapter)
     let found = try { from_.rest[0].adapter[0].request_device(desc)? }

@@ -96,9 +96,17 @@ build the library with functions of its own beside those of the headers, without
 
 ## Ray tracing
 
-The optional [bgpu_rays.h](bgpu_rays.h) has acceleration structures of triangles and boxes, for shaders with ray queries. Request
-`WGPUNativeFeature_RayQuery`: a device that has it can use all that `bgpu_native_ray_limits` says of its adapter. Make the structures with
-`bgpu_native_ray_blas` and `bgpu_native_ray_tlas`, fill them with `bgpu_native_ray_build`, and give the top level one to a shader with
+The optional [bgpu_rays.h](bgpu_rays.h) lets shaders trace rays through triangles and boxes. Include
+`WGPUNativeFeature_RayQuery` in the device request to use all five adapter limits reported by `bgpu_native_ray_limits`,
+including the combined per-stage limit for buffers and acceleration structures. On Direct3D 12, ray queries require DXC.
+For example, put the Windows SDK's matching x64 `dxcompiler.dll` and `dxil.dll` beside the test executable.
+
+Create input buffers with `bgpu_native_ray_blas_input` and specify only additional WebGPU usages in the descriptor.
+For hit vertex positions, check `bgpu_native_ray_has_vertex_return` and use `bgpu_native_ray_request_device_with_vertex_return`
+with the same explicit `RayQuery` requirement. These options use direct exports and add no feature numbers or usage bits
+to the WebGPU API.
+
+Make the structures with `bgpu_native_ray_blas` and `bgpu_native_ray_tlas`, fill them with `bgpu_native_ray_build`, and give the top level one to a shader with
 `bgpu_native_ray_bind_group`. That and `bgpu_native_ray_bind_group_layout` take the descriptors of `webgpu.h`, with the structures beside them, and what they
 give are ordinary WebGPU objects. Errors go where all others go. Arrays of structures and ray tracing pipelines are not there.
 

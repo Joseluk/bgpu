@@ -9,12 +9,6 @@
 extern "C" {
 #endif
 
-// Request WGPUNativeFeature_RayQuery. A device with it has all that bgpu_native_ray_limits says of its adapter.
-// With this feature too, shaders can ask for the corners of the triangle that a ray hit. wgpu.h keeps its number free.
-#define BGPUFeatureName_RayHitVertexReturn ((WGPUFeatureName)0x00030033)
-// Of the buffers that a build of triangles or boxes reads.
-#define BGPUBufferUsage_BlasInput ((WGPUBufferUsage)0x0000000100000000)
-
 // A bottom level structure, which holds triangles or boxes.
 typedef struct BGPUBlasImpl *BGPUBlas;
 // A top level structure, which places bottom level ones. Shaders get this one.
@@ -48,6 +42,7 @@ typedef struct BGPURayLimits {
     uint32_t maxBlasGeometryCount;
     uint32_t maxTlasInstanceCount;
     uint32_t maxTlasPerShaderStage;
+    uint32_t maxBuffersAndAccelerationStructuresPerShaderStage;
 } BGPURayLimits;
 
 typedef struct BGPUTrianglesSize {
@@ -149,8 +144,18 @@ typedef struct BGPUTlasBinding {
     BGPUTlas tlas;
 } BGPUTlasBinding;
 
+// Include WGPUNativeFeature_RayQuery in requiredFeatures to get all five adapter limits.
+// To also read hit triangle vertices, check support and use this request instead of wgpuAdapterRequestDevice.
+// The callback and returned future work as in wgpuAdapterRequestDevice. RayQuery is still required.
+WGPUBool bgpu_native_ray_has_vertex_return(WGPUAdapter adapter);
+WGPUFuture bgpu_native_ray_request_device_with_vertex_return(WGPUAdapter adapter, const WGPUDeviceDescriptor *descriptor, WGPURequestDeviceCallbackInfo callbackInfo);
 void bgpu_native_ray_limits(WGPUAdapter adapter, BGPURayLimits *limits);
 
+// As wgpuDeviceCreateBuffer, with BLAS input enabled in addition to the WebGPU usages in the descriptor.
+// Those usages may be None. Only they appear in wgpuBufferGetUsage. Release with wgpuBufferRelease.
+WGPUBuffer bgpu_native_ray_blas_input(WGPUDevice device, const WGPUBufferDescriptor *descriptor);
+
+// Lists may be NULL only when their counts are zero. Release each returned structure once.
 BGPUBlas bgpu_native_ray_blas(WGPUDevice device, const BGPUBlasDescriptor *descriptor);
 BGPUTlas bgpu_native_ray_tlas(WGPUDevice device, const BGPUTlasDescriptor *descriptor);
 void bgpu_native_ray_blas_release(BGPUBlas blas);

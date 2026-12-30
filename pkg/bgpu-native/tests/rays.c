@@ -4,7 +4,7 @@
 #include <math.h>
 #include <stddef.h>
 
-_Static_assert(sizeof(BGPURayLimits) == 16 && sizeof(BGPUTrianglesSize) == 20 && sizeof(BGPUBoxesSize) == 8, "sizes");
+_Static_assert(sizeof(BGPURayLimits) == 20 && sizeof(BGPUTrianglesSize) == 20 && sizeof(BGPUBoxesSize) == 8, "sizes");
 _Static_assert(sizeof(BGPUBlasDescriptor) == 64 && offsetof(BGPUBlasDescriptor, trianglesCount) == 32, "BGPUBlasDescriptor");
 _Static_assert(sizeof(BGPUTlasDescriptor) == 32 && offsetof(BGPUTlasDescriptor, maxInstances) == 24, "BGPUTlasDescriptor");
 _Static_assert(sizeof(BGPUTriangles) == 72 && offsetof(BGPUTriangles, vertexBuffer) == 24 && offsetof(BGPUTriangles, transformBufferOffset) == 64, "BGPUTriangles");
@@ -48,6 +48,13 @@ static WGPUDevice D;
 static WGPUQueue Q;
 static Heard ERRORS;
 
+static WGPUBuffer input(size_t n, const void *data) {
+    WGPUBuffer b = bgpu_native_ray_blas_input(D, &(WGPUBufferDescriptor){ .size = n, .mappedAtCreation = 1 });
+    memcpy(wgpuBufferGetMappedRange(b, 0, n), data, n);
+    wgpuBufferUnmap(b);
+    return b;
+}
+
 static WGPUComputePipeline pipeline(const char *code, WGPUPipelineLayout layout) {
     WGPUShaderModule m = new_shader(D, code);
     WGPUComputePipeline p = wgpuDeviceCreateComputePipeline(D, &(WGPUComputePipelineDescriptor){ .layout = layout, .compute = { .module = m, .entryPoint = S("main") } });
@@ -77,20 +84,71 @@ static BGPUInstance placed(BGPUBlas blas, float x, float z, uint32_t number) {
 int main(int argc, char **argv) {
     WGPUInstance instance = wgpuCreateInstance(NULL);
     WGPUAdapter a = get_adapter(instance, backend_named(argc > 1 ? argv[1] : NULL));
-    WGPUFeatureName want[2] = { (WGPUFeatureName)WGPUNativeFeature_RayQuery, BGPUFeatureName_RayHitVertexReturn };
-    if (!wgpuAdapterHasFeature(a, want[0])) { puts("no ray queries"); return 77; }
-    int has_corners = wgpuAdapterHasFeature(a, want[1]);
+    WGPUFeatureName query = (WGPUFeatureName)WGPUNativeFeature_RayQuery;
+    CHECK(wgpuGetProcAddress(S("bgpu_native_ray_blas_input")) == NULL);
+    CHECK(!wgpuAdapterHasFeature(a, (WGPUFeatureName)0x30033));
+    WGPUDevice plain = get_device(a, NULL, 0, NULL, &ERRORS);
+    CHECK(!wgpuDeviceHasFeature(plain, query));
+    WGPUBufferDescriptor input_desc = { .size = 32, .usage = WGPUBufferUsage_CopyDst };
+    CHECK(!bgpu_native_ray_blas_input(plain, &input_desc) && ERRORS.calls == 1 && ERRORS.kind == WGPUErrorType_Validation);
+    BGPUTlas denied = bgpu_native_ray_tlas(plain, &(BGPUTlasDescriptor){ .maxInstances = 1 });
+    CHECK(ERRORS.calls == 2 && ERRORS.kind == WGPUErrorType_Validation);
+    ERRORS = (Heard){ 0 };
+    wgpuDeviceRelease(plain);
+    bgpu_native_ray_tlas_release(denied);
+    Heard reply = { 0 };
+    WGPURequestDeviceCallbackInfo callback = { .mode = WGPUCallbackMode_AllowSpontaneous, .callback = on_device, .userdata1 = &reply };
+    bgpu_native_ray_request_device_with_vertex_return(a, NULL, callback);
+    CHECK(reply.calls == 1 && !reply.made && reply.status == WGPURequestDeviceStatus_Error);
+    if (!wgpuAdapterHasFeature(a, query)) {
+        wgpuAdapterRelease(a);
+        wgpuInstanceRelease(instance);
+        puts("no ray queries");
+        return WRONG ? 1 : 77;
+    }
+    int has_corners = bgpu_native_ray_has_vertex_return(a);
     BGPURayLimits limits = { 0 };
     bgpu_native_ray_limits(a, &limits);
-    CHECK(limits.maxBlasPrimitiveCount >= 1 << 16 && limits.maxBlasGeometryCount && limits.maxTlasInstanceCount >= 1 << 16 && limits.maxTlasPerShaderStage);
-    D = get_device(a, want, has_corners ? 2 : 1, NULL, &ERRORS);
+    CHECK(limits.maxBlasPrimitiveCount >= 1 << 16 && limits.maxBlasGeometryCount && limits.maxTlasInstanceCount >= 1 << 16 &&
+          limits.maxTlasPerShaderStage && limits.maxBuffersAndAccelerationStructuresPerShaderStage);
+    WGPULimits required = WGPU_LIMITS_INIT;
+    D = get_device(a, &query, 1, &required, &ERRORS);
+    CHECK(wgpuDeviceHasFeature(D, query));
+    denied = bgpu_native_ray_tlas(D, &(BGPUTlasDescriptor){ .maxInstances = 1, .flags = BGPUAcceleration_AllowRayHitVertexReturn });
+    CHECK(ERRORS.calls == 1 && ERRORS.kind == WGPUErrorType_Validation);
+    bgpu_native_ray_tlas_release(denied);
+    ERRORS = (Heard){ 0 };
+    CHECK(!wgpuDeviceCreateBuffer(D, &(WGPUBufferDescriptor){ .size = 32, .usage = UINT64_C(1) << 32 }));
+    CHECK(ERRORS.calls == 1 && ERRORS.kind == WGPUErrorType_Validation);
+    ERRORS = (Heard){ 0 };
+    WGPUBuffer probe = bgpu_native_ray_blas_input(D, &input_desc);
+    CHECK(probe && wgpuBufferGetUsage(probe) == WGPUBufferUsage_CopyDst);
+    wgpuBufferRelease(probe);
+    if (has_corners) {
+        wgpuDeviceRelease(D);
+        WGPUDeviceDescriptor desc = WGPU_DEVICE_DESCRIPTOR_INIT;
+        desc.requiredFeatures = &query;
+        desc.requiredFeatureCount = 1;
+        desc.uncapturedErrorCallbackInfo.callback = on_error;
+        desc.uncapturedErrorCallbackInfo.userdata1 = &ERRORS;
+        reply = (Heard){ 0 };
+        bgpu_native_ray_request_device_with_vertex_return(a, &desc, callback);
+        CHECK(reply.calls == 1 && reply.status == WGPURequestDeviceStatus_Success && reply.made, " but %s", reply.text);
+        if (!reply.made) return 1;
+        D = reply.made;
+    }
+    CHECK(!wgpuDeviceHasFeature(D, (WGPUFeatureName)0x30033));
+    WGPUSupportedFeatures enabled = { 0 };
+    wgpuDeviceGetFeatures(D, &enabled);
+    for (size_t i = 0; i < enabled.featureCount; ++i) CHECK(enabled.features[i] != (WGPUFeatureName)0x30033);
+    wgpuSupportedFeaturesFreeMembers(enabled);
     Q = wgpuDeviceGetQueue(D);
 
     // A triangle at z = 5, with indices from the second on, and a box from z = 1 to z = 2.
     float corners[] = { 9, 9, 9, -1, -1, 5, 1, -1, 5, 0, 1, 5 }, box[] = { -1, -1, 1, 1, 1, 2 };
     uint32_t order[] = { 0, 0, 0, 1, 2, 3 };
-    WGPUBuffer vertices = new_buffer(D, sizeof corners, BGPUBufferUsage_BlasInput, corners), indices = new_buffer(D, sizeof order, BGPUBufferUsage_BlasInput, order);
-    WGPUBuffer box_buffer = new_buffer(D, sizeof box, BGPUBufferUsage_BlasInput, box);
+    WGPUBuffer vertices = input(sizeof corners, corners), indices = input(sizeof order, order);
+    WGPUBuffer box_buffer = input(sizeof box, box);
     BGPUTrianglesSize triangle = { .vertexFormat = WGPUVertexFormat_Float32x3, .vertexCount = 4, .indexFormat = WGPUIndexFormat_Uint32, .indexCount = 3, .flags = BGPUGeometry_Opaque };
     BGPUBoxesSize one_box = { .count = 1 };
     uint32_t flags = BGPUAcceleration_PreferFastTrace | BGPUAcceleration_AllowCompaction | (has_corners ? BGPUAcceleration_AllowRayHitVertexReturn : 0);
@@ -105,6 +163,17 @@ int main(int argc, char **argv) {
     BGPUBlasBuild bottom[] = { { .blas = triangles, .trianglesCount = 1, .triangles = &t }, { .blas = boxes, .boxesCount = 1, .boxes = &b } };
     BGPUTlasBuild top = { .tlas = all, .instanceCount = 4, .instances = places };
     WGPUCommandEncoder e = wgpuDeviceCreateCommandEncoder(D, NULL);
+    CHECK(wgpuBufferGetUsage(vertices) == WGPUBufferUsage_None);
+    CHECK(!bgpu_native_ray_blas(D, &(BGPUBlasDescriptor){ .trianglesCount = 1 }));
+    CHECK(!bgpu_native_ray_tlas(D, &(BGPUTlasDescriptor){ .flags = 0x100, .maxInstances = 1 }));
+    CHECK(!bgpu_native_ray_blas(D, &(BGPUBlasDescriptor){ .flags = BGPUAcceleration_PreferFastBuild | BGPUAcceleration_PreferFastTrace, .trianglesCount = 1, .triangles = &triangle }));
+    CHECK(!bgpu_native_ray_bind_group_layout(D, &(WGPUBindGroupLayoutDescriptor){ 0 }, 1, NULL));
+    bgpu_native_ray_build(e, 1, NULL, 0, NULL);
+    BGPUInstance bad_instance = placed(triangles, 0, 0, 1);
+    bad_instance.flags = BGPUInstance_ForceOpaque | BGPUInstance_ForceNoOpaque;
+    bgpu_native_ray_build(e, 0, NULL, 1, &(BGPUTlasBuild){ .tlas = all, .instanceCount = 1, .instances = &bad_instance });
+    CHECK(ERRORS.calls == 6 && ERRORS.kind == WGPUErrorType_Validation, " but %d: %s", ERRORS.calls, ERRORS.text);
+    ERRORS = (Heard){ 0 };
     // A build cannot silently discard one kind of geometry, even when the other matches.
     BGPUBlasBuild mixed = { .blas = boxes, .trianglesCount = 1, .triangles = &t, .boxesCount = 1, .boxes = &b };
     bgpu_native_ray_build(e, 1, &mixed, 0, NULL);
@@ -161,7 +230,7 @@ int main(int argc, char **argv) {
 
     // The triangle moves away, and the second build changes the first in place.
     float farther[] = { 9, 9, 9, -1, -1, 9, 1, -1, 9, 0, 1, 9 };
-    WGPUBuffer moved = new_buffer(D, sizeof farther, BGPUBufferUsage_BlasInput, farther);
+    WGPUBuffer moved = input(sizeof farther, farther);
     BGPUTrianglesSize room = triangle;
     room.indexCount = 6;
     BGPUBlas moving = bgpu_native_ray_blas(D, &(BGPUBlasDescriptor){ .flags = BGPUAcceleration_AllowUpdate, .preferUpdate = 1, .stablePrimitiveActivity = 1, .stableIndices = 1, .trianglesCount = 1, .triangles = &room });
@@ -225,6 +294,10 @@ int main(int argc, char **argv) {
     CHECK(ERRORS.calls >= 2 && ERRORS.kind == WGPUErrorType_Validation, " but %d: %s", ERRORS.calls, ERRORS.text);
 
     bgpu_native_ray_tlas_release(all);
+    if (!small) {
+        bgpu_native_ray_blas_release(triangles);
+        bgpu_native_ray_blas_release(boxes);
+    }
     bgpu_native_ray_blas_release(small);
     wgpuBufferRelease(vertices);
     wgpuBufferRelease(indices);

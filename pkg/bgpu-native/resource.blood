@@ -4,9 +4,14 @@ namespace bgpu_native
 // ---- Buffers ----
 
 fn do_device_create_buffer(device: u64, descriptor: u64) -> u64 needs { Native } {
+    buffer_with_usage(device, descriptor, 0)
+}
+const RAY_BUFFER_USAGES: u64 = bgpu_types.BufferUsages.BLAS_INPUT | bgpu_types.BufferUsages.TLAS_INPUT
+fn buffer_with_usage(device: u64, descriptor: u64, extra: u64) -> u64 needs { Native } {
     let c = at<BufferDescriptor>(descriptor)
+    if c.usage & RAY_BUFFER_USAGES != 0 { wrong(device, "unknown buffer usage", "Device::create_buffer"); return 0 }
     let lent = lend(device)
-    let b = lent.device().create_buffer(label: text(c.label), size: c.size, usage: c.usage, mapped_at_creation: c.mapped_at_creation != 0)
+    let b = lent.device().create_buffer(label: text(c.label), size: c.size, usage: c.usage | extra, mapped_at_creation: c.mapped_at_creation != 0)
     lent.finish(.Buffer(b))
 }
 fn buffer_of(h: u64) -> bgpu.Buffer needs { C, std.Unsafe } {
@@ -20,7 +25,7 @@ fn do_buffer_destroy(buffer: u64) needs { Native } {
     lent.close()
 }
 fn do_buffer_get_size(buffer: u64) -> u64 needs { Native } { buffer_of(buffer).size() }
-fn do_buffer_get_usage(buffer: u64) -> u64 needs { Native } { buffer_of(buffer).usage() }
+fn do_buffer_get_usage(buffer: u64) -> u64 needs { Native } { buffer_of(buffer).usage() & ~RAY_BUFFER_USAGES }
 fn do_buffer_get_map_state(buffer: u64) -> u32 needs { Native } {
     let lent = lend(buffer)
     let s = lent.device().map_status(buffer_of(buffer))
