@@ -1,3 +1,5 @@
+[![BloodPkg](https://bloodpkg.org/badge/joseluk/bgpu.svg)](https://bloodpkg.org/pkg/joseluk/bgpu/)
+
 <p align="center">
   <img src="assets/logo.svg" width="220" alt="bgpu">
 </p>
