@@ -1,6 +1,7 @@
 // Calls every function of webgpu.h and wgpu.h that needs no window, and checks what it does. `functions [vulkan|dx12|metal|gl]`.
 #include "common.h"
 #include "layout.h"
+#include "../bgpu_atomic.h"
 #include "../bgpu_format.h"
 #include "../bgpu_metal.h"
 
@@ -116,6 +117,7 @@ static WGPUFeatureName WANTED[] = {
     (WGPUFeatureName)WGPUNativeFeature_StorageResourceBindingArray, (WGPUFeatureName)WGPUNativeFeature_BufferBindingArray, (WGPUFeatureName)WGPUNativeFeature_AddressModeClampToBorder,
     (WGPUFeatureName)WGPUNativeFeature_AddressModeClampToZero, (WGPUFeatureName)WGPUNativeFeature_PolygonModeLine, (WGPUFeatureName)WGPUNativeFeature_ClearTexture,
     (WGPUFeatureName)WGPUNativeFeature_TimestampQueryInsideEncoders, (WGPUFeatureName)WGPUNativeFeature_TimestampQueryInsidePasses,
+    (WGPUFeatureName)WGPUNativeFeature_TextureAtomic, (WGPUFeatureName)WGPUNativeFeature_TextureInt64Atomic, (WGPUFeatureName)WGPUNativeFeature_ShaderInt64,
 };
 static int has(int f) { return (int)wgpuDeviceHasFeature(D, (WGPUFeatureName)f); }
 
@@ -530,6 +532,130 @@ static void shaders(void) {
 static WGPUBindGroupLayout new_layout(WGPUBindGroupLayoutEntry const *e, size_t n) { return wgpuDeviceCreateBindGroupLayout(D, &(WGPUBindGroupLayoutDescriptor){ .entryCount = n, .entries = e }); }
 static WGPUPipelineLayout new_pipeline_layout(WGPUBindGroupLayout l, uint32_t immediates) {
     return wgpuDeviceCreatePipelineLayout(D, &(WGPUPipelineLayoutDescriptor){ .bindGroupLayoutCount = 1, .bindGroupLayouts = &l, .immediateSize = immediates });
+}
+
+static WGPUTextureDescriptor texel(void) {
+    WGPUTextureDescriptor t = WGPU_TEXTURE_DESCRIPTOR_INIT;
+    t.size = (WGPUExtent3D){ 1, 1, 1 };
+    t.usage = WGPUTextureUsage_StorageBinding | WGPUTextureUsage_CopyDst | WGPUTextureUsage_CopySrc;
+    return t;
+}
+// 64 invocations of the shader change one texel, and count themselves in a buffer beside it. What the texel has in the end is given.
+static uint64_t together(BGPUAtomicFormat format, WGPUTextureFormat known, const char *code) {
+    WGPUTextureDescriptor t = texel();
+    WGPUTexture x = bgpu_native_atomic_texture(D, &t, format);
+    CHECK(wgpuTextureGetFormat(x) == known && wgpuTextureGetUsage(x) == t.usage);
+    WGPUTextureView v = wgpuTextureCreateView(x, NULL);
+    WGPUBindGroupLayoutEntry e = { .binding = 1, .visibility = WGPUShaderStage_Compute, .buffer = { .type = WGPUBufferBindingType_Storage } };
+    BGPUAtomicLayout a = { .binding = 0, .format = format, .visibility = WGPUShaderStage_Compute };
+    WGPUBindGroupLayout l = bgpu_native_atomic_bind_group_layout(D, &(WGPUBindGroupLayoutDescriptor){ .entryCount = 1, .entries = &e }, 1, &a);
+    WGPUPipelineLayout pl = new_pipeline_layout(l, 0);
+    WGPUShaderModule m = new_shader(D, code);
+    WGPUComputePipeline p = wgpuDeviceCreateComputePipeline(D, &(WGPUComputePipelineDescriptor){ .layout = pl, .compute = { .module = m, .entryPoint = S("main") } });
+    WGPUBuffer count = new_buffer(D, 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc, NULL), b = new_buffer(D, 256, WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc, NULL);
+    WGPUBindGroupEntry has_both[] = { { .binding = 0, .textureView = v }, { .binding = 1, .buffer = count, .size = WGPU_WHOLE_SIZE } };
+    WGPUBindGroup g = wgpuDeviceCreateBindGroup(D, &(WGPUBindGroupDescriptor){ .layout = l, .entryCount = 2, .entries = has_both });
+    WGPUCommandEncoder c = wgpuDeviceCreateCommandEncoder(D, NULL);
+    WGPUComputePassEncoder pass = wgpuCommandEncoderBeginComputePass(c, NULL);
+    wgpuComputePassEncoderSetPipeline(pass, p);
+    wgpuComputePassEncoderSetBindGroup(pass, 0, g, 0, NULL);
+    wgpuComputePassEncoderDispatchWorkgroups(pass, 1, 1, 1);
+    wgpuComputePassEncoderEnd(pass);
+    wgpuComputePassEncoderRelease(pass);
+    WGPUTexelCopyBufferInfo into = { .buffer = b, .layout = { .bytesPerRow = 256, .rowsPerImage = 1 } };
+    wgpuCommandEncoderCopyTextureToBuffer(c, &(WGPUTexelCopyTextureInfo){ .texture = x, .aspect = WGPUTextureAspect_All }, &into, &t.size);
+    submit(D, Q, c);
+    uint32_t counted = 0;
+    read_back(D, Q, count, 0, 4, &counted);
+    CHECK(counted == 64, " but %u", counted);
+    uint64_t out = 0;
+    read_back(D, Q, b, 0, format == BGPUAtomicFormat_R64Uint ? 8 : 4, &out);
+    wgpuBufferRelease(b);
+    wgpuBufferRelease(count);
+    wgpuBindGroupRelease(g);
+    wgpuComputePipelineRelease(p);
+    wgpuShaderModuleRelease(m);
+    wgpuPipelineLayoutRelease(pl);
+    wgpuBindGroupLayoutRelease(l);
+    wgpuTextureViewRelease(v);
+    wgpuTextureRelease(x);
+    return out;
+}
+#define ATOMIC(format, body) "@group(0) @binding(0) var t: texture_storage_2d<" format ", atomic>;\n@group(0) @binding(1) var<storage, read_write> n: atomic<u32>;\n" \
+    "@compute @workgroup_size(64) fn main(@builtin(local_invocation_index) i: u32) { atomicAdd(&n, 1u); " body " }\n"
+static void atomics(void) {
+    int one = has(WGPUNativeFeature_TextureAtomic), two = one && has(WGPUNativeFeature_TextureInt64Atomic);
+    CHECK((bgpu_native_atomic_has_format(A, BGPUAtomicFormat_R32Uint) != 0) == one && (bgpu_native_atomic_has_format(A, BGPUAtomicFormat_R32Sint) != 0) == one);
+    CHECK((bgpu_native_atomic_has_format(A, BGPUAtomicFormat_R64Uint) != 0) == two);
+    CHECK(!bgpu_native_atomic_has_format(A, 0) && !bgpu_native_atomic_has_format(A, 4) && !bgpu_native_atomic_has_format(A, WGPUTextureFormat_R32Uint));
+    CHECK(!wgpuGetProcAddress(S("bgpu_native_atomic_has_format")) && !wgpuGetProcAddress(S("bgpu_native_atomic_texture")) && !wgpuGetProcAddress(S("bgpu_native_atomic_bind_group_layout")));
+
+    // The bit that bgpu has for them is none of webgpu.h, with or without the feature.
+    WGPUTextureDescriptor t = texel();
+    t.format = WGPUTextureFormat_R32Uint;
+    t.usage |= 0x10000;
+    FAILS("unknown texture usage", CHECK(!wgpuDeviceCreateTexture(D, &t)));
+    t.usage = WGPUTextureUsage_StorageBinding;
+    WGPUTexture x = wgpuDeviceCreateTexture(D, &t);
+    FAILS("unknown texture usage", CHECK(!wgpuTextureCreateView(x, &(WGPUTextureViewDescriptor){ .mipLevelCount = 1, .arrayLayerCount = 1, .usage = 0x10008 })));
+    wgpuTextureRelease(x);
+    if (!one) return;
+
+    t = texel();
+    BGPUAtomicLayout a = { .format = BGPUAtomicFormat_R32Uint, .visibility = WGPUShaderStage_Compute };
+    WGPUBindGroupLayoutDescriptor none = { 0 };
+    FAILS("missing", CHECK(!bgpu_native_atomic_texture(D, NULL, BGPUAtomicFormat_R32Uint)));
+    FAILS("no format 0", CHECK(!bgpu_native_atomic_texture(D, &t, 0)));
+    FAILS("no format 4", CHECK(!bgpu_native_atomic_texture(D, &t, 4)));
+    t.format = WGPUTextureFormat_R32Uint;
+    FAILS("format of its own", CHECK(!bgpu_native_atomic_texture(D, &t, BGPUAtomicFormat_R32Uint)));
+    t = texel();
+    t.usage = WGPUTextureUsage_CopySrc;
+    FAILS("StorageBinding", CHECK(!bgpu_native_atomic_texture(D, &t, BGPUAtomicFormat_R32Uint)));
+    FAILS("missing", CHECK(!bgpu_native_atomic_bind_group_layout(D, NULL, 1, &a)));
+    FAILS("missing", CHECK(!bgpu_native_atomic_bind_group_layout(D, &none, 1, NULL)));
+    FAILS("missing", CHECK(!bgpu_native_atomic_bind_group_layout(D, &(WGPUBindGroupLayoutDescriptor){ .entryCount = 1 }, 1, &a)));
+    a.format = 4;
+    FAILS("no format 4", CHECK(!bgpu_native_atomic_bind_group_layout(D, &none, 1, &a)));
+    a.format = BGPUAtomicFormat_R32Uint;
+    a.visibility = 0x40;
+    FAILS("visibility", CHECK(!bgpu_native_atomic_bind_group_layout(D, &none, 1, &a)));
+    a.visibility = WGPUShaderStage_Compute;
+    a.viewDimension = (WGPUTextureViewDimension)7;
+    FAILS("view dimension", CHECK(!bgpu_native_atomic_bind_group_layout(D, &none, 1, &a)));
+
+    uint64_t got = 0;
+    WORKS(got = together(BGPUAtomicFormat_R32Uint, WGPUTextureFormat_R32Uint, ATOMIC("r32uint", "textureAtomicMax(t, vec2i(0), (i * 37u) % 64u + 1000u);")));
+    CHECK(got == 1063, " but %llu", (unsigned long long)got);
+    WORKS(got = together(BGPUAtomicFormat_R32Sint, WGPUTextureFormat_R32Sint, ATOMIC("r32sint", "textureAtomicMin(t, vec2i(0), -i32((i * 37u) % 64u) - 1000i);")));
+    CHECK((int32_t)got == -1063, " but %d", (int32_t)got);
+    if (!two || !has(WGPUNativeFeature_ShaderInt64)) return;
+    WORKS(got = together(BGPUAtomicFormat_R64Uint, WGPUTextureFormat_Undefined, ATOMIC("r64uint", "textureAtomicMax(t, vec2i(0), (u64((i * 37u) % 64u) << 32u) + 5lu);")));
+    CHECK(got == (63ull << 32) + 5, " but %llu", (unsigned long long)got);
+}
+
+// A device that did not ask for the feature can use none of it.
+static void no_atomics(void) {
+    Heard wrongs = { 0 };
+    WGPUDevice plain = get_device(A, NULL, 0, NULL, &wrongs);
+    WGPUTextureDescriptor t = texel();
+    BGPUAtomicLayout a = { .format = BGPUAtomicFormat_R32Uint, .visibility = WGPUShaderStage_Compute };
+    WGPUBindGroupLayoutDescriptor none = { 0 };
+    CHECK(!bgpu_native_atomic_texture(plain, &t, BGPUAtomicFormat_R32Uint) && wrongs.calls == 1 && strstr(wrongs.text, "TextureAtomic"), " but %s", wrongs.text);
+    WGPUBindGroupLayout l = bgpu_native_atomic_bind_group_layout(plain, &none, 1, &a);
+    CHECK(wrongs.calls == 2 && wrongs.kind == WGPUErrorType_Validation, " but %d, %s", wrongs.calls, wrongs.text);
+    if (l) wgpuBindGroupLayoutRelease(l);
+    wgpuDeviceRelease(plain);
+    if (!bgpu_native_atomic_has_format(A, BGPUAtomicFormat_R64Uint)) return;
+    // 64 bits need a feature more.
+    WGPUFeatureName narrow = (WGPUFeatureName)WGPUNativeFeature_TextureAtomic;
+    wrongs = (Heard){ 0 };
+    plain = get_device(A, &narrow, 1, NULL, &wrongs);
+    WGPUTexture x = bgpu_native_atomic_texture(plain, &t, BGPUAtomicFormat_R32Uint);
+    CHECK(x && wrongs.calls == 0, " but %s", wrongs.text);
+    if (x) wgpuTextureRelease(x);
+    CHECK(!bgpu_native_atomic_texture(plain, &t, BGPUAtomicFormat_R64Uint) && wrongs.calls == 1 && strstr(wrongs.text, "TextureInt64Atomic"), " but %s", wrongs.text);
+    wgpuDeviceRelease(plain);
 }
 
 static void compute(void) {
@@ -1131,11 +1257,13 @@ int main(int n, char **v) {
     textures();
     shaders();
     compute();
+    atomics();
     render();
     labels();
     CHECK(ERRORS.calls == 1, " but %d errors that nobody asked for, the last %s", ERRORS.calls, ERRORS.text);
     // These make devices of their own. With OpenGL the first one can draw nothing after that.
     formats(which);
+    no_atomics();
     loss();
     WGPUGlobalReport r;
     wgpuQueueRelease(Q);

@@ -1,0 +1,58 @@
+/// Optional entry points for bgpu_atomic.h: storage textures for atomics.
+namespace bgpu_native
+
+@repr(C) @derive(Copy) struct AtomicLayout { binding: u32, format: u32, visibility: u64, view_dimension: u32 }
+
+priv fn atomic_format(x: u32) -> Option<bgpu_types.TextureFormat> { match x { 1 => .Some(.R32Uint), 2 => .Some(.R32Sint), 3 => .Some(.R64Uint), _ => .None } }
+/// All that a device needs for textures of this format, but not `SHADER_INT64`, which is for the shader.
+priv fn atomic_features(f: bgpu_types.TextureFormat) -> bgpu_types.Features {
+    if f is .R64Uint { bgpu_types.Features.TEXTURE_ATOMIC.union(bgpu_types.Features.TEXTURE_INT64_ATOMIC) } else { bgpu_types.Features.TEXTURE_ATOMIC }
+}
+
+fn do_atomic_has_format(adapter: u64, format: u32) -> u32 needs { Native } {
+    let .Some(f) = atomic_format(format) else { return 0 }
+    if !adapter_features(adapter).contains(atomic_features(f)) { return 0 }
+    let o = taken(adapter)
+    let x = o.rest[0].adapter[0].get_texture_format_features(f)
+    give_back(adapter, move o)
+    if x.flags & bgpu_types.TextureFormatFeatureFlags.STORAGE_ATOMIC != 0 { 1 } else { 0 }
+}
+
+fn do_atomic_texture(device: u64, descriptor: u64, format: u32) -> u64 needs { Native } {
+    let who = "Device::create_texture"
+    if descriptor == 0 { wrong(device, "missing texture descriptor", who); return 0 }
+    let .Some(f) = atomic_format(format) else { wrong(device, "there is no format ${format} for atomics", who); return 0 }
+    if !device_features(device).contains(atomic_features(f)) {
+        wrong(device, "a texture for atomics needs TextureAtomic${if f is .R64Uint { " and TextureInt64Atomic" } else { "" }}", who)
+        return 0
+    }
+    let c = at<TextureDescriptor>(descriptor)
+    if c.format != 0 { wrong(device, "the descriptor of a texture for atomics has a format of its own", who); return 0 }
+    if c.usage & bgpu_types.TextureUsages.STORAGE_BINDING.to_u64() == 0 { wrong(device, "a texture for atomics needs the usage StorageBinding", who); return 0 }
+    texture_with(device, descriptor, f, bgpu_types.TextureUsages.STORAGE_ATOMIC)
+}
+
+fn do_atomic_bind_group_layout(device: u64, descriptor: u64, count: u64, layouts: u64) -> u64 needs { Native } {
+    let who = "Device::create_bind_group_layout"
+    if descriptor == 0 || missing_list(count, layouts) || missing_list(at<BindGroupLayoutDescriptor>(descriptor).entry_count, at<BindGroupLayoutDescriptor>(descriptor).entries) {
+        wrong(device, "missing descriptor or layout entries", who)
+        return 0
+    }
+    let more: Vec<bgpu_types.BindGroupLayoutEntry> = []
+    for i in 0..count {
+        let x = nth<AtomicLayout>(layouts, i)
+        let .Some(format) = atomic_format(x.format) else { wrong(device, "there is no format ${x.format} for atomics", who); return 0 }
+        if x.visibility > 7 { wrong(device, "invalid visibility", who); return 0 }
+        if x.view_dimension > 6 { wrong(device, "there is no view dimension ${x.view_dimension}", who); return 0 }
+        more.push(bgpu_types.BindGroupLayoutEntry {
+            binding: x.binding, visibility: x.visibility, ty: .StorageTexture { access: .Atomic, format, view_dimension: view_dimension_of(x.view_dimension) }, count: .None
+        })
+    }
+    group_layout_with(device, descriptor, more)
+}
+
+@export("bgpu_native_atomic_has_format") pub fn atomic_has_format(adapter: u64, format: u32) -> u32 { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_atomic_has_format(adapter, format) } } }
+@export("bgpu_native_atomic_texture") pub fn atomic_texture(device: u64, descriptor: u64, format: u32) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_atomic_texture(device, descriptor, format) } } }
+@export("bgpu_native_atomic_bind_group_layout") pub fn atomic_bind_group_layout(device: u64, descriptor: u64, count: u64, layouts: u64) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_atomic_bind_group_layout(device, descriptor, count, layouts) } } }
+
+test "the struct matches bgpu_atomic.h" { assert std.mem.size_of<AtomicLayout>() == 24 }

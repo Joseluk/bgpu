@@ -94,9 +94,17 @@ priv fn formats_of(p: u64, n: u64) -> Vec<bgpu_types.TextureFormat> needs { Nati
     for i in 0..n { if format_of(nth<u32>(p, i)) is .Some(f) { out.push(f) } }
     out
 }
+/// Of `bgpu_atomic.h`, where it is a function and no number.
+const ATOMIC_USAGE: u64 = bgpu_types.TextureUsages.STORAGE_ATOMIC.to_u64()
 fn do_device_create_texture(device: u64, descriptor: u64) -> u64 needs { Native } {
     let c = at<TextureDescriptor>(descriptor)
     let .Some(format) = format_of(c.format) else { wrong(device, "there is no texture format ${c.format}", "Device::create_texture"); return 0 }
+    texture_with(device, descriptor, format, 0)
+}
+/// With a format and usages that `webgpu.h` may have no words for.
+fn texture_with(device: u64, descriptor: u64, format: bgpu_types.TextureFormat, more: u32) -> u64 needs { Native } {
+    let c = at<TextureDescriptor>(descriptor)
+    if c.usage & ATOMIC_USAGE != 0 { wrong(device, "unknown texture usage", "Device::create_texture"); return 0 }
     let binding: Option<bgpu_types.TextureViewDimension> = .None
     let extra = in_chain(c.next_in_chain, STYPE_TEXTURE_BINDING_VIEW_DIMENSION)
     if extra != 0 {
@@ -106,7 +114,7 @@ fn do_device_create_texture(device: u64, descriptor: u64) -> u64 needs { Native 
     let lent = lend(device)
     let t = lent.device().create_texture(
         label: text(c.label), size: extent_of(c.size), mip_level_count: std.num.max(c.mip_level_count, 1), sample_count: std.num.max(c.sample_count, 1), dimension: dimension_of(c.dimension),
-        format: format, usage: c.usage.to_u32(), view_formats: formats_of(c.view_formats, c.view_format_count), texture_binding_view_dimension: binding,
+        format: format, usage: c.usage.to_u32() | more, view_formats: formats_of(c.view_formats, c.view_format_count), texture_binding_view_dimension: binding,
     )
     lent.finish(.Texture(t))
 }
@@ -124,6 +132,7 @@ fn do_texture_create_view(texture: u64, descriptor: u64) -> u64 needs { Native }
     let desc = bgpu_types.TextureViewDescriptor {}
     if descriptor != 0 {
         let c = at<TextureViewDescriptor>(descriptor)
+        if c.usage & ATOMIC_USAGE != 0 { wrong(texture, "unknown texture usage", "Texture::create_view"); return 0 }
         desc = bgpu_types.TextureViewDescriptor {
             label: text(c.label), format: format_of(c.format), dimension: if c.dimension == 0 { .None } else { .Some(view_dimension_of(c.dimension)) }, usage: if c.usage == 0 { .None } else { .Some(c.usage.to_u32()) }
             aspect: aspect_of(c.aspect), base_mip_level: c.base_mip_level, mip_level_count: given32(c.mip_level_count), base_array_layer: c.base_array_layer, array_layer_count: given32(c.array_layer_count)
@@ -149,7 +158,7 @@ fn do_texture_get_depth_or_array_layers(texture: u64) -> u32 needs { Native } { 
 fn do_texture_get_mip_level_count(texture: u64) -> u32 needs { Native } { texture_of(texture).mip_level_count() }
 fn do_texture_get_sample_count(texture: u64) -> u32 needs { Native } { texture_of(texture).sample_count() }
 fn do_texture_get_format(texture: u64) -> u32 needs { Native } { format_number(texture_of(texture).format()) }
-fn do_texture_get_usage(texture: u64) -> u64 needs { Native } { texture_of(texture).usage().to_u64() }
+fn do_texture_get_usage(texture: u64) -> u64 needs { Native } { texture_of(texture).usage().to_u64() & ~ATOMIC_USAGE }
 fn do_texture_get_dimension(texture: u64) -> u32 needs { Native } { match texture_of(texture).dimension() { .D1 => 1, .D2 => 2, .D3 => 3 } }
 fn do_texture_get_texture_binding_view_dimension(texture: u64) -> u32 needs { Native } {
     match texture_of(texture).texture_binding_view_dimension() {

@@ -43,7 +43,7 @@ int main(int n, char **v) {
 
     WGPUSurfaceCapabilities can = WGPU_SURFACE_CAPABILITIES_INIT;
     CHECK(wgpuSurfaceGetCapabilities(s, a, &can) == WGPUStatus_Success);
-    CHECK(can.formatCount > 0 && can.presentModeCount > 0 && can.alphaModeCount > 0 && (can.usages & WGPUTextureUsage_RenderAttachment));
+    CHECK(can.formatCount > 0 && can.presentModeCount > 0 && can.alphaModeCount > 0 && (can.usages & WGPUTextureUsage_RenderAttachment) && can.usages >> 6 == 0, " but usages %llx", (unsigned long long)can.usages);
     int has_fifo = 0;
     for (size_t k = 0; k < can.presentModeCount; k++) has_fifo |= can.presentModes[k] == WGPUPresentMode_Fifo;
     CHECK(has_fifo);
@@ -109,6 +109,12 @@ int main(int n, char **v) {
     colors.colorSpace = (WGPUPredefinedColorSpace)99;
     wgpuSurfaceConfigure(s, &config);
     CHECK(errors.calls == 1 && errors.kind == WGPUErrorType_Validation && strstr(errors.text, "color space 99"), " but %d errors: %s", errors.calls, errors.text);
+    // Nor is the bit that bgpu has for atomics a usage of webgpu.h.
+    colors.colorSpace = WGPUPredefinedColorSpace_SRGB;
+    config.usage |= 0x10000;
+    wgpuSurfaceConfigure(s, &config);
+    CHECK(errors.calls == 2 && errors.kind == WGPUErrorType_Validation && strstr(errors.text, "unknown texture usage"), " but %d errors: %s", errors.calls, errors.text);
+    config.usage = WGPUTextureUsage_RenderAttachment;
     cx.chain.next = NULL;
     errors = (Heard){ 0 };
     // Reverse the chain. Extended Display P3 is not offered on Win32 or X11.

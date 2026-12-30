@@ -46,7 +46,7 @@ priv fn tlas_of(h: u64) -> bgpu.Tlas needs { C, std.Unsafe } {
 priv fn invalid_flags(flags: u32) -> bool {
     flags > bgpu_types.AccelerationStructureFlags.ALL_BITS.to_u32() || flags & 0x0C == 0x0C
 }
-priv fn missing_list(count: u64, p: u64) -> bool { count != 0 && p == 0 }
+fn missing_list(count: u64, p: u64) -> bool { count != 0 && p == 0 }
 priv const BUILD: str = "CommandEncoder::build_acceleration_structures"
 priv fn update_of(prefer_update: u32) -> bgpu_types.AccelerationStructureUpdateMode { if prefer_update != 0 { .PreferUpdate } else { .Build } }
 

@@ -128,6 +128,15 @@ Call `bgpu_native_surface_color_spaces` from the optional [bgpu_surface.h](bgpu_
 It also reports those that `webgpu.h` has no names for, such as extended linear sRGB and PQ for HDR. Pass one of them to `bgpu_native_surface_configure`,
 which otherwise works like `wgpuSurfaceConfigure`. bgpu does not convert colors to it, so shaders have to write values of that color space.
 
+## Atomic textures
+
+The optional [bgpu_atomic.h](bgpu_atomic.h) lets shaders use atomics on storage textures of `R32Uint`, `R32Sint` and `R64Uint`.
+Call `bgpu_native_atomic_has_format` to query an adapter. Then request `WGPUNativeFeature_TextureAtomic`, and for `R64Uint` also
+`WGPUNativeFeature_TextureInt64Atomic` and `WGPUNativeFeature_ShaderInt64`.
+
+Create the texture with `bgpu_native_atomic_texture` and its layout with `bgpu_native_atomic_bind_group_layout`. Both take the descriptors of `webgpu.h`
+and return ordinary objects. A layout cannot have both atomic textures and acceleration structures, because each has its own function. Use two groups for that.
+
 ## Metal pipeline archives
 
 The optional [bgpu_metal.h](bgpu_metal.h) functions are direct exports of bgpu-native. The standard WebGPU headers,
