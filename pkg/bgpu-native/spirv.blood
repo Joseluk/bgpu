@@ -1,0 +1,74 @@
+/// The optional entry point for bgpu_spirv.h: SPIR-V that goes to the driver as it is.
+namespace bgpu_native
+
+/// What the entry points are called, or what is broken. Only the form is looked at: the header, where each instruction ends, and the names. That is no validation.
+priv fn entry_points_of(words: [u32]) -> Result<Vec<bgpu_types.PassthroughShaderEntryPoint>, str> {
+    if words.len() < 5 || words[0] != 0x07230203 { return .Err("these words are not SPIR-V") }
+    // The version is 1 and something, there are ids, and the last word is kept for later versions.
+    if words[1] >> 16 != 1 || words[1] & 0xff != 0 || words[3] == 0 || words[4] != 0 { return .Err("the header of the SPIR-V is broken") }
+    let out: Vec<bgpu_types.PassthroughShaderEntryPoint> = []
+    let i: u64 = 5
+    while i < words.len() {
+        let (size, op) = ((words[i] >> 16).to_u64(), words[i] & 0xffff)
+        if size == 0 || size > words.len() - i { return .Err("the instruction at word $i of the SPIR-V has a broken length") }
+        // `OpEntryPoint`: the stage, the function, the name, and variables.
+        if op == 15 {
+            let name: Vec<u8> = []
+            let has_end = for k in 12..size * 4 {
+                let byte = ((words[i + k / 4] >> (k % 4 * 8).to_u32()) & 0xff).to_u8()
+                if byte == 0 { break true }
+                name.push(byte)
+            } else { false }
+            if !has_end { return .Err("the name of the entry point at word $i of the SPIR-V does not end") }
+            let .Ok(x) = (try std.text.from_utf8(name)) else { return .Err("the name of the entry point at word $i of the SPIR-V is not UTF-8") }
+            // Only Metal has to be told the size of a workgroup.
+            out.push(bgpu_types.PassthroughShaderEntryPoint { name: x.clone(), workgroup_size: (1, 1, 1) })
+        }
+        i += size
+    }
+    .Ok(out)
+}
+
+fn do_spirv_trusted_module(device: u64, descriptor: u64) -> u64 needs { Native } {
+    let who = "Device::create_shader_module_passthrough"
+    let lent = lend(device)
+    let (is_vulkan, may) = (lent.device().adapter_info().backend is .Vulkan, lent.device().features().contains(bgpu_types.Features.PASSTHROUGH_SHADERS))
+    lent.close()
+    if !is_vulkan { wrong(device, "trusted SPIR-V needs a Vulkan device", who); return 0 }
+    if !may { wrong(device, "trusted SPIR-V needs BGPUDeviceOption_TrustedSpirV", who); return 0 }
+    if descriptor == 0 || at<ShaderModuleDescriptorSpirV>(descriptor).source == 0 { wrong(device, "missing descriptor or words", who); return 0 }
+    let c = at<ShaderModuleDescriptorSpirV>(descriptor)
+    let words: Vec<u32> = [nth<u32>(c.source, i.to_u64()) for i in 0..c.source_size]
+    match entry_points_of(words) {
+        .Err(why) => { wrong(device, why, who); 0 }
+        .Ok(entry_points) => {
+            // The driver may take a while, so others can use the device meanwhile.
+            let d = device_of(device)
+            let m = d.create_shader_module_passthrough(bgpu_types.CreateShaderModuleDescriptorPassthrough { label: text(c.label), entry_points, spirv: .Some(words) })
+            d.close()
+            lend(device).finish(.Shader(m))
+        }
+    }
+}
+@export("bgpu_native_spirv_trusted_module") pub fn spirv_trusted_module(device: u64, descriptor: u64) -> u64 { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_spirv_trusted_module(device, descriptor) } } }
+
+test "the names of entry points are read from SPIR-V, and what is broken is refused" {
+    // `OpCapability Shader`, `OpEntryPoint GLCompute %1 "main"`, and one of a vertex shader with the name "abc" and a variable.
+    let head: Vec<u32> = [0x07230203, 0x10300, 0, 10, 0, 0x20011, 1]
+    let all = head.clone()
+    for w in [0x5000fu32, 5, 1, 0x6e69616d, 0, 0x5000f, 0, 2, 0x00636261, 3] { all.push(w) }
+    let .Ok(found) = entry_points_of(all) else { assert false }
+    assert found.len() == 2 && found[0].name == "main" && found[1].name == "abc"
+    let .Ok(none) = entry_points_of(head) else { assert false }
+    assert none.is_empty()
+    assert entry_points_of([]) is .Err(_)
+    assert entry_points_of(all[0..4]) is .Err(_)
+    assert entry_points_of(all[0..all.len() - 1]) is .Err(_)
+    // Another byte order, version, no ids, a later kind of module, an instruction without a length, a name without an end, and one that is not there.
+    let changes: [(u64, u32); 7] = [(0, 0x03022307), (1, 0x10301), (3, 0), (4, 1), (5, 0x11), (11, 0x6e69616d), (12, 0x3000f)]
+    for (at, word) in changes {
+        let broken = all.clone()
+        broken[at] = word
+        assert entry_points_of(broken) is .Err(_)
+    }
+}

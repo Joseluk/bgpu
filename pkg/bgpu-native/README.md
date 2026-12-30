@@ -149,6 +149,15 @@ Create the pipeline with `bgpu_native_mesh_pipeline` and draw with `bgpu_native_
 Mesh draws need such a pipeline, and ordinary draws cannot use it. A bind group layout for these stages comes from
 `bgpu_native_mesh_bind_group_layout`, or from the pipeline if it has no layout of its own.
 
+## SPIR-V that you trust
+
+`wgpuDeviceCreateShaderModuleSpirV` reads and validates SPIR-V like any other shader, and refuses what `bnaga` does not know. The optional
+[bgpu_spirv.h](bgpu_spirv.h) has `bgpu_native_spirv_trusted_module`, which gives the words to the Vulkan driver unchanged. **Only use it for modules that
+you trust**: bgpu does not validate them, and the header says what you guarantee.
+
+Check `bgpu_native_has_option(adapter, BGPUDeviceOption_TrustedSpirV)`, which only Vulkan adapters have, and pass that option to
+`bgpu_native_request_device`. Pipelines with such a module need a pipeline layout and cannot set constants.
+
 ## Metal pipeline archives
 
 The optional [bgpu_metal.h](bgpu_metal.h) functions are direct exports of bgpu-native. The standard WebGPU headers,

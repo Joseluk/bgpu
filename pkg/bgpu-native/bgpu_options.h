@@ -19,6 +19,9 @@ typedef uint32_t BGPUDeviceOption;
 // Mesh shaders, for the functions of bgpu_mesh.h. The device also gets all limits of the adapter that
 // bgpu_native_mesh_limits reports.
 #define BGPUDeviceOption_MeshShader ((BGPUDeviceOption)3)
+// SPIR-V that goes to the driver without validation, for bgpu_spirv.h, which says what the program guarantees.
+// Only Vulkan adapters have it.
+#define BGPUDeviceOption_TrustedSpirV ((BGPUDeviceOption)4)
 
 WGPUBool bgpu_native_has_option(WGPUAdapter adapter, BGPUDeviceOption option);
 

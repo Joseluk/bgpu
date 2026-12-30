@@ -244,11 +244,21 @@ fn do_adapter_request_device(adapter: u64, descriptor: u64, move callback_info: 
     do_request_device(adapter, descriptor, 0, 0, move callback_info)
 }
 
+/// In bgpu, other back ends have the feature too, for shaders of their own kind.
+priv const OPTION_TRUSTED_SPIRV: u32 = 4
+priv fn is_for_another(adapter: u64, option: u32) -> bool needs { Native } {
+    if option != OPTION_TRUSTED_SPIRV { return false }
+    let o = taken(adapter)
+    let is_vulkan = o.rest[0].adapter[0].get_info().backend is .Vulkan
+    give_back(adapter, move o)
+    !is_vulkan
+}
 /// The numbers in bgpu_options.h are independent of WGPUFeatureName.
 priv fn option_feature(option: u32) -> Option<bgpu_types.Features> {
     match option {
         1 => .Some(bgpu_types.Features.EXPERIMENTAL_RAY_HIT_VERTEX_RETURN),
         3 => .Some(bgpu_types.Features.EXPERIMENTAL_MESH_SHADER),
+        OPTION_TRUSTED_SPIRV => .Some(bgpu_types.Features.PASSTHROUGH_SHADERS),
         _ => .None,
     }
 }
@@ -257,7 +267,7 @@ priv const OPTION_LOW_MEMORY: u32 = 2
 fn do_has_option(adapter: u64, option: u32) -> u32 needs { Native } {
     if option == OPTION_LOW_MEMORY { return 1 }
     let .Some(feature) = option_feature(option) else { return 0 }
-    if adapter_features(adapter).contains(feature) { 1 } else { 0 }
+    if adapter_features(adapter).contains(feature) && !is_for_another(adapter, option) { 1 } else { 0 }
 }
 priv fn request_error(move callback_info: RequestDeviceCallbackInfo, message: str) -> Future needs { Native } {
     with_text(message, { m => C.found(callback_info.callback, REQUEST_DEVICE_STATUS_ERROR, 0, m, callback_info.userdata1, callback_info.userdata2) })
@@ -276,6 +286,7 @@ fn do_request_device(adapter: u64, descriptor: u64, option_count: u64, options: 
         }
         let .Some(feature) = option_feature(option) else { return request_error(move callback_info, "unknown device option") }
         if extra_features.contains(feature) { return request_error(move callback_info, "duplicate device option") }
+        if is_for_another(adapter, option) { return request_error(move callback_info, "trusted SPIR-V requires Vulkan") }
         extra_features.insert(feature)
     }
     let own = taken(adapter)

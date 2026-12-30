@@ -18,7 +18,7 @@ else
     cp "$built/libwgpu_native.so" "$out/lib/"
     # Only the names of the headers go out, so that it can be linked into a program in Blood too, which has the same runtime in it.
     ld -r --whole-archive "$built/libwgpu_native.a" --no-whole-archive --force-group-allocation -o "$built/all.o"
-    objcopy -w --keep-global-symbol='wgpu*' --keep-global-symbol='bgpu_native_metal_*' --keep-global-symbol='bgpu_native_ray_*' --keep-global-symbol='bgpu_native_format_*' --keep-global-symbol='bgpu_native_surface_*' --keep-global-symbol='bgpu_native_atomic_*' --keep-global-symbol='bgpu_native_mesh_*' --keep-global-symbol='bgpu_native_has_option' --keep-global-symbol='bgpu_native_request_device' --strip-debug "$built/all.o" "$built/bgpu_native.o"
+    objcopy -w --keep-global-symbol='wgpu*' --keep-global-symbol='bgpu_native_metal_*' --keep-global-symbol='bgpu_native_ray_*' --keep-global-symbol='bgpu_native_format_*' --keep-global-symbol='bgpu_native_surface_*' --keep-global-symbol='bgpu_native_atomic_*' --keep-global-symbol='bgpu_native_mesh_*' --keep-global-symbol='bgpu_native_spirv_*' --keep-global-symbol='bgpu_native_has_option' --keep-global-symbol='bgpu_native_request_device' --strip-debug "$built/all.o" "$built/bgpu_native.o"
     rm -f "$built/all.o"
     ar rcs "$out/lib/libwgpu_native.a" "$built/bgpu_native.o"
 fi
