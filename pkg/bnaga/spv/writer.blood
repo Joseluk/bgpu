@@ -85,6 +85,8 @@ priv struct Writer {
     hit_attributes: u32 = 0
     /// `f16` inputs and outputs that go through this `f32` type.
     half_varyings: Map<u32, u32> = Map.new()
+    /// Inputs and outputs that are arrays of one `u32`.
+    sample_masks: Vec<u32> = []
     printf: u32 = 0
     /// The name of the source file, or 0, and where each of its lines starts.
     source_file: u32 = 0

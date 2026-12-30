@@ -75,6 +75,9 @@ modules: the same modules, the same output and the same errors.
   naga follows a hash map. The ray query helpers return triangle vertex positions directly. Storing
   this array in a function variable would violate [Vulkan's explicit layout rule](https://docs.vulkan.org/spec/latest/appendices/spirvenv.html#VUID-StandaloneSpirv-None-10684)
   because its type has an `ArrayStride` decoration.
+  Set `Options.sample_mask_array` to declare `sample_mask` as the
+  [array that Vulkan demands](https://docs.vulkan.org/spec/latest/chapters/interfaces.html#VUID-SampleMask-SampleMask-04359).
+  By default it is a plain `u32`, as in naga, on which AMD's driver for Windows crashes. The Vulkan backend always sets it.
 - **Metal:** if `buffer` is `Restrict` and `binding_array` is `Unchecked`, naga refuses a `binding_array` without a size
   whose buffers do not end in an array. bnaga writes it, without a check of which buffer it is.
 - **Loops:** `while` and `for` stay in the syntax tree. naga turns them into `loop` while parsing.

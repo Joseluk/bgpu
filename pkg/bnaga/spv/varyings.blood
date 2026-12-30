@@ -88,6 +88,9 @@ priv fn write_varying(mut w: Writer, m: bnaga.Module, stage: bnaga.ShaderStage, 
         let t = numeric_type(mut w, n)
         let _ = w.half_varyings.insert(id, t)
         pointer_type(mut w, t, where_)
+    } else if w.o.sample_mask_array && b is .BuiltIn(.SampleMask) {
+        w.sample_masks.push(id)
+        sample_mask_pointer(mut w, where_)
     } else { stored_pointer_type(mut w, ty, where_) }
     declare_variable(mut w, pointer, id, where_, 0)
     if w.o.flags & LABEL_VARYINGS != 0 && name is .Some(n) { name_id(mut w, id, n) }
@@ -246,11 +249,32 @@ priv fn built_in_number(mut w: Writer, stage: bnaga.ShaderStage, class: u32, b: 
     })
 }
 
+/// A pointer to an array of one `u32`: VUID-SampleMask-SampleMask-04359. One word has room for 32 samples.
+priv fn sample_mask_pointer(mut w: Writer, class: u32) -> u32 {
+    let word = u32_type(mut w)
+    let one = index_constant(mut w, 1)
+    let array = new_id(mut w)
+    put(mut w.declarations, OP_TYPE_ARRAY, [array, word, one])
+    pointer_type(mut w, array, class)
+}
+
+/// Where to read or write `variable`: at the only word of a sample mask that is an array.
+priv fn io_place(mut w: Writer, mut body: Vec<u32>, variable: u32, class: u32) -> u32 {
+    if !w.sample_masks.contains(variable) { return variable }
+    let word = u32_type(mut w)
+    let pointer = pointer_type(mut w, word, class)
+    let zero = index_constant(mut w, 0)
+    let at = new_id(mut w)
+    put(mut body, OP_ACCESS_CHAIN, [pointer, at, variable, zero])
+    at
+}
+
 /// Reads an input, turning an `f32` that stands for an `f16` back.
 priv fn load_io(mut w: Writer, mut body: Vec<u32>, variable: u32, target: u32) -> u32 {
+    let place = io_place(mut w, mut body, variable, CLASS_INPUT)
     let raw = new_id(mut w)
     let .Some(wide) = w.half_varyings.lookup(variable) else {
-        put(mut body, OP_LOAD, [target, raw, variable])
+        put(mut body, OP_LOAD, [target, raw, place])
         return raw
     }
     put(mut body, OP_LOAD, [wide, raw, variable])
@@ -265,5 +289,6 @@ priv fn store_io(mut w: Writer, mut body: Vec<u32>, variable: u32, value: u32) {
         stored = new_id(mut w)
         put(mut body, OP_F_CONVERT, [wide, stored, value])
     }
-    put(mut body, OP_STORE, [variable, stored])
+    let place = io_place(mut w, mut body, variable, CLASS_OUTPUT)
+    put(mut body, OP_STORE, [place, stored])
 }

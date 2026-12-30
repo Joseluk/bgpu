@@ -225,6 +225,7 @@ priv fn Adapter.naga_options(a: Adapter, extensions: Vec<str>, features: bgpu_ty
         },
         zero_initialize: if caps.zero_initialize_workgroup_memory { .Native } else { .Polyfill },
         storage_input_output_16: has(features, bgpu_types.Features.SHADER_F16) && a.features.supports_storage_input_output_16(),
+        sample_mask_array: true,
         task_dispatch_limits: .Some(bnaga.back.TaskDispatchLimits {
             max_mesh_workgroups_per_dim: limits.max_mesh_workgroups_per_dimension,
             max_mesh_workgroups_total: limits.max_mesh_workgroup_total_count,

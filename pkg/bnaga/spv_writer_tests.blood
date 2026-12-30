@@ -132,3 +132,59 @@ test "spirv_atomic_compare_exchange_roundtrip" {
     let again = bnaga.spv.write(parsed, parsed_info, bnaga.spv.Options {}, .None)?
     assert again.len() > 5
 }
+
+/// The operands of every instruction `op`, in module order.
+priv fn operands_of(words: [u32], op: u32) -> Vec<Vec<u32>> {
+    let out: Vec<Vec<u32>> = []
+    let at: u64 = 5
+    while at < words.len() {
+        let count = (words[at] >> 16).to_u64()
+        if words[at] & 0xFFFF == op {
+            let operands: Vec<u32> = []
+            for k in 1..count { operands.push(words[at + k]) }
+            out.push(operands)
+        }
+        at += count
+    }
+    out
+}
+
+/// How many sample masks are arrays that are only used through their elements, and how many are not.
+priv fn sample_masks_of(words: [u32]) -> (u64, u64) {
+    let arrays: u64 = 0
+    let others: u64 = 0
+    // OpDecorate with BuiltIn SampleMask.
+    for d in operands_of(words, 71) {
+        if d.len() != 3 || d[1] != 11 || d[2] != 20 { continue }
+        let is_array = false
+        // From OpVariable to OpTypePointer to OpTypeArray.
+        for v in operands_of(words, 59) {
+            if v[1] != d[0] { continue }
+            for p in operands_of(words, 32) {
+                if p[0] != v[0] { continue }
+                for a in operands_of(words, 28) { if a[0] == p[2] { is_array = true } }
+            }
+        }
+        // OpLoad and OpStore of the whole variable.
+        let whole = false
+        for l in operands_of(words, 61) { if l[2] == d[0] { whole = true } }
+        for x in operands_of(words, 62) { if x[0] == d[0] { whole = true } }
+        if is_array && !whole { arrays += 1 } else { others += 1 }
+    }
+    (arrays, others)
+}
+
+/// The Vulkan part of https://github.com/gfx-rs/wgpu/issues/7311, which naga still has.
+test "a sample mask is an array of one word if asked for" {
+    let m = parse_str("""
+        struct Out { @location(0) colour: vec4f, @builtin(sample_mask) mask: u32 }
+        @fragment fn both(@builtin(sample_mask) covered: u32) -> Out { return Out(vec4f(1.0), covered & 5u); }
+        @fragment fn alone() -> @builtin(sample_mask) u32 { return 3u; }
+    """)?
+    let info = validate(m, ValidationOptions {})?
+    let as_naga = sample_masks_of(bnaga.spv.write(m, info, bnaga.spv.Options {}, .None)?)
+    let for_vulkan = sample_masks_of(bnaga.spv.write(m, info, bnaga.spv.Options { sample_mask_array: true }, .None)?)
+    // One is an input, and two are outputs.
+    assert as_naga.0 == 0 && as_naga.1 == 3
+    assert for_vulkan.0 == 3 && for_vulkan.1 == 0
+}
