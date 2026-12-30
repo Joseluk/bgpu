@@ -69,6 +69,7 @@ sh pkg/bgpu-native/tests/run.sh INCLUDE libwgpu_native.so vulkan
 - `churn.c` makes and releases 100,000 of each kind of thing, and the memory has to stop growing.
 - `picture.c` writes a picture to a file. With `REFERENCE` set to a folder with the library of wgpu-native, both have to write the same.
 - `rays.c` builds acceleration structures and traces rays through them, if the GPU can.
+- `mesh.c` draws with mesh shaders, if the GPU can.
 - `layout.h` has the sizes of all structs, and where their fields are. The headers and Blood have to agree with it.
 - `bench.c` says what calls cost. `run.sh` does not run it.
 
@@ -137,6 +138,16 @@ Call `bgpu_native_atomic_has_format` to query an adapter. Then request `WGPUNati
 
 Create the texture with `bgpu_native_atomic_texture` and its layout with `bgpu_native_atomic_bind_group_layout`. Both take the descriptors of `webgpu.h`
 and return ordinary objects. A layout cannot have both atomic textures and acceleration structures, because each has its own function. Use two groups for that.
+
+## Mesh shaders
+
+The optional [bgpu_mesh.h](bgpu_mesh.h) creates render pipelines with a mesh shader, and an optional task shader, in place of the vertex shader.
+Check `bgpu_native_has_option(adapter, BGPUDeviceOption_MeshShader)` and pass that option to `bgpu_native_request_device`. The device then also gets
+the twelve limits that `bgpu_native_mesh_limits` reports. Ordinary limits stay as requested.
+
+Create the pipeline with `bgpu_native_mesh_pipeline` and draw with `bgpu_native_mesh_draw`, or with the two functions that read the counts from a buffer.
+Mesh draws need such a pipeline, and ordinary draws cannot use it. A bind group layout for these stages comes from
+`bgpu_native_mesh_bind_group_layout`, or from the pipeline if it has no layout of its own.
 
 ## Metal pipeline archives
 

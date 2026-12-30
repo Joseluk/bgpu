@@ -248,6 +248,7 @@ fn do_adapter_request_device(adapter: u64, descriptor: u64, move callback_info: 
 priv fn option_feature(option: u32) -> Option<bgpu_types.Features> {
     match option {
         1 => .Some(bgpu_types.Features.EXPERIMENTAL_RAY_HIT_VERTEX_RETURN),
+        3 => .Some(bgpu_types.Features.EXPERIMENTAL_MESH_SHADER),
         _ => .None,
     }
 }
@@ -282,6 +283,7 @@ fn do_request_device(adapter: u64, descriptor: u64, option_count: u64, options: 
     give_back(adapter, move own)
     let desc = bgpu_types.DeviceDescriptor { required_limits: base_limits(own_limits), experimental_features: .enabled() }
     if low_memory { desc.memory_hints = .MemoryUsage }
+    if extra_features.contains(bgpu_types.Features.EXPERIMENTAL_MESH_SHADER) { desc.required_limits = with_mesh_limits(desc.required_limits, own_limits) }
     let o = empty()
     if descriptor != 0 {
         let c = at<DeviceDescriptor>(descriptor)

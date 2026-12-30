@@ -18,7 +18,7 @@ MINGW* | MSYS*) exe=.exe link="${library%.dll}.lib -luser32" more="-D_CRT_SECURE
 *) exe= link="-L$(dirname "$library") -lwgpu_native -lX11" more="-pthread -Wl,-rpath,\$ORIGIN" apis=vulkan ;;
 esac
 [ $# = 0 ] || apis=$*
-for t in functions threads churn picture rays window; do
+for t in functions threads churn picture rays mesh window; do
     # shellcheck disable=SC2086
     "$CC" -std=gnu11 -O1 -g -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-function $more -I"$include" "$here/$t.c" $link -o "$out/ours/$t$exe"
 done
@@ -37,7 +37,7 @@ for n in wgpuRenderPassEncoderSetBindGroup wgpuRenderBundleEncoderSetBindGroup; 
 failed=0
 for api in $apis; do
     echo "== $api"
-    for t in "functions $api" "threads $api ${SECONDS_OF_THREADS:-10}" "churn $api" "picture picture-$api.raw $api" "rays $api" "window $api"; do
+    for t in "functions $api" "threads $api ${SECONDS_OF_THREADS:-10}" "churn $api" "picture picture-$api.raw $api" "rays $api" "mesh $api" "window $api"; do
         # shellcheck disable=SC2086
         set -- $t
         name=$1
