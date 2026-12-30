@@ -404,15 +404,12 @@ priv fn query_positions(mut w: Writer, m: bnaga.Module, committed: bool) -> u32 
     let u = u32_type(mut w)
     let pu = local_pointer(mut w, u)
     let ty = stored_type(w, result_ty)
-    let pointer = local_pointer(mut w, ty)
     let boolean = bool_type(mut w)
     let c = Code {}
     let id = begin_function(mut w, mut c, "ray_query_get_vertex_position", [q, pu], ["ray_query", "init_tracker"], ty)
     let query = c.params[0].id
     let b = Block { label: new_id(mut w) }
-    let result = new_id(mut w)
     let zero = null_constant(mut w, ty)
-    put(mut c.variables, OP_VARIABLE, [pointer, result, CLASS_FUNCTION, zero])
     let valid = new_id(mut w)
     let end = new_id(mut w)
     let ok: u32 = 0
@@ -429,11 +426,10 @@ priv fn query_positions(mut w: Writer, m: bnaga.Module, committed: bool) -> u32 
     let merge = new_id(mut w)
     branch(mut w, mut c, mut b, is_triangle, take, merge, merge, take)
     let positions = value_of(mut w, mut b, OP_RAY_QUERY_GET_INTERSECTION_TRIANGLE_VERTEX_POSITIONS_KHR, ty, [query, which])
-    put(mut b.body, OP_STORE, [result, positions])
-    end_block(mut c, mut b, merge, OP_BRANCH, [merge])
+    // Return the array directly. Its ArrayStride decoration is invalid on a Function variable in Vulkan.
+    end_block(mut c, mut b, merge, OP_RETURN_VALUE, [positions])
     end_block(mut c, mut b, end, OP_BRANCH, [end])
-    let out = value_of(mut w, mut b, OP_LOAD, ty, [result])
-    finish_function(mut w, mut c, mut b, out)
+    finish_function(mut w, mut c, mut b, zero)
     let _ = w.query_functions.insert(key, id)
     id
 }

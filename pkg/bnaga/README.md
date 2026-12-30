@@ -72,7 +72,9 @@ modules: the same modules, the same output and the same errors.
 - **Errors about operands:** where naga prints its internal description of a type, bnaga prints the type as WGSL
   writes it.
 - **SPIR-V:** the words are the same, except that the variables of a function come in the order of the source, where
-  naga follows a hash map.
+  naga follows a hash map. The ray query helpers return triangle vertex positions directly. Storing
+  this array in a function variable would violate [Vulkan's explicit layout rule](https://docs.vulkan.org/spec/latest/appendices/spirvenv.html#VUID-StandaloneSpirv-None-10684)
+  because its type has an `ArrayStride` decoration.
 - **Metal:** if `buffer` is `Restrict` and `binding_array` is `Unchecked`, naga refuses a `binding_array` without a size
   whose buffers do not end in an array. bnaga writes it, without a check of which buffer it is.
 - **Loops:** `while` and `for` stay in the syntax tree. naga turns them into `loop` while parsing.

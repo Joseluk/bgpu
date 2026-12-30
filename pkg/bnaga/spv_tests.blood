@@ -74,3 +74,39 @@ fn f(p: ptr<function, u32>) {}
 """
     assert spirv(src, bnaga.spv.Options {}, .None) == Result<Vec<u32>, str>.Err("unimplemented pointers to part of a variable as function arguments")
 }
+
+test "spirv returns hit positions without a function array with explicit layout" {
+    let source = """
+enable wgpu_ray_query;
+enable wgpu_ray_query_vertex_return;
+@group(0) @binding(0) var scene: acceleration_structure<vertex_return>;
+@group(0) @binding(1) var<storage, read_write> hit: vec4f;
+@compute @workgroup_size(1) fn main() {
+    var q: ray_query<vertex_return>;
+    rayQueryInitialize(&q, scene, RayDesc(0u, 255u, 0.1, 100.0, vec3f(0.0), vec3f(0.0, 0.0, 1.0)));
+    while (rayQueryProceed(&q)) {
+        hit = vec4f(getCandidateHitVertexPositions(&q)[0], 1.0);
+    }
+    hit = vec4f(getCommittedHitVertexPositions(&q)[1], 1.0);
+}
+"""
+    for tracking in [false, true] {
+        let options = bnaga.spv.Options { ray_query_initialization_tracking: tracking }
+        let .Ok(words) = spirv(source, options, .None) else { return assert false }
+        // Neither helper may allocate its ArrayStride-decorated result in Function storage (VUID 10684).
+        assert count_op(words, 5340) == 2
+        let result_type = 0u32
+        let at = 5u64
+        while at < words.len() {
+            if words[at] & 0xFFFF == 5340 { result_type = words[at + 1] }
+            at += (words[at] >> 16).to_u64()
+        }
+        assert result_type != 0
+        at = 5
+        while at < words.len() {
+            // OpTypePointer with storage class Function.
+            if words[at] & 0xFFFF == 32 && words[at + 2] == 7 { assert words[at + 3] != result_type }
+            at += (words[at] >> 16).to_u64()
+        }
+    }
+}
