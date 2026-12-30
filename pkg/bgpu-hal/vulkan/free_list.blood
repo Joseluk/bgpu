@@ -6,7 +6,16 @@ namespace bgpu_hal.vulkan
 @derive(Copy, Eq) enum ChunkUse { Free, Linear, NonLinear }
 
 /// A piece. `next` and `prev` are its neighbours, plus one, and zero at an end.
-struct Chunk { size: u64, offset: u64, use_: ChunkUse = .Free, name: str = "", next: u32 = 0, prev: u32 = 0 }
+struct Chunk {
+    size: u64
+    offset: u64
+    use_: ChunkUse = .Free
+    name: str = ""
+    next: u32 = 0
+    prev: u32 = 0
+    /// Valid only while listed in `free`. There is at most one entry per u32 chunk index.
+    free_slot: u32 = 0
+}
 
 struct FreeList {
     size: u64
@@ -70,12 +79,12 @@ fn FreeList.take(mut l: FreeList, size: u64, alignment: u64, use_: ChunkUse, gra
     let f = found.to_u64()
     l.allocated += best_taken
     if best_size == best_taken {
-        bgpu_hal.take_at(mut l.free, at)
+        l.remove_free(found)
         l.chunks[f].use_ = use_
         l.chunks[f].name = name.clone()
         return .Some(Piece { offset: best_offset, chunk: found })
     }
-    // The new piece goes in front of what stays free.
+    // The new piece goes in front of what stays free, which keeps its slot.
     let prev = l.chunks[f].prev
     let made = l.add(Chunk { size: best_taken, offset: l.chunks[f].offset, use_, name: name.clone(), next: found + 1, prev })
     l.chunks[f].prev = made + 1
@@ -94,12 +103,21 @@ priv fn FreeList.add(mut l: FreeList, move c: Chunk) -> u32 {
     l.chunks.len().to_u32() - 1
 }
 
+/// Swap removal preserves the same order used to break ties in best-fit searches.
+priv fn FreeList.remove_free(mut l: FreeList, chunk: u32) {
+    let at = l.chunks[chunk.to_u64()].free_slot.to_u64()
+    assert at < l.free.len() && l.free[at] == chunk
+    bgpu_hal.take_at(mut l.free, at)
+    if at < l.free.len() { l.chunks[l.free[at].to_u64()].free_slot = at.to_u32() }
+}
+
 /// Gives a piece back, and joins it to the free ones beside it.
 fn FreeList.release(mut l: FreeList, chunk: u32) {
     let c = chunk.to_u64()
     l.allocated -= l.chunks[c].size
     l.chunks[c].use_ = .Free
     l.chunks[c].name = ""
+    l.chunks[c].free_slot = l.free.len().to_u32()
     l.free.push(chunk)
     let next = l.chunks[c].next
     if next != 0 && l.chunks[next.to_u64() - 1].use_ == ChunkUse.Free { l.join(chunk, next - 1) }
@@ -111,12 +129,8 @@ fn FreeList.release(mut l: FreeList, chunk: u32) {
 priv fn FreeList.join(mut l: FreeList, left: u32, right: u32) {
     let a = left.to_u64()
     let b = right.to_u64()
-    for i in 0..l.free.len() {
-        if l.free[i] == right {
-            bgpu_hal.take_at(mut l.free, i)
-            break
-        }
-    }
+    // Joining the next piece may have moved the one just released.
+    l.remove_free(right)
     let next = l.chunks[b].next
     l.chunks[a].size += l.chunks[b].size
     l.chunks[a].next = next
