@@ -419,7 +419,9 @@ priv fn view_state(s: State, i: u32, decl: bgpu_types.BindGroupLayoutEntry, expe
             let mips = v.selector.mips.end - v.selector.mips.start
             if mips != 1 { fail CreateBindGroupError.InvalidStorageTextureMipLevelCount { binding, mip_level_count: mips } }
             if v.swizzle != bgpu_types.TextureComponentSwizzle.default() { fail CreateBindGroupError.InvalidStorageTextureSwizzle { swizzle: v.swizzle } }
-            try { s.check_view_usage(i, bgpu_types.TextureUsages.STORAGE_BINDING)? } catch { e => fail CreateBindGroupError.MissingTextureUsage(move e) }
+            let usage = bgpu_types.TextureUsages.STORAGE_BINDING
+            if access is .Atomic { usage |= bgpu_types.TextureUsages.STORAGE_ATOMIC }
+            try { s.check_view_usage(i, usage)? } catch { e => fail CreateBindGroupError.MissingTextureUsage(move e) }
             match access {
                 .ReadOnly => bgpu_types.TextureUses.STORAGE_READ_ONLY,
                 .WriteOnly => bgpu_types.TextureUses.STORAGE_WRITE_ONLY,

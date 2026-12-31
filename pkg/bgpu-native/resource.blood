@@ -133,8 +133,11 @@ fn do_texture_create_view(texture: u64, descriptor: u64) -> u64 needs { Native }
     if descriptor != 0 {
         let c = at<TextureViewDescriptor>(descriptor)
         if c.usage & ATOMIC_USAGE != 0 { wrong(texture, "unknown texture usage", "Texture::create_view"); return 0 }
+        // A C view that retains storage access inherits the private atomic usage.
+        let usage = c.usage.to_u32()
+        if usage & bgpu_types.TextureUsages.STORAGE_BINDING != 0 { usage |= texture_of(texture).usage() & bgpu_types.TextureUsages.STORAGE_ATOMIC }
         desc = bgpu_types.TextureViewDescriptor {
-            label: text(c.label), format: format_of(c.format), dimension: if c.dimension == 0 { .None } else { .Some(view_dimension_of(c.dimension)) }, usage: if c.usage == 0 { .None } else { .Some(c.usage.to_u32()) }
+            label: text(c.label), format: format_of(c.format), dimension: if c.dimension == 0 { .None } else { .Some(view_dimension_of(c.dimension)) }, usage: if c.usage == 0 { .None } else { .Some(usage) }
             aspect: aspect_of(c.aspect), base_mip_level: c.base_mip_level, mip_level_count: given32(c.mip_level_count), base_array_layer: c.base_array_layer, array_layer_count: given32(c.array_layer_count)
         }
         let extra = in_chain(c.next_in_chain, STYPE_TEXTURE_COMPONENT_SWIZZLE_DESCRIPTOR)

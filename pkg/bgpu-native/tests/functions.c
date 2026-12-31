@@ -624,6 +624,41 @@ static void atomics(void) {
     a.viewDimension = (WGPUTextureViewDimension)7;
     FAILS("view dimension", CHECK(!bgpu_native_atomic_bind_group_layout(D, &none, 1, &a)));
 
+    // Ordinary storage is insufficient. Explicit storage views of atomic textures still work.
+    a.viewDimension = WGPUTextureViewDimension_2D;
+    WGPUBindGroupLayout l = bgpu_native_atomic_bind_group_layout(D, &none, 1, &a);
+    WGPUBindGroupEntry e = { 0 };
+    WGPUBindGroupDescriptor group = { .layout = l, .entryCount = 1, .entries = &e };
+    WGPUBindGroup g = NULL;
+    t = texel();
+    t.format = WGPUTextureFormat_R32Uint;
+    x = wgpuDeviceCreateTexture(D, &t);
+    e.textureView = wgpuTextureCreateView(x, NULL);
+    FAILS("STORAGE_ATOMIC", g = wgpuDeviceCreateBindGroup(D, &group));
+    if (g) wgpuBindGroupRelease(g);
+    // The same ordinary view is valid for non-atomic storage.
+    WGPUBindGroupLayoutEntry storage = { .visibility = WGPUShaderStage_Compute,
+        .storageTexture = { .access = WGPUStorageTextureAccess_WriteOnly, .format = t.format, .viewDimension = WGPUTextureViewDimension_2D } };
+    group.layout = wgpuDeviceCreateBindGroupLayout(D, &(WGPUBindGroupLayoutDescriptor){ .entryCount = 1, .entries = &storage });
+    WORKS(g = wgpuDeviceCreateBindGroup(D, &group));
+    CHECK(g);
+    if (g) wgpuBindGroupRelease(g);
+    wgpuBindGroupLayoutRelease(group.layout);
+    group.layout = l;
+    wgpuTextureViewRelease(e.textureView);
+    wgpuTextureRelease(x);
+    t = texel();
+    x = bgpu_native_atomic_texture(D, &t, a.format);
+    WGPUTextureViewDescriptor view = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
+    view.usage = WGPUTextureUsage_StorageBinding;
+    e.textureView = wgpuTextureCreateView(x, &view);
+    WORKS(g = wgpuDeviceCreateBindGroup(D, &group));
+    CHECK(g);
+    if (g) wgpuBindGroupRelease(g);
+    wgpuTextureViewRelease(e.textureView);
+    wgpuTextureRelease(x);
+    wgpuBindGroupLayoutRelease(l);
+
     uint64_t got = 0;
     WORKS(got = together(BGPUAtomicFormat_R32Uint, WGPUTextureFormat_R32Uint, ATOMIC("r32uint", "textureAtomicMax(t, vec2i(0), (i * 37u) % 64u + 1000u);")));
     CHECK(got == 1063, " but %llu", (unsigned long long)got);

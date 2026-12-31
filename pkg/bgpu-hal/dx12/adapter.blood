@@ -9,6 +9,7 @@ namespace bgpu_hal.dx12
     device: bgpu_d3d12.ID3D12Device
     private_caps: PrivateCapabilities
     memory_budget_thresholds: bgpu_types.MemoryBudgetThresholds
+    texture_int64_atomic: bool
     compiler: Compiler
     options: Options
     /// Of the clock that presentation statistics use, in ticks a second.
@@ -152,6 +153,7 @@ fn Instance.expose(i: Instance, raw: bgpu_d3d12.IDXGIAdapter3, mut outcome: Adap
     let _ = l.kernel.query_performance_frequency(mut frequency)
     let adapter = Adapter {
         libraries: l, raw, device, private_caps: caps, memory_budget_thresholds: i.memory_budget_thresholds, compiler: i.compiler, options: i.options,
+        texture_int64_atomic: features.contains(bgpu_types.Features.TEXTURE_INT64_ATOMIC),
         clock_frequency: std.num.max(frequency, 1).to_u64(),
     }
     .Some(bgpu_hal.ExposedAdapter { adapter: .Dx12(adapter), info: move info, features, capabilities: move capabilities })
@@ -203,7 +205,9 @@ fn Adapter.texture_format_capabilities(a: Adapter, format: bgpu_types.TextureFor
     if data.support1.contains(bgpu_d3d12.D3D12_FORMAT_SUPPORT1_BLENDABLE) { caps |= bgpu_hal.TextureFormatCapabilities.COLOR_ATTACHMENT_BLEND }
     if data.support1.contains(bgpu_d3d12.D3D12_FORMAT_SUPPORT1_DEPTH_STENCIL) { caps |= bgpu_hal.TextureFormatCapabilities.DEPTH_STENCIL_ATTACHMENT }
     if loads { caps |= bgpu_hal.TextureFormatCapabilities.STORAGE_READ_ONLY }
-    if viewed.support2.contains(bgpu_d3d12.D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_UNSIGNED_MIN_OR_MAX) { caps |= bgpu_hal.TextureFormatCapabilities.STORAGE_ATOMIC }
+    // R64Uint uses R32G32_UINT. Shader Model 6.6 reports its typed atomics through Options9.
+    let atomic = if format is .R64Uint { a.texture_int64_atomic } else { viewed.support2.contains(bgpu_d3d12.D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_UNSIGNED_MIN_OR_MAX) }
+    if atomic { caps |= bgpu_hal.TextureFormatCapabilities.STORAGE_ATOMIC }
     if stores { caps |= bgpu_hal.TextureFormatCapabilities.STORAGE_WRITE_ONLY }
     if loads && stores { caps |= bgpu_hal.TextureFormatCapabilities.STORAGE_READ_WRITE }
     if data.support1.contains(bgpu_d3d12.D3D12_FORMAT_SUPPORT1_MULTISAMPLE_RESOLVE) { caps |= bgpu_hal.TextureFormatCapabilities.MULTISAMPLE_RESOLVE }
