@@ -51,6 +51,7 @@ priv const OP_VECTOR_SHUFFLE: u32 = 79
 priv const OP_COMPOSITE_CONSTRUCT: u32 = 80
 priv const OP_COMPOSITE_EXTRACT: u32 = 81
 priv const OP_COPY_OBJECT: u32 = 83
+priv const OP_COPY_LOGICAL: u32 = 400
 priv const OP_TRANSPOSE: u32 = 84
 priv const OP_SAMPLED_IMAGE: u32 = 86
 priv const OP_IMAGE_SAMPLE_IMPLICIT_LOD: u32 = 87

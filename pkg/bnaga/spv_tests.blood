@@ -110,3 +110,125 @@ enable wgpu_ray_query_vertex_return;
         }
     }
 }
+
+/// How many variables of `words` break Vulkan's rule about explicit layouts: arrays and structs in
+/// uniforms, storage buffers and push constants have one, and those in other variables have none.
+/// Before SPIR-V 1.5 private and function variables may have one.
+priv fn bad_layouts(words: Vec<u32>) -> u32 {
+    let n = words[3].to_u64()
+    let laid_out: Vec<bool> = Vec.filled(n, false)
+    let starts: Vec<u64> = Vec.filled(n, 0)
+    let bad: u32 = 0
+    let at: u64 = 5
+    while at < words.len() {
+        match words[at] & 0xFFFF {
+            // OpDecorate with ArrayStride, and OpMemberDecorate with Offset.
+            71 => if words[at + 2] == 6 { laid_out[words[at + 1].to_u64()] = true }
+            72 => if words[at + 3] == 35 { laid_out[words[at + 1].to_u64()] = true }
+            // OpTypeArray, OpTypeRuntimeArray, OpTypeStruct and OpTypePointer.
+            28 | 29 | 30 | 32 => { starts[words[at + 1].to_u64()] = at }
+            59 => {
+                let any = (words[at + 3] == 6 || words[at + 3] == 7) && words[1] < 0x0001_0500
+                let host = words[at + 3] == 2 || words[at + 3] == 9 || words[at + 3] == 12
+                let stack: Vec<u32> = [words[starts[words[at + 1].to_u64()] + 3]]
+                let wrong = false
+                let next: u64 = 0
+                while next < stack.len() {
+                    let ty = stack[next]
+                    next += 1
+                    let start = starts[ty.to_u64()]
+                    if start == 0 { continue }
+                    if !any && laid_out[ty.to_u64()] != host { wrong = true }
+                    if words[start] & 0xFFFF == 30 {
+                        for k in 2..(words[start] >> 16).to_u64() { stack.push(words[start + k]) }
+                    } else { stack.push(words[start + 2]) }
+                }
+                if wrong { bad += 1 }
+            }
+            _ => {}
+        }
+        at += (words[at] >> 16).to_u64()
+    }
+    bad
+}
+
+test "spirv has separate layouts for buffers and other variables" {
+    let src = """
+struct Flat { p: vec3u, q: u32 }
+struct Item { a: Flat, c: array<vec4u, 2>, m: mat3x3f }
+struct Params { turn: mat2x2f, items: array<Item, 2> }
+struct List { count: u32, items: array<Item> }
+@group(0) @binding(0) var<uniform> params: Params;
+@group(0) @binding(1) var<storage, read_write> list: List;
+var<workgroup> many: array<Item, 2>;
+var<private> kept: Item;
+@compute @workgroup_size(1) fn main(@builtin(workgroup_id) id: vec3u) {
+    many = params.items;
+    var local = many;
+    local[id.x].a = list.items[id.x].a;
+    kept = local[id.y];
+    let all = params;
+    list.items[0] = kept;
+    list.items[1] = all.items[id.x];
+    list.items[id.y].a = local[1].a;
+}
+"""
+    for minor in [0u8, 3, 4, 5, 6] {
+        let checks = bnaga.back.BoundsChecks { index: .ReadZeroSkipWrite, buffer: .ReadZeroSkipWrite }
+        let .Ok(words) = spirv(src, bnaga.spv.Options { minor, separate_layouts: true, bounds: checks }, .None) else { return assert false }
+        assert bad_layouts(words) == 0
+        // OpCopyLogical is new in SPIR-V 1.4.
+        assert (count_op(words, 400) > 0) == (minor >= 4)
+        let .Ok(shared) = spirv(src, bnaga.spv.Options { minor, bounds: checks }, .None) else { return assert false }
+        assert bad_layouts(shared) > 0 && count_op(shared, 400) == 0
+    }
+}
+
+test "spirv declares a type once if only one kind of memory has it" {
+    let src = """
+@group(0) @binding(0) var<storage, read_write> list: array<array<u32, 4>>;
+@compute @workgroup_size(1) fn main() {
+    var corners = array<vec2f, 3>();
+    corners[1].x = 1.0;
+    list[0] = list[1];
+}
+"""
+    let .Ok(words) = spirv(src, bnaga.spv.Options { minor: 6, separate_layouts: true }, .None) else { return assert false }
+    let .Ok(shared) = spirv(src, bnaga.spv.Options { minor: 6 }, .None) else { return assert false }
+    // OpTypeArray.
+    assert count_op(words, 28) == count_op(shared, 28) && count_op(words, 400) == 0 && bad_layouts(words) == 0
+}
+
+test "spirv has no layout on inputs, outputs and pointers to other memory" {
+    let src = """
+enable clip_distances;
+struct Pair { a: u32, b: u32 }
+@group(0) @binding(0) var<storage, read> distances: array<f32, 4>;
+@group(0) @binding(1) var<storage, read> pair: Pair;
+struct Out { @builtin(position) at: vec4f, @builtin(clip_distances) clip: array<f32, 4> }
+fn sum(p: ptr<function, Pair>) -> u32 { return (*p).a + (*p).b; }
+@vertex fn main() -> Out {
+    var mine = pair;
+    return Out(vec4f(f32(sum(&mine))), distances);
+}
+"""
+    for minor in [0u8, 3, 5, 6] {
+        let .Ok(words) = spirv(src, bnaga.spv.Options { minor, separate_layouts: true }, .None) else { return assert false }
+        assert bad_layouts(words) == 0
+    }
+}
+
+test "spirv converts arrays of any length" {
+    for space in ["private", "workgroup"] {
+        let src = """
+@group(0) @binding(0) var<storage, read> source: array<u32, 65533>;
+var<$space> copy: array<u32, 65533>;
+@compute @workgroup_size(1) fn main() { copy = source; }
+"""
+        for minor in [0u8, 3, 4, 5, 6] {
+            let .Ok(words) = spirv(src, bnaga.spv.Options { minor, separate_layouts: true }, .None) else { return assert false }
+            // Before OpCopyLogical, workgroup memory keeps the type it has in naga.
+            assert bad_layouts(words) == if space == "workgroup" && minor < 4 { 1 } else { 0 }
+        }
+    }
+}

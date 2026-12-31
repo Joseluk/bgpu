@@ -222,6 +222,12 @@ priv fn flip_y(mut w: Writer, mut body: Vec<u32>, position: u32) {
     put(mut body, OP_STORE, [at, flipped])
 }
 
+/// `value` in the type that `pointer` points at.
+priv fn value_to_store(mut w: Writer, m: bnaga.Module, i: bnaga.FunctionInfo, mut b: Block, pointer: bnaga.ExprId, value: u32) -> u32 fails { Error } {
+    let .Pointer { base, space } = inner_of(m, i, pointer) else { return value }
+    if is_host_visible(space) { change_layout(mut w, m, mut b, base, value, true)? } else { value }
+}
+
 /// Writes a statement that does not change where control goes.
 priv fn write_statement(mut w: Writer, m: bnaga.Module, f: bnaga.Function, i: bnaga.FunctionInfo, mut c: Code, mut b: Block, s: bnaga.Stmt) fails { Error } {
     match s {
@@ -235,11 +241,13 @@ priv fn write_statement(mut w: Writer, m: bnaga.Module, f: bnaga.Function, i: bn
                     let (scope, semantics) = atomic_scope(mut w, space)
                     return put(mut b.body, OP_ATOMIC_STORE, [p.id, scope, semantics, v])
                 }
+                v = value_to_store(mut w, m, i, mut b, pointer, v)?
                 return put(mut b.body, OP_STORE, [p.id, v])
             }
             let sel = Selection {}
             only_if(mut w, mut c, mut b, mut sel, p.condition, 0)
             b.body.append_copy(p.access)
+            v = value_to_store(mut w, m, i, mut b, pointer, v)?
             put(mut b.body, OP_STORE, [p.id, v])
             let _ = end_selection(mut w, mut c, mut b, move sel, 0)
         }

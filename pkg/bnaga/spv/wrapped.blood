@@ -140,6 +140,9 @@ priv fn write_from_std140(mut w: Writer, m: bnaga.Module, ty: bnaga.TypeId) fail
                     let raw = new_id(mut w)
                     put(mut b.body, OP_COMPOSITE_EXTRACT, [stored, raw, whole, next])
                     put(mut b.body, OP_FUNCTION_CALL, [t, value, w.wrapped.lookup(.FromStd140(f)) ?? 0, raw])
+                } else if host_type(w, f) != t {
+                    let raw = value_of(mut w, mut b, OP_COMPOSITE_EXTRACT, host_type(w, f), [whole, next])
+                    parts[k.to_u64()] = change_layout(mut w, m, mut b, f, raw, false)?
                 } else {
                     put(mut b.body, OP_COMPOSITE_EXTRACT, [t, value, whole, next])
                 }

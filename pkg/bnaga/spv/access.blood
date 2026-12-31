@@ -119,7 +119,7 @@ priv fn runtime_length(mut w: Writer, m: bnaga.Module, f: bnaga.Function, mut b:
     let pointer = if wrapped_ { w.globals[g.ix.to_u64()].variable } else { w.globals[g.ix.to_u64()].access }
     if element != 0 {
         let .BindingArray { base, .. } = m.types.inner(v.ty) else { fail bad_module("array length expression: bad binding array inference") }
-        let ty = stored_pointer_type(mut w, base, storage_class(v.space))
+        let ty = pointer_type(mut w, host_type(w, base), storage_class(v.space))
         let one = new_id(mut w)
         put(mut b.body, OP_ACCESS_CHAIN, [ty, one, pointer, element])
         pointer = one
@@ -356,10 +356,14 @@ priv fn checked_load(mut w: Writer, m: bnaga.Module, f: bnaga.Function, i: bnaga
     let load_ty = ty
     let adjust = how
     let convert: u32 = 0
+    let laid_out: Option<bnaga.TypeId> = .None
     if t is .Pointer { base, space: .Uniform } && std140_type(w, base) is .Some(stored) {
         load_ty = stored
         adjust = .Std140
         convert = w.wrapped.lookup(.FromStd140(base)) ?? 0
+    } else if t is .Pointer { base, space } && is_host_visible(space) && host_type(w, base) != stored_type(w, base) {
+        load_ty = host_type(w, base)
+        laid_out = .Some(base)
     }
     let p = pointer_to(mut w, m, f, i, mut c, mut b, pointer, adjust)?
     let id: u32 = 0
@@ -380,6 +384,7 @@ priv fn checked_load(mut w: Writer, m: bnaga.Module, f: bnaga.Function, i: bnaga
         put(mut b.body, OP_LOAD, [load_ty, loaded, p.id])
         id = end_selection(mut w, mut c, mut b, move s, loaded)
     }
+    if laid_out is .Some(base) { return change_layout(mut w, m, mut b, base, id, false)? }
     if convert == 0 { return id }
     let out = new_id(mut w)
     put(mut b.body, OP_FUNCTION_CALL, [ty, out, convert, id])

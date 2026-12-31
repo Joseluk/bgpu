@@ -45,6 +45,7 @@ fn shader_tests(mut t: Tests) needs { Test } {
         let _ = t.c().device.create_compute_pipeline(module: module, entry_point: "main", constants: [.{ key: "n", value: 1.0 }])
         expect_error(move errors, t.c())
     }
+    if t.picks("shader::separate_layouts::copy_between_memories", compute_params()) { copy_between_memories(t.c()) }
     if t.picks("shader::forwarded_matrix_parameters::forwarded_matrix_parameters_compute", compute_params()) { forward_matrices(t.c()) }
     // On Blackwell in Chrome the original WGSL also gives [2, 36, 74, 64]. Even a literal red of 0.01
     // gives 2 in rgba8unorm. Keep the exact assertion and report only that difference as a known failure.
@@ -229,4 +230,61 @@ fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
     submit(c, move e)
     let wanted: Vec<u8> = [(x * 255.0 + 0.5).floor().to_u8() for x in matrix_answer()]
     readback.expect(c, wanted)
+}
+
+/// `Item` is in buffers and in other variables, for which SPIR-V needs two types. This is not a test of wgpu.
+priv const COPY_BETWEEN_MEMORIES: str = "
+    struct Flat { p: vec3u, q: u32 }
+    struct Item { a: Flat, c: array<vec4u, 2>, m: mat3x3f }
+    struct Params { turn: mat2x2f, items: array<Item, 2> }
+    @group(0) @binding(0) var<uniform> params: Params;
+    @group(0) @binding(1) var<storage, read> source: array<Item, 2>;
+    @group(0) @binding(2) var<storage, read_write> output: array<Item>;
+    var<workgroup> many: array<Item, 2>;
+    var<private> kept: Item;
+
+    @compute @workgroup_size(1)
+    fn main(@builtin(workgroup_id) id: vec3u) {
+        many = source;
+        workgroupBarrier();
+        var local = many;
+        local[id.x + 1u].a = source[id.x].a;
+        kept = local[1];
+        output[0] = local[id.x];
+        output[1] = kept;
+        let all = params;
+        output[2] = all.items[id.x + 1u];
+        output[3] = params.items[id.x];
+    }
+"
+
+priv fn copy_between_memories(c: Context) needs { Test } {
+    let usage = bgpu_types.BufferUsages.UNIFORM | bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_DST
+    // An item is 24 words, and the uniform has a matrix of 4 before its two. These are the bits of normal numbers.
+    let words: Vec<u32> = [0x3F80_0000 + i for i in 0u32..100]
+    let uniform = c.device.create_buffer(size: 208, usage: usage)
+    let source = c.device.create_buffer(size: 192, usage: usage)
+    let output = c.device.create_buffer(size: 384, usage: bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_SRC)
+    c.device.write_buffer(uniform, 0, bgpu.bytes_of(words[48..100].to_vec()))
+    c.device.write_buffer(source, 0, bgpu.bytes_of(words[0..48].to_vec()))
+    let module = c.device.create_shader_module(source: .Wgsl(COPY_BETWEEN_MEMORIES))
+    let pipeline = c.device.create_compute_pipeline(module: module, entry_point: "main")
+    let e = c.device.create_command_encoder()
+    let pass = e.begin_compute_pass()
+    pass.set_pipeline(pipeline)
+    pass.set_bind_group(0, group_of(c, c.device.get_bind_group_layout(pipeline, 0), [uniform.as_entire_binding(), source.as_entire_binding(), output.as_entire_binding()]))
+    pass.dispatch_workgroups(1)
+    pass.end(mut e)
+    submit(c, move e)
+    let got = bgpu.to_u32s(download(c, output))
+    // Where each item came from. The second has the first four words of the first.
+    let from: [u64; 4] = [0, 24, 76, 52]
+    for k in 0..4u64 {
+        for i in 0..24u64 {
+            // The columns of the matrix have a word of padding.
+            if i == 15 || i == 19 || i == 23 { continue }
+            let want = if k == 1 && i < 4 { words[i] } else { words[from[k] + i] }
+            check_same(got[k * 24 + i], want, "word $i of item $k")
+        }
+    }
 }

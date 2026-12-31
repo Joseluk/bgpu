@@ -205,6 +205,16 @@ priv fn pointer_type(mut w: Writer, base: u32, class: u32) -> u32 {
 @inline
 priv fn stored_type(w: Writer, ty: bnaga.TypeId) -> u32 { w.type_ids[ty.ix.to_u64()] }
 
+/// `ty` as it is in memory that the host can see.
+@inline
+priv fn host_type(w: Writer, ty: bnaga.TypeId) -> u32 {
+    let id = w.host_ids[ty.ix.to_u64()]
+    if id == 0 { stored_type(w, ty) } else { id }
+}
+
+@inline
+priv fn is_host_visible(space: bnaga.AddressSpace) -> bool { space is .Uniform | .Storage { .. } | .Immediate }
+
 priv fn lookup_type(mut w: Writer, l: Lookup) -> u32 {
     match l {
         .Stored(ty) => stored_type(w, ty)
@@ -220,7 +230,7 @@ priv fn local_of(mut w: Writer, i: bnaga.TypeInner) -> Option<Local> {
         .Vector { size, scalar } => .Some(.Numeric(.Vector { size, scalar }))
         .Matrix { columns, rows, scalar } => .Some(.Numeric(.Matrix { columns, rows, scalar }))
         .CooperativeMatrix { columns, rows, scalar, role } => .Some(.Cooperative { columns, rows, scalar, role })
-        .Pointer { base, space } => .Some(.Pointer { base: stored_type(w, base), class: storage_class(space) })
+        .Pointer { base, space } => .Some(.Pointer { base: if is_host_visible(space) { host_type(w, base) } else { stored_type(w, base) }, class: storage_class(space) })
         .ValuePointer { size, scalar, space } => {
             let n: Numeric = if size is .Some(s) { .Vector { size: s, scalar } } else { .Scalar(scalar) }
             .Some(.Pointer { base: numeric_type(mut w, n), class: storage_class(space) })
@@ -298,7 +308,7 @@ priv fn declare_local(mut w: Writer, id: u32, l: Local) {
         .Sampler => put(mut w.declarations, OP_TYPE_SAMPLER, [id])
         .SampledImage(image) => put(mut w.declarations, OP_TYPE_SAMPLED_IMAGE, [id, image])
         .BindingArray { base, size } => {
-            let element = stored_type(w, base)
+            let element = host_type(w, base)
             let n = index_constant(mut w, size)
             put(mut w.declarations, OP_TYPE_ARRAY, [id, element, n])
         }
@@ -389,8 +399,155 @@ priv fn array_size(m: bnaga.Module, size: bnaga.ArraySize) -> Option<u32> fails 
     n
 }
 
-/// Declares type `ty` of the module.
-priv fn declare_stored(mut w: Writer, m: bnaga.Module, ty: bnaga.TypeId, has_bool: bool) fails { Error } {
+/// Where the types of a module are used.
+priv struct Layouts {
+    /// In memory that the host can see.
+    host: Vec<bool>
+    /// In variables that must not have a layout, or in a type that is.
+    other: Vec<bool>
+}
+
+/// The most parts that one instruction can put together, which has 16 bits for its length.
+priv const MAX_PARTS: u32 = 0xFFFF - 3
+
+/// Whether Vulkan forbids an explicit layout on variables in `space`. Before SPIR-V 1.5 it lets
+/// functions and private variables have one.
+priv fn forbids_layout(space: bnaga.AddressSpace, minor: u8) -> bool {
+    match space {
+        .Uniform | .Storage { .. } | .Immediate | .Handle => false
+        .Function | .Private => minor >= 5
+        _ => true
+    }
+}
+
+priv fn find_layouts(m: bnaga.Module, info: bnaga.ModuleInfo, minor: u8) -> Layouts {
+    let n = m.types.items.len()
+    let l = Layouts { host: Vec.filled(n, false), other: Vec.filled(n, false) }
+    for g in m.globals {
+        if is_host_visible(g.space) { l.host[g.ty.ix.to_u64()] = true }
+        if forbids_layout(g.space, minor) { l.other[g.ty.ix.to_u64()] = true }
+    }
+    for i in 0..n {
+        if m.types.inner(bnaga.TypeId { ix: i.to_u32() }) is .Pointer { base, space } && forbids_layout(space, minor) { l.other[base.ix.to_u64()] = true }
+    }
+    // Inputs and outputs are variables too.
+    for e in m.entry_points {
+        for a in e.function.arguments { l.other[a.ty.ix.to_u64()] = true }
+        if e.function.result is .Some(r) { l.other[r.ty.ix.to_u64()] = true }
+    }
+    if m.special.external_texture_params is .Some(ty) { l.host[ty.ix.to_u64()] = true }
+    if forbids_layout(.Function, minor) {
+        // The results of ray queries are put together in a variable.
+        if m.special.ray_intersection is .Some(ty) { l.other[ty.ix.to_u64()] = true }
+        for k in 0..m.functions.len() { find_variables(m.functions[k], info.functions[k], mut l.other) }
+        for k in 0..m.entry_points.len() { find_variables(m.entry_points[k].function, info.entry_points[k], mut l.other) }
+    }
+    mark_parts(m, mut l.host)
+    // A value of a type has no layout if one of its parts has none.
+    let more = true
+    while more {
+        mark_parts(m, mut l.other)
+        more = false
+        for i in 0..n {
+            if l.host[i] && !l.other[i] && has_marked_part(m, i, l.other) {
+                l.other[i] = true
+                more = true
+            }
+        }
+    }
+    // Without OpCopyLogical a longer array cannot be converted. Then all have one type, as in naga.
+    if minor < 4 {
+        for i in 0..n {
+            if !l.host[i] || !l.other[i] { continue }
+            if m.types.inner(bnaga.TypeId { ix: i.to_u32() }) is .Array { size, .. } && (m.array_length(size) ?? 0) > MAX_PARTS {
+                l.other = Vec.filled(n, false)
+                break
+            }
+        }
+    }
+    l
+}
+
+/// Marks the types of the variables of `f`, and of the values that go into one to be indexed.
+priv fn find_variables(f: bnaga.Function, i: bnaga.FunctionInfo, mut out: Vec<bool>) {
+    for v in f.locals { out[v.ty.ix.to_u64()] = true }
+    for e in f.exprs.items { if e is .Access { base, .. } && i.types[base.ix.to_u64()] is .Stored(ty) { out[ty.ix.to_u64()] = true } }
+}
+
+/// Marks what the marked types are made of. A type comes after its parts.
+priv fn mark_parts(m: bnaga.Module, mut out: Vec<bool>) {
+    let i = m.types.items.len()
+    while i > 0 {
+        i -= 1
+        if !out[i] { continue }
+        match m.types.inner(bnaga.TypeId { ix: i.to_u32() }) {
+            .Array { base, .. } | .BindingArray { base, .. } => { out[base.ix.to_u64()] = true }
+            .Struct { members, .. } => for k in 0..members.len { out[m.types.member(members, k).ty.ix.to_u64()] = true }
+            _ => {}
+        }
+    }
+}
+
+/// Whether a type that has values has an array or struct in it that is marked.
+priv fn has_marked_part(m: bnaga.Module, i: u64, marked: Vec<bool>) -> bool {
+    match m.types.inner(bnaga.TypeId { ix: i.to_u32() }) {
+        .Array { size: .Dynamic, .. } => false
+        .Array { base, .. } => marked[base.ix.to_u64()] && is_composite(m, base)
+        .Struct { members, .. } => {
+            let found = false
+            for k in 0..members.len {
+                let ty = m.types.member(members, k).ty
+                if m.types.inner(ty) is .Array { size: .Dynamic, .. } { return false }
+                if marked[ty.ix.to_u64()] && is_composite(m, ty) { found = true }
+            }
+            found
+        }
+        _ => false
+    }
+}
+
+priv fn is_composite(m: bnaga.Module, ty: bnaga.TypeId) -> bool { m.types.inner(ty) is .Array { .. } | .Struct { .. } }
+
+/// Whether values of `ty` have an array in them.
+priv fn contains_array(m: bnaga.Module, ty: bnaga.TypeId) -> bool {
+    match m.types.inner(ty) {
+        .Array { .. } => true
+        .Struct { members, .. } => for k in 0..members.len {
+            if contains_array(m, m.types.member(members, k).ty) { return true }
+        } else { false }
+        _ => false
+    }
+}
+
+/// `value` of type `ty` as [[host_type]] if `to_host`, or from that to [[stored_type]].
+priv fn change_layout(mut w: Writer, m: bnaga.Module, mut b: Block, ty: bnaga.TypeId, value: u32, to_host: bool) -> u32 fails { Error } {
+    if w.host_ids[ty.ix.to_u64()] == 0 { return value }
+    let result = if to_host { host_type(w, ty) } else { stored_type(w, ty) }
+    // Some drivers do not take this for a struct without arrays: https://github.com/gfx-rs/wgpu/issues/10027
+    if w.o.minor >= 4 && contains_array(m, ty) { return value_of(mut w, mut b, OP_COPY_LOGICAL, result, [value]) }
+    let parts: Vec<u32> = []
+    match m.types.inner(ty) {
+        .Array { base, size, .. } => {
+            let .Some(n) = array_size(m, size)? else { fail bad_module("value of a runtime array") }
+            for k in 0..n { parts.push(change_part(mut w, m, mut b, base, value, k, to_host)?) }
+        }
+        .Struct { members, .. } => for k in 0..members.len { parts.push(change_part(mut w, m, mut b, m.types.member(members, k).ty, value, k, to_host)?) }
+        _ => return value
+    }
+    let id = new_id(mut w)
+    put2(mut b.body, OP_COMPOSITE_CONSTRUCT, [result, id], parts)
+    id
+}
+
+/// Part `k` of `whole`, which has type `ty`, with its layout changed.
+priv fn change_part(mut w: Writer, m: bnaga.Module, mut b: Block, ty: bnaga.TypeId, whole: u32, k: u32, to_host: bool) -> u32 fails { Error } {
+    let from = if to_host { stored_type(w, ty) } else { host_type(w, ty) }
+    let part = value_of(mut w, mut b, OP_COMPOSITE_EXTRACT, from, [whole, k])
+    change_layout(mut w, m, mut b, ty, part, to_host)?
+}
+
+/// Declares type `ty` of the module, with its layout if `explicit`. Answers its id.
+priv fn declare_stored(mut w: Writer, m: bnaga.Module, ty: bnaga.TypeId, explicit: bool) -> u32 fails { Error } {
     let i = m.types.inner(ty)
     request_type(mut w, i)?
     let id: u32 = 0
@@ -398,19 +555,18 @@ priv fn declare_stored(mut w: Writer, m: bnaga.Module, ty: bnaga.TypeId, has_boo
         id = new_id(mut w)
         match i {
             .Array { base, size, stride } => {
-                // Nothing a host can see holds booleans, so they need no layout.
-                if !has_bool { decorate(mut w, id, DECO_ARRAY_STRIDE, [stride]) }
-                declare_array(mut w, m, id, stored_type(w, base), size)?
+                if explicit { decorate(mut w, id, DECO_ARRAY_STRIDE, [stride]) }
+                declare_array(mut w, m, id, if explicit { host_type(w, base) } else { stored_type(w, base) }, size)?
             }
-            .BindingArray { base, size } => declare_array(mut w, m, id, stored_type(w, base), size)?
+            .BindingArray { base, size } => declare_array(mut w, m, id, host_type(w, base), size)?
             .Struct { members, .. } => {
                 let ids: Vec<u32> = [id]
                 let runtime = false
                 for k in 0..members.len {
                     let f = m.types.member(members, k)
                     if m.types.inner(f.ty) is .Array { size: .Dynamic, .. } { runtime = true }
-                    decorate_member(mut w, m, id, k, f, !has_bool)
-                    ids.push(stored_type(w, f.ty))
+                    decorate_member(mut w, m, id, k, f, explicit)
+                    ids.push(if explicit { host_type(w, f.ty) } else { stored_type(w, f.ty) })
                 }
                 if runtime { decorate(mut w, id, DECO_BLOCK, []) }
                 put(mut w.declarations, OP_TYPE_STRUCT, ids)
@@ -418,8 +574,8 @@ priv fn declare_stored(mut w: Writer, m: bnaga.Module, ty: bnaga.TypeId, has_boo
             _ => {}
         }
     }
-    w.type_ids[ty.ix.to_u64()] = id
     if m.types.items[ty.ix.to_u64()].name is .Some(name) { name_id(mut w, id, name) }
+    id
 }
 
 priv fn declare_array(mut w: Writer, m: bnaga.Module, id: u32, element: u32, size: bnaga.ArraySize) fails { Error } {
@@ -533,7 +689,7 @@ priv fn declare_std140(mut w: Writer, m: bnaga.Module, ty: bnaga.TypeId) -> Opti
                     ids.push(other)
                 } else {
                     decorate_member(mut w, m, id, next, f, true)
-                    ids.push(stored_type(w, f.ty))
+                    ids.push(host_type(w, f.ty))
                 }
             }
             put(mut w.declarations, OP_TYPE_STRUCT, ids)

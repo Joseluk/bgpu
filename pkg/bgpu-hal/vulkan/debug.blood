@@ -50,8 +50,6 @@ priv fn is_ignored(id: u32, user_data: u64) -> bool {
         0x45125641 => user_data & HAS_OBS_LAYER != 0
         // VUID-vkCmdCopyImageToBuffer-pRegions-00184, probably wrong: https://github.com/KhronosGroup/Vulkan-ValidationLayers/issues/9276
         0x45ef177c => true
-        // VUID-StandaloneSpirv-None-10684: https://github.com/gfx-rs/wgpu/issues/7696
-        0xb210f7c2 => true
         _ => false
     }
 }

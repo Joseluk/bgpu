@@ -302,7 +302,7 @@ priv fn load_global(mut w: Writer, m: bnaga.Module, v: bnaga.GlobalVariable, par
             put(mut prelude.body, OP_LOAD, [ty, out.handle, ids.variable])
         } else if needs_wrapper(m, v, part) && r.ty is .Stored(ty) {
             let class = storage_class(r.space)
-            let inner = if r.space is .Uniform { std140_type(w, ty) ?? stored_type(w, ty) } else { stored_type(w, ty) }
+            let inner = if r.space is .Uniform { std140_type(w, ty) ?? host_type(w, ty) } else { host_type(w, ty) }
             let pointer = pointer_type(mut w, inner, class)
             let zero = index_constant(mut w, 0)
             out.access = new_id(mut w)
@@ -318,8 +318,8 @@ priv fn load_global(mut w: Writer, m: bnaga.Module, v: bnaga.GlobalVariable, par
             out.handle = new_id(mut w)
             put(mut prelude.body, OP_FUNCTION_CALL, [t, out.handle, w.wrapped.lookup(.FromStd140(ty)) ?? 0, raw])
         } else {
-            put(mut prelude.body, OP_LOAD, [t, raw, out.access])
-            out.handle = raw
+            put(mut prelude.body, OP_LOAD, [host_type(w, ty), raw, out.access])
+            out.handle = change_layout(mut w, m, mut prelude, ty, raw, false)?
         }
     }
     out

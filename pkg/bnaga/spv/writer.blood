@@ -56,6 +56,8 @@ priv struct Writer {
     definitions: Vec<u32> = []
     // Types.
     type_ids: Vec<u32>
+    /// By type: the one with a layout, if `type_ids` has one without, or 0.
+    host_ids: Vec<u32>
     /// By [[numeric_place]], or 0.
     numeric_ids: Vec<u32>
     /// By the type pointed at, in the high half, and the storage class.
@@ -290,7 +292,7 @@ priv fn declare_global(mut w: Writer, m: bnaga.Module, v: bnaga.GlobalVariable, 
         decorate(mut w, id, DECO_BINDING, [t.binding])
     }
     let init: u32 = if whole && v.init is .Some(e) { w.constant_ids[e.ix.to_u64()] } else { 0 }
-    let inner = lookup_type(mut w, r.ty)
+    let inner = if is_host_visible(r.space) && stored is .Some(ty) { host_type(w, ty) } else { lookup_type(mut w, r.ty) }
     let pointer: u32 = 0
     if needs_wrapper(m, v, part) && stored is .Some(ty) {
         let wrapper = new_id(mut w)
@@ -309,7 +311,7 @@ priv fn declare_global(mut w: Writer, m: bnaga.Module, v: bnaga.GlobalVariable, 
         if r.space is .Storage { .. } && binding_array_base(m, r.ty) is .Some(base) {
             let runtime = m.types.inner(base) is .Struct { members, .. } && members.len > 0
                 && m.types.inner(m.types.member(members, members.len - 1).ty) is .Array { size: .Dynamic, .. }
-            if !runtime { decorate(mut w, stored_type(w, base), DECO_BLOCK, []) }
+            if !runtime { decorate(mut w, host_type(w, base), DECO_BLOCK, []) }
         }
         pointer = pointer_type(mut w, inner, class)
     }
@@ -417,7 +419,7 @@ pub fn write(m: bnaga.Module, info: bnaga.ModuleInfo, move o: Options, entry: Op
     }
     let types = m.types.items.len()
     let w = Writer {
-        debug: o.flags & DEBUG != 0, o, type_ids: Vec.filled(types, 0), std140_ids: Vec.filled(types, 0),
+        debug: o.flags & DEBUG != 0, o, type_ids: Vec.filled(types, 0), host_ids: Vec.filled(types, 0), std140_ids: Vec.filled(types, 0),
         numeric_ids: Vec.filled(NUMERIC_PLACES, 0), globals: Vec.filled(m.globals.len(), GlobalIds {}), function_ids: Vec.filled(m.functions.len(), 0),
     }
     w.gl = new_id(mut w)
@@ -471,11 +473,21 @@ priv fn write_module(mut w: Writer, m: bnaga.Module, info: bnaga.ModuleInfo, ent
     if w.debug && w.o.source is .Some(s) { declare_source(mut w, s.clone()) }
 
     let bools: Vec<bool> = []
+    let layouts: Option<Layouts> = if w.o.separate_layouts { .Some(find_layouts(m, info, w.o.minor)) } else { .None }
     for i in 0..m.types.items.len() {
         let ty = bnaga.TypeId { ix: i.to_u32() }
         let has_bool = contains_bool(m, m.types.inner(ty), bools)
         bools.push(has_bool)
-        if !is_external(m, ty) { declare_stored(mut w, m, ty, has_bool)? }
+        if is_external(m, ty) { continue }
+        let explicit = !has_bool
+        if layouts is .Some(l) {
+            explicit = explicit && l.host[i]
+            if explicit && l.other[i] {
+                w.host_ids[i] = declare_stored(mut w, m, ty, true)?
+                explicit = false
+            }
+        }
+        w.type_ids[i] = declare_stored(mut w, m, ty, explicit)?
     }
     for g in m.globals { if g.space is .Uniform { let _ = declare_std140(mut w, m, g.ty)? } }
     if m.special.external_texture_params is .Some(ty) { let _ = declare_std140(mut w, m, ty)? }

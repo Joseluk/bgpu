@@ -64,6 +64,9 @@ pub struct Options {
     pub task_dispatch_limits: Option<bnaga.back.TaskDispatchLimits> = .None
     /// Integer division by zero gives the dividend, as WGSL asks.
     pub int_div_checks: bool = true
+    /// Only what a uniform, storage or immediate variable is made of has an explicit layout. A type that is also
+    /// in variables where Vulkan forbids one is declared twice. naga has one type for both.
+    pub separate_layouts: bool = false
     /// The shader's text, for debuggers.
     pub source: Option<Source> = .None
 }

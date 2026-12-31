@@ -223,6 +223,7 @@ priv fn Adapter.naga_options(a: Adapter, extensions: Vec<str>, features: bgpu_ty
             image_load: if caps.robust_image_access { .Unchecked } else { .Restrict },
             binding_array: .Unchecked,
         },
+        separate_layouts: true,
         zero_initialize: if caps.zero_initialize_workgroup_memory { .Native } else { .Polyfill },
         storage_input_output_16: has(features, bgpu_types.Features.SHADER_F16) && a.features.supports_storage_input_output_16(),
         task_dispatch_limits: .Some(bnaga.back.TaskDispatchLimits {
