@@ -105,6 +105,7 @@ Create input buffers with `bgpu_native_ray_blas_input` and specify only addition
 For hit vertex positions, check `bgpu_native_has_option(adapter, BGPUDeviceOption_RayHitVertexReturn)` and pass that
 option to `bgpu_native_request_device` alongside the ordinary descriptor with `RayQuery` explicitly required.
 [bgpu_options.h](bgpu_options.h) declares these direct exports. An empty option list works like `wgpuAdapterRequestDevice`.
+`BGPUDeviceOption_LowMemory` takes GPU memory in small blocks, as `MemoryHints::MemoryUsage` of wgpu does.
 Private options add no feature numbers or usage bits to the WebGPU API.
 
 Make the structures with `bgpu_native_ray_blas` and `bgpu_native_ray_tlas`, fill them with `bgpu_native_ray_build`, and give the top level one to a shader with

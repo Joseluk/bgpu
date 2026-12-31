@@ -13,6 +13,9 @@ extern "C" {
 typedef uint32_t BGPUDeviceOption;
 // Read the vertices of a hit triangle. Include WGPUNativeFeature_RayQuery in requiredFeatures.
 #define BGPUDeviceOption_RayHitVertexReturn ((BGPUDeviceOption)1)
+// Take GPU memory in small blocks. This suits programs with few resources, and can make creating
+// many of them slower. Every adapter has it. Vulkan and Direct3D 12 use it, and others ignore it.
+#define BGPUDeviceOption_LowMemory ((BGPUDeviceOption)2)
 
 WGPUBool bgpu_native_has_option(WGPUAdapter adapter, BGPUDeviceOption option);
 

@@ -124,6 +124,13 @@ int main(int argc, char **argv) {
     refused(a, &desc, 1, NULL);
     refused(a, &desc, 1, &unknown);
     refused(a, &desc, 2, (BGPUDeviceOption[]){ corners_option, corners_option });
+    BGPUDeviceOption low_memory = BGPUDeviceOption_LowMemory;
+    CHECK(bgpu_native_has_option(a, low_memory));
+    refused(a, NULL, 2, (BGPUDeviceOption[]){ low_memory, low_memory });
+    reply = (Heard){ 0 };
+    f = bgpu_native_request_device(a, NULL, 1, &low_memory, callback);
+    CHECK(f.id && reply.calls == 1 && reply.status == WGPURequestDeviceStatus_Success && reply.made, " but %s", reply.text);
+    if (reply.made) wgpuDeviceRelease(reply.made);
     int has_corners = bgpu_native_has_option(a, corners_option);
     if (!has_corners) refused(a, &desc, 1, &corners_option);
     if (!wgpuAdapterHasFeature(a, query)) {

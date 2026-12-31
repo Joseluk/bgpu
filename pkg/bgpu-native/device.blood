@@ -251,7 +251,10 @@ priv fn option_feature(option: u32) -> Option<bgpu_types.Features> {
         _ => .None,
     }
 }
+/// `BGPUDeviceOption_LowMemory`, which is a hint and not a feature.
+priv const OPTION_LOW_MEMORY: u32 = 2
 fn do_has_option(adapter: u64, option: u32) -> u32 needs { Native } {
+    if option == OPTION_LOW_MEMORY { return 1 }
     let .Some(feature) = option_feature(option) else { return 0 }
     if adapter_features(adapter).contains(feature) { 1 } else { 0 }
 }
@@ -262,8 +265,14 @@ priv fn request_error(move callback_info: RequestDeviceCallbackInfo, message: st
 fn do_request_device(adapter: u64, descriptor: u64, option_count: u64, options: u64, move callback_info: RequestDeviceCallbackInfo) -> Future needs { Native } {
     if option_count != 0 && options == 0 { return request_error(move callback_info, "options is NULL") }
     let extra_features = bgpu_types.Features.empty()
+    let low_memory = false
     for i in 0..option_count {
         let option = nth<u32>(options, i)
+        if option == OPTION_LOW_MEMORY {
+            if low_memory { return request_error(move callback_info, "duplicate device option") }
+            low_memory = true
+            continue
+        }
         let .Some(feature) = option_feature(option) else { return request_error(move callback_info, "unknown device option") }
         if extra_features.contains(feature) { return request_error(move callback_info, "duplicate device option") }
         extra_features.insert(feature)
@@ -272,6 +281,7 @@ fn do_request_device(adapter: u64, descriptor: u64, option_count: u64, options: 
     let own_limits = own.rest[0].adapter[0].limits().to_owned()
     give_back(adapter, move own)
     let desc = bgpu_types.DeviceDescriptor { required_limits: base_limits(own_limits), experimental_features: .enabled() }
+    if low_memory { desc.memory_hints = .MemoryUsage }
     let o = empty()
     if descriptor != 0 {
         let c = at<DeviceDescriptor>(descriptor)
