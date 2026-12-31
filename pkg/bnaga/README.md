@@ -80,6 +80,9 @@ modules: the same modules, the same output and the same errors.
   converted at loads and stores. Before SPIR-V 1.4, a module that shares an array of more than 65532 elements between
   buffers and workgroup memory keeps one type. By default the writer follows naga, which has one type for both. The
   Vulkan backend always sets it.
+  Set `Options.sample_mask_array` to declare `sample_mask` as the
+  [array that Vulkan demands](https://docs.vulkan.org/spec/latest/chapters/interfaces.html#VUID-SampleMask-SampleMask-04359).
+  By default it is a plain `u32`, as in naga, on which AMD's driver for Windows crashes. The Vulkan backend always sets it.
 - **Metal:** if `buffer` is `Restrict` and `binding_array` is `Unchecked`, naga refuses a `binding_array` without a size
   whose buffers do not end in an array. bnaga writes it, without a check of which buffer it is.
 - **Loops:** `while` and `for` stay in the syntax tree. naga turns them into `loop` while parsing.

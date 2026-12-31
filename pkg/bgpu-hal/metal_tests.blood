@@ -16,6 +16,27 @@ test "Metal layers without a display sync switch only offer FIFO" {
     assert present_modes(true) == [.Fifo, .Immediate]
 }
 
+test "Metal compressed formats require their own compression capability" {
+    let sampled = bgpu_hal.TextureFormatCapabilities.SAMPLED | bgpu_hal.TextureFormatCapabilities.SAMPLED_LINEAR
+    let families: [(bgpu_types.Features, FormatCaps); 4] = [
+        (bgpu_types.Features.TEXTURE_COMPRESSION_BC, FormatCaps { format_bc: true }),
+        (bgpu_types.Features.TEXTURE_COMPRESSION_ETC2, FormatCaps { format_eac_etc: true }),
+        (bgpu_types.Features.TEXTURE_COMPRESSION_ASTC, FormatCaps { format_astc: true }),
+        (bgpu_types.Features.TEXTURE_COMPRESSION_ASTC_HDR, FormatCaps { format_astc_hdr: true }),
+    ]
+    for format in bgpu_types.TextureFormat.all_formats() {
+        if !format.is_compressed() { continue }
+        assert FormatCaps {}.of(format) == 0
+        for (feature, caps) in families {
+            if format.required_features() == feature {
+                assert caps.of(format) & sampled == sampled
+            } else {
+                assert caps.of(format) == 0
+            }
+        }
+    }
+}
+
 test "Metal shading language versions follow the platform release" {
     assert system_msl(1500, false).raw == bgpu_metal.MTLLanguageVersion.Version3_2.raw
     assert system_msl(1500, true).raw == bgpu_metal.MTLLanguageVersion.Version2_4.raw

@@ -78,7 +78,11 @@ static void on_map(WGPUMapAsyncStatus s, WGPUStringView m, void *p, void *q) { U
 static void on_error(WGPUDevice const *d, WGPUErrorType t, WGPUStringView m, void *p, void *q) { UNUSED(q); UNUSED(d); ((Heard *)p)->kind = (int)t; hear(p, 0, m); }
 
 static inline WGPUBackendType backend_named(const char *n) {
-    return !n ? WGPUBackendType_Undefined : !strcmp(n, "dx12") ? WGPUBackendType_D3D12 : !strcmp(n, "gl") ? WGPUBackendType_OpenGL : WGPUBackendType_Vulkan;
+    if (!n) return WGPUBackendType_Undefined;
+    if (!strcmp(n, "dx12")) return WGPUBackendType_D3D12;
+    if (!strcmp(n, "metal")) return WGPUBackendType_Metal;
+    if (!strcmp(n, "gl")) return WGPUBackendType_OpenGL;
+    return WGPUBackendType_Vulkan;
 }
 static WGPUAdapter get_adapter(WGPUInstance i, WGPUBackendType which) {
     Heard h = { 0 };

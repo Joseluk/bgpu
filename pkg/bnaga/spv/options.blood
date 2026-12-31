@@ -61,6 +61,8 @@ pub struct Options {
     pub trace_ray_argument_validation: bool = true
     /// `f16` inputs and outputs stay as they are instead of going through `f32`.
     pub storage_input_output_16: bool = true
+    /// Sample masks are arrays of one `u32`, as Vulkan demands. naga writes a plain `u32`, on which AMD's driver for Windows crashes.
+    pub sample_mask_array: bool = false
     pub task_dispatch_limits: Option<bnaga.back.TaskDispatchLimits> = .None
     /// Integer division by zero gives the dividend, as WGSL asks.
     pub int_div_checks: bool = true

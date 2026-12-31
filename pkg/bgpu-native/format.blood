@@ -1,0 +1,18 @@
+/// Optional entry points for bgpu_format.h: what an adapter can do with a texture format.
+namespace bgpu_native
+
+@repr(C) @derive(Copy) struct FormatFeatures { usages: u64, flags: u32 }
+
+/// The header has the bits of `TextureFormatFeatureFlags`. Those of usages are of `webgpu.h`, which has none for atomics.
+fn do_format_features(adapter: u64, format: u32, features: u64) -> u32 needs { Native } {
+    if features == 0 { return STATUS_ERROR }
+    let .Some(f) = format_of(format) else { put(features, FormatFeatures { usages: 0, flags: 0 }); return STATUS_ERROR }
+    let o = taken(adapter)
+    let x = o.rest[0].adapter[0].get_texture_format_features(f)
+    give_back(adapter, move o)
+    put(features, FormatFeatures { usages: (x.allowed_usages & ~bgpu_types.TextureUsages.STORAGE_ATOMIC).to_u64(), flags: x.flags })
+    STATUS_SUCCESS
+}
+@export("bgpu_native_format_features") pub fn format_features(adapter: u64, format: u32, features: u64) -> u32 { provide { std.Unsafe } { provide { bgpu.Gpu, C, NativeLog } { do_format_features(adapter, format, features) } } }
+
+test "the struct matches bgpu_format.h" { assert std.mem.size_of<FormatFeatures>() == 16 }

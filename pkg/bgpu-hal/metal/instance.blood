@@ -124,8 +124,15 @@ fn FormatCaps.of(p: FormatCaps, format: bgpu_types.TextureFormat) -> u32 {
             linear
         }
         .Etc2Rgb8Unorm | .Etc2Rgb8UnormSrgb | .Etc2Rgb8A1Unorm | .Etc2Rgb8A1UnormSrgb | .Etc2Rgba8Unorm | .Etc2Rgba8UnormSrgb | .EacR11Unorm | .EacR11Snorm
-            | .EacRg11Unorm | .EacRg11Snorm => if p.format_eac_etc { linear } else { 0 },
-        .Astc { .. } => if p.format_astc || p.format_astc_hdr { linear } else { 0 },
+            | .EacRg11Unorm | .EacRg11Snorm => {
+            if !p.format_eac_etc { return 0 }
+            linear
+        }
+        .Astc { channel, .. } => {
+            let supported = if channel is .Hdr { p.format_astc_hdr } else { p.format_astc }
+            if !supported { return 0 }
+            linear
+        }
     }
     bgpu_hal.TextureFormatCapabilities.COPY_SRC | bgpu_hal.TextureFormatCapabilities.COPY_DST | bgpu_hal.TextureFormatCapabilities.SAMPLED | bgpu_hal.TextureFormatCapabilities.STORAGE_READ_ONLY | extra
 }

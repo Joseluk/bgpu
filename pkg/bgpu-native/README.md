@@ -105,11 +105,29 @@ Create input buffers with `bgpu_native_ray_blas_input` and specify only addition
 For hit vertex positions, check `bgpu_native_has_option(adapter, BGPUDeviceOption_RayHitVertexReturn)` and pass that
 option to `bgpu_native_request_device` alongside the ordinary descriptor with `RayQuery` explicitly required.
 [bgpu_options.h](bgpu_options.h) declares these direct exports. An empty option list works like `wgpuAdapterRequestDevice`.
+`BGPUDeviceOption_LowMemory` takes GPU memory in small blocks, as `MemoryHints::MemoryUsage` of wgpu does.
 Private options add no feature numbers or usage bits to the WebGPU API.
 
 Make the structures with `bgpu_native_ray_blas` and `bgpu_native_ray_tlas`, fill them with `bgpu_native_ray_build`, and give the top level one to a shader with
 `bgpu_native_ray_bind_group`. That and `bgpu_native_ray_bind_group_layout` take the descriptors of `webgpu.h`, with the structures beside them, and what they
 give are ordinary WebGPU objects. Errors go where all others go. Arrays of structures and ray tracing pipelines are not there.
+
+## What formats can do
+
+Call `bgpu_native_format_features` from the optional [bgpu_format.h](bgpu_format.h) to query an adapter before requesting a device.
+For a recognized format the call returns `WGPUStatus_Success`. Check the returned usages and flags for the operation you need.
+Both fields can be zero. An unknown format returns `WGPUStatus_Error` and clears both fields. A null output pointer also returns an error.
+
+Request `WGPUNativeFeature_TextureAdapterSpecificFormatFeatures` to use adapter-specific capabilities such as extra sample counts.
+The device still needs the features required by the format and operation. For example, sampling a BC1 texture requires
+`WGPUFeatureName_TextureCompressionBC`, and filtering an R32Float texture requires `WGPUFeatureName_Float32Filterable`.
+`BGPUFormat_StorageAtomic` reports adapter support for atomics. It does not enable them on the device or add a usage bit to `webgpu.h`.
+
+## Color spaces
+
+Call `bgpu_native_surface_color_spaces` from the optional [bgpu_surface.h](bgpu_surface.h) to query in which color spaces a surface can show a format.
+It also reports those that `webgpu.h` has no names for, such as extended linear sRGB and PQ for HDR. Pass one of them to `bgpu_native_surface_configure`,
+which otherwise works like `wgpuSurfaceConfigure`. bgpu does not convert colors to it, so shaders have to write values of that color space.
 
 ## Metal pipeline archives
 
