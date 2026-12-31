@@ -41,7 +41,19 @@ awk '
         for (i in caches) if (!(i in adapters)) exit 1
     }
 ' "$out/adapters.out" > "$out/adapters.bgpu"
-"$theirs" adapters > "$out/adapters.wgpu"
+"$theirs" adapters > "$out/adapters.theirs"
+# wgpu says that ETC2, EAC and ASTC formats can be copied and sampled on adapters without their feature. bgpu says that
+# they can do nothing there, so expect 0 for those and compare the others unchanged.
+awk '
+    $1 == "F" { features[$2, $3] = 1 }
+    $1 == "T" && $3 ~ /^(etc2|eac|astc)-/ {
+        needed = "TEXTURE_COMPRESSION_ETC2"
+        if ($3 ~ /^astc-/) needed = "TEXTURE_COMPRESSION_ASTC"
+        if ($3 ~ /^astc-.*-hdr$/) needed = "TEXTURE_COMPRESSION_ASTC_HDR"
+        if (!(($2, needed) in features)) $4 = 0
+    }
+    { print }
+' "$out/adapters.theirs" > "$out/adapters.wgpu"
 if ! diff "$out/adapters.bgpu" "$out/adapters.wgpu" > "$out/adapters.diff"; then head -40 "$out/adapters.diff"; fi
 same "$out/adapters" "$(wc -l < "$out/adapters.wgpu" | tr -d ' ') facts of adapters"
 for picture in triangle scene halmark rays mesh external layers; do

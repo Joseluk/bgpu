@@ -3,17 +3,34 @@ namespace bgpu_hal.vulkan
 
 /// The pieces of a list, checked for holes and overlaps, and how many are in use.
 priv fn check_pieces(l: FreeList) -> u64 {
+    if l.size == 0 {
+        // A released block has a single, empty placeholder.
+        assert l.chunks.len() == 1 && l.free.len() == 1 && l.free[0] == 0 && l.vacant.is_empty()
+        assert l.chunks[0].size == 0 && l.chunks[0].use_ == .Free && l.chunks[0].free_slot == 0 && l.allocated == 0
+        return 0
+    }
+    for at in 0..l.free.len() {
+        let c = l.chunks[l.free[at].to_u64()]
+        assert c.size > 0 && c.use_ == .Free && c.free_slot.to_u64() == at
+    }
+    let vacant = Vec.filled(l.chunks.len(), false)
+    for id in l.vacant {
+        let i = id.to_u64()
+        assert !vacant[i] && l.chunks[i].size == 0
+        vacant[i] = true
+    }
     let used: u64 = 0
     let allocated: u64 = 0
     let covered: u64 = 0
     for i in 0..l.chunks.len() {
-        if l.chunks[i].size == 0 { continue }
+        assert vacant[i] == (l.chunks[i].size == 0)
+        if vacant[i] { continue }
         covered += l.chunks[i].size
         if l.chunks[i].use_ != ChunkUse.Free {
             used += 1
             allocated += l.chunks[i].size
         } else {
-            assert l.free.contains(i.to_u32())
+            assert l.free[l.chunks[i].free_slot.to_u64()] == i.to_u32()
         }
         let next = l.chunks[i].next
         if next != 0 {
@@ -24,21 +41,25 @@ priv fn check_pieces(l: FreeList) -> u64 {
     }
     assert covered == l.size
     assert allocated == l.allocated
+    assert used + l.free.len() + l.vacant.len() == l.chunks.len()
     used
 }
 
-test "a free list keeps its pieces apart and joins them again" {
+priv fn exercise_pieces(granularity: u64) {
     let l = FreeList.new(1 << 20)
     let live: Vec<Piece> = []
     let sizes: Vec<u64> = []
     let seed: u64 = 7
-    for step in 0..2000 {
+    for _ in 0..2000 {
         seed = (seed * 1_103_515_245 + 12345) % 2_147_483_648
         if seed % 5 < 3 || live.is_empty() {
             let size = seed / 7 % 9000 + 1
             let alignment: u64 = 1u64 << (seed / 13 % 9).to_u32()
-            let use_: ChunkUse = if seed / 3 % 2 == 0 { .Linear } else { .NonLinear }
-            let .Some(p) = l.take(size, alignment, use_, 1024, "x") else { continue }
+            let use_: ChunkUse = if granularity == 1 || seed / 3 % 2 == 0 { .Linear } else { .NonLinear }
+            let .Some(p) = l.take(size, alignment, use_, granularity, "x") else {
+                assert check_pieces(l) == live.len()
+                continue
+            }
             assert p.offset % alignment == 0
             for k in 0..live.len() { assert p.offset + size <= live[k].offset || live[k].offset + sizes[k] <= p.offset }
             live.push(p)
@@ -49,19 +70,93 @@ test "a free list keeps its pieces apart and joins them again" {
             bgpu_hal.take_at(mut live, at)
             bgpu_hal.take_at(mut sizes, at)
         }
-        if step % 50 == 0 { assert check_pieces(l) == live.len() }
+        assert check_pieces(l) == live.len()
     }
-    for p in live { l.release(p.chunk) }
+    for i in 0..live.len() {
+        l.release(live[i].chunk)
+        assert check_pieces(l) == live.len() - i - 1
+    }
     assert l.is_empty() && check_pieces(l) == 0 && l.free.len() == 1
+}
+
+test "a free list keeps its pieces apart and joins them again" {
+    assert check_pieces(FreeList.new(0)) == 0
+    exercise_pieces(1024)
+    exercise_pieces(1)
+}
+
+test "joining both neighbors can move the chunk being released and then its left neighbor" {
+    let l = FreeList.new(768)
+    let .Some(a) = l.take(256, 1, .Linear, 1, "") else { return assert false }
+    assert check_pieces(l) == 1
+    let .Some(b) = l.take(256, 1, .Linear, 1, "") else { return assert false }
+    assert check_pieces(l) == 2
+    let .Some(c) = l.take(256, 1, .Linear, 1, "") else { return assert false }
+    assert check_pieces(l) == 3 && l.free.is_empty()
+    l.release(c.chunk)
+    assert check_pieces(l) == 2
+    l.release(a.chunk)
+    assert check_pieces(l) == 1 && l.free[0] == c.chunk
+    l.release(b.chunk)
+    assert check_pieces(l) == 0 && l.free[0] == a.chunk
+    // The split reuses the most recently vacated chunk and keeps the remainder in place.
+    let .Some(p) = l.take(128, 1, .Linear, 1, "") else { return assert false }
+    assert check_pieces(l) == 1 && p.chunk == b.chunk && p.offset == 0 && l.free[0] == a.chunk
+    l.release(p.chunk)
+    assert check_pieces(l) == 0
+}
+
+test "exact fits keep best-fit tie order when the last free chunk moves" {
+    let l = FreeList.new(5 * 64)
+    let ids: Vec<u32> = []
+    for i in 0..5 {
+        let .Some(p) = l.take(64, 1, .Linear, 1, "") else { return assert false }
+        ids.push(p.chunk)
+        assert check_pieces(l) == i + 1
+    }
+    for i in 0..3 {
+        l.release(ids[i * 2])
+        assert check_pieces(l) == 4 - i
+    }
+    for i in 0..3 {
+        let .Some(p) = l.take(64, 1, .Linear, 1, "") else { return assert false }
+        let expected = [0u64, 4, 2]
+        assert p.chunk == ids[expected[i]] && p.offset == expected[i] * 64
+        assert check_pieces(l) == i + 3
+    }
+}
+
+test "an exact fit in the last slot leaves earlier free chunks in place" {
+    let l = FreeList.new(256)
+    let .Some(a) = l.take(128, 1, .Linear, 1, "") else { return assert false }
+    assert check_pieces(l) == 1
+    let .Some(b) = l.take(64, 1, .Linear, 1, "") else { return assert false }
+    assert check_pieces(l) == 2
+    let .Some(c) = l.take(64, 1, .Linear, 1, "") else { return assert false }
+    assert check_pieces(l) == 3
+    l.release(a.chunk)
+    assert check_pieces(l) == 2
+    l.release(c.chunk)
+    assert check_pieces(l) == 1 && l.free[1] == c.chunk
+    let .Some(p) = l.take(64, 1, .Linear, 1, "") else { return assert false }
+    assert check_pieces(l) == 2 && p.chunk == c.chunk && l.free[0] == a.chunk
+    l.release(b.chunk)
+    assert check_pieces(l) == 1
+    l.release(p.chunk)
+    assert check_pieces(l) == 0
 }
 
 test "buffers and images do not share a page" {
     let l = FreeList.new(4096)
     let .Some(a) = l.take(100, 4, .Linear, 1024, "buffer") else { return assert false }
+    assert check_pieces(l) == 1
     let .Some(b) = l.take(100, 4, .NonLinear, 1024, "image") else { return assert false }
+    assert check_pieces(l) == 2
     let .Some(c) = l.take(100, 4, .NonLinear, 1024, "image") else { return assert false }
+    assert check_pieces(l) == 3
     assert a.offset == 0 && b.offset == 1024 && c.offset == 1124
     assert l.take(4000, 4, .Linear, 1024, "too much") is .None
+    assert check_pieces(l) == 3
 }
 
 test "block sizes follow the hints, in steps of 4 MB" {

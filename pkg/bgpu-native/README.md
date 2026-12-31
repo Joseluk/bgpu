@@ -111,6 +111,17 @@ Make the structures with `bgpu_native_ray_blas` and `bgpu_native_ray_tlas`, fill
 `bgpu_native_ray_bind_group`. That and `bgpu_native_ray_bind_group_layout` take the descriptors of `webgpu.h`, with the structures beside them, and what they
 give are ordinary WebGPU objects. Errors go where all others go. Arrays of structures and ray tracing pipelines are not there.
 
+## What formats can do
+
+Call `bgpu_native_format_features` from the optional [bgpu_format.h](bgpu_format.h) to query an adapter before requesting a device.
+For a recognized format the call returns `WGPUStatus_Success`. Check the returned usages and flags for the operation you need.
+Both fields can be zero. An unknown format returns `WGPUStatus_Error` and clears both fields. A null output pointer also returns an error.
+
+Request `WGPUNativeFeature_TextureAdapterSpecificFormatFeatures` to use adapter-specific capabilities such as extra sample counts.
+The device still needs the features required by the format and operation. For example, sampling a BC1 texture requires
+`WGPUFeatureName_TextureCompressionBC`, and filtering an R32Float texture requires `WGPUFeatureName_Float32Filterable`.
+`BGPUFormat_StorageAtomic` reports adapter support for atomics. It does not enable them on the device or add a usage bit to `webgpu.h`.
+
 ## Metal pipeline archives
 
 The optional [bgpu_metal.h](bgpu_metal.h) functions are direct exports of bgpu-native. The standard WebGPU headers,
