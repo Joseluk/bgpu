@@ -55,6 +55,8 @@ priv fn wait_for(hal: bgpu_hal.Device, fence: bgpu_hal.Fence, index: u64, left: 
     if std.os.target() is .Wasm && hal.backend() is .Web {
         return hal.wait(fence, index, if left == u64.MAX { .None } else { .Some(std.time.nanos(left)) })?
     }
+    // Only OpenGL has a context that others wait for. A driver may stay awake for a wait this short.
+    if hal.backend() is .Vulkan { return hal.wait(fence, index, if left == u64.MAX { .None } else { .Some(std.time.nanos(left)) })? }
     let start = std.perf.now_ns()
     loop {
         let spent = std.perf.now_ns() - start
