@@ -68,7 +68,7 @@ priv const DIGITS: str = "0123456789ABCDEF"
 
 priv fn hex(n: u32) -> str {
     let rest = n.to_u64()
-    let out = DIGITS[rest % 16..rest % 16 + 1]
+    let out = DIGITS[rest % 16..rest % 16 + 1].clone()
     while rest >= 16 {
         rest /= 16
         out = "${DIGITS[rest % 16..rest % 16 + 1]}$out"
