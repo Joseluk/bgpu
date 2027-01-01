@@ -24,15 +24,24 @@ The same core checks commands before sending them to a desktop driver or the bro
 
 ## Prebuilt releases
 
-**No Blood installation required.** Download [bgpu 0.1.5](https://github.com/Joseluk/bgpu/releases/tag/v0.1.5)
-to run the tools and examples, or [bgpu-native 0.1.5](https://github.com/Joseluk/bgpu/releases/tag/bgpu-native-v0.1.5)
+**No Blood installation required.** Download [bgpu 0.1.6](https://github.com/Joseluk/bgpu/releases/tag/v0.1.6)
+to run the tools and examples, or [bgpu-native 0.1.6](https://github.com/Joseluk/bgpu/releases/tag/bgpu-native-v0.1.6)
 to link the library from C or another language with a C ABI.
 
 | Platform | Tools and examples | C headers and libraries |
 |---|---|---|
-| Windows x86-64 | [ZIP](https://github.com/Joseluk/bgpu/releases/download/v0.1.5/bgpu-windows-x86_64.zip) | [DLL + import library](https://github.com/Joseluk/bgpu/releases/download/bgpu-native-v0.1.5/bgpu-native-windows-x86_64.zip) |
-| Linux x86-64 | [tar.gz](https://github.com/Joseluk/bgpu/releases/download/v0.1.5/bgpu-linux-x86_64.tar.gz) | [Shared + static libraries](https://github.com/Joseluk/bgpu/releases/download/bgpu-native-v0.1.5/bgpu-native-linux-x86_64.zip) |
-| Browser | [WebGPU demo](https://github.com/Joseluk/bgpu/releases/download/v0.1.5/bgpu-web.zip) | — |
+| Windows x86-64 | [ZIP](https://github.com/Joseluk/bgpu/releases/download/v0.1.6/bgpu-windows-x86_64.zip) | [DLL + import library](https://github.com/Joseluk/bgpu/releases/download/bgpu-native-v0.1.6/bgpu-native-windows-x86_64.zip) |
+| Linux x86-64 | [tar.gz](https://github.com/Joseluk/bgpu/releases/download/v0.1.6/bgpu-linux-x86_64.tar.gz) | [Shared + static libraries](https://github.com/Joseluk/bgpu/releases/download/bgpu-native-v0.1.6/bgpu-native-linux-x86_64.zip) |
+| Browser | [WebGPU demo](https://github.com/Joseluk/bgpu/releases/download/v0.1.6/bgpu-web.zip) | — |
+
+## Upgrading from 0.1.5
+
+Add `.Text(_)` to exhaustive matches on `Event` and `.Other(_)` to those on `MouseButton`.
+On Windows and macOS, `.Shift`, `.Control` and `.Alt` now mean the left keys.
+See the [window guide](pkg/bgpu-window/#compatibility) for the right keys reported as `Key.Other`.
+
+The Vulkan loader's `Lookup` no longer implements `Copy`. Borrow it or call `clone()` for an independent copy.
+This release fixes string ownership in the loader and `bgpu-info` for Blood 0.0.30.
 
 ## Upgrading from 0.1.4
 
@@ -84,7 +93,7 @@ Use a workspace dependency so bgpu can access the graphics drivers through FFI.
 
 ```sh
 git submodule add https://github.com/Joseluk/bgpu vendor/bgpu
-git -C vendor/bgpu checkout v0.1.5
+git -C vendor/bgpu checkout v0.1.6
 ```
 
 <details>

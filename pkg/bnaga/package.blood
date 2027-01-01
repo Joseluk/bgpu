@@ -1,7 +1,7 @@
 /// `bnaga`: the shader compiler behind bgpu, ported from naga. Pure Blood: no capabilities, no FFI.
 Package {
     name: "bnaga"
-    version: "0.1.4"
+    version: "0.1.5"
     src: "."
     caps: []
 }
