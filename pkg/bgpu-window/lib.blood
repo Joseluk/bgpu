@@ -14,7 +14,7 @@
 namespace bgpu_window
 
 /// What windows need of the system.
-pub bundle System = { User32, Unix, Memory, Dispatcher, AppKit, Page }
+pub bundle System = { User32, Screens, Unix, Memory, Dispatcher, AppKit, Page }
 
 /// What [[Window.open]] takes.
 pub struct WindowOptions {
@@ -47,6 +47,9 @@ pub fn Error.text(e: Error) -> str { e.message.clone() }
     CloseRequested,
     Resized { width: u32, height: u32 },
     Key { key: Key, pressed: bool },
+    /// A character that the person wrote, with Shift and what their layout asks for, by its number in Unicode. It comes after
+    /// the key that wrote it. Not in a browser.
+    Text(u32),
     MouseMoved { x: f32, y: f32 },
     /// How far the mouse went, to the right and down, while [[Window.hold_mouse]] holds it. On Windows, in the units of the
     /// mouse itself, without the acceleration of the pointer; elsewhere, in pixels.
@@ -65,7 +68,9 @@ pub fn Error.text(e: Error) -> str { e.message.clone() }
     Other(u32),
 }
 /// A button of the mouse.
-@derive(Copy, Eq, Show) pub enum MouseButton { Left, Right, Middle }
+@derive(Copy, Eq, Show) pub enum MouseButton { Left, Right, Middle,
+    /// The ones on the side and any more, from 3.
+    Other(u8) }
 
 /// An open window.
 pub linear struct Window {
@@ -79,7 +84,22 @@ pub linear struct Window {
     priv width: u32
     priv height: u32
     priv asked_to_close: bool = false
+    priv copied: str = ""
+    /// Whether the clipboard of X11 is this window's.
+    priv owns_clipboard: bool = false
+    /// The screen that it wants in a resolution of its own.
+    priv taken: TakenScreen = TakenScreen {}
+    priv pointer: Pointer = .Arrow
+    /// Whether it fills the screen, and where it was before.
+    priv is_full: bool = false
+    priv placement: Placement = Placement {}
+    priv before: WindowRect = WindowRect {}
+    /// The style it had on Windows, which says whether it was maximized.
+    priv style: u64 = 0
     priv mouse: Mouse = Mouse {}
+    /// What the last key wrote, until it is told of.
+    priv appkit_text: Vec<u32> = []
+    priv typed: u32 = 0
     priv own: Own = Own {}
 }
 @derive(Copy) priv enum Kind { Win32, X11, Wayland, AppKit, Web }
@@ -189,6 +209,8 @@ pub fn Window.open(options: WindowOptions) -> Window needs { System } fails { Er
 /// Close the surface that is on it first.
 pub fn Window.close(move w: Window) needs { System } {
     let _ = w.hold_mouse(false)
+    w.is_full = false
+    w.free_screen()
     let Window { kind, id, instance, display, x11, wayland, own, .. } = move w
     if std.os.target() is .Wasm {
         close_canvas(id)
@@ -224,14 +246,26 @@ pub fn Window.next_event(mut w: Window) -> Option<Event> needs { System } {
     e
 }
 
+/// Whether it is a character, and not a control or one of the numbers that systems give to keys that write nothing.
+fn is_written(c: u32) -> bool { c >= 0x20 && !(c >= 0x7F && c < 0xA0) && !(c >= 0xD800 && c < 0xF900) && c < 0x11_0000 }
+
+test "keys that write nothing are no text" {
+    assert(is_written(0x61) && is_written(0xF1) && is_written(0x20AC))
+    assert(!is_written(8) && !is_written(0x7F) && !is_written(0xF702))
+}
+
 priv fn Window.next_native_event(mut w: Window) -> Option<Event> needs { System } {
-    if w.kind is .Win32 { let _ = w.settle_mouse() }
+    if w.kind is .Win32 {
+        w.settle_screen()
+        let _ = w.settle_mouse()
+    }
+    if w.owns_clipboard { w.x11.serve_clipboard(w.display, w.id, w.copied, mut w.owns_clipboard) }
     match w.kind {
         .Web => .None,
-        .Win32 => next_win32_event(w.id, w.mouse.is_held),
-        .X11 => w.x11.next_event(w.display, w.id, w.width, w.height, mut w.mouse),
+        .Win32 => next_win32_event(w.id, w.mouse.is_held, mut w.typed),
+        .X11 => w.x11.next_event(w.display, w.id, w.width, w.height, mut w.mouse, mut w.typed),
         .Wayland => w.wayland.next_event(w.width, w.height),
-        .AppKit => next_appkit_event(w.instance, w.id, w.width, w.height, mut w.mouse),
+        .AppKit => next_appkit_event(w.instance, w.id, w.width, w.height, mut w.mouse, mut w.appkit_text),
     }
 }
 
@@ -247,6 +281,70 @@ pub fn Window.resize(mut w: Window, width: u32, height: u32) needs { System } {
     }
 }
 
+/// Puts text on the clipboard of the system. On X11 the window hands it to others itself: keep polling [[Window.next_event]], and
+/// it is gone when the window closes, unless the desktop keeps it. On Wayland and in browsers, for now, only this window finds it
+/// again.
+pub fn Window.set_clipboard(mut w: Window, text: str) needs { System } {
+    w.copied = text.clone()
+    if std.os.target() is .Wasm { return }
+    match w.kind { .Win32 => copy_win32(w.id, text), .AppKit => copy_appkit(w.instance, text), .X11 => w.owns_clipboard = w.x11.own_clipboard(w.display, w.id), _ => () }
+}
+
+/// What the pointer looks like over the window: the arrow, the hand of what can be pressed, or the bar of what can be selected.
+@derive(Copy, Eq) pub enum Pointer { Arrow, Hand, Text, Sideways, UpDown, Refused }
+
+/// Changes the pointer until the next call. Not on Wayland or in a browser, for now.
+pub fn Window.set_pointer(mut w: Window, p: Pointer) needs { System } {
+    if std.os.target() is .Wasm || w.pointer == p { return }
+    w.pointer = p
+    match w.kind { .Win32 => point_win32(w.id, p), .X11 => w.x11.point(w.display, w.id, p), .AppKit => point_appkit(w.instance, p), _ => () }
+}
+
+/// The text on the clipboard, or nothing. On X11 it waits for the program that has it, for a second at most.
+pub fn Window.clipboard(w: Window) -> str needs { System } {
+    if std.os.target() is .Wasm { return w.copied.clone() }
+    match w.kind { .Win32 => pasted_win32(w.id), .AppKit => pasted_appkit(w.instance), .X11 => if w.owns_clipboard && w.x11.has_clipboard(w.display, w.id) { w.copied.clone() } else { w.x11.pasted(w.display, w.id) }, _ => w.copied.clone() }
+}
+
+fn text_of_codes(codes: Vec<u32>) -> str {
+    let out: Vec<u8> = []
+    for c in codes {
+        if c < 0x80 { out.push(c.to_u8()) } else if c < 0x800 {
+            out.push((0xC0 | (c >> 6)).to_u8())
+            out.push((0x80 | (c & 63)).to_u8())
+        } else if c < 0x1_0000 {
+            out.push((0xE0 | (c >> 12)).to_u8())
+            out.push((0x80 | ((c >> 6) & 63)).to_u8())
+            out.push((0x80 | (c & 63)).to_u8())
+        } else {
+            out.push((0xF0 | (c >> 18)).to_u8())
+            out.push((0x80 | ((c >> 12) & 63)).to_u8())
+            out.push((0x80 | ((c >> 6) & 63)).to_u8())
+            out.push((0x80 | (c & 63)).to_u8())
+        }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+test "codes become text" { assert(text_of_codes([0x61, 0xF1, 0x20AC, 0x1F600]) == "añ€😀") }
+
+/// Whether it fills the screen it is on.
+pub fn Window.is_fullscreen(w: Window) -> bool { w.is_full }
+
+/// Fills the screen it is on, without a frame, or goes back to how it was. The change of size comes as an event.
+pub fn Window.set_fullscreen(mut w: Window, on: bool) needs { System } {
+    if std.os.target() is .Wasm || on == w.is_full { return }
+    w.is_full = on
+    if !on { w.free_screen() }
+    match w.kind {
+        .Web => (),
+        .Win32 => fill_win32(w.id, on, mut w.before, mut w.style, mut w.placement),
+        .X11 => w.x11.fill(w.display, w.id, on),
+        .Wayland => w.wayland.fill(on),
+        .AppKit => fill_appkit(w.instance, w.id),
+    }
+}
+
 /// What `bgpu.Instance.create_surface` takes. Its `display` is what `bgpu.Instance.from_env` does.
 pub fn Window.handle(w: Window) -> bgpu_core.WindowHandle {
     let window: bgpu_types.RawWindowHandle = match w.kind {
@@ -257,4 +355,28 @@ pub fn Window.handle(w: Window) -> bgpu_core.WindowHandle {
         .Web => .Web { id: w.id.to_u32() },
     }
     bgpu_core.WindowHandle { display: .Some(handle_of(w.kind, w.display)), window }
+}
+
+/// Decode one UTF-16 unit at a time. A broken pair must not swallow the next character.
+fn decoded_unit(mut high: u32, n: u32) -> Option<u32> {
+    let previous = high
+    high = 0
+    if n >= 0xD800 && n < 0xDC00 {
+        high = n
+        return .None
+    }
+    if n >= 0xDC00 && n < 0xE000 {
+        if previous == 0 { return .None }
+        return .Some(0x1_0000 + ((previous - 0xD800) << 10) + (n - 0xDC00))
+    }
+    .Some(n)
+}
+
+test "UTF-16 pairs may span polls but never another character" {
+    let high: u32 = 0
+    assert(decoded_unit(mut high, 0xD83D) is .None)
+    assert(decoded_unit(mut high, 0xDE00) == .Some(0x1F600))
+    assert(decoded_unit(mut high, 0xD83D) is .None)
+    assert(decoded_unit(mut high, 0x61) == .Some(0x61))
+    assert(decoded_unit(mut high, 0xDE00) is .None)
 }

@@ -9,10 +9,10 @@ Package {
     caps: [.Env]
     ffi: Ffi {
         symbols: [
-            "GetModuleHandleA", "RegisterClassExA", "CreateWindowExA", "DestroyWindow", "DefWindowProcA", "ShowWindow", "SetWindowPos", "AdjustWindowRect", "GetClientRect", "PeekMessageA",
-            "DispatchMessageA", "LoadCursorA", "PostMessageA", "RegisterRawInputDevices", "GetRegisteredRawInputDevices", "GetFocus", "GetRawInputData", "ClipCursor", "ShowCursor", "ClientToScreen", "GetForegroundWindow", "bgpu_window_*", "dlopen", "dlsym", "@indirect", "calloc", "realloc", "free", "memcpy", "strncpy", "mmap",
-            "munmap", "close", "poll",
+            "GetModuleHandleA", "RegisterClassExA", "CreateWindowExA", "DestroyWindow", "DefWindowProcA", "ShowWindow", "SetWindowPos", "AdjustWindowRect", "GetClientRect", "GetWindowRect", "GetWindowPlacement", "SetWindowPlacement", "OpenClipboard", "EmptyClipboard", "CloseClipboard", "SetClipboardData", "GetClipboardData", "GlobalAlloc", "GlobalLock", "GlobalUnlock", "GlobalSize", "GlobalFree", "RtlMoveMemory", "SetWindowLongPtrA", "MonitorFromWindow", "GetMonitorInfoA", "PeekMessageW", "TranslateMessage",
+            "DispatchMessageW", "LoadCursorA", "SetCursor", "GetWindowLongPtrA", "LoadIconA", "DwmSetWindowAttribute", "RegGetValueA", "PostMessageA", "RegisterRawInputDevices", "GetRegisteredRawInputDevices", "GetFocus", "GetRawInputData", "GetRawInputBuffer", "ClipCursor", "ShowCursor", "ClientToScreen", "GetForegroundWindow", "bgpu_window_*", "dlopen", "dlsym", "@indirect", "calloc", "realloc", "free", "memcpy", "strncpy", "mmap",
+            "munmap", "close", "poll", "EnumDisplaySettingsA", "ChangeDisplaySettingsExA",
         ]
-        windows: Link { libs: ["user32"] }
+        windows: Link { libs: ["user32", "kernel32", "dwmapi", "advapi32"] }
     }
 }

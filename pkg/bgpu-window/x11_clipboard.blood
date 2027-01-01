@@ -1,0 +1,225 @@
+/// The clipboard of X11, which holds nothing itself: a window owns it, and hands its text to whoever asks. So a window has to be
+/// polled with [[Window.next_event]] for others to paste what it copied, and the text is gone when it closes, unless the desktop
+/// keeps it.
+namespace bgpu_window
+
+/// Words of the events that carry the clipboard, by their places on 64 bits.
+priv fn long(e: [u32], at: u64) -> u64 { e[at].to_u64() | (e[at + 1].to_u64() << 32) }
+
+/// Whoever asked for the text may be gone before the answer. X11 ends the program for that, if nobody listens.
+@c_fn("bgpu_window_x_error")
+pub fn x_error(display: u64, event: u64) -> i32 {
+    let _ = (display, event)
+    0
+}
+
+/// Longer texts are refused, and not cut.
+priv const MOST_PASTED: u64 = 0x400_0000
+/// `PropertyChangeMask`.
+priv const PROPERTY_EVENTS: i64 = 0x40_0000
+
+priv fn X11.atom(x: X11, display: u64, name: std.ffi.CStr) -> u64 needs { Unix } { Unix.atom(symbol(x.library, c"XInternAtom"), display, name, 0) }
+
+/// Takes the clipboard for the window. Whether it has it.
+fn X11.own_clipboard(x: X11, display: u64, id: u64) -> bool needs { Unix } {
+    let clipboard = x.atom(display, c"CLIPBOARD")
+    let _ = Unix.call4(symbol(x.library, c"XSetSelectionOwner"), display, clipboard, id, 0)
+    x.has_clipboard(display, id)
+}
+
+/// SelectionClear may still be in the queue when the application pastes.
+fn X11.has_clipboard(x: X11, display: u64, id: u64) -> bool needs { Unix } {
+    Unix.call2(symbol(x.library, c"XGetSelectionOwner"), display, x.atom(display, c"CLIPBOARD")) == id
+}
+
+/// Answers all who asked the window for its text.
+fn X11.serve_clipboard(x: X11, display: u64, id: u64, text: str, mut owns: bool) needs { Unix } {
+    let e: [u32; 48] = [0; 48]
+    // `SelectionRequest`.
+    while Unix.next_typed(x.next_typed, display, id, 30, mut e) != 0 { x.hand_over(display, e, text) }
+    // `SelectionClear`: another window copied something. One that came before the window took the clipboard again says nothing.
+    while Unix.next_typed(x.next_typed, display, id, 29, mut e) != 0 {
+        if !x.has_clipboard(display, id) { owns = false }
+    }
+}
+
+/// X11 counts a request in words of four bytes. Leave room for the header, even with BIG-REQUESTS.
+priv fn text_per_request(words: u64, length: u64) -> u64 {
+    if words <= 16 || length > MOST_PASTED { return 0 }
+    (words - 16) * 4
+}
+
+test "a long copy can use several requests but must fit the paste limit" {
+    assert(text_per_request(65535, MOST_PASTED) == 262076)
+    assert(text_per_request(65535, MOST_PASTED + 1) == 0)
+    assert(text_per_request(16, 1) == 0 && text_per_request(65535, 0) > 0)
+}
+
+priv fn X11.hand_over(x: X11, display: u64, asked: [u32], text: str) needs { Unix } {
+    let (to, selection, kind, wanted, time) = (long(asked, 10), long(asked, 12), long(asked, 14), long(asked, 16), long(asked, 18))
+    let (targets, utf8, atom) = (x.atom(display, c"TARGETS"), x.atom(display, c"UTF8_STRING"), 4u64)
+    // Old programs name no property.
+    let property = if wanted == 0 { kind } else { wanted }
+    let given = false
+    let listen = symbol(x.library, c"XSetErrorHandler")
+    let before = Unix.call(listen, Unix.x_error().raw())
+    if kind == targets {
+        let _ = Unix.change_atoms(symbol(x.library, c"XChangeProperty"), display, to, property, atom, 32, 0, [targets, utf8], 2)
+        given = true
+    } else if kind == utf8 {
+        // A property can be larger than one request. Replace it first, then append before notifying the reader.
+        let room = Unix.call(symbol(x.library, c"XExtendedMaxRequestSize"), display)
+        if room == 0 { room = Unix.call(symbol(x.library, c"XMaxRequestSize"), display) }
+        let chunk = text_per_request(room, text.len())
+        if chunk > 0 {
+            let bytes = std.bytes.of_str(text)
+            let change = symbol(x.library, c"XChangeProperty")
+            let at = 0u64
+            loop {
+                let end = std.num.min(bytes.len(), at + chunk)
+                let _ = Unix.change_text(change, display, to, property, utf8, 8, if at == 0 { 0 } else { 2 }, bytes[at..end], (end - at).to_i32())
+                if end == bytes.len() { break }
+                at = end
+            }
+            given = true
+        }
+    }
+    let e = selection_answer(to, selection, kind, if given { property } else { 0 }, time)
+    let _ = Unix.send(symbol(x.library, c"XSendEvent"), display, to, 0, 0, mut e)
+    let _ = Unix.call2(symbol(x.library, c"XSync"), display, 0)
+    let _ = Unix.call(listen, before)
+}
+
+/// `XSelectionEvent`. No property means no.
+priv fn selection_answer(to: u64, selection: u64, kind: u64, property: u64, time: u64) -> [u32; 48] {
+    let e: [u32; 48] = [0; 48]
+    e[0] = 31
+    let all: [(u64, u64); 5] = [(8, to), (10, selection), (12, kind), (14, property), (16, time)]
+    for (at, v) in all {
+        e[at] = (v & 0xFFFF_FFFF).to_u32()
+        e[at + 1] = (v >> 32).to_u32()
+    }
+    e
+}
+
+/// One monotonic deadline for the whole conversion, including every piece of INCR.
+@derive(Copy) priv struct Paste { clock: u64, until: u64, file: u64 }
+
+priv fn ticks(clock: u64) -> u64 needs { Unix } {
+    let time = [0u64, 0u64]
+    // CLOCK_MONOTONIC on Linux.
+    if Unix.clock_gettime(clock, 1, mut time) != 0 { return 0 }
+    time[0] * 1_000_000_000 + time[1]
+}
+
+priv fn remaining(until: u64, now: u64) -> i32 {
+    if now == 0 || now >= until { return 0 }
+    ((until - now + 999_999) / 1_000_000).to_i32()
+}
+
+test "a paste has one deadline even when other events wake poll" {
+    assert(remaining(1_000_000_001, 1) == 1000)
+    assert(remaining(1_000_000_001, 900_000_001) == 100)
+    assert(remaining(1_000_000_001, 1_000_000_000) == 1)
+    assert(remaining(1_000_000_001, 1_000_000_001) == 0 && remaining(10, 11) == 0)
+}
+
+/// Give each conversion its own unmapped window. A late reply cannot reach the next reader.
+fn X11.pasted(x: X11, display: u64, id: u64) -> str needs { Unix, Memory } {
+    let clock = symbol(0, c"clock_gettime")
+    if clock == 0 { return "" }
+    let start = ticks(clock)
+    if start == 0 { return "" }
+    let file = Unix.call(symbol(x.library, c"XConnectionNumber"), display) & 0xFFFF_FFFF
+    let paste = Paste { clock, until: start + 1_000_000_000, file }
+    let reader = Unix.create_window(symbol(x.library, c"XCreateSimpleWindow"), display, id, 0, 0, 1, 1, 0, 0, 0)
+    if reader == 0 { return "" }
+    let _ = Unix.select(symbol(x.library, c"XSelectInput"), display, reader, PROPERTY_EVENTS)
+    let got = x.ask_clipboard(display, reader, paste)
+    x.close(display, reader)
+    let _ = Unix.call2(symbol(x.library, c"XSync"), display, 0)
+    let e: [u32; 48] = [0; 48]
+    while Unix.next_typed(x.next_typed, display, reader, 28, mut e) != 0 {}
+    while Unix.next_typed(x.next_typed, display, reader, 31, mut e) != 0 {}
+    std.text.from_utf8_lossy(got)
+}
+
+priv fn answers(e: [u32], id: u64, clipboard: u64, utf8: u64, place: u64) -> bool {
+    long(e, 8) == id && long(e, 10) == clipboard && long(e, 12) == utf8 && long(e, 14) == place
+}
+
+test "a late answer belongs to its original requestor" {
+    let old = selection_answer(1, 2, 3, 4, 0)
+    assert(answers(old, 1, 2, 3, 4) && !answers(old, 5, 2, 3, 4))
+    assert(!answers(old, 1, 5, 3, 4) && !answers(old, 1, 2, 5, 4) && !answers(old, 1, 2, 3, 5))
+}
+
+priv fn X11.ask_clipboard(x: X11, display: u64, id: u64, paste: Paste) -> Vec<u8> needs { Unix, Memory } {
+    let (clipboard, utf8, place, pieces) = (x.atom(display, c"CLIPBOARD"), x.atom(display, c"UTF8_STRING"), x.atom(display, c"BGPU_WINDOW_CLIPBOARD"), x.atom(display, c"INCR"))
+    let e: [u32; 48] = [0; 48]
+    let _ = Unix.convert(symbol(x.library, c"XConvertSelection"), display, clipboard, utf8, place, id, 0)
+    if !x.wait_for(display, id, 31, paste, mut e) || !answers(e, id, clipboard, utf8, place) { return [] }
+    // Discard the notification for the initial property before deleting it to acknowledge INCR.
+    while Unix.next_typed(x.next_typed, display, id, 28, mut e) != 0 {
+        if remaining(paste.until, ticks(paste.clock)) == 0 { return [] }
+    }
+    let (kind, first) = x.take_property(display, id, place, utf8, pieces)
+    if kind == utf8 { return first }
+    if kind != pieces { return [] }
+    let out: Vec<u8> = []
+    while x.wait_for(display, id, 28, paste, mut e) {
+        if long(e, 10) != place || e[14] != 0 { continue }
+        let (now, piece) = x.take_property(display, id, place, utf8, pieces)
+        if now != utf8 || out.len() + piece.len() > MOST_PASTED { return [] }
+        if piece.is_empty() { return out }
+        out.push_bytes(piece)
+    }
+    []
+}
+
+/// The other events stay in the queue, even when they wake poll.
+priv fn X11.wait_for(x: X11, display: u64, id: u64, kind: i32, paste: Paste, mut e: [u32; 48]) -> bool needs { Unix, Memory } {
+    loop {
+        let found = Unix.next_typed(x.next_typed, display, id, kind, mut e) != 0
+        let left = remaining(paste.until, ticks(paste.clock))
+        if left == 0 { return false }
+        if found { return true }
+        if std.os.target() is .Linux {
+            let files = [paste.file | (1u64 << 32)]
+            let _ = Memory.poll(mut files, 1, left)
+        }
+    }
+}
+
+priv fn valid_property(format: i32, count: u64, more: u64, header: bool) -> bool {
+    more == 0 && if header { format == 32 && count == 1 } else { format == 8 && count <= MOST_PASTED }
+}
+
+test "an invalid property cannot end an incremental paste successfully" {
+    assert(valid_property(8, 0, 0, false) && valid_property(32, 1, 0, true))
+    assert(!valid_property(32, 1, 0, false) && !valid_property(8, 1, 1, false))
+    assert(!valid_property(8, MOST_PASTED + 1, 0, false) && !valid_property(32, 0, 0, true))
+}
+
+/// Return kind zero on failure. Only an actual empty UTF8_STRING ends an incremental transfer.
+priv fn X11.take_property(x: X11, display: u64, id: u64, place: u64, utf8: u64, pieces: u64) -> (u64, Vec<u8>) needs { Unix, Memory } {
+    let (kind, format, count, more, data) = ([0u64], [0i32], [0u64], [0u64], [0u64])
+    let read = Unix.property(symbol(x.library, c"XGetWindowProperty"), display, id, place, 0, (MOST_PASTED / 4).to_i64(), 1, 0, mut kind, mut format, mut count, mut more, mut data)
+    if read != 0 || data[0] == 0 { return (0, []) }
+    defer { let _ = Unix.call(symbol(x.library, c"XFree"), data[0]) }
+    if !valid_property(format[0], count[0], more[0], kind[0] == pieces) { return (0, []) }
+    if kind[0] == pieces { return (pieces, []) }
+    if kind[0] != utf8 { return (0, []) }
+    let out: Vec<u8> = []
+    if std.os.target() is .Linux {
+        let words: Vec<u64> = Vec.filled(count[0] / 8 + 1, 0u64)
+        let _ = Memory.read(mut words, data[0], count[0])
+        for i in 0..count[0] { out.push(((words[i / 8] >> ((i % 8) * 8)) & 0xFF).to_u8()) }
+    }
+    (utf8, out)
+}
+
+test "an answer about the clipboard has everything in its place" {
+    let e = selection_answer(0x1_0000_0007, 9, 11, 0, 13)
+    assert(e[0] == 31 && long(e, 8) == 0x1_0000_0007 && long(e, 10) == 9 && long(e, 12) == 11 && long(e, 14) == 0 && long(e, 16) == 13)
+}

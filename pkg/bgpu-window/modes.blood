@@ -1,0 +1,129 @@
+/// The resolutions a screen can take, and a window that fills it in one of them. Only on Windows for now: elsewhere there are none to
+/// choose from, and a full window keeps the one the screen has.
+///
+/// That the screen is given back when the window loses the keyboard, and taken again with it, is learned from
+/// [bgame](https://github.com/Battleroid/bgame), under the MIT license.
+namespace bgpu_window
+
+@derive(Copy, Eq) pub struct ScreenMode { pub width: u32, pub height: u32, pub hertz: u32 }
+
+/// `DEVMODEA`, and where its fields are.
+priv const DEVMODE: u64 = 156
+priv const DM_INTERLACED: u32 = 2
+
+/// What changes the resolution of a screen on Windows.
+pub extern service Screens {
+    @target(os: "windows") fn settings(@ptr name: [u8], number: u32, @ptr mut mode: [u8]) -> i32 = "EnumDisplaySettingsA"
+    @target(os: "windows") fn change(@ptr name: [u8], @ptr mode: Option<[u8]>, hwnd: u64, flags: u32, more: u64) -> i32 = "ChangeDisplaySettingsExA"
+    @target(os: "windows") fn info(monitor: u64, @ptr mut out: [u8]) -> i32 = "GetMonitorInfoA"
+}
+
+/// The screen that a window wants in a resolution of its own.
+struct TakenScreen {
+    name: Vec<u8> = []
+    wanted: Option<ScreenMode> = .None
+    /// Whether the screen is in it now.
+    is_on: bool = false
+}
+
+priv fn u32_in(b: [u8], at: u64) -> u32 { b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24) }
+priv fn put_u32(mut b: Vec<u8>, at: u64, v: u32) { for i in 0u32..4 { b[at + i.to_u64()] = ((v >> (i * 8)) & 255).to_u8() } }
+
+/// The name Windows gives the screen a window is on, ended in zero.
+priv fn screen_name(id: u64) -> Option<Vec<u8>> needs { User32, Screens } {
+    if std.os.target() is std.os.Os.Windows {
+        // `MONITORINFOEXA`: the usual one, and the name behind.
+        let info: Vec<u8> = Vec.filled(72, 0u8)
+        put_u32(mut info, 0, 72)
+        if Screens.info(User32.monitor_of(id, 2), mut info) == 0 { return .None }
+        return .Some(info[40..72].to_vec())
+    }
+    .None
+}
+
+/// Every resolution of the screen the window is on, from small to large, once each.
+pub fn Window.modes(w: Window) -> Vec<ScreenMode> needs { System } {
+    let out: Vec<ScreenMode> = []
+    if std.os.target() is std.os.Os.Windows {
+        let .Some(name) = screen_name(w.id) else { return out }
+        let n: u32 = 0
+        while n < 4096 {
+            let mode: Vec<u8> = Vec.filled(DEVMODE, 0u8)
+            mode[36] = DEVMODE.to_u8()
+            if Screens.settings(name, n, mut mode) == 0 { break }
+            n += 1
+            let one = ScreenMode { width: u32_in(mode, 108), height: u32_in(mode, 112), hertz: u32_in(mode, 120) }
+            if u32_in(mode, 104) >= 24 && u32_in(mode, 116) & DM_INTERLACED == 0 && one.width >= 640 && !out.contains(one) { out.push(one) }
+        }
+        out.sort_by { (a: ScreenMode, b: ScreenMode) -> std.Ordering => ((a.width.to_u64() << 40) | (a.height.to_u64() << 16) | a.hertz.to_u64()).cmp((b.width.to_u64() << 40) | (b.height.to_u64() << 16) | b.hertz.to_u64()) }
+    }
+    out
+}
+
+/// Fills the screen the window is on, in one of [[Window.modes]] or, without one, in the resolution the screen has. False if the
+/// screen refused: then the window fills it as it is.
+///
+/// The resolution lasts while the window has the keyboard. When another gets it the screen goes back to its own and the window
+/// is minimized, and both return with the keyboard. That happens in [[Window.next_event]], so keep polling.
+/// [[Window.set_fullscreen]] with `false` ends it, as closing the window does.
+pub fn Window.fill_in(mut w: Window, mode: Option<ScreenMode>) -> bool needs { System } {
+    w.free_screen()
+    if !w.is_full { w.set_fullscreen(true) }
+    let .Some(m) = mode else { return true }
+    if std.os.target() is std.os.Os.Windows {
+        let .Some(name) = screen_name(w.id) else { return false }
+        w.taken = TakenScreen { name, wanted: .Some(m) }
+        w.settle_screen()
+        // Without focus the change waits. CDS_TEST checks the request without applying it.
+        if !w.taken.is_on && w.taken.wanted is .Some(_) {
+            if Screens.change(w.taken.name, .Some(devmode_of(m)), 0, 2, 0) != 0 { w.taken = TakenScreen {} }
+        }
+        return w.taken.wanted is .Some(_)
+    }
+    false
+}
+
+/// Makes the screen agree with what is wanted of it and with who has the keyboard.
+fn Window.settle_screen(mut w: Window) needs { System } {
+    let .Some(m) = w.taken.wanted else { return }
+    if std.os.target() is std.os.Os.Windows {
+        let is_ours = User32.foreground_window() == w.id
+        if is_ours == w.taken.is_on { return }
+        if is_ours {
+            // `CDS_FULLSCREEN`: Windows itself undoes it if the program ends. Zero is `DISP_CHANGE_SUCCESSFUL`.
+            if Screens.change(w.taken.name, .Some(devmode_of(m)), 0, 4, 0) == 0 { w.taken.is_on = true } else { w.taken = TakenScreen {} }
+            cover_win32(w.id)
+        } else {
+            let _ = Screens.change(w.taken.name, .None, 0, 0, 0)
+            w.taken.is_on = false
+            // `SW_MINIMIZE`: it would lie over what the person went to.
+            let _ = User32.show_window(w.id, 6)
+        }
+    }
+}
+
+/// Gives the screen its own resolution back.
+fn Window.free_screen(mut w: Window) needs { System } {
+    if std.os.target() is std.os.Os.Windows {
+        if w.taken.is_on { let _ = Screens.change(w.taken.name, .None, 0, 0, 0) }
+        if w.taken.wanted is .Some(_) && w.is_full { cover_win32(w.id) }
+    }
+    w.taken = TakenScreen {}
+}
+
+priv fn devmode_of(m: ScreenMode) -> Vec<u8> {
+    let raw: Vec<u8> = Vec.filled(DEVMODE, 0u8)
+    raw[36] = DEVMODE.to_u8()
+    // `DM_PELSWIDTH`, `DM_PELSHEIGHT` and `DM_DISPLAYFREQUENCY`.
+    put_u32(mut raw, 40, 0x58_0000)
+    put_u32(mut raw, 108, m.width)
+    put_u32(mut raw, 112, m.height)
+    put_u32(mut raw, 120, m.hertz)
+    raw
+}
+
+test "a resolution goes in and out of what Windows reads" {
+    let b = devmode_of(ScreenMode { width: 1920, height: 1080, hertz: 144 })
+    assert(b.len() == 156 && b[36] == 156 && b[37] == 0 && u32_in(b, 40) == 0x58_0000)
+    assert(u32_in(b, 108) == 1920 && u32_in(b, 112) == 1080 && u32_in(b, 120) == 144)
+}

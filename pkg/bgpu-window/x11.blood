@@ -7,6 +7,7 @@ pub extern service Unix {
     @target(os: "linux") fn dlsym(library: u64, name: std.ffi.CStr) -> u64 = "dlsym"
     @indirect fn call(f: u64, a: u64) -> u64
     @indirect fn call2(f: u64, a: u64, b: u64) -> u64
+    @indirect fn call3(f: u64, a: u64, b: u64, c: u64) -> u64
     @indirect fn store_name(f: u64, display: u64, window: u64, @ptr name: [u8]) -> i32
     @indirect fn resize(f: u64, display: u64, window: u64, w: u32, h: u32) -> i32
     @indirect fn select(f: u64, display: u64, window: u64, mask: i64) -> i32
@@ -15,11 +16,23 @@ pub extern service Unix {
     @indirect fn set_protocols(f: u64, display: u64, window: u64, @ptr mut atoms: [u64], count: i32) -> i32
     @indirect fn next(f: u64, display: u64, window: u64, mask: i64, @ptr mut event: [u32]) -> i32
     @indirect fn next_typed(f: u64, display: u64, window: u64, kind: i32, @ptr mut event: [u32]) -> i32
+    @indirect fn send(f: u64, display: u64, window: u64, to_children: i32, mask: i64, @ptr mut event: [u32]) -> i32
     @indirect fn keysym(f: u64, @ptr mut event: [u32], index: i32) -> u64
+    @indirect fn text(f: u64, @ptr mut event: [u32], @ptr mut buffer: [u8], room: i32, @ptr mut sym: [u64], compose: u64) -> i32
     @indirect fn bitmap(f: u64, display: u64, window: u64, @ptr bits: [u8], w: u32, h: u32) -> u64
     @indirect fn cursor(f: u64, display: u64, source: u64, mask: u64, @ptr mut front: [u64], @ptr mut back: [u64], x: u32, y: u32) -> u64
     @indirect fn grab_pointer(f: u64, display: u64, window: u64, also_ours: i32, mask: u32, pointer_mode: i32, keyboard_mode: i32, confine_to: u64, cursor: u64, time: u64) -> i32
     @indirect fn warp_pointer(f: u64, display: u64, from: u64, to: u64, from_x: i32, from_y: i32, from_w: u32, from_h: u32, x: i32, y: i32) -> i32
+    @indirect fn call4(f: u64, a: u64, b: u64, c: u64, d: u64) -> u64
+    @indirect fn clock_gettime(f: u64, clock: i32, @ptr mut time: [u64]) -> i32
+    @indirect fn convert(f: u64, display: u64, selection: u64, kind: u64, property: u64, window: u64, time: u64) -> i32
+    @indirect fn change_text(f: u64, display: u64, window: u64, property: u64, kind: u64, format: i32, mode: i32, @ptr data: [u8], count: i32) -> i32
+    @indirect fn change_atoms(f: u64, display: u64, window: u64, property: u64, kind: u64, format: i32, mode: i32, @ptr data: [u64], count: i32) -> i32
+    @indirect fn property(
+        f: u64, display: u64, window: u64, property: u64, from: i64, words: i64, delete: i32, wanted: u64, @ptr mut kind: [u64], @ptr mut format: [i32], @ptr mut count: [u64], @ptr mut more: [u64],
+        @ptr mut data: [u64],
+    ) -> i32
+    @c_symbol("bgpu_window_x_error") fn x_error() -> std.ffi.CFn<fn(u64, u64) -> i32>
     // For Wayland.
     @indirect fn status(f: u64, display: u64) -> i32
     @indirect fn marshal(f: u64, object: u64, opcode: u32, @ptr args: [u64]) -> u64
@@ -38,7 +51,7 @@ fn symbol(library: u64, name: std.ffi.CStr) -> u64 needs { Unix } {
 }
 
 /// Keys, buttons and moves of the mouse, and changes of the window and of who has the keyboard.
-priv const X11_EVENTS: i64 = 0x22004F
+const X11_EVENTS: i64 = 0x22004F
 /// Buttons and moves of the mouse.
 priv const X11_MOUSE_EVENTS: u32 = 0x4C
 
@@ -77,6 +90,34 @@ fn X11.close(x: X11, display: u64, id: u64) needs { Unix } {
 
 fn X11.resize(x: X11, display: u64, id: u64, width: u32, height: u32) needs { Unix } {
     let _ = Unix.resize(symbol(x.library, c"XResizeWindow"), display, id, width, height)
+    let _ = Unix.call(symbol(x.library, c"XFlush"), display)
+}
+
+fn X11.point(x: X11, display: u64, id: u64, p: Pointer) needs { Unix } {
+    // `XC_left_ptr`, `XC_hand2`, `XC_xterm`, `XC_sb_h_double_arrow`, `XC_sb_v_double_arrow` and `XC_circle`. The window keeps it after it is freed here.
+    let cursor = Unix.call2(symbol(x.library, c"XCreateFontCursor"), display, match p { .Arrow => 68, .Hand => 60, .Text => 152, .Sideways => 108, .UpDown => 116, .Refused => 24 })
+    if cursor == 0 { return }
+    let _ = Unix.call3(symbol(x.library, c"XDefineCursor"), display, id, cursor)
+    let _ = Unix.call2(symbol(x.library, c"XFreeCursor"), display, cursor)
+    let _ = Unix.call(symbol(x.library, c"XFlush"), display)
+}
+
+/// Asks whoever draws the frames, with the message that they all understand.
+fn X11.fill(x: X11, display: u64, id: u64, on: bool) needs { Unix } {
+    let intern = symbol(x.library, c"XInternAtom")
+    let (state, full) = (Unix.atom(intern, display, c"_NET_WM_STATE", 0), Unix.atom(intern, display, c"_NET_WM_STATE_FULLSCREEN", 0))
+    // `XClientMessageEvent`, by its places in words on 64 bits: its kind, the window, the message, its format and what it says.
+    let e: [u32; 48] = [0; 48]
+    e[0] = 33
+    e[8] = (id & 0xFFFF_FFFF).to_u32()
+    e[10] = (state & 0xFFFF_FFFF).to_u32()
+    e[12] = 32
+    e[14] = if on { 1 } else { 0 }
+    e[16] = (full & 0xFFFF_FFFF).to_u32()
+    // A normal program.
+    e[20] = 1
+    let root = Unix.call(symbol(x.library, c"XDefaultRootWindow"), display)
+    let _ = Unix.send(symbol(x.library, c"XSendEvent"), display, root, 0, 0x18_0000, mut e)
     let _ = Unix.call(symbol(x.library, c"XFlush"), display)
 }
 
@@ -125,7 +166,12 @@ priv fn X11.warp(x: X11, display: u64, id: u64, to_x: i32, to_y: i32) needs { Un
 
 /// `width` and `height` are the last ones known, for X11 also tells when the window only moves. What came for other windows of
 /// the connection is left for them.
-fn X11.next_event(x: X11, display: u64, id: u64, width: u32, height: u32, mut m: Mouse) -> Option<Event> needs { Unix, Memory } {
+fn X11.next_event(x: X11, display: u64, id: u64, width: u32, height: u32, mut m: Mouse, mut typed: u32) -> Option<Event> needs { Unix, Memory } {
+    if typed != 0 {
+        let c = typed
+        typed = 0
+        return .Some(.Text(c))
+    }
     if m.is_wanted { let _ = x.settle_mouse(display, id, width, height, mut m) }
     let center = ((width / 2).to_i32(), (height / 2).to_i32())
     // `XEvent`, by its places in words on 64 bits.
@@ -138,6 +184,8 @@ fn X11.next_event(x: X11, display: u64, id: u64, width: u32, height: u32, mut m:
                 1 => .Some(.MouseButton { button: .Left, pressed: e[0] == 4 }),
                 2 => .Some(.MouseButton { button: .Middle, pressed: e[0] == 4 }),
                 3 => .Some(.MouseButton { button: .Right, pressed: e[0] == 4 }),
+                8 => .Some(.MouseButton { button: .Other(3), pressed: e[0] == 4 }),
+                9 => .Some(.MouseButton { button: .Other(4), pressed: e[0] == 4 }),
                 // The wheel is two buttons.
                 4 => if e[0] == 4 { .Some(.Scrolled(1.0)) } else { .None },
                 5 => if e[0] == 4 { .Some(.Scrolled(-1.0)) } else { .None },
@@ -156,10 +204,63 @@ fn X11.next_event(x: X11, display: u64, id: u64, width: u32, height: u32, mut m:
             33 => if e[14].to_u64() == x.delete_atom { .Some(.CloseRequested) } else { .None },
             _ => .None,
         }
+        if e[0] == 2 {
+            let (buffer, sym): ([u8; 16], [u64; 1]) = ([0; 16], [0])
+            let _ = Unix.text(symbol(x.library, c"XLookupString"), mut e, mut buffer, 16, mut sym, 0)
+            typed = x11_text((sym[0] & 0xFFFF_FFFF).to_u32())
+        }
         if found is .Some { return found }
     }
     if m.is_held && (m.x, m.y) != center { x.warp(display, id, center.0, center.1) }
     .None
+}
+
+/// Legacy Cyrillic keysyms in X11 keysymdef.h order. Unassigned slots are zero.
+priv const CYRILLIC: [u32; 96] = [
+    0x0000, 0x0452, 0x0453, 0x0451, 0x0454, 0x0455, 0x0456, 0x0457,
+    0x0458, 0x0459, 0x045A, 0x045B, 0x045C, 0x0491, 0x045E, 0x045F,
+    0x2116, 0x0402, 0x0403, 0x0401, 0x0404, 0x0405, 0x0406, 0x0407,
+    0x0408, 0x0409, 0x040A, 0x040B, 0x040C, 0x0490, 0x040E, 0x040F,
+    0x044E, 0x0430, 0x0431, 0x0446, 0x0434, 0x0435, 0x0444, 0x0433,
+    0x0445, 0x0438, 0x0439, 0x043A, 0x043B, 0x043C, 0x043D, 0x043E,
+    0x043F, 0x044F, 0x0440, 0x0441, 0x0442, 0x0443, 0x0436, 0x0432,
+    0x044C, 0x044B, 0x0437, 0x0448, 0x044D, 0x0449, 0x0447, 0x044A,
+    0x042E, 0x0410, 0x0411, 0x0426, 0x0414, 0x0415, 0x0424, 0x0413,
+    0x0425, 0x0418, 0x0419, 0x041A, 0x041B, 0x041C, 0x041D, 0x041E,
+    0x041F, 0x042F, 0x0420, 0x0421, 0x0422, 0x0423, 0x0416, 0x0412,
+    0x042C, 0x042B, 0x0417, 0x0428, 0x042D, 0x0429, 0x0427, 0x042A,
+]
+
+/// Legacy Greek keysyms in X11 keysymdef.h order. Unassigned slots are zero.
+priv const GREEK: [u32; 96] = [
+    0x0000, 0x0386, 0x0388, 0x0389, 0x038A, 0x03AA, 0x0000, 0x038C,
+    0x038E, 0x03AB, 0x0000, 0x038F, 0x0000, 0x0000, 0x0385, 0x2015,
+    0x0000, 0x03AC, 0x03AD, 0x03AE, 0x03AF, 0x03CA, 0x0390, 0x03CC,
+    0x03CD, 0x03CB, 0x03B0, 0x03CE, 0x0000, 0x0000, 0x0000, 0x0000,
+    0x0000, 0x0391, 0x0392, 0x0393, 0x0394, 0x0395, 0x0396, 0x0397,
+    0x0398, 0x0399, 0x039A, 0x039B, 0x039C, 0x039D, 0x039E, 0x039F,
+    0x03A0, 0x03A1, 0x03A3, 0x0000, 0x03A4, 0x03A5, 0x03A6, 0x03A7,
+    0x03A8, 0x03A9, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
+    0x0000, 0x03B1, 0x03B2, 0x03B3, 0x03B4, 0x03B5, 0x03B6, 0x03B7,
+    0x03B8, 0x03B9, 0x03BA, 0x03BB, 0x03BC, 0x03BD, 0x03BE, 0x03BF,
+    0x03C0, 0x03C1, 0x03C3, 0x03C2, 0x03C4, 0x03C5, 0x03C6, 0x03C7,
+    0x03C8, 0x03C9, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
+]
+
+/// What a symbol writes: those of Latin 1 are as they are, others have their number in Unicode with a mark, and the euro is old.
+fn x11_text(sym: u32) -> u32 {
+    if sym >= 0x6A0 && sym < 0x700 { return CYRILLIC[(sym - 0x6A0).to_u64()] }
+    if sym >= 0x7A0 && sym < 0x800 { return GREEK[(sym - 0x7A0).to_u64()] }
+    let c = if sym == 0x20AC { 0x20AC } else if sym < 0x100 { sym } else if sym >= 0x100_0000 && sym < 0x111_0000 { sym - 0x100_0000 } else if sym >= 0xFFAA && sym <= 0xFFB9 { sym - 0xFF80 } else { 0u32 }
+    if is_written(c) { c } else { 0 }
+}
+
+test "symbols of X11 write what they should" {
+    assert(x11_text(0x61) == 0x61 && x11_text(0xF1) == 0xF1 && x11_text(0x100_20AC) == 0x20AC)
+    assert(x11_text(0x6C6) == 0x444 && x11_text(0x6E6) == 0x424)
+    assert(x11_text(0x7E1) == 0x3B1 && x11_text(0x7C1) == 0x391 && x11_text(0x7FF) == 0)
+    // Return, and the 7 of the keypad.
+    assert(x11_text(0xFF0D) == 0 && x11_text(0xFFB7) == 0x37)
 }
 
 fn x11_key(sym: u32) -> Key {
@@ -175,9 +276,9 @@ fn x11_key(sym: u32) -> Key {
         0xFF52 => .Up,
         0xFF53 => .Right,
         0xFF54 => .Down,
-        0xFFE1 | 0xFFE2 => .Shift,
-        0xFFE3 | 0xFFE4 => .Control,
-        0xFFE9 | 0xFFEA => .Alt,
+        0xFFE1 => .Shift,
+        0xFFE3 => .Control,
+        0xFFE9 => .Alt,
         _ => .Other(sym),
     }
 }

@@ -39,6 +39,9 @@ pub extern service Memory {
     pointer: u64 = 0
     keyboard: u64 = 0
     keymap: u64 = 0
+    /// The other keys that are down, as bits, and what the last key wrote.
+    mods: u32 = 0
+    typed: u32 = 0
     /// The size that the next configuration has, or that the program asked for.
     asked: [u32; 2] = [0; 2]
     /// The last one that the program asked for.
@@ -336,6 +339,11 @@ priv fn Wayland.receive(w: Wayland) needs { Unix, Memory } {
 
 /// `width` and `height` are the last ones known.
 fn Wayland.next_event(mut w: Wayland, width: u32, height: u32) -> Option<Event> needs { System } {
+    if w.typed != 0 {
+        let c = w.typed
+        w.typed = 0
+        return .Some(.Text(c))
+    }
     if w.has_new_size {
         w.has_new_size = false
         return .Some(.Resized { width: w.asked[0], height: w.asked[1] })
@@ -383,6 +391,8 @@ priv fn Wayland.event_of(mut w: Wayland, e: Raw, width: u32, height: u32) -> Opt
                 0x110 => .Some(.MouseButton { button: .Left, pressed: e.arg(3) == 1 }),
                 0x111 => .Some(.MouseButton { button: .Right, pressed: e.arg(3) == 1 }),
                 0x112 => .Some(.MouseButton { button: .Middle, pressed: e.arg(3) == 1 }),
+                0x113 => .Some(.MouseButton { button: .Other(3), pressed: e.arg(3) == 1 }),
+                0x114 => .Some(.MouseButton { button: .Other(4), pressed: e.arg(3) == 1 }),
                 _ => .None,
             },
             // A step of a wheel is 10, down if positive.
@@ -392,7 +402,12 @@ priv fn Wayland.event_of(mut w: Wayland, e: Raw, width: u32, height: u32) -> Opt
     } else if object == w.keyboard && w.keyboard != 0 {
         if opcode == 0 { w.read_keymap(e.arg(0), e.arg(1).to_i32(), e.arg(2).to_u64()) }
         if opcode == 1 || opcode == 2 { w.has_keys = opcode == 1 && e.words[3] == w.surface }
-        if opcode == 3 && w.has_keys { return .Some(.Key { key: w.key_of(e.arg(2)), pressed: e.arg(3) == 1 }) }
+        if opcode == 3 && w.has_keys {
+            if e.arg(3) == 1 { w.typed = x11_text(w.symbol_of(e.arg(2), (if w.mods & 1 != 0 { 1u32 } else { 0u32 }) + (if w.mods & 0x80 != 0 { 2u32 } else { 0u32 }))) }
+            return .Some(.Key { key: w.key_of(e.arg(2)), pressed: e.arg(3) == 1 })
+        }
+        // Shift is the first of the modifiers, and AltGr usually the last. Caps Lock is left out.
+        if opcode == 4 { w.mods = e.arg(1) | e.arg(2) }
     }
     .None
 }
@@ -420,18 +435,24 @@ priv fn Wayland.read_keymap(mut w: Wayland, format: u32, file: i32, size: u64) n
 }
 
 priv fn Wayland.key_of(w: Wayland, code: u32) -> Key needs { Unix, Memory } {
+    let sym = w.symbol_of(code, 0)
+    if sym == 0 { .Other(code) } else { x11_key(sym) }
+}
+
+/// What a key means in the first layout, at a level that Shift and AltGr choose. Zero if nothing.
+priv fn Wayland.symbol_of(w: Wayland, code: u32, level: u32) -> u32 needs { Unix, Memory } {
     if w.keymap != 0 && std.os.target() is std.os.Os.Linux {
         let library = Unix.dlopen(c"libxkbcommon.so.0", 2)
         let found: [u64; 1] = [0]
-        // The numbers of X11 are 8 more. The first layout, without any other key pressed.
-        let count = Unix.key_symbols(symbol(library, c"xkb_keymap_key_get_syms_by_level"), w.keymap, code + 8, 0, 0, mut found)
+        // The numbers of X11 are 8 more.
+        let count = Unix.key_symbols(symbol(library, c"xkb_keymap_key_get_syms_by_level"), w.keymap, code + 8, 0, level, mut found)
         if count > 0 {
             let first: [u64; 1] = [0]
             let _ = Memory.read(mut first, found[0], 4)
-            return x11_key((first[0] & 0xffff_ffff).to_u32())
+            return (first[0] & 0xffff_ffff).to_u32()
         }
     }
-    .Other(code)
+    0
 }
 
 fn Wayland.resize(mut w: Wayland, width: u32, height: u32) {
@@ -440,6 +461,9 @@ fn Wayland.resize(mut w: Wayland, width: u32, height: u32) {
     w.asked = w.own
     w.has_new_size = true
 }
+
+/// The compositor answers with the size.
+fn Wayland.fill(w: Wayland, on: bool) needs { Unix } { if on { w.request(w.toplevel, 11, [0]) } else { w.request(w.toplevel, 12, [0]) } }
 
 fn Wayland.close(w: Wayland) needs { Unix, Memory } {
     let destroy = symbol(w.library, c"wl_proxy_destroy")
