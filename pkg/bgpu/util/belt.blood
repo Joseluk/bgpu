@@ -74,7 +74,8 @@ priv fn Chunk.allocate(mut c: Chunk, size: u64, align: u64) -> Option<u64> {
 /// Makes what was written ready. To be done before the encoders that use it are submitted.
 pub fn StagingBelt.finish(mut b: StagingBelt, d: Device) needs { Gpu, std.Log } {
     for c in b.active { d.unmap(c.buffer) }
-    b.closed.append_move(std.mem.take(mut b.active))
+    b.closed.append_copy(b.active)
+    b.active.clear()
 }
 
 /// Does as [[StagingBelt.finish]], and asks for the memory back when the command buffer of `e` is submitted, so that
@@ -83,14 +84,16 @@ pub fn StagingBelt.finish_and_recall_on_submit(mut b: StagingBelt, d: Device, mu
     b.finish(d)
     b.receive(d)
     for c in b.closed { e.map_buffer_on_submit(c.buffer, .Write) }
-    b.recalled.append_move(std.mem.take(mut b.closed))
+    b.recalled.append_copy(b.closed)
+    b.closed.clear()
 }
 
 /// Asks for the memory back. To be done after those encoders are submitted.
 pub fn StagingBelt.recall(mut b: StagingBelt, d: Device) needs { Gpu, std.Log } {
     b.receive(d)
     for c in b.closed { let _ = d.map_async(c.buffer, .Write) }
-    b.recalled.append_move(std.mem.take(mut b.closed))
+    b.recalled.append_copy(b.closed)
+    b.closed.clear()
 }
 
 priv fn StagingBelt.receive(mut b: StagingBelt, d: Device) {
@@ -110,10 +113,16 @@ priv fn take_chunk(mut all: Vec<Chunk>, i: u64) -> Option<Chunk> { try { .Some(a
 /// Lets go of the memory that was not needed since the last time this was called, if some had to be made meanwhile.
 pub fn StagingBelt.discard_free_chunks(mut b: StagingBelt, d: Device) needs { Gpu } {
     b.receive(d)
-    let kept: Vec<Chunk> = []
-    for c in b.free {
-        if b.grew_since_recall && !c.used_since_recall { d.drop(c.buffer) } else { kept.push(Chunk { buffer: c.buffer, offset: c.offset }) }
+    let keep: u64 = 0
+    for i in 0..b.free.len() {
+        let c = b.free[i]
+        if b.grew_since_recall && !c.used_since_recall {
+            d.drop(c.buffer)
+        } else {
+            b.free[keep] = Chunk { buffer: c.buffer, offset: c.offset }
+            keep += 1
+        }
     }
-    b.free = move kept
+    b.free.truncate(keep)
     b.grew_since_recall = false
 }
