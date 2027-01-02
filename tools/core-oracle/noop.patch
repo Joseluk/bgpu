@@ -1,3 +1,49 @@
+diff --git a/wgpu-core/src/command/render.rs b/wgpu-core/src/command/render.rs
+--- a/wgpu-core/src/command/render.rs
++++ b/wgpu-core/src/command/render.rs
+@@ -2949,2 +2949,3 @@
+
++        hal::noop::journal::binding_boundary();
+         state.vertex.clear_buffer(slot as usize);
+@@ -3583,2 +3584,3 @@
+
++    hal::noop::journal::binding_boundary();
+     unsafe {
+@@ -3604,2 +3606,3 @@
+     };
++    hal::noop::journal::binding_boundary();
+     state.reset_bundle();
+diff --git a/wgpu-core/src/command/bundle.rs b/wgpu-core/src/command/bundle.rs
+--- a/wgpu-core/src/command/bundle.rs
++++ b/wgpu-core/src/command/bundle.rs
+@@ -380,2 +380,3 @@
+             commands: Vec::new(),
++            unbinds: Vec::new(),
+             buffer_memory_init_actions: Vec::new(),
+@@ -586,2 +587,3 @@
+                 used: trackers,
++                unbinds: state.unbinds,
+             }),
+@@ -1137,2 +1139,4 @@
+
++        // Keep journal metadata separate from the commands serialized in the trace.
++        state.unbinds.push(state.commands.len());
+         state.vertex.clear_buffer(slot as usize);
+@@ -1423,2 +1427,3 @@
+ pub(crate) struct RenderBundleState {
++    unbinds: Vec<usize>,
+     pub(crate) used: RenderBundleScope,
+@@ -1533,3 +1538,5 @@
+         use ArcRenderCommand as Cmd;
+-        for command in self.base.commands.iter() {
++        let unbinds = &self.state()?.unbinds;
++        for (i, command) in self.base.commands.iter().enumerate() {
++            if unbinds.binary_search(&i).is_ok() { hal::noop::journal::binding_boundary(); }
+             match command {
+@@ -1834,2 +1841,3 @@
+     commands: Vec<ArcRenderCommand>,
++    unbinds: Vec<usize>,
+     multiview_mask: Option<NonZeroU32>,
 diff --git a/wgpu-core/src/command/memory_init.rs b/wgpu-core/src/command/memory_init.rs
 index 348ac51..d9d11a9 100644
 --- a/wgpu-core/src/command/memory_init.rs
@@ -241,11 +287,12 @@ index 380d3b1..94e01f7 100644
      }
  
      // render
-@@ -150,9 +201,12 @@ impl crate::CommandEncoder for CommandBuffer {
+@@ -150,9 +201,13 @@ impl crate::CommandEncoder for CommandBuffer {
          &mut self,
          desc: &crate::RenderPassDescriptor<Resource, Resource>,
      ) -> DeviceResult<()> {
 +        note(|| format!("e{} {}", self.id, super::pipeline::pass(desc)));
++        super::journal::binding_boundary();
          Ok(())
      }
 -    unsafe fn end_render_pass(&mut self) {}
@@ -527,7 +574,7 @@ diff --git a/wgpu-hal/src/noop/mod.rs b/wgpu-hal/src/noop/mod.rs
 index 6a0e5ff..4687382 100644
 --- a/wgpu-hal/src/noop/mod.rs
 +++ b/wgpu-hal/src/noop/mod.rs
-@@ -7,7 +7,71 @@ use wgpu_sync::atomic::AtomicU64;
+@@ -7,7 +7,73 @@ use wgpu_sync::atomic::AtomicU64;
  
  use crate::TlasInstance;
  
@@ -579,6 +626,8 @@ index 6a0e5ff..4687382 100644
 +        *n += 1;
 +        *n
 +    }
++    /// Core-only state changes that a flattened HAL log cannot express.
++    pub fn binding_boundary() { note(|| "@bindings".into()); }
 +    pub(super) fn note(line: impl FnOnce() -> String) {
 +        if !is_on() { return; }
 +        let mut j = JOURNAL.lock().unwrap();
