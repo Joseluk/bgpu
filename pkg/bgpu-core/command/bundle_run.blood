@@ -11,8 +11,10 @@ fn run_bundle(mut s: State, mut g: Gear, mut w: Work, mut p: RenderProgress, i: 
     p.state.binder.reset()
     p.pipeline = .None
     p.index_format = .None
+    p.index_slot = VertexSlot {}
     p.index_limit = 0
     p.vertex.reset()
+    p.ready_families = 0
     p.state.immediates_set = ImmediateSlots {}
 }
 

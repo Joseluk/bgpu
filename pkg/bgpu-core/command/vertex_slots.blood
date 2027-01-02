@@ -1,7 +1,7 @@
 /// The vertex buffers of a pass or a bundle.
 namespace bgpu_core
 
-@derive(Copy) struct VertexSlot { buffer: u32 = 0, start: u64 = 0, size: u64 = 0 }
+@derive(Copy, Eq) struct VertexSlot { buffer: u32 = 0, start: u64 = 0, size: u64 = 0 }
 
 struct VertexSlots {
     slots: [VertexSlot; 16] = [VertexSlot {}; 16]
@@ -17,9 +17,11 @@ fn State.max_vertex_buffers(s: State) -> u32 { std.num.min(s.facts.limits.max_ve
 
 @inline
 fn VertexSlots.put(mut v: VertexSlots, slot: u32, x: VertexSlot) {
+    let bit = 1u32 << slot
+    if v.set & bit != 0 && v.slots[slot.to_u64()] == x { return }
     v.slots[slot.to_u64()] = x
-    v.set = v.set | 1u32 << slot
-    v.dirty = v.dirty | 1u32 << slot
+    v.set = v.set | bit
+    v.dirty = v.dirty | bit
     v.is_stale = true
 }
 
