@@ -104,6 +104,156 @@ fn normal(text: &str, skip: &HashSet<&str>) -> (Vec<String>, usize) {
     (sort_clears(out), numbers.len())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Slot { Vertex(u32), Index }
+
+/// The slot is the key. Compare the full original line as the value, including
+/// the encoder, buffer identity, byte offset, size and (for indices) format.
+fn binding_slot(op: &str, mut words: std::str::Split<'_, char>, buffers: &HashMap<String, Option<u64>>) -> Option<Slot> {
+    let (slot, range) = match (op, words.next()?, words.next()?) {
+        ("vertex", slot, range) => (Slot::Vertex(slot.parse().ok()?), range),
+        ("index", range, "Uint16" | "Uint32") => (Slot::Index, range),
+        _ => return None,
+    };
+    let (buffer, bytes) = range.split_once('+')?;
+    buffer.strip_prefix('b')?.parse::<u32>().ok()?;
+    let size = buffers.get(buffer).copied().flatten()?;
+    let (start, len) = bytes.split_once('+')?;
+    let end = start.parse::<u64>().ok()?.checked_add(len.parse().ok()?)?;
+    (end <= size && words.next().is_none()).then_some(slot)
+}
+
+/// Only wgpu may have extra binds. Once both sides have emitted the very same bind,
+/// omitting a repeat leaves the state at every subsequent draw unchanged. Pipeline,
+/// group, immediate and draw commands do not unbind buffers and must match in order.
+///
+/// The reference journal inserts @bindings at render start, on vertex unbind and
+/// on both sides of *each* bundle, including unlabeled ones. These changes are
+/// otherwise invisible in a flattened HAL log. Require the instrumentation before
+/// accepting omissions. Only submitted recordings reach here. Buffer names are
+/// unique for the journal's lifetime, and no API call (including destroy or drop)
+/// may intervene between the two binds.
+fn match_bindings(expected: &mut Vec<String>, actual: &[String]) -> usize {
+    let mut buffers = HashMap::new();
+    let mut encoder = String::new();
+    let mut active = false;
+    let mut bound = HashMap::new();
+    let (mut at, mut omitted) = (0, 0);
+    expected.retain(|line| {
+        if line == "  > @bindings" {
+            bound.clear();
+            active = !encoder.is_empty();
+            return false;
+        }
+        let mut words = line.strip_prefix("  > ").unwrap_or("").split(' ');
+        let id = words.next().unwrap();
+        let op = words.next().unwrap_or("");
+        if id == "buffer" {
+            // Indirect validation may allocate scratch buffers in the middle of a pass.
+            let size = words.next().and_then(|w| w.strip_prefix("size=")).and_then(|s| s.parse::<u64>().ok());
+            if buffers.insert(op.to_owned(), size).is_some() {
+                buffers.insert(op.to_owned(), None);
+                bound.clear();
+            }
+        } else if op == "render" && id.strip_prefix('e').is_some_and(|s| s.parse::<u32>().is_ok()) {
+            encoder = id.to_owned();
+            active = false;
+        } else if active && id == encoder && matches!(op, "vertex" | "index") {
+            if let Some(key) = binding_slot(op, words, &buffers) {
+                if bound.get(&key) == Some(line) && actual.get(at) != Some(line) {
+                    omitted += 1;
+                    return false;
+                }
+                bound.insert(key, line.clone());
+            } else {
+                bound.clear();
+            }
+        } else if id != "bind_group" && (id != encoder || !matches!(op,
+            "pipeline" | "group" | "immediates" | "blend" | "stencil" | "viewport" | "scissor" |
+            "push" | "pop" | "marker" | "begin_query" | "end_query" | "timestamp" |
+            "draw" | "draw_indexed" | "draw_indirect" | "draw_indexed_indirect" |
+            "draw_indirect_count" | "draw_indexed_indirect_count" | "draw_mesh" |
+            "draw_mesh_indirect" | "draw_mesh_indirect_count"))
+        {
+            encoder.clear();
+            active = false;
+        }
+        at += 1;
+        true
+    });
+    omitted
+}
+
+#[test]
+fn only_omit_repeated_live_bindings() {
+    fn check(commands: &[&str], remove: usize, allowed: bool) {
+        let mut reference = vec!["  > buffer b1 size=64 uses=24 memory=0".to_owned(),
+                                 "  > buffer b2 size=64 uses=24 memory=0".to_owned(),
+                                 "  > e1 render 4x4x1*1".to_owned(), "  > @bindings".to_owned()];
+        let mut actual = reference[..3].to_vec();
+        for (i, cmd) in commands.iter().enumerate() {
+            let line = if cmd.starts_with('@') { format!("  > {cmd}") } else { format!("  > e1 {cmd}") };
+            if i != remove && !cmd.starts_with('@') { actual.push(line.clone()); }
+            reference.push(line);
+        }
+        assert_eq!(match_bindings(&mut reference, &actual), usize::from(allowed), "{commands:?}");
+        assert_eq!(reference == actual, allowed, "{commands:?}");
+    }
+    let v = "vertex 0 b1+0+32";
+    let i = "index b2+0+32 Uint16";
+    let draw = "draw_indexed 0+3 0 0+1";
+    check(&[v, i, draw, "pipeline r2", v, draw], 4, true);
+    check(&[i, v, draw, "draw_indirect b1+0 1", i, draw], 4, true);
+    check(&[v, i, draw], 0, false);
+    check(&[v, i, draw], 1, false);
+    check(&[v, i, draw], 2, false);
+    check(&[v, "vertex 1 b1+0+32", draw], 1, false);
+    check(&[v, "vertex 1 b1+0+32", v, draw], 2, true);
+    for changed in ["vertex 0 b2+0+32", "vertex 0 b1+4+32", "vertex 0 b1+0+16"] {
+        check(&[v, changed, draw], 1, false);
+        check(&[v, changed, v, draw], 2, false);
+    }
+    for changed in ["index b1+0+32 Uint16", "index b2+0+32 Uint32", "index b2+4+32 Uint16", "index b2+0+16 Uint16"] {
+        check(&[i, changed, draw], 1, false);
+    }
+    for bind in [v, i] {
+        check(&[bind, "@bindings", bind, draw], 2, false);
+        check(&[bind, "end_render", "render 4x4x1*1", "@bindings", bind, draw], 4, false);
+        check(&[bind, "end_render", bind], 2, false);
+    }
+    for bad in ["vertex 0 b9+0+32", "vertex 0 b1+40+32", "index b1+0+32 Uint8"] {
+        check(&[bad, bad], 1, false);
+    }
+}
+
+#[test]
+fn keep_other_commands_and_errors_in_order() {
+    let start = "  > buffer b1 size=64 uses=24 memory=0\n  > e1 render 4x4x1*1\n";
+    let v = "  > e1 vertex 0 b1+0+32\n";
+    let draw = "  > e1 draw 0+3 0+1\n";
+    let lines = |s: &str| s.lines().map(String::from).collect::<Vec<_>>();
+    for boundary in ["destroy vb\n", "drop vb\n", "  > e2 pipeline r1\n", "  > e1 unknown\n",
+                     "  > buffer b1 size=64 uses=24 memory=0\n"] {
+        let mut a = lines(&format!("{start}  > @bindings\n{v}{boundary}{v}{draw}"));
+        let b = lines(&format!("{start}{v}{boundary}{draw}"));
+        assert_eq!(match_bindings(&mut a, &b), 0);
+        assert_ne!(a, b);
+    }
+    let error = "  ! Validation: missing buffer";
+    for changed in [format!("{v}{draw}"), format!("{draw}{v}{error}"), format!("{v}{v}{v}{draw}{error}"),
+                    format!("{v}{draw}{error} changed"), format!("{v}  > e1 vertex 0 b1+4+32\n{draw}{error}")] {
+        let mut a = lines(&format!("{start}  > @bindings\n{v}{v}{draw}{error}"));
+        let b = lines(&format!("{start}{changed}"));
+        match_bindings(&mut a, &b);
+        assert_ne!(a, b);
+    }
+    // Old journals have no evidence of bundle boundaries.
+    let mut a = lines(&format!("{start}{v}{v}{draw}"));
+    let b = lines(&format!("{start}{v}{draw}"));
+    assert_eq!(match_bindings(&mut a, &b), 0);
+    assert_ne!(a, b);
+}
+
 /// Require bgpu to wait for shader reads as well as builds immediately before a BLAS build.
 /// Change only the expected barrier. The build itself must still match in full.
 fn wait_for_shaders(lines: &mut [String]) {
@@ -208,6 +358,7 @@ fn around(s: Option<&String>, t: Option<&String>) -> String {
 
 pub fn all(from: &Path, to: &Path) {
     let (mut files, mut calls, mut errors, mut hal, mut recordings, mut bad, mut other) = (0, 0, 0, 0, 0, 0, 0);
+    let mut omitted = 0;
     let mut names: Vec<_> = std::fs::read_dir(from).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "calls")).collect();
     names.sort();
     for name in names {
@@ -218,6 +369,7 @@ pub fn all(from: &Path, to: &Path) {
         wait_for_shaders(&mut a);
         let (mut b, _) = normal(&ours, &HashSet::new());
         recordings += n;
+        omitted += match_bindings(&mut a, &b);
         for (a, b) in a.iter().zip(&mut b) { if is_other_output(a, b) { other += 1; b.clone_from(a); } }
         files += 1;
         calls += a.iter().filter(|l| !l.starts_with(' ')).count();
@@ -232,7 +384,8 @@ pub fn all(from: &Path, to: &Path) {
             }
         }
     }
-    println!("{files} files, {calls} calls, {errors} errors, {hal} calls to the back end, {recordings} recordings submitted: {bad} files differ");
+    println!("{files} files, {calls} calls, {errors} errors, {} calls to the back end, {recordings} recordings submitted: {bad} files differ", hal + omitted);
+    if omitted > 0 { println!("{omitted} redundant buffer binds omitted"); }
     if other > 0 { println!("{other} errors name another output that is wrong as well"); }
     if files == 0 || calls == 0 || bad > 0 {
         std::process::exit(1);
