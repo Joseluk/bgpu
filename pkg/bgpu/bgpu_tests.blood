@@ -230,3 +230,41 @@ test "the belt gets its memory back on its own" {
         d.write_buffer_with(to, 0, 8, |mut b: [u8]| { b[0] = 1 })
     } }
 }
+
+@budget(max_heap_allocs: 0)
+priv fn belt_alloc_finish_discard(mut belt: StagingBelt, d: Device) needs { Gpu, std.Log } {
+    let _ = belt.allocate(d, 16)
+    belt.finish(d)
+    belt.discard_free_chunks(d)
+}
+
+test "the belt reuses its chunk lists without reallocating" {
+    provide { std.Unsafe } { provide { Gpu, std.Log.Null } {
+        let d = Device.noop()?
+        defer d.close()
+        let belt = StagingBelt.new(64)
+        // Warm up two chunks so active, closed, recalled and free all have capacity.
+        let _ = belt.allocate(d, 64)
+        let _ = belt.allocate(d, 64)
+        belt.finish(d)
+        belt.recall(d)
+        let _ = try d.poll()
+        belt.discard_free_chunks(d)
+        assert belt.free.len() == 2
+        for _ in 0..8 {
+            belt_alloc_finish_discard(mut belt, d)
+            belt.recall(d)
+            let _ = try d.poll()
+        }
+        belt.discard_free_chunks(d)
+        assert belt.active.is_empty() && belt.closed.is_empty() && belt.recalled.is_empty() && belt.free.len() == 2
+        // When the belt grows, discard_free_chunks compacts b.free in place and drops unused chunks.
+        let (kept, _) = belt.allocate(d, 16)
+        let (big, _) = belt.allocate(d, 128)
+        belt.finish(d)
+        belt.recall(d)
+        let _ = try d.poll()
+        belt.discard_free_chunks(d)
+        assert belt.free.len() == 2 && belt.free[0].buffer == kept && belt.free[1].buffer == big
+    } }
+}
