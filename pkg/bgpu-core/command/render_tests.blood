@@ -355,3 +355,98 @@ test "counted draws check the alignment of the count independently of the argume
         assert passed
     } }
 }
+
+test "unchanged vertex and index buffers are not rebound, while validation still holds" {
+    provide { std.Unsafe } { provide { bgpu_hal.Gpu, std.Log.Null } {
+        let (i, d) = open_noop(bgpu_types.DeviceDescriptor {})?
+        let uniform = bgpu_types.BindingType.Buffer { ty: .Uniform, has_dynamic_offset: false, min_binding_size: .None }
+        let entry = bgpu_types.BindGroupLayoutEntry { binding: 0, visibility: bgpu_types.ShaderStages.VERTEX | bgpu_types.ShaderStages.FRAGMENT, ty: uniform }
+        let layout = d.create_bind_group_layout(BindGroupLayoutDescriptor { label: "", entries: [entry] })
+        let pipeline_layout = d.create_pipeline_layout(PipelineLayoutDescriptor { label: "", bind_group_layouts: [.Some(layout)] })
+        let pipeline = new_pipeline(d, pipeline_layout)
+        let vb = new_buffer(d)
+        let ib = d.create_buffer(bgpu_types.BufferDescriptor { label: "", size: 64, usage: bgpu_types.BufferUsages.INDEX, mapped_at_creation: false })
+        let group = new_group(d, layout, vb)
+        let colors = attachment(new_view(d))
+
+        // Repeated identical vertex and index bindings emit only one hal call each.
+        let _ = d.take_hal_calls()
+        let e = d.create_command_encoder("")
+        let r = e.begin_render_pass(RenderPassDescriptor { label: "", color_attachments: colors })
+        r.set_pipeline(pipeline)
+        r.set_bind_group(0, .Some(group), [])
+        for _ in 0..5 {
+            r.set_vertex_buffer(0, .Some(vb), 0, .None)
+            r.set_index_buffer(ib, .Uint16, 0, .None)
+            r.draw_indexed(3, 1, 0, 0, 0)
+        }
+        // Changing offset or format rebinds once.
+        r.set_vertex_buffer(0, .Some(vb), 16, .None)
+        r.set_index_buffer(ib, .Uint32, 0, .None)
+        r.draw_indexed(3, 1, 0, 0, 0)
+        r.end(mut e)
+        RenderPass.close(move r)
+        let c = e.finish("")
+        CommandEncoder.close(move e)
+        let vertex_binds: u64 = 0
+        let index_binds: u64 = 0
+        let draws: u64 = 0
+        for line in d.take_hal_calls() {
+            if line.contains(" vertex 0 ") { vertex_binds += 1 }
+            if line.contains(" index ") { index_binds += 1 }
+            if line.contains(" draw_indexed ") { draws += 1 }
+        }
+        let ran = d.submit([c]).is_some()
+        d.drop_command_buffer(c)
+        let ok_errors = d.take_uncaptured_errors().len()
+
+        // Cached readiness for Draw must not mask a missing index buffer for DrawIndexed.
+        let e2 = d.create_command_encoder("")
+        let r2 = e2.begin_render_pass(RenderPassDescriptor { label: "", color_attachments: colors })
+        r2.set_pipeline(pipeline)
+        r2.set_bind_group(0, .Some(group), [])
+        r2.set_vertex_buffer(0, .Some(vb), 0, .None)
+        r2.draw(3, 1, 0, 0)
+        r2.draw_indexed(3, 1, 0, 0, 0)
+        r2.end(mut e2)
+        RenderPass.close(move r2)
+        d.drop_command_buffer(e2.finish(""))
+        CommandEncoder.close(move e2)
+        let missing_ib_errors = d.take_uncaptured_errors()
+
+        // Clearing a vertex buffer invalidates cached readiness.
+        let e3 = d.create_command_encoder("")
+        let r3 = e3.begin_render_pass(RenderPassDescriptor { label: "", color_attachments: colors })
+        r3.set_pipeline(pipeline)
+        r3.set_bind_group(0, .Some(group), [])
+        r3.set_vertex_buffer(0, .Some(vb), 0, .None)
+        r3.draw(3, 1, 0, 0)
+        r3.set_vertex_buffer(0, .None, 0, .None)
+        r3.draw(3, 1, 0, 0)
+        r3.end(mut e3)
+        RenderPass.close(move r3)
+        d.drop_command_buffer(e3.finish(""))
+        CommandEncoder.close(move e3)
+        let cleared_vb_errors = d.take_uncaptured_errors()
+
+        // Clearing a bind group invalidates cached readiness.
+        let e4 = d.create_command_encoder("")
+        let r4 = e4.begin_render_pass(RenderPassDescriptor { label: "", color_attachments: colors })
+        r4.set_pipeline(pipeline)
+        r4.set_bind_group(0, .Some(group), [])
+        r4.set_vertex_buffer(0, .Some(vb), 0, .None)
+        r4.draw(3, 1, 0, 0)
+        r4.set_bind_group(0, .None, [])
+        r4.draw(3, 1, 0, 0)
+        r4.end(mut e4)
+        RenderPass.close(move r4)
+        d.drop_command_buffer(e4.finish(""))
+        CommandEncoder.close(move e4)
+        let cleared_bg_errors = d.take_uncaptured_errors()
+
+        Device.close(move d)
+        Instance.close(move i)
+        assert ran && ok_errors == 0 && vertex_binds == 2 && index_binds == 2 && draws == 6
+        assert missing_ib_errors.len() == 1 && cleared_vb_errors.len() == 1 && cleared_bg_errors.len() == 1
+    } }
+}

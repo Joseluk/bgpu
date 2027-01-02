@@ -22,9 +22,12 @@ struct RenderProgress {
     has_blend_constant: bool = false
     stencil_reference: u32 = 0
     index_format: Option<bgpu_types.IndexFormat> = .None
+    index_slot: VertexSlot = VertexSlot {}
     /// How many indices there are.
     index_limit: u64 = 0
     vertex: VertexSlots = VertexSlots {}
+    /// `DrawCommandFamily` bits whose readiness checks already passed for the current pass state.
+    ready_families: u8 = 0
     /// The sets and the indices of the queries that have begun.
     occlusion: Option<(u32, u32)> = .None
     statistics: Option<(u32, u32)> = .None
@@ -141,6 +144,7 @@ priv fn encode_render_command(mut s: State, mut g: Gear, mut w: Work, mut p: Ren
             let from_ = p.offsets
             p.offsets += offsets.to_u64()
             try { p.state.set_group(mut s, mut w, index, i, t.offsets.view_of()[from_..p.offsets])? } catch { x => fail fault(.Bind(move x)) }
+            p.ready_families = 0
             if s.groups.items[i.to_u64()].merged_in != p.number {
                 try { p.state.merge_group(s, i)? } catch { x => fail fault(.ResourceUsageCompatibility(s.usage_error(x))) }
                 s.groups.items[i.to_u64()].merged_in = p.number
@@ -150,6 +154,7 @@ priv fn encode_render_command(mut s: State, mut g: Gear, mut w: Work, mut p: Ren
             try { s.check_group_index(index)? } catch { x => fail fault(.RenderCommand(.BindGroupIndexOutOfRange(x))) }
             p.offsets += offsets.to_u64()
             try { p.state.clear_group(index, offsets)? } catch { x => fail fault(.Bind(move x)) }
+            p.ready_families = 0
         }
         .SetVertexBuffer { slot, buffer, offset } => {
             let i = check_vertex_buffer_of(s, g, t, c, slot, buffer, clock)?
@@ -162,6 +167,7 @@ priv fn encode_render_command(mut s: State, mut g: Gear, mut w: Work, mut p: Ren
         .ClearVertexBuffer { slot, offset, size } => {
             try { check_no_vertex_buffer(s, slot, offset, size)? } catch { x => fail fault(.RenderCommand(move x)) }
             p.vertex.take_away(slot)
+            p.ready_families = 0
         }
         .SetIndexBuffer { is_wide, buffer, offset } => {
             let i = buffer_of(s, g, t, c, buffer, clock)?
@@ -175,10 +181,12 @@ priv fn encode_render_command(mut s: State, mut g: Gear, mut w: Work, mut p: Ren
             let from_ = p.words
             p.words += words.to_u64()
             try { p.state.set_immediates(s.facts.limits.max_immediate_size, offset, t.words.view_of()[from_..p.words])? } catch { x => fail fault(.RenderCommand(.ImmediateData(x))) }
+            p.ready_families = 0
         }
         .SetBlendConstant(color) => {
             p.has_blend_constant = true
             p.lacks_blend_constant = false
+            p.ready_families = 0
             g.encoders[e].set_blend_constants(color)
         }
         .SetStencilReference(value) => {
@@ -275,6 +283,7 @@ priv fn set_render_pipeline(mut s: State, mut g: Gear, mut w: Work, mut p: Rende
     if x.flags & PipelineFlags.STENCIL_REFERENCE != 0 { g.encoders[e].set_stencil_reference(p.stencil_reference) }
     p.state.change_layout(s, x.layout)
     p.vertex.is_stale = true
+    p.ready_families = 0
 }
 
 /// The buffer for a slot, whose index comes before anything else.
@@ -290,6 +299,9 @@ priv fn check_vertex_buffer_of(s: State, g: Gear, t: RenderTape, c: RenderComman
 priv fn set_vertex_buffer(s: State, mut w: Work, mut p: RenderProgress, slot: u32, i: u32, offset: u64, size: Option<u64>) fails { RenderPassErrorInner } {
     let x = try { check_vertex_binding(s, slot, i, offset, size)? } catch { e => fail RenderPassErrorInner.RenderCommand(move e) }
     try { p.state.buffers.merge_single(i, bgpu_types.BufferUses.VERTEX)? } catch { e => fail RenderPassErrorInner.ResourceUsageCompatibility(s.usage_error(e)) }
+    let bit = 1u32 << slot
+    if p.vertex.set & bit != 0 && p.vertex.slots[slot.to_u64()] == x { return }
+    if p.vertex.set & bit == 0 { p.ready_families = 0 }
     w.note_init(s, i, x.start, x.start + x.size, .NeedsInitializedMemory)
     p.vertex.put(slot, x)
 }
@@ -313,7 +325,11 @@ priv fn set_index_buffer(s: State, mut g: Gear, mut w: Work, mut p: RenderProgre
     try { p.state.buffers.merge_single(i, bgpu_types.BufferUses.INDEX)? } catch { e => fail RenderPassErrorInner.ResourceUsageCompatibility(s.usage_error(e)) }
     let x = try { check_index_binding(s, i, format, offset, size)? } catch { e => fail RenderPassErrorInner.RenderCommand(move e) }
     if s.buffers.is_destroyed(i) { fail RenderPassErrorInner.DestroyedResource(DestroyedResource { res: s.buffer_ident(i) }) }
+    let same_format = p.index_format is .Some(f) && f == format
+    if same_format && p.index_slot == x { return }
+    if !same_format { p.ready_families = 0 }
     p.index_format = .Some(format)
+    p.index_slot = x
     p.index_limit = x.size / format.byte_size().to_u64()
     w.note_init(s, i, x.start, x.start + x.size, .NeedsInitializedMemory)
     g.encoders[w.encoder.to_u64()].set_index_buffer(bgpu_hal.BufferBinding { buffer: s.buffers.items[i.to_u64()].raw, offset: x.start, size: x.size }, format)

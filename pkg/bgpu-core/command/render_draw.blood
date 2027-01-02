@@ -1,12 +1,25 @@
 /// The draws of a render pass.
 namespace bgpu_core
 
+@inline
+priv fn family_bit(family: DrawCommandFamily) -> u8 {
+    match family {
+        .Draw => 1,
+        .DrawIndexed => 2,
+        .DrawMeshTasks => 4,
+    }
+}
+
 /// Requires all that the pipeline needs to be set, tells the hal of what it does not know yet, and answers the pipeline.
 @inline
 priv fn prepare_draw(mut s: State, mut g: Gear, mut w: Work, mut p: RenderProgress, family: DrawCommandFamily) -> u32 needs { bgpu_hal.Gpu } fails { RenderPassErrorInner } {
     let .Some(i) = p.pipeline else { fail RenderPassErrorInner.Draw(.MissingPipeline) }
-    let needs_of = DrawNeeds { family, index_format: p.index_format, lacks_blend_constant: p.lacks_blend_constant, checks_family: true }
-    try { check_draw_ready(s, p.state, p.vertex, i, needs_of)? } catch { e => fail RenderPassErrorInner.Draw(move e) }
+    let bit = family_bit(family)
+    if p.ready_families & bit == 0 {
+        let needs_of = DrawNeeds { family, index_format: p.index_format, lacks_blend_constant: p.lacks_blend_constant, checks_family: true }
+        try { check_draw_ready(s, p.state, p.vertex, i, needs_of)? } catch { e => fail RenderPassErrorInner.Draw(move e) }
+        p.ready_families = p.ready_families | bit
+    }
     p.vertex.refresh(s.render_pipelines.items[i.to_u64()].vertex_steps)
     let e = w.encoder.to_u64()
     if !(family is .DrawMeshTasks) {
